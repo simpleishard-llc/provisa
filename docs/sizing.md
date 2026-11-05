@@ -298,6 +298,8 @@ One case refuses instead of reading a source whole. A live-only source (today, Q
 
 #### Materialized views
 
+A materialized view helps most with a simple query over an expensive join. The more complex the query is to begin with, or the more governance adds to it, the less likely it matches a view. A query that does not match reads the base tables.
+
 Provisa matches a view after governance, on the statement that already carries the role's row rules and masks. The view's own grants are not consulted. A view gives speed without changing what a role sees.
 
 For a join view, a row rule or mask on a column the view keeps is carried onto the view's column. One on a column the view does not keep leaves the statement on the base tables, so that role pays the full price while another role reads the view. Design a view to keep every column your row rules reference. An answer from a view also takes the engine route, because the view is stored where the engine reads it.
