@@ -145,7 +145,7 @@ describe("the Columns tab (REQ-1159)", () => {
   });
 
   it("reads the columns as the table's read view does", () => {
-    render(<CommandColumnsRead name="lookup" columns={COLS} />);
+    render(<CommandColumnsRead name="lookup" columns={COLS} roles={[]} />);
     expect(screen.getByTestId("command-columns-table-col-ssn")).toHaveTextContent("tax_id");
     expect(screen.getByTestId("command-columns-table-col-ssn")).toHaveTextContent("Tax id");
     fireEvent.click(screen.getByTestId("column-tab-access"));
@@ -153,7 +153,7 @@ describe("the Columns tab (REQ-1159)", () => {
   });
 
   it("says so when the command declares no columns", () => {
-    render(<CommandColumnsRead name="lookup" columns={[]} />);
+    render(<CommandColumnsRead name="lookup" columns={[]} roles={[]} />);
     expect(screen.getByTestId("command-columns-table-empty")).toBeInTheDocument();
   });
 
@@ -161,7 +161,7 @@ describe("the Columns tab (REQ-1159)", () => {
     mockAssignments = [
       { tagId: "pii", objectType: "command_column", commandName: "lookup", columnName: "ssn" },
     ];
-    render(<CommandColumnsRead name="lookup" columns={COLS} />);
+    render(<CommandColumnsRead name="lookup" columns={COLS} roles={[]} />);
     const ssn = screen.getByTestId("command-column-governance-ssn");
     expect(ssn).toHaveTextContent("pii");
     expect(screen.getByTestId("command-column-governance-status")).not.toHaveTextContent("pii");

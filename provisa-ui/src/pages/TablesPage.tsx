@@ -1115,6 +1115,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
             source={sources.find((s) => s.id === t.sourceId)}
             relationships={relationships}
             actingRole={actingRole}
+            roles={roles}
             onInvalidateCache={!hidingOnly && hasCacheable(t) ? handlePurgeTableCache : undefined}
             invalidating={purging[t.id] === true}
             section={section}

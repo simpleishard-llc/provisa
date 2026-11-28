@@ -11,6 +11,8 @@
 import { TableAccessPanel } from "./TableAccessPanel";
 import { maskSpecLabel, maskToLabel } from "../../lib/masks";
 import { grantLabel } from "../../lib/grants";
+import { GrantRolesCell } from "../../components/GrantRolesCell";
+import type { RoleNode } from "../../components/grantRoles";
 import { Fragment, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react";
@@ -103,6 +105,8 @@ interface TableReadViewProps {
   relationships: Relationship[];
   /** REQ-2252: the acting roles, whose names Identity's query links use. */
   actingRole: string | null;
+  /** REQ-2365: the roles the page loaded; a read grant's +N lists those inheriting it. */
+  roles: readonly RoleNode[];
   /**
    * Drops the table's cached results, for a table whose source caches them; absent for any
    * other table, which then shows no such action.
@@ -147,6 +151,7 @@ export function TableReadView({
   source,
   relationships,
   actingRole,
+  roles,
   section: sectionIn,
   onSectionChange,
   columnTab,
@@ -807,12 +812,13 @@ export function TableReadView({
                                     {t("tableReadView.notShown")}
                                   </Text>
                                 ) : (
-                                  <Group gap={4} wrap="nowrap">
-                                    <Text span size="sm">
-                                      {c.visibleTo.length > 0
-                                        ? c.visibleTo.map((e) => grantLabel(e, t)).join(", ")
-                                        : t("tableReadView.all")}
-                                    </Text>
+                                  <Group gap={4} wrap="nowrap" align="flex-start">
+                                    <GrantRolesCell
+                                      entries={c.visibleTo}
+                                      roles={roles}
+                                      allLabel={t("tableReadView.all")}
+                                      testId={`read-grants-${c.columnName}`}
+                                    />
                                     {c.visibleTo.length > 0 && (
                                       <OwnerResolutionIcon
                                         refs={c.visibleTo}

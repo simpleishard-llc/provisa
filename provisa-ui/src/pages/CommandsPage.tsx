@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { GrantRolesCell } from "../components/GrantRolesCell";
 import { PageTitle } from "../components/PageTitle";
 import { FunctionRead, WebhookRead } from "./commands/CommandRead";
 import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
@@ -669,12 +670,13 @@ export function CommandsPage() {
               {fnSection === "bindings" ? (
                 <CommandBindingsRead name={fn.name} bindings={fn.languageBindings ?? {}} />
               ) : fnSection === "columns" ? (
-                <CommandColumnsRead name={fn.name} columns={fn.outputColumns ?? []} />
+                <CommandColumnsRead name={fn.name} columns={fn.outputColumns ?? []} roles={roles} />
               ) : (
                 <>
                   <CommandQueryLinks call={fn} actingRole={actingRoles} tables={tables} />
                   <FunctionRead
                     fn={fn}
+                    roles={roles}
                     productNames={(fn.productIds ?? []).map(
                       (id) => dataProducts.find((dp) => dp.id === id)?.name ?? id,
                     )}
@@ -742,7 +744,7 @@ export function CommandsPage() {
                 </Alert>
               )}
               <CommandQueryLinks call={wh} actingRole={actingRoles} tables={tables} />
-              <WebhookRead wh={wh} />
+              <WebhookRead wh={wh} roles={roles} />
               <PanelActions>
                 <Group gap="sm" wrap="nowrap">
                   {mayAuthor && (
@@ -924,7 +926,14 @@ export function CommandsPage() {
                             {returnsCell(fn, t("commandsPage.dash"))}
                           </Table.Td>
                           <Table.Td>{fn.arguments.length}</Table.Td>
-                          <Table.Td>{fn.visibleTo.join(", ") || t("commandsPage.all")}</Table.Td>
+                          <Table.Td>
+                            <GrantRolesCell
+                              entries={fn.visibleTo}
+                              roles={roles}
+                              allLabel={t("commandsPage.all")}
+                              testId={`commands-fn-grants-${fn.name}`}
+                            />
+                          </Table.Td>
                         </ListRow>
                       </React.Fragment>
                     );
@@ -1013,7 +1022,14 @@ export function CommandsPage() {
                               })}
                           </Table.Td>
                           <Table.Td>{wh.arguments.length}</Table.Td>
-                          <Table.Td>{wh.visibleTo.join(", ") || t("commandsPage.all")}</Table.Td>
+                          <Table.Td>
+                            <GrantRolesCell
+                              entries={wh.visibleTo}
+                              roles={roles}
+                              allLabel={t("commandsPage.all")}
+                              testId={`commands-wh-grants-${wh.name}`}
+                            />
+                          </Table.Td>
                         </ListRow>
                       </React.Fragment>
                     );

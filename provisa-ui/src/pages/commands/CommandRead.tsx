@@ -26,6 +26,8 @@ import type {
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { entityName } from "../../components/entityName";
+import { GrantRolesCell } from "../../components/GrantRolesCell";
+import type { RoleNode } from "../../components/grantRoles";
 import {
   CODE_ENTERED,
   ENTERED_CODE_TYPE,
@@ -45,17 +47,16 @@ function ReadHeading({ children }: { children: string }) {
   );
 }
 
-const roles = (list: readonly string[] | null | undefined) =>
-  list && list.length > 0 ? list.join(", ") : null;
-
 /** Who sees each column of the response and how it is masked, one group per column. */
 function ResponseColumns({
   title,
   columns,
+  roles,
   testId,
 }: {
   title: string;
   columns: readonly (DatasetColumn | InlineField)[];
+  roles: readonly RoleNode[];
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -77,7 +78,15 @@ function ResponseColumns({
                   {
                     // Blank is everyone, as the form's label says.
                     label: t("commandFormFields.colVisibleTo"),
-                    value: roles(c.visible_to) ?? t("commandsPage.all"),
+                    value: (
+                      // No grant list is the command's public shape (REQ-1679).
+                      <GrantRolesCell
+                        entries={c.visible_to ?? []}
+                        roles={roles}
+                        allLabel={t("commandsPage.all")}
+                        testId={`${testId}-${c.name}-grants`}
+                      />
+                    ),
                   },
                   {
                     label: t("commandFormFields.colMask"),
@@ -129,10 +138,13 @@ function useCommonFields(c: TrackedFunction | TrackedWebhook, type: "function" |
 
 export function FunctionRead({
   fn,
+  roles,
   productNames,
   entered,
 }: {
   fn: TrackedFunction;
+  /** The roles the page loaded: a read grant's +N lists those inheriting it (REQ-2365). */
+  roles: readonly RoleNode[];
   /** The data products it belongs to, by name; none when it belongs to none. Set on the product. */
   productNames: string[];
   /** REQ-1159 (amended 2026-11-27): the entered code a code command's source holds, or null when
@@ -257,7 +269,14 @@ export function FunctionRead({
           },
           {
             label: t("commandFormFields.visibleTo"),
-            value: roles(fn.visibleTo) ?? t("commandsPage.all"),
+            value: (
+              <GrantRolesCell
+                entries={fn.visibleTo}
+                roles={roles}
+                allLabel={t("commandsPage.all")}
+                testId="function-read-grants"
+              />
+            ),
           },
           { label: t("commandFormFields.writesTable"), value: fn.writesTable },
           // REQ-1986: whether the function is also exposed as a table derived from it.
@@ -276,6 +295,7 @@ export function FunctionRead({
         <ResponseColumns
           title={t("commandFormFields.outputColumnsTitle")}
           columns={fn.contract?.outputs ?? []}
+          roles={roles}
           testId="function-read-columns"
         />
       )}
@@ -323,7 +343,7 @@ function contractFields(
   ];
 }
 
-export function WebhookRead({ wh }: { wh: TrackedWebhook }) {
+export function WebhookRead({ wh, roles }: { wh: TrackedWebhook; roles: readonly RoleNode[] }) {
   const { t } = useTranslation();
   const common = useCommonFields(wh, "webhook");
   return (
@@ -345,7 +365,14 @@ export function WebhookRead({ wh }: { wh: TrackedWebhook }) {
           { label: t("commandFormFields.returnsTableOptional"), value: wh.returns },
           {
             label: t("commandFormFields.visibleTo"),
-            value: roles(wh.visibleTo) ?? t("commandsPage.all"),
+            value: (
+              <GrantRolesCell
+                entries={wh.visibleTo}
+                roles={roles}
+                allLabel={t("commandsPage.all")}
+                testId="webhook-read-grants"
+              />
+            ),
           },
           {
             label: t("commandFormFields.requiresApproval"),
@@ -358,6 +385,7 @@ export function WebhookRead({ wh }: { wh: TrackedWebhook }) {
         <ResponseColumns
           title={t("commandFormFields.inlineReturnType")}
           columns={wh.inlineReturnType}
+          roles={roles}
           testId="webhook-read-columns"
         />
       )}

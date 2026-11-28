@@ -1,0 +1,9 @@
+{
+  "grantRolesCell": {
+    "showInheriting_one": "הצג את התפקיד {{count}} שיורש את ההרשאה של {{role}}",
+    "showInheriting_other": "הצג את {{count}} התפקידים שיורשים את ההרשאה של {{role}}",
+    "hideInheriting_one": "הסתר את התפקיד {{count}} שיורש את ההרשאה של {{role}}",
+    "hideInheriting_other": "הסתר את {{count}} התפקידים שיורשים את ההרשאה של {{role}}",
+    "inheritsFrom": "יורש את ההרשאה מ-{{role}}"
+  }
+}

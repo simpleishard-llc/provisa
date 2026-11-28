@@ -27,6 +27,7 @@ import { TagControl } from "../../components/TagControl";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import type { MaskEntry } from "../../lib/masks";
 import { ColumnsTable } from "../tables/ColumnsTable";
+import type { Role } from "../../types/auth";
 import { blankColumn, type ColumnForm } from "../tables/types";
 import type { ColumnTab } from "../tables/columnTopics";
 
@@ -109,12 +110,15 @@ export function CommandColumnsFields({
 export function CommandColumnsRead({
   name,
   columns,
+  roles,
   tab,
   onTabChange,
 }: {
   /** The command: its columns' tags, terms and classifications are read by its name. */
   name: string;
   columns: readonly DatasetColumn[];
+  /** The roles the page loaded: a read grant's +N lists those inheriting it (REQ-2365). */
+  roles: Pick<Role, "id" | "parents">[];
   tab?: ColumnTab;
   onTabChange?: (tab: ColumnTab) => void;
 }) {
@@ -124,7 +128,7 @@ export function CommandColumnsRead({
     <div data-testid="command-columns-read">
       <ColumnsTable
         columns={declared(columns).map(({ c }) => toForm(c))}
-        roles={[]}
+        roles={roles}
         irTypes={[]}
         sourceType="command"
         readOnly
