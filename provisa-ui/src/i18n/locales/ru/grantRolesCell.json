@@ -1,0 +1,9 @@
+{
+  "grantRolesCell": {
+    "showInheriting_one": "Показать {{count}} роль, наследующую разрешение {{role}}",
+    "showInheriting_other": "Показать {{count}} ролей, наследующих разрешение {{role}}",
+    "hideInheriting_one": "Скрыть {{count}} роль, наследующую разрешение {{role}}",
+    "hideInheriting_other": "Скрыть {{count}} ролей, наследующих разрешение {{role}}",
+    "inheritsFrom": "Наследует разрешение от {{role}}"
+  }
+}

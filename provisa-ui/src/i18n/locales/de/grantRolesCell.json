@@ -1,0 +1,9 @@
+{
+  "grantRolesCell": {
+    "showInheriting_one": "Die {{count}} Rolle anzeigen, die die Berechtigung von {{role}} erbt",
+    "showInheriting_other": "Die {{count}} Rollen anzeigen, die die Berechtigung von {{role}} erben",
+    "hideInheriting_one": "Die {{count}} Rolle ausblenden, die die Berechtigung von {{role}} erbt",
+    "hideInheriting_other": "Die {{count}} Rollen ausblenden, die die Berechtigung von {{role}} erben",
+    "inheritsFrom": "Erbt die Berechtigung von {{role}}"
+  }
+}

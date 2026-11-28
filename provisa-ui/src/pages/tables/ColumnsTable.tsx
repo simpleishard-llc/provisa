@@ -12,6 +12,7 @@
 // within its line budget (REQ-788 wiring needed the room). Pure presentation over the form's
 // column state; updateCol mutates one column's one field.
 
+import { GrantRolesCell } from "../../components/GrantRolesCell";
 import { Tip } from "../../components/Tip";
 import { Fragment, useState } from "react";
 import { Button, Checkbox, Select, Table, Text, TextInput } from "@mantine/core";
@@ -66,7 +67,9 @@ export function ColumnsTable({
     key: keyof ColumnForm,
     value: string | boolean | string[] | MaskEntry[],
   ) => void;
-  roles: Pick<Role, "id">[];
+  /** The roles the page loaded: the editor's grant options, and in read-only mode what a read
+   *  grant's +N lists (REQ-2365). */
+  roles: Pick<Role, "id" | "parents">[];
   irTypes: string[];
   sourceType: string;
   /** REQ-2239 (amended 2026-11-11): the same table, read-only -- a column of a data product's
@@ -88,6 +91,7 @@ export function ColumnsTable({
     return (
       <ReadOnlyColumns
         columns={columns}
+        roles={roles}
         sourceType={sourceType}
         tableId={tableId}
         testId={testId}
@@ -155,6 +159,7 @@ function maskKinds(col: ColumnForm, t: (k: string) => string): string {
 
 function ReadOnlyColumns({
   columns,
+  roles,
   sourceType,
   tableId,
   testId,
@@ -165,6 +170,7 @@ function ReadOnlyColumns({
   physicalNames,
 }: {
   columns: ColumnForm[];
+  roles: Pick<Role, "id" | "parents">[];
   sourceType: string;
   tableId?: number;
   testId?: string;
@@ -259,7 +265,14 @@ function ReadOnlyColumns({
                   )}
                   {tab === "access" && (
                     <>
-                      <Table.Td fz="sm">{col.visibleTo.join(", ")}</Table.Td>
+                      <Table.Td fz="sm">
+                        <GrantRolesCell
+                          entries={col.visibleTo}
+                          roles={roles}
+                          allLabel={t("tableReadView.all")}
+                          testId={testId && `${testId}-grants-${col.name}`}
+                        />
+                      </Table.Td>
                       <Table.Td fz="sm">{maskKinds(col, t) || t("maskList.unmasked")}</Table.Td>
                     </>
                   )}

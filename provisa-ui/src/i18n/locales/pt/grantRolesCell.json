@@ -1,0 +1,9 @@
+{
+  "grantRolesCell": {
+    "showInheriting_one": "Mostrar o {{count}} papel que herda a permissão de {{role}}",
+    "showInheriting_other": "Mostrar os {{count}} papéis que herdam a permissão de {{role}}",
+    "hideInheriting_one": "Ocultar o {{count}} papel que herda a permissão de {{role}}",
+    "hideInheriting_other": "Ocultar os {{count}} papéis que herdam a permissão de {{role}}",
+    "inheritsFrom": "Herda a permissão de {{role}}"
+  }
+}

@@ -86,7 +86,9 @@ const wh: TrackedWebhook = {
 
 describe("a function's read view", () => {
   it("shows every value, with the fields of its implementation", () => {
-    render(<FunctionRead fn={fn} productNames={["Refunds", "Payouts"]} entered={null} />);
+    render(
+      <FunctionRead roles={[]} fn={fn} productNames={["Refunds", "Payouts"]} entered={null} />,
+    );
     expect(fields("function-read-fields")).toEqual([
       ["Name", "refund_order"],
       ["Type", "DB Function"],
@@ -112,6 +114,7 @@ describe("a function's read view", () => {
   it("shows a source procedure's source, schema and function, and no binding", () => {
     render(
       <FunctionRead
+        roles={[]}
         fn={{ ...fn, implKind: "source_procedure", binding: {}, returns: "public.refunds" }}
         productNames={[]}
         entered={null}
@@ -133,6 +136,7 @@ describe("a function's table (REQ-1986)", () => {
   it("says whether a reading source operation is also a table", () => {
     render(
       <FunctionRead
+        roles={[]}
         fn={{ ...fn, implKind: "source_operation", kind: "query", exposedAsTable: false }}
         productNames={[]}
         entered={null}
@@ -142,14 +146,14 @@ describe("a function's table (REQ-1986)", () => {
   });
 
   it("says nothing of a table for a function with no table form", () => {
-    render(<FunctionRead fn={fn} productNames={[]} entered={null} />);
+    render(<FunctionRead roles={[]} fn={fn} productNames={[]} entered={null} />);
     expect(Object.fromEntries(fields("function-read-fields"))["Also a table"]).toBeUndefined();
   });
 });
 
 describe("a webhook's read view", () => {
   it("shows every value, and its inline response fields' governance", () => {
-    render(<WebhookRead wh={wh} />);
+    render(<WebhookRead wh={wh} roles={[]} />);
     expect(fields("webhook-read-fields")).toEqual([
       ["Name", "notify_ops"],
       ["Type", "Webhook"],
@@ -197,7 +201,7 @@ describe("a statement command's panel (REQ-2001)", () => {
   };
 
   it("shows what its statement declares", () => {
-    render(<FunctionRead fn={statement} productNames={[]} entered={null} />);
+    render(<FunctionRead roles={[]} fn={statement} productNames={[]} entered={null} />);
     const shown = Object.fromEntries(fields("function-read-fields"));
     expect(shown["Declares"]).toBe(
       "reads support.tickets, writes kb.docs (upsert), returns a row count",
@@ -212,7 +216,7 @@ describe("a statement command's panel (REQ-2001)", () => {
       ...statement,
       contract: { ...contract, broken: "Column 'subject' could not be resolved" },
     };
-    render(<FunctionRead fn={broken} productNames={[]} entered={null} />);
+    render(<FunctionRead roles={[]} fn={broken} productNames={[]} entered={null} />);
     const shown = Object.fromEntries(fields("function-read-fields"));
     expect(shown["Broken"]).toBe("Column 'subject' could not be resolved");
     expect(shown["Declares"]).toBeUndefined();
@@ -242,7 +246,7 @@ describe("a command's SQL in the code editor (REQ-1984)", () => {
   ];
 
   it.each(cases)("shows %s read-only, highlighted as SQL", (_, over, testId, sql) => {
-    render(<FunctionRead fn={{ ...fn, ...over }} productNames={[]} entered={null} />);
+    render(<FunctionRead roles={[]} fn={{ ...fn, ...over }} productNames={[]} entered={null} />);
     const view = editorOf(testId);
     expect(view.state.doc.toString()).toBe(sql);
     expect(languageOf(view)).toBe("sql");
@@ -253,6 +257,7 @@ describe("a command's SQL in the code editor (REQ-1984)", () => {
   it("shows the empty mark when there is no SQL", () => {
     render(
       <FunctionRead
+        roles={[]}
         fn={{ ...fn, implKind: "sql_expression", binding: {} }}
         productNames={[]}
         entered={null}
@@ -271,6 +276,7 @@ describe("a command written as entered code", () => {
   it("shows its code read-only in the Python editor, its dependencies and its function", () => {
     render(
       <FunctionRead
+        roles={[]}
         fn={{ ...fn, implKind: "code_command", schemaName: "code", functionName: "greet" }}
         productNames={[]}
         entered={entered}
@@ -292,7 +298,7 @@ describe("a command written as entered code", () => {
 // REQ-1159 (amended 2026-11-28): Returns is the shape of the dataset the command returns.
 describe("a function's Returns", () => {
   const returns = (over: Partial<TrackedFunction>) => {
-    render(<FunctionRead fn={{ ...fn, ...over }} productNames={[]} entered={null} />);
+    render(<FunctionRead roles={[]} fn={{ ...fn, ...over }} productNames={[]} entered={null} />);
     return Object.fromEntries(fields("function-read-fields"))["Returns"];
   };
 

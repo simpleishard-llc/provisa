@@ -134,6 +134,7 @@ function Harness({ initial = {} }: { initial?: Record<number, unknown> }) {
       onPreview={vi.fn()}
       relationships={[]}
       actingRole={null}
+      roles={[]}
     />
   );
 }

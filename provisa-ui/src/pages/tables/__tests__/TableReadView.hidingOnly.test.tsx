@@ -148,6 +148,7 @@ function renderView(hidingOnly: boolean, shown: RegisteredTable = TABLE, acts = 
       onPreview={vi.fn()}
       relationships={[]}
       actingRole={null}
+      roles={[]}
       {...acts}
     />,
   );

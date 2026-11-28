@@ -114,6 +114,7 @@ function renderView(table: RegisteredTable, startEditing = vi.fn()) {
       // What this file tests is on the columns section.
       relationships={[]}
       actingRole={null}
+      roles={[]}
       section="columns"
       onSectionChange={vi.fn()}
       t={table}
