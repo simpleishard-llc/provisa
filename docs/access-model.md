@@ -117,13 +117,22 @@ Production is shaped by who holds which role in it. Suppose a member builds the 
 
 ### Inheritance
 
-A role may have several parents. It stores what it is given, and it holds that intersected with the union of what its parents hold, for capabilities, domains and data_residency's regions alike. A role with no parents holds what it is given. A parent's narrowing reaches every role below it. So a role is always a subset of the union of its parents. Saving a right no parent holds is refused by name, and a hand-written configuration is refused the same way when it loads. The role form lists what the parents hold, all selected, for you to unselect, and shows the rest disabled. Column grants are not narrowed: a child reads what its ancestors are granted.
+Rights and grants inherit differently.
 
-A domain follows the same rule, and `"*"` stands for every data domain. The standard roles reach ALL. A Finance steward, built on Data steward, lists finance and reaches finance. To give a role reach to a domain you must reach that domain yourself.
+| | Child role gets |
+|---|---|
+| **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
+| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
 
-A role reads no row its parents could not. Its rows are its own rule AND the rules of its parents combined with OR. A parent with no rule stands for every row, and a role with no rule of its own reads under its parents' rules. A property such as a rate limit comes from the role itself, or else from the first ancestor that sets it. Ancestors are searched depth-first, in the order the parents are declared.
+A role stores what it is given. What the role holds is that set, narrowed to the union of what its parent roles hold. A parent role's narrowing reaches every child and grandchild below it. A role with no parents holds exactly what it is given. Saving a right no parent holds is refused by name, whether through the UI, the admin API or a configuration file on load.
 
-A role with no capabilities can do nothing, reads included. Such a role has three uses: it carries a name or session values for row rules, it runs a command whose `visible_to` names it and does nothing else, or it is a building block holding only grants, which a role that includes it reads while taking its capabilities from its other parents.
+The role form lists all rights the parent roles hold, pre-selected, for you to unselect. Rights no parent holds are shown disabled.
+
+`"*"` stands for every data domain. Standard roles reach all domains. A Finance steward, built on Data steward, lists the `finance` domain and reaches `finance`. To give a child role reach to a domain, you must hold that domain yourself.
+
+A child role reads only the rows its parent roles could read. The child's row predicate is the child's own rule AND the OR of each parent's rules. A parent role with no row rule allows every row, so one permissive parent removes that restriction for the child role. When a child role has no row rule of its own, the child role reads under its parent roles' rules. A property (rate limit, session variables) comes from the role itself first. When the role sets none, the first ancestor that declares one supplies it. Parents are searched depth-first, in the order the parents are declared.
+
+A role with no capabilities can do nothing with data. It may carry a name or session values for row rules, be named by a command, or serve as a building block that holds only grants.
 
 ## Grants
 

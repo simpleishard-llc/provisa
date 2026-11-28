@@ -1424,9 +1424,16 @@ Presets are added to the statement during compilation, before SQL generation. Th
 
 ## Inherited Roles
 
-A role names the roles it inherits from in `parents`, in order. What it holds is what it is given intersected with the union of what its parents hold, for capabilities, domains and regions alike. A role with no parents holds what it is given. A parent's narrowing reaches every role below it. `"*"` is every data domain: a parent holding it holds any domain a child lists, and a child listing it reaches what its parents reach. A parent listing a domain holds the domains under it. Grants are not narrowed: a column, metric, function or webhook granted to an ancestor is granted to the role.
+Rights and grants inherit differently.
 
-Row rules narrow too. A role's rows are its own rule AND the rules of its parents combined with OR. A parent with no rule stands for every row, and a role with no rule of its own reads under its parents' rules. So a role reads no row its parents could not, and it stays one plain predicate for each right, role and table.
+| | Child role gets |
+|---|---|
+| **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
+| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
+
+A role names the roles it inherits from in `parents`, in order. What the role holds is what it is given, narrowed to the union of what its parent roles hold. A role with no parents holds exactly what it is given. A parent role's narrowing reaches every child and grandchild below it. `"*"` stands for every data domain: a parent role holding `"*"` accepts any domain a child role lists, and a child role listing `"*"` reaches what its parent roles reach. A parent role listing a domain also holds the domains under it in the domain tree.
+
+A child role reads only the rows its parent roles could read. The child role's row predicate is the child's own rule AND the OR of each parent's rules. A parent role with no row rule allows every row. When a child role has no row rule of its own, the child role reads under its parent roles' combined rules. The result is one plain predicate per role, right and table.
 
 Provisa ships standard roles (`viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin`, `platform_admin`, and `sandbox` for Try it Out visitors). [Access Model](access-model.md#capabilities) lists what each one adds. They are Provisa's and cannot be edited or declared in a config file; extend one with a role of your own that names it in `parents`.
 
