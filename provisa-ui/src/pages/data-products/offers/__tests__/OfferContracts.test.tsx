@@ -24,6 +24,11 @@ import type { ContractVersion, DataProduct } from "../../../../types/admin";
 import type { ProductDqEntry, ProductLineage } from "../../../../api/lineage";
 import { lifecycleProps } from "../../__tests__/lifecycleProps";
 
+// The Access tab's role names link to their roles (GrantRolesCell -> EntityLink, REQ-2277 rule 6),
+// which reads the viewer's capabilities.
+vi.mock("../../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config"] }),
+}));
 vi.mock("../../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../../components/graph3d/OntologyGraph", () => ({ OntologySnippet: () => null }));
 vi.mock("../../../tables/ColumnGlossaryHover", () => ({
