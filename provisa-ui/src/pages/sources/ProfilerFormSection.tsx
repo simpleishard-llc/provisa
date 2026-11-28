@@ -34,7 +34,8 @@ const DEPENDENCE_FIELDS: NumberField[] = [
 // budget above which a run profiles a sample (empty: every row), the low-cardinality threshold, the
 // drift window, season and thresholds, the dependence bounds, and the rows sampled for classification
 // (REQ-2147), each defaulted here for a new profiler. All travel in the
-// source's mapping (provisa/profiler/source.py profiler_settings).
+// source's mapping (provisa/profiler/source.py profiler_settings). They are the kind's own settings:
+// a detail panel's Settings tab (REQ-2366).
 export function ProfilerFormSection({
   authFields,
   setAuthFields,
@@ -65,7 +66,7 @@ export function ProfilerFormSection({
     </FormField>
   );
   return (
-    <FormField size="full">
+    <FormField size="full" section="settings">
       <FormFolds id="profiler-form-groups">
         <FormFold value="schedule" title={t("profilerFormSection.groupSchedule")} defaultOpen>
           <FormField hint={t("profilerFormSection.cronDescription")} size="medium">

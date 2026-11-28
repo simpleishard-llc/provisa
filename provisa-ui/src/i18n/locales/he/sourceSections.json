@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "מקטעי המקור",
-    "connection": "חיבור",
+    "overview": "סקירה כללית",
     "authentication": "אימות",
+    "settings": "הגדרות",
     "load": "טעינה",
+    "governance": "ממשל",
     "tables": "טבלאות",
     "operations": "פעולות",
     "tableName": "טבלה",

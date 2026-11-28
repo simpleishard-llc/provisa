@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "Source sections",
-    "connection": "Connection",
+    "overview": "Overview",
     "authentication": "Authentication",
+    "settings": "Settings",
     "load": "Load",
+    "governance": "Governance",
     "tables": "Tables",
     "operations": "Operations",
     "tableName": "Table",

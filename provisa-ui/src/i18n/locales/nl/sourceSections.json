@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "Secties van de bron",
-    "connection": "Verbinding",
+    "overview": "Overzicht",
     "authentication": "Authenticatie",
+    "settings": "Instellingen",
     "load": "Laden",
+    "governance": "Governance",
     "tables": "Tabellen",
     "operations": "Bewerkingen",
     "tableName": "Tabel",

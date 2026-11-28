@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "ソースのセクション",
-    "connection": "接続",
+    "overview": "概要",
     "authentication": "認証",
+    "settings": "設定",
     "load": "読み込み",
+    "governance": "ガバナンス",
     "tables": "テーブル",
     "operations": "操作",
     "tableName": "テーブル",

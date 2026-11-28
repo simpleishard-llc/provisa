@@ -55,7 +55,7 @@ const TABLE_VIEW = {
 } as const;
 
 export const DETAIL_VIEWS = {
-  sources: { route: "/sources", param: "expanded", tab: { param: "section", first: "connection" } },
+  sources: { route: "/sources", param: "expanded", tab: { param: "section", first: "overview" } },
   tables: { route: "/tables", ...TABLE_VIEW },
   views: { route: "/views", ...TABLE_VIEW },
   relationships: { route: "/relationships", param: "relationship" },

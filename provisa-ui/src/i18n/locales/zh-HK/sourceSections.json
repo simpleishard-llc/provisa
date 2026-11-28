@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "資料來源分區",
-    "connection": "連線",
+    "overview": "概覽",
     "authentication": "身分驗證",
+    "settings": "設定",
     "load": "載入",
+    "governance": "治理",
     "tables": "資料表",
     "operations": "操作",
     "tableName": "資料表",

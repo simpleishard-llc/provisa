@@ -406,7 +406,7 @@ describe("a source's setup strip", () => {
       await userEvent.click(await screen.findByTestId("sources-row-dq"));
       expect(screen.getByTestId("sources-split-title")).toHaveTextContent("dq");
       expect(within(panel()!).getByTestId("source-detail-edit")).toBeInTheDocument();
-      expect(within(panel()!).getByTestId("source-section-connection")).toBeInTheDocument();
+      expect(within(panel()!).getByTestId("source-section-overview")).toBeInTheDocument();
       expect(within(panel()!).queryByTestId("source-setup-step")).toBeNull();
       expect(screen.queryByText("Register tables")).toBeNull();
     },

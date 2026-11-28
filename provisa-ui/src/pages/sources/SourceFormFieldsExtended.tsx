@@ -886,7 +886,10 @@ export function SourceFormFieldsExtended({
                 </>
               )}
               <CloudDriveFields needsAuth={transportMeta.needsAuth} {...typed} />
-              <ExcelHintsFields fields={authFields} setFields={setAuthFields} />
+              {/* REQ-2366: a file crawler's Excel hints are its kind's own settings. */}
+              <FormSection id="settings">
+                <ExcelHintsFields fields={authFields} setFields={setAuthFields} />
+              </FormSection>
             </>
           );
         })()}
@@ -917,7 +920,8 @@ export function SourceFormFieldsExtended({
       )}
       {editingSourceId && (
         <>
-          <FormField size="medium">
+          {/* REQ-2366: naming and allowed domains are the source's governance. */}
+          <FormField size="medium" section="governance">
             <Select
               label={t("sourceFormFieldsExtended.namingConvention")}
               value={form.gqlNamingConvention}
@@ -932,7 +936,11 @@ export function SourceFormFieldsExtended({
             />
           </FormField>
           {domainsEnabled && (
-            <FormField size="long" hint={t("sourceFormFieldsExtended.allowedDomainsHint")}>
+            <FormField
+              size="long"
+              section="governance"
+              hint={t("sourceFormFieldsExtended.allowedDomainsHint")}
+            >
               <MultiSelect
                 label={t("sourceFormFieldsExtended.allowedDomains")}
                 options={assignableDomainIds(domains.map((d) => d.id)).map((id) => ({

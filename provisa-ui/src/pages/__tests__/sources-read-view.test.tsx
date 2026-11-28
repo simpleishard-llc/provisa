@@ -93,14 +93,17 @@ describe("a registered source's read view", () => {
     expect(valueOf("Host")).toBe("db.example.test");
     // Not the description a new source is given from its type: this one has none.
     expect(valueOf("Description")).toBe("—");
-    // A registered source's form has its naming convention; Inherit is a value, not empty.
-    expect(valueOf("Naming Convention")).toBe("Inherit (global)");
-    expect(valueOf("Allowed Domains")).toBe("—");
     // The credentials are read on the Authentication tab, as they are edited there.
     expect(valueOf("Password")).toBeUndefined();
+    expect(valueOf("Naming Convention")).toBeUndefined();
     await userEvent.click(screen.getByTestId("source-section-authentication"));
     expect(valueOf("Password")).toBe("Set");
     expect(valueOf("Host")).toBeUndefined();
+    // REQ-2366: naming and allowed domains are read on the Governance tab. A registered source's
+    // form has its naming convention; Inherit is a value, not empty.
+    await userEvent.click(screen.getByTestId("source-section-governance"));
+    expect(valueOf("Naming Convention")).toBe("Inherit (global)");
+    expect(valueOf("Allowed Domains")).toBe("—");
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
@@ -130,7 +133,7 @@ describe("a registered source's read view", () => {
       screen
         .getAllByRole("tab")
         .map((tab) => tab.getAttribute("data-testid")?.replace("source-section-", ""));
-    expect(tabs()).toEqual(["connection", "authentication", "load", "tables"]);
+    expect(tabs()).toEqual(["overview", "authentication", "load", "governance", "tables"]);
     await userEvent.click(screen.getByTestId("sources-row-pets"));
     await waitFor(() => expect(tabs()).toContain("operations"));
     await userEvent.click(screen.getByTestId("source-section-operations"));

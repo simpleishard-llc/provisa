@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "数据源分区",
-    "connection": "连接",
+    "overview": "概览",
     "authentication": "身份验证",
+    "settings": "设置",
     "load": "加载",
+    "governance": "治理",
     "tables": "表",
     "operations": "操作",
     "tableName": "表",
