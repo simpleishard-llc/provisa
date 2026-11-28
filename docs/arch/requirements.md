@@ -28380,7 +28380,7 @@ Split from [REQ-2267](#REQ-2267) (audit 2026-11-28, recommended option accepted)
 
 **Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
 
-Maintainer 2026-11-28. Wherever a list shows a table's or column's read grants (the Tables list, the table and command read views, column governance), the cell names the roles the grant was given to, each as a chip. Each chip whose role has descendants carries a count button (+N) that expands, in place, the roles that hold the grant by inheriting from it; collapsed by default. The cell is at most three lines tall and scrolls inside itself beyond that; the row never grows past three lines.
+Maintainer 2026-11-28. Wherever a list shows a table's or column's read grants (the Tables list, the table and command read views, column governance), the cell names the roles the grant was given to, each as a chip. Each chip whose role has descendants carries a count button (+N) that expands, in place, the roles that hold the grant by inheriting from it; collapsed by default. The cell is at most three lines tall and scrolls inside itself beyond that; the row never grows past three lines. (Amended 2026-11-28, maintainer.) Grant is a verb only and is never used for a role's ceiling. The per-object list of roles (visible_to) is column visibility, the column level of a role's ceiling, beside its domains. Every UI label, doc and message that says read grants or grants for it says Visible to or column visibility instead.
 
 **Code:** —
 
