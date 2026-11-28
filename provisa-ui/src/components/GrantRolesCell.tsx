@@ -23,8 +23,11 @@ import { inheritingRoles, type RoleNode } from "./grantRoles";
 
 /** The gap between chips, across and down. */
 const CHIP_GAP = 4;
+/** A size-sm chip's height: Mantine's Badge sets it on the badge itself (its --badge-height-sm is
+ *  scoped to the badge), so the cell, which holds the badges, names the same value. */
+const CHIP_HEIGHT = "1.125rem * var(--mantine-scale)";
 /** Three rows of chips and the two gaps between them: the cell's height at most. */
-export const GRANT_CELL_MAX_HEIGHT = `calc(3 * var(--badge-height-sm) + ${2 * CHIP_GAP}px)`;
+export const GRANT_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_GAP}px)`;
 
 const chipStyle = { textTransform: "none" as const };
 

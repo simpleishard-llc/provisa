@@ -86,7 +86,7 @@ describe("GrantRolesCell", () => {
       />,
     );
     const cell = screen.getByTestId("grant-roles");
-    expect(GRANT_CELL_MAX_HEIGHT).toBe("calc(3 * var(--badge-height-sm) + 8px)");
+    expect(GRANT_CELL_MAX_HEIGHT).toBe("calc(3 * 1.125rem * var(--mantine-scale) + 8px)");
     expect(cell.style.maxHeight).toBe(GRANT_CELL_MAX_HEIGHT);
     expect(cell.style.overflowY).toBe("auto");
     expect(cell.querySelectorAll("[data-testid^='grant-roles-chip-']")).toHaveLength(40);
