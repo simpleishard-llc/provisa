@@ -186,7 +186,7 @@
     "numericSizeInvalid": "精度は1〜{{max}}、スケールは0〜精度です",
     "sqlAliasHeader": "SQLエイリアス",
     "descriptionHeader": "説明",
-    "visibleToHeader": "読み取り権限",
+    "visibleToHeader": "制限先",
     "maskingHeader": "マスキング",
     "scopeHeader": "スコープ",
     "jsonPathHeader": "JSON パス",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "応答のうち行を保持するプロパティです（ページラッパーの values や data など）。応答そのものが行である場合は空のままにします。テーブルの列は、そこにあるオブジェクトの列になります。",
     "pagingRowsFieldFixed": "テーブルの登録時に設定されます。別の場所から行を読み取るには、テーブルを登録し直してください。",
-    "scopeHelp": "domain: このテーブルのドメインに、親ドメイン経由も含めて到達できるロールに提供。listed: 同じ。さらにすべてのロールがカタログで列名を参照可能。public: ドメイン外のロールにも提供。own-domain: 自身のドメインアクセスにこのテーブルのドメインが含まれるロールのみに提供。親ドメイン経由でのみ到達するロールには、「読み取り権限」で指定しても提供されない。",
+    "scopeHelp": "domain: このテーブルのドメインに、親ドメイン経由も含めて到達できるロールに提供。listed: 同じ。さらにすべてのロールがカタログで列名を参照可能。public: ドメイン外のロールにも提供。own-domain: 自身のドメインアクセスにこのテーブルのドメインが含まれるロールのみに提供。親ドメイン経由でのみ到達するロールには、列の制限で指定されていても提供されない。",
     "columnTabs": {
       "label": "列の属性",
       "naming": "名前",
       "type": "型とキー",
-      "access": "読み取り権限",
+      "access": "読み取りアクセス",
       "writeGrants": "書き込み権限",
       "testing": "テスト",
       "errors": "要修正 {{count}} 件"

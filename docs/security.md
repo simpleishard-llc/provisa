@@ -4,7 +4,7 @@ Every query passes the same governance, whichever language it's written in (Grap
 
 The checks run in order. A request has to pass each one before the next is looked at.
 
-[Access Model](access-model.md) covers how scope, capabilities and grants combine into a role's rights.
+[Access Model](access-model.md) covers how scope, capabilities, read constraints and write grants combine into a role's rights.
 
 ## Seven dimensions
 
@@ -14,9 +14,9 @@ Seven dimensions govern access to data and processing features.
 |-----------|---------------------|-----------------|
 | Capabilities | Which features may a role use? | [Rights Model](#rights-model) |
 | Domains | Which tables and catalog entries does a role reach? | [Layer 2: Domain access](#layer-2-domain-access) |
-| Column grants | Which columns may a role read or write? | [Column Permission Model](#column-permission-model) |
+| Column restrictions and write grants | Which columns may a role read or write? | [Column Permission Model](#column-permission-model) |
 | Column scopes | How far does a column reach beyond named roles? | [Column Permission Model](#column-permission-model) |
-| Masks | What value does a granted column show to a role? | [Column-Level Masking](#column-level-masking) |
+| Masks | What value does a column a role reads show to it? | [Column-Level Masking](#column-level-masking) |
 | Row rules | Which rows of a reachable table does a role see? | [Row-Level Security (RLS)](#row-level-security-rls) |
 | Regions | Where may data be stored and processed? | [Data residency](#data-residency) |
 
@@ -26,9 +26,9 @@ Fakes are an environment's protection—a test environment serves sensitive colu
 
 ### Identity is the boundary
 
-Provisa never authorizes a person. Your identity provider proves who someone is. After that, a request carries only its roles and attribute values, plus the region it came through. Every grant, mask, row rule and residency decision is written against those alone, so a rule keeps working when people change jobs.
+Provisa never authorizes a person. Your identity provider proves who someone is. After that, a request carries only its roles and attribute values, plus the region it came through. Every column restriction, write grant, mask, row rule and residency decision is written against those alone, so a rule keeps working when people change jobs.
 
-This is also why Provisa has no grant to an individual. A grant per person has to be revisited every time that person's job changes, and the number of grants grows with headcount instead of with the number of jobs. Rights written against roles and attributes grow with the organization's structure.
+This is also why no read constraint names an individual. A rule per person has to be revisited every time that person's job changes, and the number of rules grows with headcount instead of with the number of jobs. Rights written against roles and attributes grow with the organization's structure. What you grant a person is a role, or an entitlement that selects within the role's ceiling. See [Read constraints and grants](access-model.md#read-constraints-and-grants).
 
 Roles come from the identity provider's claims. When the provider does not carry them, they come from Provisa's own assignment store (`assignments_source`, see [Authentication](#authentication)). Attribute values come from the provider, and an organization's own record of a member can override one.
 
@@ -38,9 +38,9 @@ For small teams and development, Provisa includes a minimal identity provider. T
 
 Capabilities and domains both form hierarchies, with their own rules.
 
-A role holds the union of its own capabilities, grants and residency and every ancestor's. Row rules compound differently. A role's own rule stands, and when it has none its ancestors' rules are ORed together. Adding a parent never lifts a row rule. Rate limits and similar properties come from the role itself or the first ancestor that sets one, searched depth-first. Domain reach does not pass down roles; each role names its own reach. Nothing in the model subtracts. See [Role Inheritance](#role-inheritance).
+A role holds the union of its own capabilities, column restrictions, write grants and residency and every ancestor's. Row rules compound differently. A role's own rule stands, and when it has none its ancestors' rules are ORed together. Adding a parent never lifts a row rule. Rate limits and similar properties come from the role itself or the first ancestor that sets one, searched depth-first. Domain reach does not pass down roles; each role names its own reach. Nothing in the model subtracts. See [Role Inheritance](#role-inheritance).
 
-Granting a role a parent domain extends its reach to every domain under it, at any depth—including domains added later. Reach flows down and never up. A parent domain's row filter is ANDed into every child domain's tables. `own-domain` columns are an exception: only roles granted the child domain directly are served them, even when the grant list names a role that reaches that domain through a parent. See [Domain hierarchy](access-model.md#domain-hierarchy).
+Granting a role a parent domain extends its reach to every domain under it, at any depth—including domains added later. Reach flows down and never up. A parent domain's row filter is ANDed into every child domain's tables. `own-domain` columns are an exception: only roles granted the child domain directly are served them, even when the column restriction names a role that reaches that domain through a parent. See [Domain hierarchy](access-model.md#domain-hierarchy).
 
 
 ## Layered Model
@@ -106,7 +106,7 @@ The layers stack. A role with domain access, row filters and masked columns has 
 
 ## Rights Model
 
-A role holds capabilities, and a capability opens a feature: querying, registering sources, editing the glossary, managing data quality checks. What the feature then reads or changes is limited by the role's grants. No capability reaches past them, and no role is a superuser. Bypassing relationship governance is a capability too, held by the standard Modeler role, and high-security mode ignores it.
+A role holds capabilities, and a capability opens a feature: querying, registering sources, editing the glossary, managing data quality checks. What the feature then reads or changes is limited by the role's read constraints and write grants. No capability reaches past them, and no role is a superuser. Bypassing relationship governance is a capability too, held by the standard Modeler role, and high-security mode ignores it.
 
 Provisa ships standard roles, from Viewer up to Org admin, and you build your own roles as children of them. Each standard role does one job. Developer authors the model and writes no data; Data writer writes data; Member admin manages members and their roles. [Access Model](access-model.md#capabilities) lists each standard role and what it adds.
 
@@ -114,12 +114,12 @@ You may hold several roles, and by default you act with their union. What you ma
 
 ### Role Inheritance
 
-Rights and grants inherit differently.
+Rights and role lists inherit differently.
 
 | | Child role gets |
 |---|---|
 | **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
-| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
+| **Role lists** (column restrictions, and the roles a metric, function or webhook names) | Every list that names a parent role admits the child too, beside the lists that name the child |
 
 A role names its parents on the Security page under "Inherits from". A parent role that holds `query` and `export` can give a child role only `query`. That child holds `query`. Saving `export` on the child role is refused, naming that right, because no parent holds `export`. A role with no parents holds exactly what you give it.
 
@@ -137,7 +137,7 @@ Three kinds of role work together in Provisa's access model. The Roles page list
 
 ### Granted roles
 
-A granted role is assigned directly to a user. It holds capabilities, domain access and row filters. When a child role has parent roles, the child holds what it is given, narrowed to what the parent roles hold. A parent role that holds a right does not automatically pass that right to a child role. The child must be explicitly given the right, and the child may only be given rights that at least one parent holds. Grants work differently: a column, metric, function or webhook granted to a parent role is automatically granted to every child role. No explicit action is needed. A role with no capabilities can do nothing with data. It may carry a name or session values, be named by a command, or serve as a parent that holds only grants.
+A granted role is assigned directly to a user. It holds capabilities, domain access and row filters. When a child role has parent roles, the child holds what it is given, narrowed to what the parent roles hold. A parent role that holds a right does not automatically pass that right to a child role. The child must be explicitly given the right, and the child may only be given rights that at least one parent holds. Role lists work differently. A column restriction, metric, function or webhook that names a parent role admits every child role too. No explicit action is needed. A role with no capabilities can do nothing with data. It may carry a name or session values, be named by a command, or serve as a parent that only role lists name.
 
 For how mask entries resolve through the role chain, see [Column-Level Masking](#column-level-masking).
 
@@ -145,7 +145,7 @@ For how mask entries resolve through the role chain, see [Column-Level Masking](
 
 A grant Provisa holds can end. A grant given with an expiry is no longer held from that instant, on every request. A role can state `inactivity_days`: a grant of it that no request has depended on for longer than that, counted from the later of its last use and its creation, is removed. Roles that come from an identity provider's claims or role mappings are the provider's to time-limit, so set their expiry there. Derived roles and meta-roles never expire.
 
-A request depended on a role when that role alone served it, or, when the request acts as several roles, when the role is granted a table the statement read. Acting as All does not count every held role as used. A grant's last use is recorded at most once a day.
+A request depended on a role when that role alone served it, or, when the request acts as several roles, when a column restriction of a table the statement read names the role. Acting as All does not count every held role as used. A grant's last use is recorded at most once a day.
 
 Every 15 minutes each organization's sweep deletes the expired and unused grants and records each in the administrative trail as `role.expired` or `role.removed_inactive`. Wherever outgoing mail is configured, a single-organization deployment included, the holder and the organization's administrators are emailed `auth.role_grant_notice_days` days (default 7) before a grant ends, and the administrators are emailed when one is removed; where no mail is configured, the trail entry is the record. These notices are sent whatever a user's email preference says.
 
@@ -162,9 +162,9 @@ A derived role comes from a user's attributes. The org declares which attributes
 
 The org's own record of a member wins over what the identity provider supplies. When both name the same attribute, the org's value is used and the provider's is marked overridden.
 
-Derived roles carry no rights and are never assigned by hand. A grant list, a mask or a row rule names them exactly as it names a granted role; a request names them in `X-Provisa-Role` and acts as them.
+Derived roles carry no rights and are never assigned by hand. A column restriction, a mask or a row rule names them exactly as it names a granted role; a request names them in `X-Provisa-Role` and acts as them.
 
-On the Roles page each declared attribute is a parent role marked *derived*, with its value roles listed under it as their values are seen. **Add role → Derived from attribute** declares one. Its panel shows the attribute, its description, the values seen so far and every mask, row rule and grant that names it or one of its value roles. It has no grant controls. A value role's description is generated: "Held when the user's region is eu".
+On the Roles page each declared attribute is a parent role marked *derived*, with its value roles listed under it as their values are seen. **Add role → Derived from attribute** declares one. Its panel shows the attribute, its description, the values seen so far and every mask, row rule and column restriction that names it or one of its value roles. It has no controls for granting it. A value role's description is generated: "Held when the user's region is eu".
 
 Declare them in configuration as a list:
 
@@ -174,7 +174,7 @@ derived_roles:
   description: The subsidiary a member works for; region__eu marks EU staff.
 ```
 
-Think of a JWT: its claims are facts about the person. Derived roles turn chosen facts into roles, so a grant can address them without creating a role per combination.
+Think of a JWT: its claims are facts about the person. Derived roles turn chosen facts into roles, so a column restriction can address them without creating a role per combination.
 
 ### Meta-roles
 
@@ -182,7 +182,7 @@ When a request names more than one role, Provisa builds an ephemeral meta-role i
 
 Rights are the union of every member's. Row filters are the OR of each member's resolved filter; if any member that reads a table has no filter, the meta-role has none either. No filter means all rows. A meta-role is never stored, listed, or exported. It is rebuilt from its members when the model changes.
 
-Each row's columns are masked and shown according to the roles whose row filter admitted that row. Of those roles, the least restrictive reading of the column applies, and a role that did not admit the row contributes nothing to how it is read. Masks apply where the table is read, before any join or aggregate, so an aggregate reads the masked values. Writes are checked the same way: a column is written on a row only where a role granting that column admits the row.
+Each row's columns are masked and shown according to the roles whose row filter admitted that row. Of those roles, the least restrictive reading of the column applies, and a role that did not admit the row contributes nothing to how it is read. Masks apply where the table is read, before any join or aggregate, so an aggregate reads the masked values. Writes are checked the same way: a column is written on a row only where a role holding a write grant on that column admits the row.
 
 The audit record names every acting role, not the meta-role id. Since a meta-role is never stored, it has no description of its own. Wherever one is shown, its description is its members', each id with its own.
 
@@ -198,23 +198,23 @@ A client sends one role, or a comma-separated set, in `X-Provisa-Role`. Each nam
 
 Rights and data follow only the roles the request acts as. Holding a role is not acting as it. One role is that role; two or more act as their meta-role. An acting role that brought every held role's rights with it would mean nothing, so a request gets least privilege and the audit record names exactly what acted.
 
-Named derived roles enter as qualifiers. A qualifier has no rights, domain access, masks or row filters of its own, so it is no member of the meta-role's rights. As a member with no masks it would unmask every column, and as one reading no table it would end every OR of row filters. It enters only the grants: a grant or mask entry naming `region__eu` reaches a request that names that qualifier alongside a granted role.
+Named derived roles enter as qualifiers. A qualifier has no rights, domain access, masks or row filters of its own, so it is no member of the meta-role's rights. As a member with no masks it would unmask every column, and as one reading no table it would end every OR of row filters. It enters only the role lists. A column restriction or mask entry naming `region__eu` reaches a request that names that qualifier alongside a granted role.
 
 An MCP agent never acts beyond the roles it was given. A remote agent names only roles its token's principal holds. A local stdio agent names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local agent acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
 
-An agent asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the agent may switch to, each with its description. It never carries a row rule, mask, grant or condition. Provisa never tells an agent why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
+An agent asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the agent may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells an agent why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
 
 ### What `+` means
 
 `+` appears in two places with different meanings in each.
 
-**In a grant entry.** `analyst+region__eu` in a `visible_to` or `to` list means the reader holds all of them: `analyst` AND `region__eu` at once. An entry that is not a composite is a single role. Across a list's entries the rule is any one: a reader holds the grant if it holds any entry.
+**In a restriction entry.** `analyst+region__eu` in a `visible_to` or `to` list means the reader holds all of them: `analyst` AND `region__eu` at once. An entry that is not a composite is a single role. Across a list's entries the rule is any one: a reader passes the restriction if it holds any entry.
 
 **In a meta-role id.** `meta:analyst+engineer` is the server's identifier for the meta-role of the set {analyst, engineer}. Its rights are the union of both. A client never names the meta-role id directly; it names the roles it holds, and the server builds the meta-role.
 
 ### ABAC column rules as plain RBAC
 
-An attribute-based policy asks: "can this user, with these attributes, see this column?" RBAC asks: "which roles can see this column?" Composite grants and derived roles make them the same question.
+An attribute-based policy asks: "can this user, with these attributes, see this column?" RBAC asks: "which roles can see this column?" Composite entries and derived roles make them the same question.
 
 "Unmask this email only for an analyst in the EU" is a mask entry `{to: [analyst+region__eu], mask: null}`. Any reader holding both the `analyst` role and the `region__eu` derived role reads the column unmasked, with no policy language and no role per combination.
 
@@ -222,7 +222,7 @@ The trade-off is computation over enumeration. A small role catalogue keeps main
 
 ### Benefits
 
-- An ABAC column rule becomes an RBAC grant entry.
+- An ABAC column rule becomes an RBAC column restriction entry.
 - A small role catalogue instead of one role per combination.
 - One definition coordinating every region's rules.
 - Least privilege and an exact audit record per request.
@@ -248,7 +248,7 @@ Each column has a permission model controlling read, write, and masking access p
 
 ### Public columns
 
-Every column has a `scope`, set in the model file, the admin API or the Tables page. Scope says how far beyond its table's domain a column reaches, and `visible_to` alone says who reads it. In every scope, an empty `visible_to` means no role. A table editor may narrow a column's scope. Widening it serves the column to more roles, so it takes the right that granting it takes. A column being registered is compared with `domain`, so registering it `public` is a widening. On a column carrying a sensitive tag, any change of scope takes the right to govern sensitive data. A refused change names the column and the right.
+Every column has a `scope`, set in the model file, the admin API or the Tables page. Scope says how far beyond its table's domain a column reaches, and `visible_to` alone says who reads it. In every scope, an empty `visible_to` means no role. A table editor may narrow a column's scope. Widening it serves the column to more roles, so it takes the right a column restriction change takes. A column being registered is compared with `domain`, so registering it `public` is a widening. On a column carrying a sensitive tag, any change of scope takes the right to govern sensitive data. A refused change names the column and the right.
 
 | Scope | Served to |
 | ------- | ----------- |
@@ -259,7 +259,7 @@ Every column has a `scope`, set in the model file, the admin API or the Tables p
 Publishing a column removes the domain condition for that column and nothing else:
 
 - A role outside the domain is served the table with its public columns only. The table's other columns, and tables that publish nothing, stay out of its schema, its catalog and its SQL.
-- The column's own `visible_to` still decides who: a public column granted to one role is public to that role alone.
+- The column's own `visible_to` still decides who: a public column restricted to one role is public to that role alone.
 - Masks, row filters, row limits and the relationship guard apply as they do inside the domain. With no row filter for the role, the published columns are read unfiltered; a row filter on the table or its domain still applies.
 - A relationship is served when both of its ends' columns are.
 - A parameter column of an API table (a path or query argument) is not data and publishes nothing.
@@ -268,7 +268,7 @@ The rule is the same on every surface, because each one reads the role's compile
 
 ### Write Grants
 
-Reading a column is controlled by `visible_to`, and an empty list means no role can read it. Registering a table puts the registering role and `viewer` in every column's `visible_to`. Writing is controlled per table by `write_grants`. A table holds no grants by default, so no role can write it.
+Reading a column is controlled by its column restriction (`visible_to`), and a restriction that lists no role means no role can read it. Registering a table puts the registering role and `viewer` in every column's `visible_to`. Writing is controlled per table by `write_grants`. A table holds no grants by default, so no role can write it.
 
 A write grant states what one role may write to one table by one operation (`insert`, `update` or `delete`):
 
@@ -404,9 +404,9 @@ The mask expression is pushed into the SQL SELECT projection. The database retur
 
 **An entry no reader can reach is refused.** A save of a mask list holding one is refused with `You have defined a mask that is not reachable: ` followed by the unreachable entries, each named by its roles. This holds for the admin UI, the admin API and a config load.
 
-**Deny by order.** An earlier entry wins even when the reader also holds a later, more permissive one. To ensure contractors always see a masked salary regardless of their other roles, put the contractor entry before the unmasked entry. A granted role never loses what its parent grants through inheritance, but a mask entry placed earlier in the list applies first.
+**Deny by order.** An earlier entry wins even when the reader also holds a later, more permissive one. To ensure contractors always see a masked salary regardless of their other roles, put the contractor entry before the unmasked entry. A role never loses what it inherits from its parent, but a mask entry placed earlier in the list applies first.
 
-**Meta-roles.** A meta-role's chain includes every member's roles, their ancestors, and any named derived roles. An entry granted to any member reaches the meta-role. An entry before it, held by another member, still applies first.
+**Meta-roles.** A meta-role's chain includes every member's roles, their ancestors, and any named derived roles. An entry naming any member reaches the meta-role. An entry before it, held by another member, still applies first.
 
 **Checking access.** `POST /admin/masks/check` accepts a mask list and an optional set of roles, and returns which entry applies for those roles plus any entries no reader can reach. Gated by `masking_config`.
 
@@ -429,7 +429,7 @@ What a tracked function or a webhook returns is governed like a table's rows. Pr
 Three rules apply, in the same order as for a table:
 
 - **Row filter.** The role's RLS rule saved against the action by name (`upsertRlsRule` with `actionName`), or the action's domain rule when the action has none of its own. The predicate is checked against the contract when it's saved, as a table rule is.
-- **Column visibility.** A contract column that declares `visible_to` is dropped for any role the list leaves out. A column that declares none is part of the action's public shape and stays.
+- **Column restrictions.** A contract column that declares `visible_to` is dropped for any role the list leaves out. A column that declares none is part of the action's public shape and stays.
 - **Masks.** A contract column carries `masks`, the same ordered list a table column carries.
 
 Role inheritance resolves the chain for all three. If a response returns a column outside its declared contract, the call fails with a 502, so nothing passes through ungoverned. An action that declares no columns returns a scalar, which has nothing to bind, and comes back as it is. The admin test-invoke reports which filters, exclusions and masks applied, and the governed statement goes to the query audit log.
@@ -487,7 +487,7 @@ A federated source keeps its own logs, which Provisa does not write and cannot r
 
 The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an agent defines through the governed pipeline as the agent's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
 
-Access control is what limits what an agent can learn. To keep identities out of an agent's reach, grant its role only the columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
+Access control is what limits what an agent can learn. To keep identities out of an agent's reach, name its role only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
 
 ## Sensitive-column coverage
 

@@ -186,7 +186,7 @@
     "numericSizeInvalid": "精度为 1 到 {{max}}；小数位数为 0 到精度",
     "sqlAliasHeader": "SQL 别名",
     "descriptionHeader": "描述",
-    "visibleToHeader": "读取授权",
+    "visibleToHeader": "限于",
     "maskingHeader": "脱敏",
     "scopeHeader": "范围",
     "jsonPathHeader": "JSON 路径",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "响应中包含行的属性，例如分页包装中的 values 或 data。当响应本身就是行时请留空。表的列即该处对象的列。",
     "pagingRowsFieldFixed": "在注册表时设置。要从其他位置读取行，请重新注册该表。",
-    "scopeHelp": "domain：提供给可访问此表所在域的角色，包括通过父域访问的角色。listed：同上，并且每个角色都能在目录中看到该列的名称。public：也提供给该域之外的角色。own-domain：仅提供给自身域访问权限包含此表所在域的角色；仅通过父域访问的角色不会获得该列，即使“读取授权”中指定了它。",
+    "scopeHelp": "domain：提供给可访问此表所在域的角色，包括通过父域访问的角色。listed：同上，并且每个角色都能在目录中看到该列的名称。public：也提供给该域之外的角色。own-domain：仅提供给自身域访问权限包含此表所在域的角色；仅通过父域访问的角色不会获得该列，即使其列限制中指定了它。",
     "columnTabs": {
       "label": "列属性",
       "naming": "命名",
       "type": "类型与键",
-      "access": "读取授权",
+      "access": "读取访问",
       "writeGrants": "写入授权",
       "testing": "测试",
       "errors": "{{count}} 项待修正"

@@ -435,7 +435,7 @@
       "role_deleted": "ロール「{{role}}」を削除しました",
       "role_not_found": "ロール「{{role}}」が見つかりません",
       "role_revoked_from_object": "ロール '{{role}}' を {{kind}} '{{name}}' から削除しました",
-      "role_revoked_from_table": "ロール '{{role}}' をテーブル {{id}} の権限から削除しました",
+      "role_revoked_from_table": "ロール '{{role}}' をテーブル {{id}} の列の制限から削除しました",
       "scheduled_task_created": "スケジュールタスク「{{task}}」を作成しました",
       "schemas_rebuilt": "スキーマを再構築しました",
       "source_cache_updated": "ソース「{{source}}」のキャッシュ設定を更新しました",

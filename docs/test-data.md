@@ -58,7 +58,7 @@ The `sensitive_data` right governs every way a sensitive column's values are rev
 
 - adding or removing a sensitive tag on a column;
 - setting or clearing the Sensitive data option on a tag;
-- changing a sensitive column's role masks, fake, synthetic rule or column grants.
+- changing a sensitive column's role masks, fake, synthetic rule or column restriction.
 
 `org_admin` holds it by default; grant it to a data steward role. No developer holds it. Role masks on columns that are not sensitive need `masking_config`, and fakes and synthetic rules on them are open to anyone who may edit the table.
 

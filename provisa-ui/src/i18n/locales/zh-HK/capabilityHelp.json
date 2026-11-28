@@ -10,7 +10,7 @@
     "usage": "對受管治的資料執行查詢。",
     "approve_relationship": "批准關係。",
     "create_view": "建立檢視。",
-    "column_grant": "授予欄位的存取權限。",
+    "column_grant": "設定欄位限制。",
     "user_management": "管理組織的使用者及其角色。",
     "assign_entitlements": "在 user_management 授予的存取權限範圍內，設定和移除 Provisa 為成員持有的允許清單和拒絕清單項目。",
     "masking_config": "設定欄位遮罩。",

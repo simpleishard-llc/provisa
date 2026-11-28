@@ -19,7 +19,7 @@
     "column": "Coluna",
     "dataEmpty": "Esta função não alcança nenhuma tabela que você possa ler.",
     "dataHint": "Cada tabela que a função alcança, seus domínios e as colunas públicas de outros; abra uma para ver suas colunas.",
-    "grantedBy": "Concedido por",
+    "grantedBy": "Restrição de coluna",
     "mask": "Máscara",
     "reach": "Alcance",
     "read": "leitura",

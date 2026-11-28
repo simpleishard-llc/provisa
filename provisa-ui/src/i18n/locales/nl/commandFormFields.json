@@ -47,7 +47,7 @@
     "materialize": "Materialiseren (admin-/definer-identiteit)",
     "materializeHint": "Aan: uitvoeren als admin, de uitvoer governen. Uit: uitvoeren als de aanroeper, de invoer governen.",
     "argKind": "Argumentsoort",
-    "colVisibleTo": "Zichtbaar voor",
+    "colVisibleTo": "Beperkt tot",
     "colMask": "Masker",
     "exposedAsTable": "Ook als tabel",
     "exposedAsTableHint": "Clients die tabellen lezen, zoals BI-tools, lezen deze functie als een tabel met de parameters als kolommen. Uitgeschakeld geeft ze de rijen van de lijst van de bron van hetzelfde type terug, en wordt de tabel verwijderd.",

@@ -15,7 +15,7 @@
     "domainAccess": "Acceso a dominios",
     "parentRole": "Hereda de",
     "parentRoleNone": "Sin rol padre",
-    "parentRoleHelp": "El rol tiene lo que le asigne de lo que tienen los roles de los que hereda, y lee sus concesiones. Sus filas son su propia regla de filas dentro de las de ellos.",
+    "parentRoleHelp": "El rol tiene lo que le asigne de lo que tienen los roles de los que hereda, y una columna restringida a ellos también está abierta para él. Sus filas son su propia regla de filas dentro de las de ellos.",
     "standardRole": "Rol estándar",
     "standardRoleNote": "Propio de Provisa, que lo mantiene actualizado. Amplíelo con un rol propio que herede de él.",
     "allDomains": "Todos los dominios",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Usado por",
     "derivedUnused": "Nada lo nombra aún",
     "deleteDerivedTitle": "¿Dejar de derivar roles de {{id}}?",
-    "deleteDerivedConsequence": "Sus roles dejan de tenerse. Las máscaras, reglas y concesiones que los nombran ya no alcanzan a nadie.",
+    "deleteDerivedConsequence": "Sus roles dejan de tenerse. Las máscaras, reglas y restricciones de columna que los nombran ya no alcanzan a nadie.",
     "useKind": {
       "row_filter": "Regla de fila",
       "column": "Columna",
       "metric": "Métrica",
       "command": "Comando",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Alcance",
+    "restrictedColumns": "Columnas restringidas",
+    "reachError": "No se pudieron leer las restricciones de columna del rol: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, restringida a <role>{{role}}</role>"
   }
 }

@@ -47,7 +47,7 @@
     "materialize": "物化（以管理员/定义者身份）",
     "materializeHint": "开：以管理员身份运行，对输出进行治理。关：以调用者身份运行，对输入进行治理。",
     "argKind": "参数类型",
-    "colVisibleTo": "可见角色",
+    "colVisibleTo": "限于",
     "colMask": "脱敏",
     "exposedAsTable": "同时作为表",
     "exposedAsTableHint": "读取表的客户端（如 BI 工具）将此函数读取为一张表，其参数为列。关闭后，它返回该源同一类型列表的行，并删除该表。",

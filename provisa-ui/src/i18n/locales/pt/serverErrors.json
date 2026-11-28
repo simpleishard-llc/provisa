@@ -435,7 +435,7 @@
       "role_deleted": "Função '{{role}}' excluída",
       "role_not_found": "Função '{{role}}' não encontrada",
       "role_revoked_from_object": "Função '{{role}}' removida de {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Função '{{role}}' removida das permissões da tabela {{id}}",
+      "role_revoked_from_table": "Função '{{role}}' removida das restrições de coluna da tabela {{id}}",
       "scheduled_task_created": "Tarefa agendada '{{task}}' criada",
       "schemas_rebuilt": "Esquemas reconstruídos",
       "source_cache_updated": "Configurações de cache atualizadas para a fonte '{{source}}'",

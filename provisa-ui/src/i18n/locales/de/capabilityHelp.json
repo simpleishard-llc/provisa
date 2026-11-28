@@ -10,7 +10,7 @@
     "usage": "Abfragen auf governte Daten ausführen.",
     "approve_relationship": "Beziehungen genehmigen.",
     "create_view": "Views erstellen.",
-    "column_grant": "Zugriff auf Spalten gewähren.",
+    "column_grant": "Spaltenbeschränkungen festlegen.",
     "user_management": "Benutzer der Organisation und deren Rollen verwalten.",
     "assign_entitlements": "Die Zulassungs- und Sperrlisten-Einträge, die Provisa für ein Mitglied führt, festlegen und entfernen, innerhalb der durch user_management verliehenen Zugriffsrechte.",
     "masking_config": "Spaltenmasken konfigurieren.",

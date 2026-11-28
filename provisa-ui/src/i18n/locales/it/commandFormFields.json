@@ -47,7 +47,7 @@
     "materialize": "Materializza (identità admin/definer)",
     "materializeHint": "Attivo: esecuzione come admin, governance dell'output. Disattivo: esecuzione come chiamante, governance degli input.",
     "argKind": "Tipo di argomento",
-    "colVisibleTo": "Visibile a",
+    "colVisibleTo": "Limitato a",
     "colMask": "Maschera",
     "exposedAsTable": "Anche come tabella",
     "exposedAsTableHint": "I client che leggono tabelle, come gli strumenti di BI, leggono questa funzione come una tabella con i suoi parametri come colonne. Disattivata, restituisce le righe dell'elenco della sorgente dello stesso tipo e la tabella viene rimossa.",

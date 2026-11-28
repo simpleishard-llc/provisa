@@ -834,9 +834,9 @@ roles:
     domain_access: [sales-analytics]
 ```
 
-A role with `parents` holds what it lists of what they hold: its capabilities, its `domain_access` and its `residency_values` are each intersected with the union of what its parents hold. So list everything the role should hold, not only what it adds. A right no parent holds fails the load, naming the role and the right, as saving one in the role form does. Column and object grants still pass to the child. See [Inherited Roles](#inherited-roles).
+A role with `parents` holds what it lists of what they hold: its capabilities, its `domain_access` and its `residency_values` are each intersected with the union of what its parents hold. So list everything the role should hold, not only what it adds. A right no parent holds fails the load, naming the role and the right, as saving one in the role form does. Column restrictions and object role lists that name a parent still admit the child. See [Inherited Roles](#inherited-roles).
 
-A role with no capabilities can do nothing, reads included, and runs no command. It may carry a name or session values for row rules, or be a parent that holds only grants.
+A role with no capabilities can do nothing, reads included, and runs no command. It may carry a name or session values for row rules, or be a parent that only role lists name.
 
 ### Capabilities
 
@@ -859,7 +859,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `source_registration` | Register data sources, and change or remove them. |
 | `table_registration` | Register tables from a source, and change or remove them. |
 | `access_config` | Configure row rules and other access settings. |
-| `column_grant` | Grant access to columns. |
+| `column_grant` | Set column restrictions. |
 | `masking_config` | Configure column masks. |
 | `sensitive_data` | Mark columns as sensitive and change how they are hidden, in every environment. |
 | `view_governance` | See the catalog's governance columns: who can read a column, its masks and view SQL. |
@@ -1424,12 +1424,12 @@ Presets are added to the statement during compilation, before SQL generation. Th
 
 ## Inherited Roles
 
-Rights and grants inherit differently.
+Rights and role lists inherit differently.
 
 | | Child role gets |
 |---|---|
 | **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
-| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
+| **Role lists** (column restrictions, and the roles a metric, function or webhook names) | Every list that names a parent role admits the child too, beside the lists that name the child |
 
 A role names the roles it inherits from in `parents`, in order. What the role holds is what it is given, narrowed to the union of what its parent roles hold. A role with no parents holds exactly what it is given. A parent role's narrowing reaches every child and grandchild below it. `"*"` stands for every data domain: a parent role holding `"*"` accepts any domain a child role lists, and a child role listing `"*"` reaches what its parent roles reach. A parent role listing a domain also holds the domains under it in the domain tree.
 
@@ -1446,7 +1446,7 @@ roles:
     domain_access: [sales-analytics]
   - id: junior_analyst
     description: A new analyst, who reads the data and does not develop queries.
-    parents: [sales_analyst]        # holds usage and glossary_read, and sales_analyst's grants
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
     capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
   - id: auditor
@@ -1455,7 +1455,7 @@ roles:
     domain_access: [sales-analytics]
     parents: [viewer]
   - id: audit_lead
-    description: Leads audits; holds both roles' capabilities and grants.
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
     domain_access: [sales-analytics]
     parents: [junior_analyst, auditor]

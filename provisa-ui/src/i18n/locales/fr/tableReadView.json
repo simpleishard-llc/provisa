@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "Alias SQL",
     "colDescription": "Description",
-    "colVisibleTo": "Droits de lecture",
+    "colVisibleTo": "Restreint à",
     "colMasking": "Masquage",
     "colScope": "Portée",
     "pathBadge": "chemin",

@@ -310,7 +310,7 @@ Some JDBC-based BI tools send a burst of `information_schema` and `pg_catalog` q
 
 ## Caveats and Constraints
 
-**SQL only.** The pgwire listener parses and runs SQL; it doesn't accept GraphQL or Cypher strings. Data writes to existing tables are admitted by the role's rights, its column grants and its row filter; see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin).
+**SQL only.** The pgwire listener parses and runs SQL; it doesn't accept GraphQL or Cypher strings. Data writes to existing tables are admitted by the role's rights, its write grants and its row filter; see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin).
 
 **No definitions.** `CREATE`, `ALTER` and `DROP` are refused with SQLSTATE 0A000 whatever the role holds, except a session's own temporary table; see [Temporary tables](#temporary-tables). `TRUNCATE` is a data write.
 

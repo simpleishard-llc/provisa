@@ -47,7 +47,7 @@
     "materialize": "Materialisieren (Admin-/Definer-Identität)",
     "materializeHint": "Ein: als Admin ausführen, die Ausgabe governen. Aus: als Aufrufer ausführen, die Eingaben governen.",
     "argKind": "Argumentart",
-    "colVisibleTo": "Sichtbar für",
+    "colVisibleTo": "Beschränkt auf",
     "colMask": "Maske",
     "exposedAsTable": "Auch als Tabelle",
     "exposedAsTableHint": "Clients, die Tabellen lesen, etwa BI-Tools, lesen diese Funktion als Tabelle mit ihren Parametern als Spalten. Ausgeschaltet liefert sie die Zeilen der Liste der Quelle desselben Typs, und die Tabelle wird entfernt.",

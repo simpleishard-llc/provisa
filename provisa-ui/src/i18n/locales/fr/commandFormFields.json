@@ -47,7 +47,7 @@
     "materialize": "Matérialiser (identité admin/définisseur)",
     "materializeHint": "Activé : exécution en tant qu'admin, gouvernance de la sortie. Désactivé : exécution en tant qu'appelant, gouvernance des entrées.",
     "argKind": "Type d'argument",
-    "colVisibleTo": "Visible par",
+    "colVisibleTo": "Restreint à",
     "colMask": "Masque",
     "exposedAsTable": "Aussi une table",
     "exposedAsTableHint": "Les clients qui lisent des tables, comme les outils de BI, lisent cette fonction comme une table dont les paramètres sont des colonnes. Désactivée, elle renvoie les lignes de la liste de la source du même type, et la table est supprimée.",

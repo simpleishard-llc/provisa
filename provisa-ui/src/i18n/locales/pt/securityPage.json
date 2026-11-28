@@ -15,7 +15,7 @@
     "domainAccess": "Acesso a domínios",
     "parentRole": "Herda de",
     "parentRoleNone": "Sem função pai",
-    "parentRoleHelp": "A função detém o que você lhe atribui do que detêm as funções de que herda, e lê as concessões delas. As suas linhas são a sua própria regra de linha dentro das delas.",
+    "parentRoleHelp": "A função detém o que você lhe atribui do que detêm as funções de que herda, e uma coluna restrita a elas também lhe está aberta. As suas linhas são a sua própria regra de linha dentro das delas.",
     "standardRole": "Função padrão",
     "standardRoleNote": "Da Provisa, que a mantém atualizada. Amplie-a com uma função sua que herde dela.",
     "allDomains": "Todos os domínios",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Usada por",
     "derivedUnused": "Nada a nomeia ainda",
     "deleteDerivedTitle": "Parar de derivar funções de {{id}}?",
-    "deleteDerivedConsequence": "Suas funções deixam de ser mantidas. Máscaras, regras e concessões que as nomeiam deixam de alcançar alguém.",
+    "deleteDerivedConsequence": "Suas funções deixam de ser mantidas. Máscaras, regras e restrições de coluna que as nomeiam deixam de alcançar alguém.",
     "useKind": {
       "row_filter": "Regra de linha",
       "column": "Coluna",
       "metric": "Métrica",
       "command": "Comando",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Alcance",
+    "restrictedColumns": "Colunas restritas",
+    "reachError": "Não foi possível ler as restrições de coluna da função: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, restrita a <role>{{role}}</role>"
   }
 }

@@ -10,7 +10,7 @@
     "usage": "ガバナンス対象のデータにクエリを実行します。",
     "approve_relationship": "リレーションシップを承認します。",
     "create_view": "ビューを作成します。",
-    "column_grant": "列へのアクセスを付与します。",
+    "column_grant": "列の制限を設定します。",
     "user_management": "組織のユーザーとそのロールを管理します。",
     "assign_entitlements": "user_management が付与するアクセス範囲内で、Provisa がメンバーに対して保持する許可リストと拒否リストのエントリを設定および削除します。",
     "masking_config": "列マスクを構成します。",

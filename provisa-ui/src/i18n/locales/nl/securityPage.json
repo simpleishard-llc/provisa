@@ -15,7 +15,7 @@
     "domainAccess": "Domeintoegang",
     "parentRole": "Erft van",
     "parentRoleNone": "Geen bovenliggende rol",
-    "parentRoleHelp": "De rol krijgt wat u hem geeft van wat de rollen waarvan hij erft hebben, en leest hun grants. Zijn rijen zijn zijn eigen rijregel binnen die van hen.",
+    "parentRoleHelp": "De rol krijgt wat u hem geeft van wat de rollen waarvan hij erft hebben, en een kolom die tot hen beperkt is, staat ook voor hem open. Zijn rijen zijn zijn eigen rijregel binnen die van hen.",
     "standardRole": "Standaardrol",
     "standardRoleNote": "Van Provisa, die hem actueel houdt. Breid hem uit met een eigen rol die ervan erft.",
     "allDomains": "Alle domeinen",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Gebruikt door",
     "derivedUnused": "Nog nergens genoemd",
     "deleteDerivedTitle": "Geen rollen meer afleiden van {{id}}?",
-    "deleteDerivedConsequence": "De rollen worden niet meer gehouden. Maskeringen, regels en toekenningen die ze noemen, bereiken dan niemand.",
+    "deleteDerivedConsequence": "De rollen worden niet meer gehouden. Maskeringen, regels en kolombeperkingen die ze noemen, bereiken dan niemand.",
     "useKind": {
       "row_filter": "Rijregel",
       "column": "Kolom",
       "metric": "Metriek",
       "command": "Opdracht",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Bereik",
+    "restrictedColumns": "Beperkte kolommen",
+    "reachError": "De kolombeperkingen van de rol konden niet worden gelezen: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, beperkt tot <role>{{role}}</role>"
   }
 }

@@ -186,7 +186,7 @@
     "numericSizeInvalid": "A precisão é de 1 a {{max}}; a escala é de 0 até a precisão",
     "sqlAliasHeader": "Alias SQL",
     "descriptionHeader": "Descrição",
-    "visibleToHeader": "Permissões de leitura",
+    "visibleToHeader": "Restrito a",
     "maskingHeader": "Mascaramento",
     "scopeHeader": "Escopo",
     "jsonPathHeader": "Caminho JSON",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "A propriedade da resposta que contém as linhas, como values ou data em um invólucro de página. Deixe vazio quando a própria resposta são as linhas. As colunas da tabela são as dos objetos que estão ali.",
     "pagingRowsFieldFixed": "Definido quando a tabela foi registrada. Registre a tabela novamente para ler suas linhas de outro lugar.",
-    "scopeHelp": "domain: servida às funções que alcançam o domínio desta tabela, inclusive por um domínio pai. listed: o mesmo, e toda função vê o nome da coluna no catálogo. public: também servida às funções fora do domínio. own-domain: servida apenas às funções cujo acesso de domínio próprio lista o domínio desta tabela; uma função que o alcança só por um domínio pai não a recebe, mesmo que “Permissões de leitura” a nomeie.",
+    "scopeHelp": "domain: servida às funções que alcançam o domínio desta tabela, inclusive por um domínio pai. listed: o mesmo, e toda função vê o nome da coluna no catálogo. public: também servida às funções fora do domínio. own-domain: servida apenas às funções cujo acesso de domínio próprio lista o domínio desta tabela; uma função que o alcança só por um domínio pai não a recebe, mesmo que a sua restrição de coluna a nomeie.",
     "columnTabs": {
       "label": "Atributos da coluna",
       "naming": "Nomes",
       "type": "Tipo e chaves",
-      "access": "Permissões de leitura",
+      "access": "Acesso de leitura",
       "writeGrants": "Permissões de gravação",
       "testing": "Testes",
       "errors": "{{count}} por corrigir"

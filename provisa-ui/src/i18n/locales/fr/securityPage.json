@@ -15,7 +15,7 @@
     "domainAccess": "Accès aux domaines",
     "parentRole": "Hérite de",
     "parentRoleNone": "Aucun parent",
-    "parentRoleHelp": "Le rôle détient ce que vous lui donnez parmi ce que détiennent les rôles dont il hérite, et lit leurs octrois. Ses lignes sont sa propre règle de lignes à l'intérieur des leurs.",
+    "parentRoleHelp": "Le rôle détient ce que vous lui donnez parmi ce que détiennent les rôles dont il hérite, et une colonne qui leur est restreinte lui est aussi ouverte. Ses lignes sont sa propre règle de lignes à l'intérieur des leurs.",
     "standardRole": "Rôle standard",
     "standardRoleNote": "Fourni et tenu à jour par Provisa. Étendez-le avec un rôle à vous qui en hérite.",
     "allDomains": "Tous les domaines",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Utilisé par",
     "derivedUnused": "Rien ne le nomme encore",
     "deleteDerivedTitle": "Ne plus dériver de rôles de {{id}} ?",
-    "deleteDerivedConsequence": "Ses rôles ne sont plus détenus. Les masques, règles et attributions qui les nomment n'atteignent alors plus personne.",
+    "deleteDerivedConsequence": "Ses rôles ne sont plus détenus. Les masques, règles et restrictions de colonne qui les nomment n'atteignent alors plus personne.",
     "useKind": {
       "row_filter": "Règle de ligne",
       "column": "Colonne",
       "metric": "Métrique",
       "command": "Commande",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Portée",
+    "restrictedColumns": "Colonnes restreintes",
+    "reachError": "Les restrictions de colonne du rôle n'ont pas pu être lues : {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, restreinte à <role>{{role}}</role>"
   }
 }

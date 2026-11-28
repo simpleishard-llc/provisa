@@ -186,7 +186,7 @@
     "numericSizeInvalid": "La precisión es de 1 a {{max}}; la escala es de 0 a la precisión",
     "sqlAliasHeader": "Alias SQL",
     "descriptionHeader": "Descripción",
-    "visibleToHeader": "Permisos de lectura",
+    "visibleToHeader": "Restringido a",
     "maskingHeader": "Enmascaramiento",
     "scopeHeader": "Ámbito",
     "jsonPathHeader": "Ruta JSON",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "La propiedad de la respuesta que contiene las filas, como values o data en un envoltorio de página. Déjelo vacío cuando la respuesta son las filas. Las columnas de la tabla son las de los objetos que hay allí.",
     "pagingRowsFieldFixed": "Se establece al registrar la tabla. Registre la tabla de nuevo para leer sus filas de otro lugar.",
-    "scopeHelp": "domain: se sirve a los roles que alcanzan el dominio de esta tabla, incluso a través de un dominio padre. listed: lo mismo, y todos los roles ven el nombre de la columna en el catálogo. public: también se sirve a los roles fuera del dominio. own-domain: se sirve solo a los roles cuyo acceso de dominio propio incluye el dominio de esta tabla; un rol que lo alcanza solo a través de un dominio padre no la recibe, aunque «Permisos de lectura» lo nombre.",
+    "scopeHelp": "domain: se sirve a los roles que alcanzan el dominio de esta tabla, incluso a través de un dominio padre. listed: lo mismo, y todos los roles ven el nombre de la columna en el catálogo. public: también se sirve a los roles fuera del dominio. own-domain: se sirve solo a los roles cuyo acceso de dominio propio incluye el dominio de esta tabla; un rol que lo alcanza solo a través de un dominio padre no la recibe, aunque su restricción de columna lo nombre.",
     "columnTabs": {
       "label": "Atributos de columna",
       "naming": "Nombres",
       "type": "Tipo y claves",
-      "access": "Permisos de lectura",
+      "access": "Acceso de lectura",
       "writeGrants": "Permisos de escritura",
       "testing": "Pruebas",
       "errors": "{{count}} por corregir"

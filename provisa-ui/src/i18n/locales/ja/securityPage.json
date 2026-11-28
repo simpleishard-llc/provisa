@@ -15,7 +15,7 @@
     "domainAccess": "ドメインアクセス",
     "parentRole": "継承元",
     "parentRoleNone": "親なし",
-    "parentRoleHelp": "このロールは、継承元のロールが持つものの中から割り当てたものを持ち、それらの権限付与を読み取ります。行は、継承元のルールの範囲内で自身の行ルールに従います。",
+    "parentRoleHelp": "このロールは、継承元のロールが持つものの中から割り当てたものを持ち、それらのロールに制限された列はこのロールにも開かれます。行は、継承元のルールの範囲内で自身の行ルールに従います。",
     "standardRole": "標準ロール",
     "standardRoleNote": "Provisa が提供し、最新の状態に保ちます。これを継承する独自のロールで拡張してください。",
     "allDomains": "すべてのドメイン",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "使用箇所",
     "derivedUnused": "まだどこでも指定されていません",
     "deleteDerivedTitle": "{{id}} からのロールの派生をやめますか？",
-    "deleteDerivedConsequence": "そのロールは保持されなくなります。それらを指定するマスク、ルール、付与は誰にも適用されなくなります。",
+    "deleteDerivedConsequence": "そのロールは保持されなくなります。それらを指定するマスク、ルール、列の制限は誰にも適用されなくなります。",
     "useKind": {
       "row_filter": "行ルール",
       "column": "列",
       "metric": "メトリクス",
       "command": "コマンド",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "到達範囲",
+    "restrictedColumns": "制限された列",
+    "reachError": "ロールの列の制限を読み取れませんでした: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>（<role>{{role}}</role> に制限）"
   }
 }

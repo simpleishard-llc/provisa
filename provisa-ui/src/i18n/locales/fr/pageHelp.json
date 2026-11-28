@@ -12,7 +12,7 @@
       "lineage": "Suivez la provenance de chaque colonne d'une instruction ou d'une vue, jusqu'à ses sources.",
       "dataProducts": "Publiez des produits de données : des jeux de données ayant un propriétaire, avec les offres et contrats sur lesquels comptent leurs consommateurs.",
       "team": "Invitez des personnes dans votre organisation et choisissez le rôle que chacune reçoit.",
-      "roles": "Définissez les rôles et les droits, domaines et colonnes que chacun accorde.",
+      "roles": "Définissez les rôles : leurs droits, leurs domaines et les colonnes qui leur sont restreintes.",
       "rls": "Rédigez des règles de sécurité au niveau des lignes qui limitent les lignes d'une table qu'un rôle peut lire.",
       "schema": "Parcourez le modèle que voit votre rôle, en SDL GraphQL ou sous forme de diagramme de tables et de relations.",
       "nl": "Posez une question en langage courant et recevez-la sous forme de requête sur vos tables, prête à exécuter.",

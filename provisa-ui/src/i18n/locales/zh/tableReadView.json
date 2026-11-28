@@ -4,7 +4,7 @@
     "colPk": "主键",
     "colSqlAlias": "SQL 别名",
     "colDescription": "描述",
-    "colVisibleTo": "读取授权",
+    "colVisibleTo": "限于",
     "colMasking": "脱敏",
     "colScope": "作用域",
     "pathBadge": "路径",

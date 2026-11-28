@@ -15,7 +15,7 @@
     "domainAccess": "網域存取",
     "parentRole": "繼承自",
     "parentRoleNone": "無父角色",
-    "parentRoleHelp": "此角色持有您從其繼承的角色所持有的內容中授予它的部分，並讀取它們的授權。它的列是在它們的規則範圍內套用自身的列規則。",
+    "parentRoleHelp": "此角色持有您從其繼承的角色所持有的內容中授予它的部分，限於它們的欄位亦向它開放。它的列是在它們的規則範圍內套用自身的列規則。",
     "standardRole": "標準角色",
     "standardRoleNote": "由 Provisa 提供並保持更新。請以繼承自它的自有角色來擴展它。",
     "allDomains": "所有網域",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "使用位置",
     "derivedUnused": "尚無任何地方指明",
     "deleteDerivedTitle": "停止從 {{id}} 派生角色？",
-    "deleteDerivedConsequence": "其角色將不再被擁有。指明它們的遮罩、規則和授權將不再適用於任何人。",
+    "deleteDerivedConsequence": "其角色將不再被擁有。指明它們的遮罩、規則和欄位限制將不再適用於任何人。",
     "useKind": {
       "row_filter": "行規則",
       "column": "欄",
       "metric": "指標",
       "command": "指令",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "可達範圍",
+    "restrictedColumns": "受限欄位",
+    "reachError": "無法讀取該角色的欄位限制：{{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>，限於 <role>{{role}}</role>"
   }
 }

@@ -9,7 +9,7 @@
     "inputPlaceholder": "Interrogez votre catalogue ou vos données…",
     "clear": "Effacer la saisie",
     "clearTooltip": "Efface le brouillon de la question sans l'envoyer. La conversation ci-dessus est conservée.",
-    "roleNoteTooltip": "Chaque consultation du catalogue et chaque requête exécutée par l'assistant s'exécutent sous ce rôle : il voit donc exactement les tables, colonnes et lignes accordées à ce rôle.",
+    "roleNoteTooltip": "Chaque consultation du catalogue et chaque requête exécutée par l'assistant s'exécutent sous ce rôle : il voit donc exactement les tables, colonnes et lignes que ce rôle atteint.",
     "toolRunningTooltip": "{{name}} est en cours d'exécution.",
     "toolDoneTooltip": "{{name}} est terminé. Son résultat a été renvoyé à l'assistant.",
     "toolErrorTooltip": "{{name}} a échoué. L'assistant a reçu l'erreur et peut réessayer avec d'autres arguments.",

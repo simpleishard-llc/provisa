@@ -10,7 +10,7 @@
     "usage": "对受治理的数据运行查询。",
     "approve_relationship": "批准关系。",
     "create_view": "创建视图。",
-    "column_grant": "授予列的访问权限。",
+    "column_grant": "设置列限制。",
     "user_management": "管理组织的用户及其角色。",
     "assign_entitlements": "在 user_management 授予的访问权限范围内，设置和移除 Provisa 为成员持有的允许列表和拒绝列表条目。",
     "masking_config": "配置列掩码。",

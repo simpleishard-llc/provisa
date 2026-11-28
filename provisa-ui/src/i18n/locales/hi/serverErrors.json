@@ -435,7 +435,7 @@
       "role_deleted": "भूमिका '{{role}}' हटाई गई",
       "role_not_found": "भूमिका '{{role}}' नहीं मिली",
       "role_revoked_from_object": "भूमिका '{{role}}' को {{kind}} '{{name}}' से हटा दिया गया",
-      "role_revoked_from_table": "भूमिका '{{role}}' को तालिका {{id}} की अनुमतियों से हटा दिया गया",
+      "role_revoked_from_table": "भूमिका '{{role}}' को तालिका {{id}} के कॉलम प्रतिबंधों से हटा दिया गया",
       "scheduled_task_created": "शेड्यूल्ड टास्क '{{task}}' बनाया गया",
       "schemas_rebuilt": "स्कीमाएँ पुनर्निर्मित की गईं",
       "source_cache_updated": "स्रोत '{{source}}' के लिए कैश सेटिंग्स अपडेट की गईं",

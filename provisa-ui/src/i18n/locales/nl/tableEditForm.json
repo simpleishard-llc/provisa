@@ -186,7 +186,7 @@
     "numericSizeInvalid": "Precisie is 1 tot {{max}}; schaal is 0 tot de precisie",
     "sqlAliasHeader": "SQL-alias",
     "descriptionHeader": "Beschrijving",
-    "visibleToHeader": "Leesrechten",
+    "visibleToHeader": "Beperkt tot",
     "maskingHeader": "Maskering",
     "scopeHeader": "Bereik",
     "jsonPathHeader": "JSON-pad",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "De eigenschap van het antwoord die de rijen bevat, zoals values of data in een pagina-wrapper. Laat leeg als het antwoord zelf de rijen is. De kolommen van de tabel zijn die van de objecten daar.",
     "pagingRowsFieldFixed": "Ingesteld bij het registreren van de tabel. Registreer de tabel opnieuw om de rijen ergens anders te lezen.",
-    "scopeHelp": "domain: geleverd aan rollen die het domein van deze tabel bereiken, ook via een bovenliggend domein. listed: hetzelfde, en elke rol ziet de naam van de kolom in de catalogus. public: ook geleverd aan rollen buiten het domein. own-domain: alleen geleverd aan rollen waarvan de eigen domeintoegang het domein van deze tabel noemt; een rol die het alleen via een bovenliggend domein bereikt, krijgt het niet, ook als ‘Leesrechten’ die rol noemt.",
+    "scopeHelp": "domain: geleverd aan rollen die het domein van deze tabel bereiken, ook via een bovenliggend domein. listed: hetzelfde, en elke rol ziet de naam van de kolom in de catalogus. public: ook geleverd aan rollen buiten het domein. own-domain: alleen geleverd aan rollen waarvan de eigen domeintoegang het domein van deze tabel noemt; een rol die het alleen via een bovenliggend domein bereikt, krijgt het niet, ook als de kolombeperking die rol noemt.",
     "columnTabs": {
       "label": "Kolomkenmerken",
       "naming": "Naamgeving",
       "type": "Type en sleutels",
-      "access": "Leesrechten",
+      "access": "Leestoegang",
       "writeGrants": "Schrijfrechten",
       "testing": "Testen",
       "errors": "{{count}} te herstellen"

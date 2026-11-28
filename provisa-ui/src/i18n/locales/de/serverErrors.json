@@ -435,7 +435,7 @@
       "role_deleted": "Rolle '{{role}}' gelöscht",
       "role_not_found": "Rolle '{{role}}' nicht gefunden",
       "role_revoked_from_object": "Rolle '{{role}}' aus {{kind}} '{{name}}' entfernt",
-      "role_revoked_from_table": "Rolle '{{role}}' aus den Berechtigungen der Tabelle {{id}} entfernt",
+      "role_revoked_from_table": "Rolle '{{role}}' aus den Spaltenbeschränkungen der Tabelle {{id}} entfernt",
       "scheduled_task_created": "Geplante Aufgabe '{{task}}' erstellt",
       "schemas_rebuilt": "Schemata neu aufgebaut",
       "source_cache_updated": "Cache-Einstellungen für Quelle '{{source}}' aktualisiert",

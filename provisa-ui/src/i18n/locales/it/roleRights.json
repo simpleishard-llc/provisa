@@ -19,7 +19,7 @@
     "column": "Colonna",
     "dataEmpty": "Questo ruolo non raggiunge alcuna tabella che puoi leggere.",
     "dataHint": "Ogni tabella che il ruolo raggiunge, i suoi domini e le colonne pubbliche di altri; aprine una per le sue colonne.",
-    "grantedBy": "Concesso da",
+    "grantedBy": "Restrizione di colonna",
     "mask": "Maschera",
     "reach": "Portata",
     "read": "lettura",

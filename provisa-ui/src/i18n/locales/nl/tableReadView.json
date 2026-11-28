@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "SQL-alias",
     "colDescription": "Beschrijving",
-    "colVisibleTo": "Leesrechten",
+    "colVisibleTo": "Beperkt tot",
     "colMasking": "Maskering",
     "colScope": "Bereik",
     "pathBadge": "pad",

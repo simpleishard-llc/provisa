@@ -12,7 +12,7 @@
       "lineage": "Ricostruisci da dove proviene ogni colonna di un'istruzione o di una vista, fino alle sue origini.",
       "dataProducts": "Pubblica prodotti dati: dataset con un proprietario, con le offerte e i contratti su cui contano i loro consumatori.",
       "team": "Invita persone nell'organizzazione e scegli il ruolo che riceve ciascuna.",
-      "roles": "Definisci i ruoli e i diritti, i domini e le colonne che ciascuno concede.",
+      "roles": "Definisci i ruoli: i loro diritti, i loro domini e le colonne limitate a loro.",
       "rls": "Scrivi regole di sicurezza a livello di riga che limitano quali righe di una tabella un ruolo può leggere.",
       "schema": "Esplora il modello visto dal ruolo in uso, come SDL GraphQL o come diagramma di tabelle e relazioni.",
       "nl": "Fai una domanda in linguaggio naturale e ricevila come query sulle tabelle, pronta da eseguire.",

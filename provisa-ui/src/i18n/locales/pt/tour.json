@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "Os papéis herdam",
-        "description": "👪 Uma função pode herdar de uma função pai. Ela recebe as concessões, a visibilidade de colunas e as regras de linha da função pai, e sua própria regra de linha para uma tabela substitui a da função pai. A função também carrega suas capacidades e seus limites de taxa e complexidade."
+        "description": "👪 Uma função pode herdar de uma função pai. Ela recebe os direitos, as restrições de coluna e as regras de linha da função pai, e sua própria regra de linha para uma tabela substitui a da função pai. A função também carrega suas capacidades e seus limites de taxa e complexidade."
       },
       "step19": {
         "title": "Segurança em nível de linha",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Uma importação, e funciona",
-        "description": "Admin › Import leu a exportação de metadados do Hasura do aplicativo e mostrou no que ela se transformou antes de aplicar qualquer coisa. <strong>Levado como está</strong>: as tabelas, seus nomes personalizados, cada relacionamento, as permissões de select, insert, update e delete como regras de linha, concessões de coluna e concessões de escrita. <strong>Mapeado para um recurso melhor do Provisa</strong>, cada um dizendo o motivo: a função herdada, a action como comando, o event trigger como gatilho nas alterações da tabela, a variável de sessão e o claim que a fornece. <strong>Refazer à mão</strong>, cada um dizendo o que fazer: o campo calculado e as novas tentativas dos gatilhos."
+        "description": "Admin › Import leu a exportação de metadados do Hasura do aplicativo e mostrou no que ela se transformou antes de aplicar qualquer coisa. <strong>Levado como está</strong>: as tabelas, seus nomes personalizados, cada relacionamento, as permissões de select, insert, update e delete como regras de linha, restrições de coluna e concessões de escrita. <strong>Mapeado para um recurso melhor do Provisa</strong>, cada um dizendo o motivo: a função herdada, a action como comando, o event trigger como gatilho nas alterações da tabela, a variável de sessão e o claim que a fornece. <strong>Refazer à mão</strong>, cada um dizendo o que fazer: o campo calculado e as novas tentativas dos gatilhos."
       },
       "hasuramigrationTables": {
         "title": "As tabelas, como o aplicativo as conhecia",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "O que um analista vê",
-        "description": "Com a sessão iniciada, um analista do proponente A vê o que é concedido a bidder_a: as vistas agregadas, os perfis, a amostra mascarada e os registos do vendedor sem uma única identidade de cliente. Não há nome de cliente para ler, nem nome de empresa ou de negócio do CRM."
+        "description": "Com a sessão iniciada, um analista do proponente A vê o que bidder_a alcança: as vistas agregadas, os perfis, a amostra mascarada e os registos do vendedor sem uma única identidade de cliente. Não há nome de cliente para ler, nem nome de empresa ou de negócio do CRM."
       },
       "dataroomProfile": {
         "title": "O perfil das faturas",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "Os nomes dos clientes são recusados",
-        "description": "O licitante A pede os nomes dos clientes. O Provisa recusa, porque nenhum nome de cliente é concedido a bidder_a, nem os nomes de empresas e oportunidades do CRM. Se o analista tivesse indicado a função do licitante B, que ele não tem, a requisição também seria recusada e registrada na trilha de segurança da organização como sondagem de função."
+        "description": "O licitante A pede os nomes dos clientes. O Provisa recusa, porque bidder_a não alcança nenhum nome de cliente, nem os nomes de empresas e oportunidades do CRM. Se o analista tivesse indicado a função do licitante B, que ele não tem, a requisição também seria recusada e registrada na trilha de segurança da organização como sondagem de função."
       },
       "dataroomBidderB": {
         "title": "Agora como proponente B",

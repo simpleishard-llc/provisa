@@ -435,7 +435,7 @@
       "role_deleted": "Rol '{{role}}' verwijderd",
       "role_not_found": "Rol '{{role}}' niet gevonden",
       "role_revoked_from_object": "Rol '{{role}}' verwijderd uit {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Rol '{{role}}' verwijderd uit de rechten van tabel {{id}}",
+      "role_revoked_from_table": "Rol '{{role}}' verwijderd uit de kolombeperkingen van tabel {{id}}",
       "scheduled_task_created": "Geplande taak '{{task}}' gemaakt",
       "schemas_rebuilt": "Schema's opnieuw opgebouwd",
       "source_cache_updated": "Cache-instellingen bijgewerkt voor bron '{{source}}'",

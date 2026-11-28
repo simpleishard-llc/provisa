@@ -435,7 +435,7 @@
       "role_deleted": "התפקיד '{{role}}' נמחק",
       "role_not_found": "התפקיד '{{role}}' לא נמצא",
       "role_revoked_from_object": "התפקיד '{{role}}' הוסר מ-{{kind}} '{{name}}'",
-      "role_revoked_from_table": "התפקיד '{{role}}' הוסר מההרשאות של טבלה {{id}}",
+      "role_revoked_from_table": "התפקיד '{{role}}' הוסר מהגבלות העמודה של טבלה {{id}}",
       "scheduled_task_created": "המשימה המתוזמנת '{{task}}' נוצרה",
       "schemas_rebuilt": "הסכמות נבנו מחדש",
       "source_cache_updated": "הגדרות המטמון עודכנו עבור המקור '{{source}}'",

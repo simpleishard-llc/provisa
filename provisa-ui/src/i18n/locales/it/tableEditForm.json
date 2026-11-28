@@ -186,7 +186,7 @@
     "numericSizeInvalid": "La precisione va da 1 a {{max}}; la scala da 0 alla precisione",
     "sqlAliasHeader": "Alias SQL",
     "descriptionHeader": "Descrizione",
-    "visibleToHeader": "Autorizzazioni di lettura",
+    "visibleToHeader": "Limitato a",
     "maskingHeader": "Mascheramento",
     "scopeHeader": "Ambito",
     "jsonPathHeader": "Percorso JSON",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "La proprietà della risposta che contiene le righe, come values o data in un involucro di pagina. Lascia vuoto quando la risposta è costituita dalle righe stesse. Le colonne della tabella sono quelle degli oggetti che si trovano lì.",
     "pagingRowsFieldFixed": "Impostato alla registrazione della tabella. Registra di nuovo la tabella per leggere le sue righe da un'altra posizione.",
-    "scopeHelp": "domain: servita ai ruoli che raggiungono il dominio di questa tabella, anche tramite un dominio padre. listed: lo stesso, e ogni ruolo vede il nome della colonna nel catalogo. public: servita anche ai ruoli al di fuori del dominio. own-domain: servita solo ai ruoli il cui accesso al dominio proprio elenca il dominio di questa tabella; un ruolo che lo raggiunge solo tramite un dominio padre non la riceve, anche se «Autorizzazioni di lettura» lo nomina.",
+    "scopeHelp": "domain: servita ai ruoli che raggiungono il dominio di questa tabella, anche tramite un dominio padre. listed: lo stesso, e ogni ruolo vede il nome della colonna nel catalogo. public: servita anche ai ruoli al di fuori del dominio. own-domain: servita solo ai ruoli il cui accesso al dominio proprio elenca il dominio di questa tabella; un ruolo che lo raggiunge solo tramite un dominio padre non la riceve, anche se la sua restrizione di colonna lo nomina.",
     "columnTabs": {
       "label": "Attributi della colonna",
       "naming": "Denominazione",
       "type": "Tipo e chiavi",
-      "access": "Autorizzazioni di lettura",
+      "access": "Accesso in lettura",
       "writeGrants": "Autorizzazioni di scrittura",
       "testing": "Test",
       "errors": "{{count}} da correggere"

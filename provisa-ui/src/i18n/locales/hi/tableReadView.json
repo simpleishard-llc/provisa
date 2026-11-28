@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "SQL उपनाम",
     "colDescription": "विवरण",
-    "colVisibleTo": "पठन अनुमतियाँ",
+    "colVisibleTo": "इन तक सीमित",
     "colMasking": "मास्किंग",
     "colScope": "स्कोप",
     "pathBadge": "पथ",

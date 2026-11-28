@@ -10,7 +10,7 @@
     "usage": "Exécuter des requêtes sur des données gouvernées.",
     "approve_relationship": "Approuver des relations.",
     "create_view": "Créer des vues.",
-    "column_grant": "Accorder l'accès à des colonnes.",
+    "column_grant": "Définir les restrictions de colonne.",
     "user_management": "Gérer les utilisateurs de l'organisation et leurs rôles.",
     "assign_entitlements": "Définir et supprimer les entrées de liste d'autorisation et de liste de refus que Provisa tient pour un membre, dans le cadre de l'accès conféré par user_management.",
     "masking_config": "Configurer les masques de colonne.",

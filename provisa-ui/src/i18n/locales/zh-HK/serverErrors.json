@@ -435,7 +435,7 @@
       "role_deleted": "角色「{{role}}」已刪除",
       "role_not_found": "找不到角色「{{role}}」",
       "role_revoked_from_object": "已從 {{kind}} '{{name}}' 中移除角色 '{{role}}'",
-      "role_revoked_from_table": "已從表 {{id}} 的授權中移除角色 '{{role}}'",
+      "role_revoked_from_table": "已從表 {{id}} 的欄位限制中移除角色 '{{role}}'",
       "scheduled_task_created": "排程任務「{{task}}」已建立",
       "schemas_rebuilt": "結構描述已重建",
       "source_cache_updated": "已更新數據來源「{{source}}」的快取設定",

@@ -12,7 +12,7 @@
       "lineage": "Rastreie de onde vem cada coluna de uma instrução ou exibição, até suas fontes.",
       "dataProducts": "Publique produtos de dados: conjuntos de dados com dono, com as ofertas e os contratos dos quais seus consumidores dependem.",
       "team": "Convide pessoas para a organização e escolha a função que cada uma receberá.",
-      "roles": "Defina funções e os direitos, domínios e colunas que cada uma concede.",
+      "roles": "Defina funções: os seus direitos, os seus domínios e as colunas restritas a elas.",
       "rls": "Escreva regras de segurança em nível de linha que limitam quais linhas de uma tabela uma função pode ler.",
       "schema": "Navegue pelo modelo que a sua função vê, como SDL do GraphQL ou como um diagrama de tabelas e relacionamentos.",
       "nl": "Faça uma pergunta em linguagem natural e receba-a como uma consulta sobre as suas tabelas, pronta para executar.",

@@ -15,7 +15,7 @@
     "domainAccess": "Accesso ai domini",
     "parentRole": "Eredita da",
     "parentRoleNone": "Nessun genitore",
-    "parentRoleHelp": "Il ruolo detiene ciò che gli assegni tra ciò che detengono i ruoli da cui eredita, e legge le loro concessioni. Le sue righe sono la sua regola di riga all'interno delle loro.",
+    "parentRoleHelp": "Il ruolo detiene ciò che gli assegni tra ciò che detengono i ruoli da cui eredita, e una colonna limitata a loro è aperta anche a lui. Le sue righe sono la sua regola di riga all'interno delle loro.",
     "standardRole": "Ruolo standard",
     "standardRoleNote": "Di Provisa, che lo mantiene aggiornato. Estendilo con un tuo ruolo che erediti da esso.",
     "allDomains": "Tutti i domini",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Usato da",
     "derivedUnused": "Nulla lo nomina ancora",
     "deleteDerivedTitle": "Smettere di derivare ruoli da {{id}}?",
-    "deleteDerivedConsequence": "I suoi ruoli non sono più posseduti. Maschere, regole e concessioni che li nominano non raggiungono più nessuno.",
+    "deleteDerivedConsequence": "I suoi ruoli non sono più posseduti. Maschere, regole e restrizioni di colonna che li nominano non raggiungono più nessuno.",
     "useKind": {
       "row_filter": "Regola di riga",
       "column": "Colonna",
       "metric": "Metrica",
       "command": "Comando",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Portata",
+    "restrictedColumns": "Colonne limitate",
+    "reachError": "Impossibile leggere le restrizioni di colonna del ruolo: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, limitata a <role>{{role}}</role>"
   }
 }

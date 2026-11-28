@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "כינוי SQL",
     "colDescription": "תיאור",
-    "colVisibleTo": "הרשאות קריאה",
+    "colVisibleTo": "מוגבל ל",
     "colMasking": "מיסוך",
     "colScope": "טווח",
     "pathBadge": "path",

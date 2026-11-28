@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "SQLエイリアス",
     "colDescription": "説明",
-    "colVisibleTo": "読み取り権限",
+    "colVisibleTo": "制限先",
     "colMasking": "マスキング",
     "colScope": "スコープ",
     "pathBadge": "パス",
