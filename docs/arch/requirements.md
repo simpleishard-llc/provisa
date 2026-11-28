@@ -28397,3 +28397,25 @@ Maintainer 2026-11-28. A detail panel whose content runs to more than one screen
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2367 · UI Standards {#REQ-2367}
+
+**Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2368 · UI Standards {#REQ-2368}
+
+**Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-11-28: the ERD draws at most 300 nodes. When the selected domains hold more tables than that, nothing is drawn: the canvas says the selection holds N tables, over the 300 the diagram draws, and asks the person to select fewer domains, with the domain filter at hand. Collapsing domains into single nodes is not done now. The cap is one shared value in the graph component, so other graphs can adopt it.
+
+**Code:** —
+
+**Tests:** —
