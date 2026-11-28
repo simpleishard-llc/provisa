@@ -52,6 +52,14 @@ describe("a field's (?)", () => {
     await waitFor(() => expect(screen.queryByTestId("fh-card")).not.toBeInTheDocument());
   });
 
+  it("pinned by a click, closes on Escape from the icon", async () => {
+    render(<FieldHelp text="Kept for this long." docs="configuration/#cache" testId="fh" />);
+    await userEvent.click(screen.getByTestId("fh"));
+    expect(await screen.findByTestId("fh-card")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId("fh"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("fh-card")).not.toBeInTheDocument());
+  });
+
   it("pressed inside a tick's label, does not tick the box", async () => {
     render(
       <FormLayout>

@@ -73,7 +73,13 @@ export function FieldHelp({
               e.preventDefault();
               e.stopPropagation();
               toggle();
-            } else if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation();
+            } else if (e.key === "Escape") {
+              // The library closes on Escape only from inside the card; the icon has focus here.
+              if (opened) {
+                e.stopPropagation();
+                set(false);
+              }
+            } else if (e.key !== "Tab") e.stopPropagation();
           }}
           onMouseEnter={() => open()}
           onMouseLeave={closeSoon}
