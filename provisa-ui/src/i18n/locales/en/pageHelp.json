@@ -12,7 +12,7 @@
       "lineage": "Trace where each column of a statement or view comes from, back to its sources.",
       "dataProducts": "Publish data products: owned datasets with the offers and contracts their consumers rely on.",
       "team": "Invite people into your organization and choose the role each of them receives.",
-      "roles": "Define roles and the rights, domains and columns each one grants.",
+      "roles": "Define roles: their rights, their domains and the columns restricted to them.",
       "rls": "Write row-level security rules that limit which rows of a table a role can read.",
       "schema": "Browse the model your role sees, as GraphQL SDL or as a diagram of tables and relationships.",
       "nl": "Ask a question in plain language and get it back as a query over your tables, ready to run.",

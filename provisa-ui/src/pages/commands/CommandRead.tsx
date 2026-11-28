@@ -26,8 +26,8 @@ import type {
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { entityName } from "../../components/entityName";
-import { GrantRolesCell } from "../../components/GrantRolesCell";
-import type { RoleNode } from "../../components/grantRoles";
+import { RestrictedToCell } from "../../components/RestrictedToCell";
+import type { RoleNode } from "../../components/restrictedToRoles";
 import {
   CODE_ENTERED,
   ENTERED_CODE_TYPE,
@@ -79,12 +79,11 @@ function ResponseColumns({
                     // Blank is everyone, as the form's label says.
                     label: t("commandFormFields.colVisibleTo"),
                     value: (
-                      // No grant list is the command's public shape (REQ-1679).
-                      <GrantRolesCell
+                      // No restriction is the command's public shape (REQ-1679).
+                      <RestrictedToCell
                         entries={c.visible_to ?? []}
                         roles={roles}
-                        allLabel={t("commandsPage.all")}
-                        testId={`${testId}-${c.name}-grants`}
+                        testId={`${testId}-${c.name}-restricted`}
                       />
                     ),
                   },
@@ -270,11 +269,11 @@ export function FunctionRead({
           {
             label: t("commandFormFields.visibleTo"),
             value: (
-              <GrantRolesCell
+              <RestrictedToCell
                 entries={fn.visibleTo}
                 roles={roles}
-                allLabel={t("commandsPage.all")}
-                testId="function-read-grants"
+                unrestricted={t("commandsPage.all")}
+                testId="function-restricted-to"
               />
             ),
           },
@@ -366,11 +365,11 @@ export function WebhookRead({ wh, roles }: { wh: TrackedWebhook; roles: readonly
           {
             label: t("commandFormFields.visibleTo"),
             value: (
-              <GrantRolesCell
+              <RestrictedToCell
                 entries={wh.visibleTo}
                 roles={roles}
-                allLabel={t("commandsPage.all")}
-                testId="webhook-read-grants"
+                unrestricted={t("commandsPage.all")}
+                testId="webhook-restricted-to"
               />
             ),
           },

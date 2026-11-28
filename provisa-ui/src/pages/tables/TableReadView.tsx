@@ -11,8 +11,8 @@
 import { TableAccessPanel } from "./TableAccessPanel";
 import { maskSpecLabel, maskToLabel } from "../../lib/masks";
 import { grantLabel } from "../../lib/grants";
-import { GrantRolesCell } from "../../components/GrantRolesCell";
-import type { RoleNode } from "../../components/grantRoles";
+import { RestrictedToCell } from "../../components/RestrictedToCell";
+import type { RoleNode } from "../../components/restrictedToRoles";
 import { Fragment, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react";
@@ -813,11 +813,10 @@ export function TableReadView({
                                   </Text>
                                 ) : (
                                   <Group gap={4} wrap="nowrap" align="flex-start">
-                                    <GrantRolesCell
+                                    <RestrictedToCell
                                       entries={c.visibleTo}
                                       roles={roles}
-                                      allLabel={t("tableReadView.all")}
-                                      testId={`read-grants-${c.columnName}`}
+                                      testId={`restricted-to-${c.columnName}`}
                                     />
                                     {c.visibleTo.length > 0 && (
                                       <OwnerResolutionIcon

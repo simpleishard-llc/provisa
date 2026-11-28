@@ -8,9 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2365: a read grants cell names the roles granted, each as a chip; a chip whose role has
-// descendants carries +N, which lists the roles inheriting the grant in place; the cell is at most
-// three chip rows tall and scrolls inside itself.
+// REQ-2365: a column restriction's cell names the roles it lists, each as a chip; a chip whose role
+// has descendants carries +N, which lists the roles it admits by inheritance in place; the cell is
+// at most three chip rows tall and scrolls inside itself; an unrestricted object shows nothing.
 
 import { describe, it, expect, vi } from "vitest";
 // REQ-2277 rule 6: each role name links to its role for a viewer who opens Roles (EntityLink).
@@ -18,8 +18,8 @@ vi.mock("../../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["access_config"] }),
 }));
 import { fireEvent, render, screen } from "../../test-utils/render";
-import { GRANT_CELL_MAX_HEIGHT, GrantRolesCell } from "../GrantRolesCell";
-import { inheritingRoles } from "../grantRoles";
+import { RESTRICTED_CELL_MAX_HEIGHT, RestrictedToCell } from "../RestrictedToCell";
+import { inheritingRoles } from "../restrictedToRoles";
 
 const ROLES = [
   { id: "analyst", parents: [] },
@@ -31,7 +31,7 @@ const ROLES = [
 ];
 
 describe("inheritingRoles", () => {
-  it("is every role below the granted one, transitively", () => {
+  it("is every role below the named one, transitively", () => {
     expect(inheritingRoles("analyst", ROLES)).toEqual([
       "finance_analyst",
       "emea_analyst",
@@ -49,13 +49,13 @@ describe("inheritingRoles", () => {
   });
 });
 
-describe("GrantRolesCell", () => {
+describe("RestrictedToCell", () => {
   const TREE = ROLES.slice(0, 4);
 
-  it("shows the granted role as a chip with +2, which lists the two inheriting roles", () => {
-    render(<GrantRolesCell entries={["analyst"]} roles={TREE} allLabel="All" />);
-    expect(screen.getByTestId("grant-roles-chip-analyst")).toHaveTextContent("analyst");
-    const more = screen.getByTestId("grant-roles-more-analyst");
+  it("shows the named role as a chip with +2, which lists the two inheriting roles", () => {
+    render(<RestrictedToCell entries={["analyst"]} roles={TREE} />);
+    expect(screen.getByTestId("restricted-to-chip-analyst")).toHaveTextContent("analyst");
+    const more = screen.getByTestId("restricted-to-more-analyst");
     expect(more).toHaveTextContent("+2");
     expect(more).toHaveAttribute("aria-expanded", "false");
     // Collapsed by default: the inheriting roles are not named until asked.
@@ -63,10 +63,10 @@ describe("GrantRolesCell", () => {
 
     fireEvent.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("grant-roles-inherited-analyst-finance_analyst")).toHaveTextContent(
+    expect(screen.getByTestId("restricted-to-inherited-analyst-finance_analyst")).toHaveTextContent(
       "finance_analyst",
     );
-    expect(screen.getByTestId("grant-roles-inherited-analyst-emea_analyst")).toHaveTextContent(
+    expect(screen.getByTestId("restricted-to-inherited-analyst-emea_analyst")).toHaveTextContent(
       "emea_analyst",
     );
 
@@ -75,43 +75,54 @@ describe("GrantRolesCell", () => {
   });
 
   it("gives a role with no descendants no +N", () => {
-    render(<GrantRolesCell entries={["steward"]} roles={TREE} allLabel="All" />);
-    expect(screen.getByTestId("grant-roles-chip-steward")).toBeInTheDocument();
-    expect(screen.queryByTestId("grant-roles-more-steward")).toBeNull();
+    render(<RestrictedToCell entries={["steward"]} roles={TREE} />);
+    expect(screen.getByTestId("restricted-to-chip-steward")).toBeInTheDocument();
+    expect(screen.queryByTestId("restricted-to-more-steward")).toBeNull();
   });
 
   it("keeps a cell of many roles three chip rows tall, scrolling inside itself", () => {
     const many = Array.from({ length: 40 }, (_, i) => `role_${i}`);
-    render(
-      <GrantRolesCell
-        entries={many}
-        roles={many.map((id) => ({ id, parents: [] }))}
-        allLabel="All"
-      />,
-    );
-    const cell = screen.getByTestId("grant-roles");
-    expect(GRANT_CELL_MAX_HEIGHT).toBe("calc(3 * 1.125rem * var(--mantine-scale) + 8px)");
-    expect(cell.style.maxHeight).toBe(GRANT_CELL_MAX_HEIGHT);
+    render(<RestrictedToCell entries={many} roles={many.map((id) => ({ id, parents: [] }))} />);
+    const cell = screen.getByTestId("restricted-to");
+    expect(RESTRICTED_CELL_MAX_HEIGHT).toBe("calc(3 * 1.125rem * var(--mantine-scale) + 8px)");
+    expect(cell.style.maxHeight).toBe(RESTRICTED_CELL_MAX_HEIGHT);
     expect(cell.style.overflowY).toBe("auto");
-    expect(cell.querySelectorAll("[data-testid^='grant-roles-chip-']")).toHaveLength(40);
+    expect(cell.querySelectorAll("[data-testid^='restricted-to-chip-']")).toHaveLength(40);
   });
 
-  it("says the public grant in words", () => {
-    render(<GrantRolesCell entries={[]} roles={TREE} allLabel="All" />);
-    expect(screen.getByTestId("grant-roles-all")).toHaveTextContent("All");
+  it("shows nothing for an unrestricted object", () => {
+    render(
+      <div data-testid="host">
+        <RestrictedToCell entries={[]} roles={TREE} />
+      </div>,
+    );
+    expect(screen.getByTestId("host")).toBeEmptyDOMElement();
+  });
+
+  it("says a function's or webhook's unrestricted list in the caller's words", () => {
+    render(<RestrictedToCell entries={[]} roles={TREE} unrestricted="all" />);
+    expect(screen.getByTestId("restricted-to-unrestricted")).toHaveTextContent("all");
+  });
+
+  it("says the inheriting roles with no grant wording", () => {
+    render(<RestrictedToCell entries={["analyst"]} roles={TREE} />);
+    const more = screen.getByTestId("restricted-to-more-analyst");
+    expect(more).toHaveAttribute("aria-label", "Show the 2 roles inheriting from analyst");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-label", "Hide the 2 roles inheriting from analyst");
   });
 
   it("names a composite entry's roles together", () => {
-    render(<GrantRolesCell entries={["analyst+region__eu"]} roles={ROLES} allLabel="All" />);
-    expect(screen.getByTestId("grant-roles-chip-analyst+region__eu")).toHaveTextContent(
+    render(<RestrictedToCell entries={["analyst+region__eu"]} roles={ROLES} />);
+    expect(screen.getByTestId("restricted-to-chip-analyst+region__eu")).toHaveTextContent(
       "analyst and region__eu",
     );
-    expect(screen.getByTestId("grant-roles-more-analyst+region__eu")).toHaveTextContent("+1");
+    expect(screen.getByTestId("restricted-to-more-analyst+region__eu")).toHaveTextContent("+1");
   });
 
   it("links every role it names to that role (REQ-2277 rule 6), the +N staying a button", () => {
-    render(<GrantRolesCell entries={["analyst+region__eu"]} roles={ROLES} allLabel="All" />);
-    const chip = screen.getByTestId("grant-roles-chip-analyst+region__eu");
+    render(<RestrictedToCell entries={["analyst+region__eu"]} roles={ROLES} />);
+    const chip = screen.getByTestId("restricted-to-chip-analyst+region__eu");
     const links = [...chip.querySelectorAll("a")];
     expect(links.map((a) => a.textContent)).toEqual(["analyst", "region__eu"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
@@ -120,11 +131,11 @@ describe("GrantRolesCell", () => {
     ]);
     expect(links.every((a) => a.getAttribute("href")?.startsWith("/security/roles"))).toBe(true);
 
-    const more = screen.getByTestId("grant-roles-more-analyst+region__eu");
+    const more = screen.getByTestId("restricted-to-more-analyst+region__eu");
     expect(more.tagName).toBe("BUTTON");
     expect(more.querySelector("a")).toBeNull();
     fireEvent.click(more);
-    const inherited = screen.getByTestId("grant-roles-inherited-analyst+region__eu-eu_finance");
+    const inherited = screen.getByTestId("restricted-to-inherited-analyst+region__eu-eu_finance");
     const link = inherited.querySelector("a");
     expect(link).toHaveTextContent("eu_finance");
     expect(link?.getAttribute("href")).toMatch(/^\/security\/roles.*eu_finance/);

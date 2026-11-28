@@ -10,7 +10,7 @@
     "usage": "Run queries on governed data.",
     "approve_relationship": "Approve relationships.",
     "create_view": "Create views.",
-    "column_grant": "Grant access to columns.",
+    "column_grant": "Set column restrictions.",
     "user_management": "Manage the organization's users and their roles.",
     "assign_entitlements": "Set and remove the allow-list and deny-list entries Provisa holds for a member, within the access user_management confers.",
     "masking_config": "Configure column masks.",

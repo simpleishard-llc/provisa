@@ -15,7 +15,7 @@
     "domainAccess": "Domain Access",
     "parentRole": "Inherits from",
     "parentRoleNone": "No parent",
-    "parentRoleHelp": "The role holds what you give it of what the roles it inherits from hold, and it reads their grants. Its rows are its own row rule within theirs.",
+    "parentRoleHelp": "The role holds what you give it of what the roles it inherits from hold, and a column restricted to them is open to it too. Its rows are its own row rule within theirs.",
     "standardRole": "Standard role",
     "standardRoleNote": "Provisa's own, kept up to date by Provisa. Extend it with a role of your own that inherits from it.",
     "allDomains": "All Domains",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Used by",
     "derivedUnused": "Nothing names it yet",
     "deleteDerivedTitle": "Stop deriving roles from {{id}}?",
-    "deleteDerivedConsequence": "Its roles stop being held. Masks, rules and grants that name them then reach no one.",
+    "deleteDerivedConsequence": "Its roles stop being held. Masks, rules and column restrictions that name them then reach no one.",
     "useKind": {
       "row_filter": "Row rule",
       "column": "Column",
       "metric": "Metric",
       "command": "Command",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Reach",
+    "restrictedColumns": "Restricted columns",
+    "reachError": "The role's column restrictions could not be read: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, restricted to <role>{{role}}</role>"
   }
 }

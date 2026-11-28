@@ -102,16 +102,16 @@ describe("RoleGrantAction", () => {
   it("offers one table action per table, one per object, one per assignment, none otherwise", () => {
     setup();
     expect(
-      screen.getAllByRole("button", { name: "Remove this role from this table's grants" }),
+      screen.getAllByRole("button", { name: "Remove this role from this table's column restrictions" }),
     ).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "Remove this role's grant" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Remove this role from its restriction" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Remove assignment" })).toHaveLength(1);
   });
 
   it("takes the role off a table's grants and settles every column grant of that table", async () => {
     const { revokeFromTable, handled } = setup();
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Remove this role from this table's grants" })[0],
+      screen.getAllByRole("button", { name: "Remove this role from this table's column restrictions" })[0],
     );
     await waitFor(() => expect(handled).toHaveBeenCalledTimes(1));
     expect(revokeFromTable).toHaveBeenCalledWith("seller", 1);
@@ -121,7 +121,7 @@ describe("RoleGrantAction", () => {
 
   it("takes the role off an object's assigned roles by its kind and name", async () => {
     const { revokeFromObject, handled } = setup();
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove this role's grant" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove this role from its restriction" })[1]);
     await waitFor(() => expect(handled).toHaveBeenCalledTimes(1));
     expect(revokeFromObject).toHaveBeenCalledWith("seller", "COMMAND", "refund");
   });
@@ -135,7 +135,7 @@ describe("RoleGrantAction", () => {
   it("shows the server's refusal and settles nothing", async () => {
     const refused = { success: false, message: "No metric named 'revenue'" };
     const { handled } = setup({ revokeFromObject: vi.fn().mockResolvedValue(refused) });
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove this role's grant" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove this role from its restriction" })[0]);
     expect(await screen.findByText("No metric named 'revenue'")).toBeInTheDocument();
     expect(handled).not.toHaveBeenCalled();
   });

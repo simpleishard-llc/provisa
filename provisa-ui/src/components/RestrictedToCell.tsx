@@ -8,11 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2365: a read grants cell, the one used wherever a list shows a table's, column's or command's
-// read grants. It names the roles the grant was given to, each as a chip (the grants made, not the
-// roles that inherit them: security/inheritance.py). A chip whose role has descendants carries a
-// +N button that shows, in place after it, the roles holding the grant by inheriting it; collapsed
-// by default. The cell is at most three chip rows tall and scrolls inside itself beyond that.
+// REQ-2365: a column restriction's cell, the one used wherever a list shows a column's or command's
+// role list (visible_to), under the label Restricted to. It names the roles the restriction lists,
+// each as a chip (the roles named, not the roles that inherit them: security/inheritance.py). A
+// chip whose role has descendants carries a +N button that shows, in place after it, the roles the
+// restriction admits by inheritance; collapsed by default. The cell is at most three chip rows tall
+// and scrolls inside itself beyond that. An unrestricted object (an empty list) shows nothing.
 
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,7 +21,7 @@ import { Badge, Group, Text } from "@mantine/core";
 import { grantLabel, grantParts } from "../lib/grants";
 import { EntityLink } from "./EntityLink";
 import { Tip } from "./Tip";
-import { inheritingRoles, type RoleNode } from "./grantRoles";
+import { inheritingRoles, type RoleNode } from "./restrictedToRoles";
 
 /** The gap between chips, across and down. */
 const CHIP_GAP = 4;
@@ -28,7 +29,7 @@ const CHIP_GAP = 4;
  *  scoped to the badge), so the cell, which holds the badges, names the same value. */
 const CHIP_HEIGHT = "1.125rem * var(--mantine-scale)";
 /** Three rows of chips and the two gaps between them: the cell's height at most. */
-export const GRANT_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_GAP}px)`;
+export const RESTRICTED_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_GAP}px)`;
 
 const chipStyle = { textTransform: "none" as const };
 
@@ -45,7 +46,7 @@ function EntryRoles({ entry }: { entry: string }) {
   ));
 }
 
-function GrantChip({
+function RoleChip({
   entry,
   roles,
   testId,
@@ -79,10 +80,13 @@ function GrantChip({
           color="gray"
           style={{ cursor: "pointer" }}
           aria-expanded={open}
-          aria-label={t(open ? "grantRolesCell.hideInheriting" : "grantRolesCell.showInheriting", {
-            count: inheriting.length,
-            role: label,
-          })}
+          aria-label={t(
+            open ? "restrictedToCell.hideInheriting" : "restrictedToCell.showInheriting",
+            {
+              count: inheriting.length,
+              role: label,
+            },
+          )}
           data-testid={`${testId}-more-${entry}`}
           // The cell sits in a list row whose click opens the row: the button only expands.
           onClick={(e) => {
@@ -95,7 +99,7 @@ function GrantChip({
       )}
       {open &&
         inheriting.map((role) => (
-          <Tip key={role} text={t("grantRolesCell.inheritsFrom", { role: label })}>
+          <Tip key={role} text={t("restrictedToCell.inheritsFrom", { role: label })}>
             <Badge
               size="sm"
               variant="outline"
@@ -115,25 +119,28 @@ function GrantChip({
 }
 
 /**
- * A grant list's cell. `entries` empty is the public grant, said as `allLabel`; a null list is not
- * this cell's to show (the caller says it is withheld). `roles` is the roles list the page loaded,
- * their parents placing each under the roles it inherits from.
+ * A role list's cell. `entries` empty is an unrestricted object: a column's cell shows nothing
+ * (REQ-2365); a function's or webhook's, whose list is its own visibility rather than a column
+ * restriction, says `unrestricted` in words. A null list is not this cell's to show (the caller
+ * says it is withheld). `roles` is the roles list the page loaded, their parents placing each
+ * under the roles it inherits from.
  */
-export function GrantRolesCell({
+export function RestrictedToCell({
   entries,
   roles,
-  allLabel,
-  testId = "grant-roles",
+  unrestricted,
+  testId = "restricted-to",
 }: {
   entries: readonly string[];
   roles: readonly RoleNode[];
-  allLabel: string;
+  unrestricted?: string;
   testId?: string;
 }) {
   if (entries.length === 0) {
+    if (unrestricted === undefined) return null;
     return (
-      <Text span size="sm" data-testid={`${testId}-all`}>
-        {allLabel}
+      <Text span size="sm" data-testid={`${testId}-unrestricted`}>
+        {unrestricted}
       </Text>
     );
   }
@@ -142,10 +149,10 @@ export function GrantRolesCell({
       gap={CHIP_GAP}
       wrap="wrap"
       data-testid={testId}
-      style={{ maxHeight: GRANT_CELL_MAX_HEIGHT, overflowY: "auto" }}
+      style={{ maxHeight: RESTRICTED_CELL_MAX_HEIGHT, overflowY: "auto" }}
     >
       {entries.map((entry) => (
-        <GrantChip key={entry} entry={entry} roles={roles} testId={testId} />
+        <RoleChip key={entry} entry={entry} roles={roles} testId={testId} />
       ))}
     </Group>
   );

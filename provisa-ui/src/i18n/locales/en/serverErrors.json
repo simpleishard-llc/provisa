@@ -435,7 +435,7 @@
       "role_deleted": "Role '{{role}}' deleted",
       "role_not_found": "Role '{{role}}' not found",
       "role_revoked_from_object": "Role '{{role}}' removed from {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Role '{{role}}' removed from the grants of table {{id}}",
+      "role_revoked_from_table": "Role '{{role}}' removed from the column restrictions of table {{id}}",
       "scheduled_task_created": "Scheduled task '{{task}}' created",
       "schemas_rebuilt": "Schemas rebuilt",
       "source_cache_updated": "Cache settings updated for source '{{source}}'",

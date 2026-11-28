@@ -170,7 +170,7 @@ describe("a webhook's read view", () => {
       ["Arguments", "—"],
     ]);
     expect(fields("webhook-read-columns-ok")).toEqual([
-      ["Visible to", "all"],
+      ["Restricted to", ""],
       ["Mask", "1. Everyone: constant hidden"],
     ]);
   });

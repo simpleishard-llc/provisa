@@ -47,7 +47,7 @@
     "materialize": "Materialize (admin/definer identity)",
     "materializeHint": "On: run as admin, govern the output. Off: run as the caller, govern the inputs.",
     "argKind": "Argument kind",
-    "colVisibleTo": "Visible to",
+    "colVisibleTo": "Restricted to",
     "colMask": "Mask",
     "exposedAsTable": "Also a table",
     "exposedAsTableHint": "Clients that read tables, such as BI tools, read this function as a table with its parameters as columns. Turned off, it returns the rows of the source's list of the same type, and the table is removed.",

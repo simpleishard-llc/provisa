@@ -1,0 +1,9 @@
+{
+  "restrictedToCell": {
+    "showInheriting_one": "Show the {{count}} role inheriting from {{role}}",
+    "showInheriting_other": "Show the {{count}} roles inheriting from {{role}}",
+    "hideInheriting_one": "Hide the {{count}} role inheriting from {{role}}",
+    "hideInheriting_other": "Hide the {{count}} roles inheriting from {{role}}",
+    "inheritsFrom": "Admitted because it inherits from {{role}}"
+  }
+}
