@@ -613,7 +613,10 @@
       "federation_unknown_field": "यह फ़ेडरेशन सेटिंग नहीं है: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "अमान्य फ़ेडरेशन सेटिंग: {{error}}",
-      "federation_role_unknown": "फ़ेडरेशन भूमिका '{{role}}' इस संगठन की भूमिका नहीं है"
+      "federation_role_unknown": "फ़ेडरेशन भूमिका '{{role}}' इस संगठन की भूमिका नहीं है",
+      "columns_unknown_key": "कॉलम सेटिंग नहीं: {{fields}}",
+      "default_read_roles_invalid": "डिफ़ॉल्ट पठन भूमिकाएँ भूमिका आईडी की सूची होनी चाहिए",
+      "default_read_roles_unknown": "इस संगठन की भूमिका नहीं: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username और admin_password आवश्यक हैं",

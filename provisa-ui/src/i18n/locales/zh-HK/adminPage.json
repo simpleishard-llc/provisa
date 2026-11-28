@@ -228,6 +228,9 @@
     "stewardsHint": "對該網域負責的人員；每人都需要擁有 domain_steward 的角色。",
     "domainsFilterPlaceholder": "篩選網域",
     "closeForm": "關閉表單",
-    "domainPanel": "網域"
+    "domainPanel": "網域",
+    "defaultReadRolesTitle": "預設讀取角色",
+    "defaultReadRoles": "新欄限於的角色",
+    "defaultReadRolesHint": "由現在起註冊的欄限於這些角色以及註冊它的角色。已註冊的欄保留其清單。預設為 Viewer：每個基於 Viewer 的角色都能讀取限於 Viewer 的欄。"
   }
 }

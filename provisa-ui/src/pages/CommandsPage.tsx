@@ -162,7 +162,7 @@ export function CommandsPage() {
     `${fn.schemaName}.${fn.functionName}`,
     returnsCell(fn, ""),
     String(fn.arguments.length),
-    fn.visibleTo.join(", ") || t("commandsPage.all"),
+    fn.visibleTo.join(", ") || t("restrictedToCell.noRole"),
   ];
   const webhookRowTexts = (wh: TrackedWebhook) => [
     wh.name,
@@ -173,7 +173,7 @@ export function CommandsPage() {
     `${wh.timeoutMs}ms`,
     wh.returns || t("commandsPage.inlineReturns", { count: wh.inlineReturnType.length }),
     String(wh.arguments.length),
-    wh.visibleTo.join(", ") || t("commandsPage.all"),
+    wh.visibleTo.join(", ") || t("restrictedToCell.noRole"),
   ];
   const commandRows: CommandRow[] = [
     ...functions.map((f) => ({
@@ -545,7 +545,7 @@ export function CommandsPage() {
     {
       key: "visibleTo",
       label: t("commandsPage.colVisibleTo"),
-      sortValue: (f) => f.visibleTo.join(", ") || t("commandsPage.all"),
+      sortValue: (f) => f.visibleTo.join(", ") || t("restrictedToCell.noRole"),
     },
   ];
   const whColumns: ListColumn<TrackedWebhook>[] = [
@@ -584,7 +584,7 @@ export function CommandsPage() {
     {
       key: "visibleTo",
       label: t("commandsPage.colVisibleTo"),
-      sortValue: (w) => w.visibleTo.join(", ") || t("commandsPage.all"),
+      sortValue: (w) => w.visibleTo.join(", ") || t("restrictedToCell.noRole"),
     },
   ];
   const fnSortGroup = useListSortGroup(filteredFunctions, fnColumns, "commands-fn");
@@ -930,7 +930,6 @@ export function CommandsPage() {
                             <RestrictedToCell
                               entries={fn.visibleTo}
                               roles={roles}
-                              unrestricted={t("commandsPage.all")}
                               testId={`commands-fn-restricted-${fn.name}`}
                             />
                           </Table.Td>
@@ -1026,7 +1025,6 @@ export function CommandsPage() {
                             <RestrictedToCell
                               entries={wh.visibleTo}
                               roles={roles}
-                              unrestricted={t("commandsPage.all")}
                               testId={`commands-wh-restricted-${wh.name}`}
                             />
                           </Table.Td>

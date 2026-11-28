@@ -613,7 +613,10 @@
       "federation_unknown_field": "זו אינה הגדרת פדרציה: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "הגדרת פדרציה לא תקינה: {{error}}",
-      "federation_role_unknown": "תפקיד הפדרציה '{{role}}' אינו תפקיד של ארגון זה"
+      "federation_role_unknown": "תפקיד הפדרציה '{{role}}' אינו תפקיד של ארגון זה",
+      "columns_unknown_key": "לא הגדרת עמודות: {{fields}}",
+      "default_read_roles_invalid": "תפקידי הקריאה ברירת המחדל חייבים להיות רשימה של מזהי תפקידים",
+      "default_read_roles_unknown": "לא תפקיד של ארגון זה: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username ו-admin_password נדרשים",

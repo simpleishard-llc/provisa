@@ -41,7 +41,6 @@
     "noFunctionsMatch": "फ़िल्टर से मेल खाता कोई फ़ंक्शन नहीं",
     "noWebhooksMatch": "फ़िल्टर से मेल खाता कोई वेबहुक नहीं",
     "dash": "—",
-    "all": "सभी",
     "contract": "घोषित करता है",
     "contractReads": "{{tables}} पढ़ता है",
     "contractWrites": "{{table}} लिखता है",

@@ -59,6 +59,7 @@ import {
   NamingConventionsCard,
   OrgProcessingCards,
 } from "./settingsCards";
+import { DefaultReadRolesCard } from "./DefaultReadRolesCard";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 
@@ -428,6 +429,7 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
               <OrgProcessingCards />
               <NameClashPolicyCard />
               <ApolloSubgraphCard />
+              <DefaultReadRolesCard />
             </SimpleGrid>
           </CollapsibleItem>
         </Collapsibles>

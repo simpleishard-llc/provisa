@@ -228,6 +228,9 @@
     "stewardsHint": "Persone che rispondono del dominio; ciascuna deve avere un ruolo con domain_steward.",
     "domainsFilterPlaceholder": "Filtra domini",
     "closeForm": "Chiudi il modulo",
-    "domainPanel": "Dominio"
+    "domainPanel": "Dominio",
+    "defaultReadRolesTitle": "Ruoli di lettura predefiniti",
+    "defaultReadRoles": "Ruoli a cui è limitata una nuova colonna",
+    "defaultReadRolesHint": "Una colonna registrata da ora in poi è limitata a questi ruoli e al ruolo che la registra. Le colonne già registrate mantengono i loro elenchi. Viewer per impostazione predefinita: ogni ruolo basato su Viewer legge una colonna limitata a esso."
   }
 }

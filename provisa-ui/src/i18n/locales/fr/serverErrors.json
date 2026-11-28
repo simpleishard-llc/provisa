@@ -613,7 +613,10 @@
       "federation_unknown_field": "Ce n'est pas un paramètre de fédération : {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Paramètre de fédération non valide : {{error}}",
-      "federation_role_unknown": "Le rôle de fédération '{{role}}' n'est pas un rôle de cette organisation"
+      "federation_role_unknown": "Le rôle de fédération '{{role}}' n'est pas un rôle de cette organisation",
+      "columns_unknown_key": "Pas un paramètre de colonnes : {{fields}}",
+      "default_read_roles_invalid": "Les rôles de lecture par défaut doivent être une liste d'identifiants de rôle",
+      "default_read_roles_unknown": "Pas un rôle de cette organisation : {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username et admin_password requis",

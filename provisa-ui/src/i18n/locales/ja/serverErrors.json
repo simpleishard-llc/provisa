@@ -613,7 +613,10 @@
       "federation_unknown_field": "フェデレーションの設定ではありません: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "フェデレーション設定が無効です: {{error}}",
-      "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません"
+      "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません",
+      "columns_unknown_key": "列の設定ではありません: {{fields}}",
+      "default_read_roles_invalid": "既定の読み取りロールはロール ID のリストである必要があります",
+      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username と admin_password が必要です",

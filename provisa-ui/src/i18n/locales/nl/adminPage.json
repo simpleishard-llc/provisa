@@ -228,6 +228,9 @@
     "stewardsHint": "Mensen die verantwoordelijk zijn voor het domein; elk heeft een rol met domain_steward nodig.",
     "domainsFilterPlaceholder": "Domeinen filteren",
     "closeForm": "Formulier sluiten",
-    "domainPanel": "Domein"
+    "domainPanel": "Domein",
+    "defaultReadRolesTitle": "Standaard leesrollen",
+    "defaultReadRoles": "Rollen waartoe een nieuwe kolom beperkt is",
+    "defaultReadRolesHint": "Een kolom die vanaf nu wordt geregistreerd, is beperkt tot deze rollen en de rol die hem registreert. Al geregistreerde kolommen houden hun lijsten. Standaard Viewer: elke rol die op Viewer bouwt, leest een kolom die tot Viewer beperkt is."
   }
 }

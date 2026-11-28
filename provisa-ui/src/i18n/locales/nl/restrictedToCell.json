@@ -4,6 +4,7 @@
     "showInheriting_other": "De {{count}} rollen tonen die van {{role}} erven",
     "hideInheriting_one": "De {{count}} rol verbergen die van {{role}} erft",
     "hideInheriting_other": "De {{count}} rollen verbergen die van {{role}} erven",
-    "inheritsFrom": "Toegelaten omdat hij van {{role}} erft"
+    "inheritsFrom": "Toegelaten omdat hij van {{role}} erft",
+    "noRole": "Geen rol"
   }
 }

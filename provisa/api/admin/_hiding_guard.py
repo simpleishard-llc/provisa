@@ -407,10 +407,11 @@ def grant_edit_refusal(stored_columns: dict[str, dict], model: Any, acting_role:
     column's name so it can still administer it -- and the last role holding read on a column
     cannot lose it, so every column keeps a reader. Each role of a set acting together keeps its
     own read."""
-    from provisa.security.default_grant import VIEWER_ROLE, default_read_grant
+    from provisa.security.default_grant import acting_members, default_read_roles
 
-    # Viewer is not the acting role: removing it is how a column is made sensitive.
-    acting = set(default_read_grant(acting_role)) - {VIEWER_ROLE}
+    # The org's default read roles are not the acting role: removing one is how a column is
+    # made sensitive (REQ-2365).
+    acting = set(acting_members(acting_role)) - set(default_read_roles())
     refusals: list[str] = []
     for column in model.columns:
         before = stored_columns.get(column.name)

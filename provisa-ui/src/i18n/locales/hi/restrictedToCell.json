@@ -4,6 +4,7 @@
     "showInheriting_other": "{{role}} से विरासत लेने वाली {{count}} भूमिकाएँ दिखाएँ",
     "hideInheriting_one": "{{role}} से विरासत लेने वाली {{count}} भूमिका छिपाएँ",
     "hideInheriting_other": "{{role}} से विरासत लेने वाली {{count}} भूमिकाएँ छिपाएँ",
-    "inheritsFrom": "अनुमत, क्योंकि यह {{role}} से विरासत लेती है"
+    "inheritsFrom": "अनुमत, क्योंकि यह {{role}} से विरासत लेती है",
+    "noRole": "कोई भूमिका नहीं"
   }
 }

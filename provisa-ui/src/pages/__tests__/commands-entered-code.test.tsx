@@ -15,6 +15,11 @@
 // arguments and columns, and editing it reopens its code.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 import { act, fireEvent, render, screen, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { editorOf, typeInto } from "../../test-utils/codeEditor";

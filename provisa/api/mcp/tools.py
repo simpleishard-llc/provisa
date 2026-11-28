@@ -1364,7 +1364,7 @@ async def upsert_metric(  # REQ-1856
     contain at least one aggregate function, or this raises. `ai_context` is definition text
     written for AI consumers (yourself and other agents) — fill it in with what the metric means
     and when to use it, not just a repeat of the expression. `visible_to` defaults to the acting
-    role and the standard Viewer role (every role built on Viewer) if omitted."""
+    role and the org's default read roles (Viewer unless the org set others) if omitted."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.core.models import Metric as MetricModel
@@ -1379,7 +1379,8 @@ async def upsert_metric(  # REQ-1856
         datatype=datatype,
         description=description,
         ai_context=ai_context,
-        # REQ-1317: one created with no roles named is read by the acting role and Viewer.
+        # REQ-1317: one created with no roles named is read by the acting role and the org's
+        # default read roles (REQ-2365).
         visible_to=list(visible_to) if visible_to else _default_read_grant(role),
     )
     pool = state.model_db

@@ -41,7 +41,6 @@
     "noFunctionsMatch": "フィルターに一致する関数はありません",
     "noWebhooksMatch": "フィルターに一致するWebhookはありません",
     "dash": "—",
-    "all": "すべて",
     "contract": "宣言内容",
     "contractReads": "{{tables}} を読み取る",
     "contractWrites": "{{table}} に書き込む",

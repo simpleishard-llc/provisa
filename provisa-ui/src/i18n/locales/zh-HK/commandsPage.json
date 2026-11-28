@@ -41,7 +41,6 @@
     "noFunctionsMatch": "沒有符合篩選條件的函數",
     "noWebhooksMatch": "沒有符合篩選條件的 Webhook",
     "dash": "—",
-    "all": "全部",
     "contract": "聲明",
     "contractReads": "讀取 {{tables}}",
     "contractWrites": "寫入 {{table}}",

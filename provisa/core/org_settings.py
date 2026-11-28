@@ -64,6 +64,7 @@ ORG_OVERRIDABLE_KEYS: frozenset[str] = frozenset(
         "requests",  # REQ-2216: how the org is told of requests: email, events only, or both
         "offer_hook",  # REQ-2180: where the org's access requests go, and the secret they are signed with
         "access_review",  # REQ-2266: when the org's scheduled access review is taken
+        "columns",  # REQ-2365: the default read roles a new column's grant list starts with
         "sampling",  # REQ-1327
         "hot_tables",  # REQ-1327
         "replication",  # REQ-1327

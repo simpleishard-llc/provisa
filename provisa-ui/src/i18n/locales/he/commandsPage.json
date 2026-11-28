@@ -41,7 +41,6 @@
     "noFunctionsMatch": "אין פונקציות התואמות לסינון",
     "noWebhooksMatch": "אין Webhooks התואמים לסינון",
     "dash": "—",
-    "all": "הכול",
     "contract": "מצהירה",
     "contractReads": "קוראת {{tables}}",
     "contractWrites": "כותבת {{table}}",

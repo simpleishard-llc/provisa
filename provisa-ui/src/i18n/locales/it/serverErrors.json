@@ -613,7 +613,10 @@
       "federation_unknown_field": "Non è un'impostazione di federazione: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Impostazione di federazione non valida: {{error}}",
-      "federation_role_unknown": "Il ruolo di federazione '{{role}}' non è un ruolo di questa organizzazione"
+      "federation_role_unknown": "Il ruolo di federazione '{{role}}' non è un ruolo di questa organizzazione",
+      "columns_unknown_key": "Non è un'impostazione delle colonne: {{fields}}",
+      "default_read_roles_invalid": "I ruoli di lettura predefiniti devono essere un elenco di id di ruolo",
+      "default_read_roles_unknown": "Non è un ruolo di questa organizzazione: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username e admin_password richiesti",

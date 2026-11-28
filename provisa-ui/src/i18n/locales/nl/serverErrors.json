@@ -613,7 +613,10 @@
       "federation_unknown_field": "Geen federatie-instelling: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Ongeldige federatie-instelling: {{error}}",
-      "federation_role_unknown": "De federatierol '{{role}}' is geen rol van deze organisatie"
+      "federation_role_unknown": "De federatierol '{{role}}' is geen rol van deze organisatie",
+      "columns_unknown_key": "Geen kolominstelling: {{fields}}",
+      "default_read_roles_invalid": "Standaard leesrollen moeten een lijst van rol-id's zijn",
+      "default_read_roles_unknown": "Geen rol van deze organisatie: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username en admin_password vereist",

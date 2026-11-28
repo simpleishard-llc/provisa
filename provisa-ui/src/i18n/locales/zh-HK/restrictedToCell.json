@@ -4,6 +4,7 @@
     "showInheriting_other": "顯示繼承自 {{role}} 的 {{count}} 個角色",
     "hideInheriting_one": "隱藏繼承自 {{role}} 的 {{count}} 個角色",
     "hideInheriting_other": "隱藏繼承自 {{role}} 的 {{count}} 個角色",
-    "inheritsFrom": "因繼承自 {{role}} 而獲准入"
+    "inheritsFrom": "因繼承自 {{role}} 而獲准入",
+    "noRole": "無角色"
   }
 }

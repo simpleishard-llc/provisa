@@ -13,6 +13,11 @@
 // picked role ids as the list the API takes, and reopen with them picked.
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 import { fireEvent, render, screen, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { TrackedFunction, TrackedWebhook } from "../../api/actions";

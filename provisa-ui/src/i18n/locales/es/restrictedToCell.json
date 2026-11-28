@@ -4,6 +4,7 @@
     "showInheriting_other": "Mostrar los {{count}} roles que heredan de {{role}}",
     "hideInheriting_one": "Ocultar el {{count}} rol que hereda de {{role}}",
     "hideInheriting_other": "Ocultar los {{count}} roles que heredan de {{role}}",
-    "inheritsFrom": "Admitido porque hereda de {{role}}"
+    "inheritsFrom": "Admitido porque hereda de {{role}}",
+    "noRole": "Ningún rol"
   }
 }

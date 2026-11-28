@@ -1276,7 +1276,6 @@
   "zh/commandQuery.json::commandQuery.tableHint": "A table you can read; its first {{cap}} rows are passed.",
   "zh/commandQuery.json::commandQuery.title": "{{name}} in {{surface}}",
   "zh/commandsPage.json::commandsPage.addCommand": "Command",
-  "zh/commandsPage.json::commandsPage.all": "all",
   "zh/commandsPage.json::commandsPage.argKind.column_value": "value",
   "zh/commandsPage.json::commandsPage.argKind.result_set": "result set",
   "zh/commandsPage.json::commandsPage.argKind.table_ref": "table reference",
@@ -11604,5 +11603,12 @@
   "zh/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh/yourData.json::yourData.rest": "REST",
   "zh/yourData.json::yourData.sql": "SQL",
-  "zh/yourData.json::yourData.title": "Your data"
+  "zh/yourData.json::yourData.title": "Your data",
+  "zh/adminPage.json::adminPage.defaultReadRolesTitle": "Default read roles",
+  "zh/adminPage.json::adminPage.defaultReadRoles": "Roles a new column is restricted to",
+  "zh/adminPage.json::adminPage.defaultReadRolesHint": "A column registered from now on is restricted to these roles and the role that registers it. Columns already registered keep their lists. Viewer by default: every role built on Viewer reads a column restricted to it.",
+  "zh/restrictedToCell.json::restrictedToCell.noRole": "No role",
+  "zh/serverErrors.json::serverErrors.settings.columns_unknown_key": "Not a columns setting: {{fields}}",
+  "zh/serverErrors.json::serverErrors.settings.default_read_roles_invalid": "Default read roles must be a list of role ids",
+  "zh/serverErrors.json::serverErrors.settings.default_read_roles_unknown": "Not a role of this organization: {{roles}}"
 }

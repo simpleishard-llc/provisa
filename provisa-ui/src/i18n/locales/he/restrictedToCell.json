@@ -4,6 +4,7 @@
     "showInheriting_other": "הצג את {{count}} התפקידים שיורשים מ-{{role}}",
     "hideInheriting_one": "הסתר את התפקיד {{count}} שיורש מ-{{role}}",
     "hideInheriting_other": "הסתר את {{count}} התפקידים שיורשים מ-{{role}}",
-    "inheritsFrom": "מורשה כי הוא יורש מ-{{role}}"
+    "inheritsFrom": "מורשה כי הוא יורש מ-{{role}}",
+    "noRole": "אין תפקיד"
   }
 }

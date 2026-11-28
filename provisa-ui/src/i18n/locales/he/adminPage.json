@@ -228,6 +228,9 @@
     "stewardsHint": "האנשים שאחראים לתחום; לכל אחד נדרש תפקיד עם domain_steward.",
     "domainsFilterPlaceholder": "סינון דומיינים",
     "closeForm": "סגירת הטופס",
-    "domainPanel": "דומיין"
+    "domainPanel": "דומיין",
+    "defaultReadRolesTitle": "תפקידי קריאה ברירת מחדל",
+    "defaultReadRoles": "תפקידים שעמודה חדשה מוגבלת אליהם",
+    "defaultReadRolesHint": "עמודה שתירשם מעתה מוגבלת לתפקידים אלה ולתפקיד שרושם אותה. עמודות שכבר נרשמו שומרות על הרשימות שלהן. ברירת המחדל היא Viewer: כל תפקיד שנבנה על Viewer קורא עמודה המוגבלת אליו."
   }
 }

@@ -613,7 +613,10 @@
       "federation_unknown_field": "不是联邦设置：{{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "联邦设置无效：{{error}}",
-      "federation_role_unknown": "联邦角色“{{role}}”不是此组织的角色"
+      "federation_role_unknown": "联邦角色“{{role}}”不是此组织的角色",
+      "columns_unknown_key": "不是列设置：{{fields}}",
+      "default_read_roles_invalid": "默认读取角色必须是角色 ID 列表",
+      "default_read_roles_unknown": "不是此组织的角色：{{roles}}"
     },
     "setup": {
       "admin_credentials_required": "需要 admin_username 和 admin_password",

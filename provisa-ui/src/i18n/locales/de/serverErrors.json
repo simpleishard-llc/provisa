@@ -613,7 +613,10 @@
       "federation_unknown_field": "Keine Federation-Einstellung: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Ungültige Federation-Einstellung: {{error}}",
-      "federation_role_unknown": "Die Federation-Rolle „{{role}}“ ist keine Rolle dieser Organisation"
+      "federation_role_unknown": "Die Federation-Rolle „{{role}}“ ist keine Rolle dieser Organisation",
+      "columns_unknown_key": "Keine Spalteneinstellung: {{fields}}",
+      "default_read_roles_invalid": "Standard-Leserollen müssen eine Liste von Rollen-IDs sein",
+      "default_read_roles_unknown": "Keine Rolle dieser Organisation: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username und admin_password erforderlich",

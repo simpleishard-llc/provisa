@@ -70,6 +70,7 @@ vi.mock("../../api/admin", async (orig) => ({
   fetchSettings: vi.fn(async () => ({
     naming: { use_domains: true },
     names: { clash_policy: "refuse" },
+    columns: { default_read_roles: ["viewer"] },
     // REQ-1327: the org's sample size and remote row limit, which the Domains tab edits.
     sampling: { default_sample_size: 100 },
     graphql_remote: { max_rows: 1000 },

@@ -624,7 +624,8 @@ async def reclassify_webhook(request: Request, name: str, body: KindInput):  # R
 
 def _created_grant(request: Request, named: list[str]) -> list[str]:  # REQ-2154
     """Who a command being created reaches: the roles it names, or, naming none, the role
-    registering it and Viewer -- the registration grant a table or a metric is created with."""
+    registering it and the org's default read roles (REQ-2365) -- the registration grant a table
+    or a metric is created with."""
     from provisa.api.admin.capabilities import acting_role_of_request
     from provisa.security.default_grant import default_read_grant
 

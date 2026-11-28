@@ -76,16 +76,17 @@ function ResponseColumns({
                 testId={`${testId}-${c.name}`}
                 fields={[
                   {
-                    // Blank is everyone, as the form's label says.
                     label: t("commandFormFields.colVisibleTo"),
-                    value: (
-                      // No restriction is the command's public shape (REQ-1679).
-                      <RestrictedToCell
-                        entries={c.visible_to ?? []}
-                        roles={roles}
-                        testId={`${testId}-${c.name}-restricted`}
-                      />
-                    ),
+                    // A column naming no list is the command's public shape (REQ-1679): read by
+                    // the roles the command is assigned to, so it shows no restriction of its own.
+                    value:
+                      c.visible_to == null ? null : (
+                        <RestrictedToCell
+                          entries={c.visible_to}
+                          roles={roles}
+                          testId={`${testId}-${c.name}-restricted`}
+                        />
+                      ),
                   },
                   {
                     label: t("commandFormFields.colMask"),
@@ -272,7 +273,6 @@ export function FunctionRead({
               <RestrictedToCell
                 entries={fn.visibleTo}
                 roles={roles}
-                unrestricted={t("commandsPage.all")}
                 testId="function-restricted-to"
               />
             ),
@@ -368,7 +368,6 @@ export function WebhookRead({ wh, roles }: { wh: TrackedWebhook; roles: readonly
               <RestrictedToCell
                 entries={wh.visibleTo}
                 roles={roles}
-                unrestricted={t("commandsPage.all")}
                 testId="webhook-restricted-to"
               />
             ),

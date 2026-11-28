@@ -228,6 +228,9 @@
     "stewardsHint": "Personen, die für die Domäne verantwortlich sind; jede braucht eine Rolle mit domain_steward.",
     "domainsFilterPlaceholder": "Domänen filtern",
     "closeForm": "Formular schließen",
-    "domainPanel": "Domäne"
+    "domainPanel": "Domäne",
+    "defaultReadRolesTitle": "Standard-Leserollen",
+    "defaultReadRoles": "Rollen, auf die eine neue Spalte beschränkt ist",
+    "defaultReadRolesHint": "Eine ab jetzt registrierte Spalte ist auf diese Rollen und die registrierende Rolle beschränkt. Bereits registrierte Spalten behalten ihre Listen. Standard ist Viewer: Jede auf Viewer aufbauende Rolle liest eine darauf beschränkte Spalte."
   }
 }
