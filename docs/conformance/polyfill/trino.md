@@ -12,7 +12,7 @@ Rules on this page: 510, of which 319 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of Trino: `trino` on trinodb/trino:481 (docker-compose.core.yml). They were last verified by run 46114094088 at 59734cf18b, on trino. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-178 of the grid's 642 features are native on Trino and left out.
+180 of the grid's 644 features are native on Trino and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: trino. Verified on: trino, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>

@@ -895,15 +895,16 @@ def _interval_of(months: str, days: str, micros: str) -> str:
 def _interval_scaled(function: str, op: str, factor: str = "CAST(b AS DOUBLE PRECISION)") -> str:
     """interval_mul and interval_div, as timestamp.c cascades them: what ``op`` leaves of a month
     runs on to days at thirty a month and what it leaves of a day to seconds, each rounded to six
-    places; rounding may leave a whole day of seconds, which is carried."""
+    places; rounding may leave a whole day of seconds, which is carried. Each rounding is half to
+    even, as its rint and TSROUND are (0.5 times -1 microsecond is 0)."""
     m, d, u = _interval_fields("_i")
     month = f"TRUNC({m} {op} _x)"
-    spilled = f"(ROUND(({m} {op} _x - {month}) * 30000000) / 1000000)"
+    spilled = f"(ROUND_EVEN(({m} {op} _x - {month}) * 30000000, 0) / 1000000)"
     rest = f"({d} {op} _x - TRUNC({d} {op} _x) + {spilled} - TRUNC({spilled}))"
-    seconds = f"(ROUND({rest} * 86400000000) / 1000000)"
+    seconds = f"(ROUND_EVEN({rest} * 86400000000, 0) / 1000000)"
     carried = f"TRUNC({seconds} / 86400)"
     days = f"(TRUNC({d} {op} _x) + TRUNC({spilled}) + {carried})"
-    micros = f"ROUND({u} {op} _x + ({seconds} - {carried} * 86400) * 1000000)"
+    micros = f"ROUND_EVEN({u} {op} _x + ({seconds} - {carried} * 86400) * 1000000, 0)"
     return _bound(
         "CAST(a AS INTERVAL)",
         _bound(
