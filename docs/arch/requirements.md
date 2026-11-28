@@ -28373,3 +28373,27 @@ Split from [REQ-2267](#REQ-2267) (audit 2026-11-28, recommended option accepted)
 **Code:** —
 
 **Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2365 · Security {#REQ-2365}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-11-28. Wherever a list shows a table's or column's read grants (the Tables list, the table and command read views, column governance), the cell names the roles the grant was given to, each as a chip. Each chip whose role has descendants carries a count button (+N) that expands, in place, the roles that hold the grant by inheriting from it; collapsed by default. The cell is at most three lines tall and scrolls inside itself beyond that; the row never grows past three lines.
+
+**Code:** —
+
+**Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2366 · Registration & Governance {#REQ-2366}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind's own settings, such as a profiler's drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs.
+
+**Code:** —
+
+**Tests:** —
