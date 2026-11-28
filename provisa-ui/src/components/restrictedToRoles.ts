@@ -58,3 +58,25 @@ export function inheritingRoles(entry: string, roles: readonly RoleNode[]): stri
       return up !== undefined && parts.every((p) => up.has(p));
     });
 }
+
+/** Whether `entries` admits exactly the readers `defaults` admits, as far as display goes (REQ-2365,
+ *  amended c38466b8ad): every role it names is a default read role or inherits, through its parents,
+ *  from one, so it admits no reader the default does not; and every default role is admitted, named
+ *  or below every role some entry names. An empty list admits no role and is never the default. */
+export function admitsOnlyTheDefault(
+  entries: readonly string[],
+  defaults: readonly string[],
+  roles: readonly RoleNode[],
+): boolean {
+  if (entries.length === 0) return false;
+  const ancestors = ancestorsOf(roles);
+  const defaultSet = new Set(defaults);
+  // A role the caller is not shown has no known ancestors: it is within the default only if named.
+  const upOf = (id: string): ReadonlySet<string> => ancestors.get(id) ?? new Set();
+  const withinDefault = (role: string) =>
+    defaultSet.has(role) || [...upOf(role)].some((a) => defaultSet.has(a));
+  const namesOnlyDefault = entries.every((e) => grantParts(e).every(withinDefault));
+  const admits = (role: string) =>
+    entries.some((e) => grantParts(e).every((p) => p === role || upOf(role).has(p)));
+  return namesOnlyDefault && defaults.every(admits);
+}

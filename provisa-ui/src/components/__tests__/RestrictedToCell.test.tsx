@@ -10,8 +10,9 @@
 
 // REQ-2365: a column restriction's cell names the roles it lists, each as a chip; a chip whose role
 // has descendants carries +N, which lists the roles it admits by inheritance in place; the cell is
-// at most three chip rows tall and scrolls inside itself. The list is an allow-list: one equal to the
-// org's default read roles shows nothing, one that differs shows its roles, an empty one "No role".
+// at most three chip rows tall and scrolls inside itself. The list is an allow-list: one admitting
+// only the org's default read roles' readers shows nothing, any other shows its roles, an empty one
+// "No role".
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
 // REQ-2277 rule 6: each role name links to its role for a viewer who opens Roles (EntityLink).
@@ -26,7 +27,7 @@ vi.mock("../../api/admin", () => ({
 import { fireEvent, render, screen } from "../../test-utils/render";
 import { forgetDefaultReadRoles } from "../../hooks/useDefaultReadRoles";
 import { RESTRICTED_CELL_MAX_HEIGHT, RestrictedToCell } from "../RestrictedToCell";
-import { inheritingRoles } from "../restrictedToRoles";
+import { admitsOnlyTheDefault, inheritingRoles } from "../restrictedToRoles";
 
 const ROLES = [
   { id: "analyst", parents: [] },
@@ -53,6 +54,56 @@ describe("inheritingRoles", () => {
 
   it("places a role whose definition is withheld under none", () => {
     expect(inheritingRoles("analyst", [{ id: "analyst" }, { id: "hidden" }])).toEqual([]);
+  });
+});
+
+// A new column's list is the default read roles plus the registering role; org_admin inherits from
+// viewer, so it admits no reader viewer does not.
+const ORG = [
+  { id: "viewer", parents: [] },
+  { id: "org_admin", parents: ["viewer"] },
+  { id: "steward", parents: [] },
+  { id: "analyst", parents: ["viewer"] },
+  { id: "senior_analyst", parents: ["analyst"] },
+];
+
+describe("admitsOnlyTheDefault", () => {
+  it("holds for the default itself, in any order", () => {
+    expect(admitsOnlyTheDefault(["viewer"], ["viewer"], ORG)).toBe(true);
+    expect(admitsOnlyTheDefault(["analyst", "viewer"], ["viewer", "analyst"], ORG)).toBe(true);
+  });
+
+  it("holds for the default plus a role inheriting from a default role", () => {
+    expect(admitsOnlyTheDefault(["org_admin", "viewer"], ["viewer"], ORG)).toBe(true);
+  });
+
+  it("follows inheritance through parents, transitively", () => {
+    expect(admitsOnlyTheDefault(["viewer", "senior_analyst"], ["viewer"], ORG)).toBe(true);
+  });
+
+  it("fails for a list naming a role outside the default and its descendants", () => {
+    expect(admitsOnlyTheDefault(["viewer", "steward"], ["viewer"], ORG)).toBe(false);
+  });
+
+  it("fails for a list omitting a default role", () => {
+    expect(admitsOnlyTheDefault(["org_admin"], ["viewer"], ORG)).toBe(false);
+    expect(admitsOnlyTheDefault(["viewer"], ["viewer", "steward"], ORG)).toBe(false);
+  });
+
+  it("counts a default role admitted by inheritance from a named default role as represented", () => {
+    expect(admitsOnlyTheDefault(["viewer"], ["viewer", "analyst"], ORG)).toBe(true);
+  });
+
+  it("fails for a composite naming a role outside the default", () => {
+    expect(admitsOnlyTheDefault(["viewer", "analyst+steward"], ["viewer"], ORG)).toBe(false);
+  });
+
+  it("fails for an empty list, which admits no role", () => {
+    expect(admitsOnlyTheDefault([], ["viewer"], ORG)).toBe(false);
+  });
+
+  it("places a role whose definition is withheld under none", () => {
+    expect(admitsOnlyTheDefault(["viewer", "hidden"], ["viewer"], [{ id: "viewer" }])).toBe(false);
   });
 });
 
@@ -129,6 +180,31 @@ describe("RestrictedToCell", () => {
     );
     await screen.findByTestId("other-chip-viewer");
     expect(screen.getByTestId("host")).toBeEmptyDOMElement();
+  });
+
+  it("shows nothing for a new column's list, the default plus a role inheriting from it", async () => {
+    render(
+      <>
+        <div data-testid="host">
+          <RestrictedToCell entries={["org_admin", "viewer"]} roles={ORG} />
+        </div>
+        <RestrictedToCell entries={["steward"]} roles={ORG} testId="other" />
+      </>,
+    );
+    await screen.findByTestId("other-chip-steward");
+    expect(screen.getByTestId("host")).toBeEmptyDOMElement();
+  });
+
+  it("shows Restricted to's roles for a list naming a role outside the default", async () => {
+    render(<RestrictedToCell entries={["org_admin", "viewer", "steward"]} roles={ORG} />);
+    expect(await screen.findByTestId("restricted-to-chip-steward")).toBeInTheDocument();
+    expect(screen.getByTestId("restricted-to-chip-org_admin")).toBeInTheDocument();
+    expect(screen.getByTestId("restricted-to-chip-viewer")).toBeInTheDocument();
+  });
+
+  it("shows Restricted to's roles for a list omitting a default role", async () => {
+    render(<RestrictedToCell entries={["org_admin"]} roles={ORG} />);
+    expect(await screen.findByTestId("restricted-to-chip-org_admin")).toBeInTheDocument();
   });
 
   it("shows Restricted to's roles for a list that differs from the default", async () => {

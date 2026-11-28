@@ -13,9 +13,10 @@
 // each as a chip (the roles named, not the roles that inherit them: security/inheritance.py). A
 // chip whose role has descendants carries a +N button that shows, in place after it, the roles the
 // restriction admits by inheritance; collapsed by default. The cell is at most three chip rows tall
-// and scrolls inside itself beyond that. The list is an allow-list: one equal (as a set) to the org's
-// default read roles shows nothing, one that differs shows its roles, and an empty one admits no
-// role and says so.
+// and scrolls inside itself beyond that. The list is an allow-list: one that admits only the readers
+// the org's default read roles admit (every role it names a default role or below one, and every
+// default role admitted) shows nothing, any other shows its roles, and an empty one admits no role
+// and says so.
 
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,7 @@ import { Badge, Group, Text } from "@mantine/core";
 import { grantLabel, grantParts } from "../lib/grants";
 import { EntityLink } from "./EntityLink";
 import { Tip } from "./Tip";
-import { inheritingRoles, type RoleNode } from "./restrictedToRoles";
+import { admitsOnlyTheDefault, inheritingRoles, type RoleNode } from "./restrictedToRoles";
 import { useDefaultReadRoles } from "../hooks/useDefaultReadRoles";
 
 /** The gap between chips, across and down. */
@@ -121,15 +122,8 @@ function RoleChip({
   );
 }
 
-/** Whether `entries` names exactly the roles of `defaults`, in any order. */
-function isOrgDefault(entries: readonly string[], defaults: readonly string[]): boolean {
-  const named = new Set(entries);
-  const expected = new Set(defaults);
-  return named.size === expected.size && [...named].every((e) => expected.has(e));
-}
-
 /**
- * A role list's cell (REQ-2365). A list equal to the org's default read roles shows nothing; an
+ * A role list's cell (REQ-2365). A list admitting only the default read roles' readers shows nothing; an
  * empty list admits no role and says "No role"; any other list shows its roles. Nothing is shown
  * until the default read roles are read. A null list is not this cell's to show (the caller says it
  * is withheld). `roles` is the roles list the page loaded, their parents placing each under the
@@ -153,7 +147,7 @@ export function RestrictedToCell({
       </Text>
     );
   }
-  if (defaults === null || isOrgDefault(entries, defaults)) return null;
+  if (defaults === null || admitsOnlyTheDefault(entries, defaults, roles)) return null;
   return (
     <Group
       gap={CHIP_GAP}
