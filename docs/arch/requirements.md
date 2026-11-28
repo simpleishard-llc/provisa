@@ -28414,7 +28414,7 @@ Maintainer 2026-11-28: there is no reason not to have the limit for every single
 
 **Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
 
-Maintainer 2026-11-28: the ERD draws at most 300 nodes. When the selected domains hold more tables than that, nothing is drawn: the canvas says the selection holds N tables, over the 300 the diagram draws, and asks the person to select fewer domains, with the domain filter at hand. Collapsing domains into single nodes is not done now. The cap is one shared value in the graph component, so other graphs can adopt it.
+Maintainer 2026-11-28: the ERD draws at most 300 nodes. When the selected domains hold more tables than that, nothing is drawn: the canvas says the selection holds N tables, over the 300 the diagram draws, and asks the person to select fewer domains, with the domain filter at hand. Collapsing domains into single nodes is not done now. The cap is one shared value in the graph component, so other graphs can adopt it. (Amended 2026-11-28, maintainer.) The ERD also has a filter, the same search-style filter the list pages use, over table name, domain, tag and the like. It narrows which tables are drawn, and the 300-node cap counts what remains after it. The over-cap message offers both ways down, selecting fewer domains or filtering.
 
 **Code:** —
 
