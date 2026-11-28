@@ -184,7 +184,7 @@ function expectReadView(id: string): void {
   expect(screen.getByTestId("sources-split-title")).toHaveTextContent(id);
   // Read: the panel's own actions in its head, its sections, and no form to save.
   expect(panel().getByTestId("source-detail-edit")).toBeInTheDocument();
-  expect(panel().getByTestId("source-section-connection")).toBeInTheDocument();
+  expect(panel().getByTestId("source-section-overview")).toBeInTheDocument();
   expect(screen.queryByTestId("sources-edit-submit")).toBeNull();
   expect(screen.queryByTestId("sources-edit-cancel")).toBeNull();
   const read = panel().getByTestId("source-read");
@@ -237,7 +237,7 @@ describe.each(KINDS)("$name, created and its tables registered", ({ type, made, 
     // The person's own action opens the edit form, on the same sections.
     await userEvent.click(panel().getByTestId("source-detail-edit"));
     expect(await panel().findByTestId("sources-edit-submit")).toBeInTheDocument();
-    expect(panel().getByTestId("source-section-connection")).toBeInTheDocument();
+    expect(panel().getByTestId("source-section-overview")).toBeInTheDocument();
   });
 
   it("shows the source read when the panel is closed on Review samples and the source opened again", async () => {
@@ -264,7 +264,7 @@ describe.each(KINDS)(
       expectReadView(made.id);
       await userEvent.click(panel().getByTestId("source-detail-edit"));
       expect(await panel().findByTestId("sources-edit-submit")).toBeInTheDocument();
-      expect(panel().getByTestId("source-section-connection")).toBeInTheDocument();
+      expect(panel().getByTestId("source-section-overview")).toBeInTheDocument();
     });
 
     it("shows the source read when the panel is closed on Register tables and the source opened again", async () => {

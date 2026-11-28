@@ -249,7 +249,7 @@ export function SourcesPage() {
       [searchNarrowed],
     ),
   );
-  const section = (detail.tab ?? "connection") as SourceSection;
+  const section = (detail.tab ?? "overview") as SourceSection;
   const setSection = detail.setTab;
   const expanded = detail.id;
   // The form's sections that have fields for the source's kind (reported by the form as drawn).
@@ -1821,9 +1821,9 @@ export function SourcesPage() {
       ((s: Source) => {
         const shown = shownSourceSections(s.type, formSections);
         // A section the source's kind does not have is not in view; its first is.
-        const inView: SourceSection = shown.includes(section) ? section : "connection";
+        const inView: SourceSection = shown.includes(section) ? section : "overview";
         const sectioned = (node: ReactNode) => (
-          <FormSections active={inView} fallback="connection" onSections={noteFormSections}>
+          <FormSections active={inView} fallback="overview" onSections={noteFormSections}>
             {node}
           </FormSections>
         );
@@ -1858,9 +1858,12 @@ export function SourcesPage() {
                 />
               </PanelStrip>
             )}
-            <PanelStrip>
-              <SourceSectionTabs value={inView} shown={shown} onChange={setSection} />
-            </PanelStrip>
+            {/* REQ-2366: a panel with one section fits as it is, without tabs. */}
+            {shown.length > 1 && (
+              <PanelStrip>
+                <SourceSectionTabs value={inView} shown={shown} onChange={setSection} />
+              </PanelStrip>
+            )}
             {inView === "tables" && <SourceTablesList sourceId={s.id} tables={registeredTables} />}
             {inView === "operations" && <SourceOperations sourceId={s.id} type={s.type} />}
             {editingSourceId === s.id ? (

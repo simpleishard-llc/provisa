@@ -9,21 +9,33 @@
 // permission from the copyright holder.
 
 /**
- * A source's details, in sections: the same tabs in its read view and its edit form. Connection,
- * Authentication and Load are its form's fields; Tables lists the tables registered from it;
- * Operations its commands and APIs, for the kinds of source that have them.
+ * A source's details, in sections: the same tabs in its read view and its edit form (REQ-2366).
+ * Overview is what the source is: its name, type, connection and status. Authentication, Settings
+ * (the kind's own settings: a profiler's schedule, drift and dependence; a file crawler's Excel
+ * hints; a code source's code host), Load and Governance (naming, allowed domains) are its form's
+ * fields; Tables lists the tables registered from it; Operations its commands and APIs, for the
+ * kinds of source that have them.
  */
-export type SourceSection = "connection" | "authentication" | "load" | "tables" | "operations";
+export type SourceSection =
+  "overview" | "authentication" | "settings" | "load" | "governance" | "tables" | "operations";
 export const SOURCE_SECTIONS: SourceSection[] = [
-  "connection",
+  "overview",
   "authentication",
+  "settings",
   "load",
+  "governance",
   "tables",
   "operations",
 ];
 
 /** The form's sections: its fields are in one of these, the first unless marked otherwise. */
-export const FORM_SECTIONS: SourceSection[] = ["connection", "authentication", "load"];
+export const FORM_SECTIONS: SourceSection[] = [
+  "overview",
+  "authentication",
+  "settings",
+  "load",
+  "governance",
+];
 
 /** The kinds of source whose operations (commands, APIs) are their own: they have Operations. */
 export const OPERATIONS_TYPES: ReadonlySet<string> = new Set([

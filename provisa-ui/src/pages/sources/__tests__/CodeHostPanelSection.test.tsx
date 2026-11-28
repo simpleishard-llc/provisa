@@ -52,19 +52,20 @@ function Saved({ active }: { active: SourceSection }) {
     code_content_hash: "h".repeat(64),
   });
   return (
-    <FormSections active={active} fallback="connection" onSections={() => {}}>
+    <FormSections active={active} fallback="overview" onSections={() => {}}>
       <CodeSourceFields type="python" sourceId="rates" fields={fields} setFields={setFields} />
     </FormSections>
   );
 }
 
 describe("a saved code source's remote host panel", () => {
-  it("is on the Connection tab", async () => {
-    renderInForm(<Saved active="connection" />);
+  // REQ-2366: the code host is the kind's own settings, on the Settings tab.
+  it("is on the Settings tab", async () => {
+    renderInForm(<Saved active="settings" />);
     expect(await screen.findByTestId("code-host")).toBeInTheDocument();
   });
 
-  it.each(SOURCE_SECTIONS.filter((s) => s !== "connection"))("is not on the %s tab", async (s) => {
+  it.each(SOURCE_SECTIONS.filter((s) => s !== "settings"))("is not on the %s tab", async (s) => {
     renderInForm(<Saved active={s} />);
     await waitFor(() => expect(screen.queryByTestId("code-host")).toBeNull());
   });

@@ -8801,7 +8801,6 @@
   "de/sourceSections.json::sourceSections.commandKind": "Kind",
   "de/sourceSections.json::sourceSections.commandName": "Command",
   "de/sourceSections.json::sourceSections.commands": "Commands",
-  "de/sourceSections.json::sourceSections.connection": "Connection",
   "de/sourceSections.json::sourceSections.label": "Source sections",
   "de/sourceSections.json::sourceSections.load": "Load",
   "de/sourceSections.json::sourceSections.operations": "Operations",
@@ -11593,5 +11592,8 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data"
+  "de/yourData.json::yourData.title": "Your data",
+  "de/sourceSections.json::sourceSections.overview": "Overview",
+  "de/sourceSections.json::sourceSections.settings": "Settings",
+  "de/sourceSections.json::sourceSections.governance": "Governance"
 }

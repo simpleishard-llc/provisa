@@ -12,7 +12,7 @@ import { NumberInput, Select, TextInput } from "@mantine/core";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { DRIFT_SEASONS, PROFILER_DEFAULTS } from "./profilerMapping";
-import { FormField, FormFold, FormFolds } from "../../components/form/FormLayout";
+import { FormField, FormFold, FormFolds, FormSection } from "../../components/form/FormLayout";
 
 // A run default edited as a number: its mapping key, its i18n stem, whether it is whole, its minimum.
 type NumberField = { key: string; stem: string; whole: boolean; min: number };
@@ -34,7 +34,8 @@ const DEPENDENCE_FIELDS: NumberField[] = [
 // budget above which a run profiles a sample (empty: every row), the low-cardinality threshold, the
 // drift window, season and thresholds, the dependence bounds, and the rows sampled for classification
 // (REQ-2147), each defaulted here for a new profiler. All travel in the
-// source's mapping (provisa/profiler/source.py profiler_settings).
+// source's mapping (provisa/profiler/source.py profiler_settings). They are the kind's own settings:
+// a detail panel's Settings tab (REQ-2366).
 export function ProfilerFormSection({
   authFields,
   setAuthFields,
@@ -65,66 +66,68 @@ export function ProfilerFormSection({
     </FormField>
   );
   return (
-    <FormField size="full">
-      <FormFolds id="profiler-form-groups">
-        <FormFold value="schedule" title={t("profilerFormSection.groupSchedule")} defaultOpen>
-          <FormField hint={t("profilerFormSection.cronDescription")} size="medium">
-            <TextInput
-              label={t("profilerFormSection.cronLabel")}
-              placeholder="0 3 * * *"
-              required
-              value={authFields.cron ?? ""}
-              onChange={(e) => setAuthFields({ ...authFields, cron: e.currentTarget.value })}
-              data-testid="profiler-cron-input"
-            />
-          </FormField>
-          <FormField help={t("profilerFormSection.sampleDescription")} size="medium">
-            <NumberInput
-              label={t("profilerFormSection.sampleLabel")}
-              placeholder={t("profilerFormSection.samplePlaceholder")}
-              min={1}
-              allowDecimal={false}
-              value={authFields.sample_above_cells ?? ""}
-              onChange={(v) =>
-                setAuthFields({ ...authFields, sample_above_cells: v === "" ? "" : String(v) })
-              }
-              data-testid="profiler-sample-input"
-            />
-          </FormField>
-          {numberInput({
-            key: "low_cardinality_max",
-            stem: "lowCardinality",
-            whole: true,
-            min: 1,
-          })}
-          {numberInput({
-            key: "classification_sample",
-            stem: "classificationSample",
-            whole: true,
-            min: 1,
-          })}
-        </FormFold>
-        <FormFold value="drift" title={t("profilerFormSection.groupDrift")}>
-          <FormField help={t("profilerFormSection.driftSeasonDescription")} size="medium">
-            <Select
-              label={t("profilerFormSection.driftSeasonLabel")}
-              required
-              allowDeselect={false}
-              data={DRIFT_SEASONS.map((s) => ({
-                value: s,
-                label: t(`profilerFormSection.driftSeason_${s}`),
-              }))}
-              value={authFields.drift_season ?? null}
-              onChange={(v) => v != null && setAuthFields({ ...authFields, drift_season: v })}
-              data-testid="profiler-drift_season-input"
-            />
-          </FormField>
-          {DRIFT_FIELDS.map(numberInput)}
-        </FormFold>
-        <FormFold value="dependence" title={t("profilerFormSection.groupDependence")}>
-          {DEPENDENCE_FIELDS.map(numberInput)}
-        </FormFold>
-      </FormFolds>
-    </FormField>
+    <FormSection id="settings">
+      <FormField size="full">
+        <FormFolds id="profiler-form-groups">
+          <FormFold value="schedule" title={t("profilerFormSection.groupSchedule")} defaultOpen>
+            <FormField hint={t("profilerFormSection.cronDescription")} size="medium">
+              <TextInput
+                label={t("profilerFormSection.cronLabel")}
+                placeholder="0 3 * * *"
+                required
+                value={authFields.cron ?? ""}
+                onChange={(e) => setAuthFields({ ...authFields, cron: e.currentTarget.value })}
+                data-testid="profiler-cron-input"
+              />
+            </FormField>
+            <FormField help={t("profilerFormSection.sampleDescription")} size="medium">
+              <NumberInput
+                label={t("profilerFormSection.sampleLabel")}
+                placeholder={t("profilerFormSection.samplePlaceholder")}
+                min={1}
+                allowDecimal={false}
+                value={authFields.sample_above_cells ?? ""}
+                onChange={(v) =>
+                  setAuthFields({ ...authFields, sample_above_cells: v === "" ? "" : String(v) })
+                }
+                data-testid="profiler-sample-input"
+              />
+            </FormField>
+            {numberInput({
+              key: "low_cardinality_max",
+              stem: "lowCardinality",
+              whole: true,
+              min: 1,
+            })}
+            {numberInput({
+              key: "classification_sample",
+              stem: "classificationSample",
+              whole: true,
+              min: 1,
+            })}
+          </FormFold>
+          <FormFold value="drift" title={t("profilerFormSection.groupDrift")}>
+            <FormField help={t("profilerFormSection.driftSeasonDescription")} size="medium">
+              <Select
+                label={t("profilerFormSection.driftSeasonLabel")}
+                required
+                allowDeselect={false}
+                data={DRIFT_SEASONS.map((s) => ({
+                  value: s,
+                  label: t(`profilerFormSection.driftSeason_${s}`),
+                }))}
+                value={authFields.drift_season ?? null}
+                onChange={(v) => v != null && setAuthFields({ ...authFields, drift_season: v })}
+                data-testid="profiler-drift_season-input"
+              />
+            </FormField>
+            {DRIFT_FIELDS.map(numberInput)}
+          </FormFold>
+          <FormFold value="dependence" title={t("profilerFormSection.groupDependence")}>
+            {DEPENDENCE_FIELDS.map(numberInput)}
+          </FormFold>
+        </FormFolds>
+      </FormField>
+    </FormSection>
   );
 }

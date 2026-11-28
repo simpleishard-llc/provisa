@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "स्रोत के अनुभाग",
-    "connection": "कनेक्शन",
+    "overview": "अवलोकन",
     "authentication": "प्रमाणीकरण",
+    "settings": "सेटिंग्स",
     "load": "लोड",
+    "governance": "गवर्नेंस",
     "tables": "तालिकाएँ",
     "operations": "संचालन",
     "tableName": "तालिका",

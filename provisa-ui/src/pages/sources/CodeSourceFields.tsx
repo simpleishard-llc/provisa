@@ -538,8 +538,8 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
         )}
       </CodeLocked>
       {saved && (
-        // A fold carries no section, so the panel is placed in the Connection section itself.
-        <FormSection id="connection">
+        // A fold carries no section: the code host is the kind's own settings (REQ-2366).
+        <FormSection id="settings">
           <CodeHostPanel
             orgId={activeOrgId as string}
             sourceId={sourceId as string}

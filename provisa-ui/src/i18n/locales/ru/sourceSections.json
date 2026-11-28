@@ -1,9 +1,11 @@
 {
   "sourceSections": {
     "label": "Разделы источника",
-    "connection": "Подключение",
+    "overview": "Обзор",
     "authentication": "Аутентификация",
+    "settings": "Настройки",
     "load": "Загрузка",
+    "governance": "Управление",
     "tables": "Таблицы",
     "operations": "Операции",
     "tableName": "Таблица",
