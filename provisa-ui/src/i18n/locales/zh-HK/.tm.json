@@ -8812,7 +8812,7 @@
   "zh-HK/sourceSetup.json::sourceSetup.complete": "Setup complete",
   "zh-HK/sourceSetup.json::sourceSetup.connect": "Connect source",
   "zh-HK/sourceSetup.json::sourceSetup.createRelationships": "Create relationships",
-  "zh-HK/sourceSetup.json::sourceSetup.done": "Done",
+  "zh-HK/sourceSetup.json::sourceSetup.reviewedData": "Reviewed data",
   "zh-HK/sourceSetup.json::sourceSetup.finishLater": "Finish later",
   "zh-HK/sourceSetup.json::sourceSetup.label": "Source setup",
   "zh-HK/sourceSetup.json::sourceSetup.newTablesHint_one": "{{count}} table registered since setup has no relationship.",

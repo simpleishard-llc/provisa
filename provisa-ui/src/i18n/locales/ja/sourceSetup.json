@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "リレーションシップの作成にはリレーションシップ作成の権限が必要です。そのままテーブルのクエリに進んでください。",
     "complete": "セットアップ完了",
     "skipped": "スキップ済み",
-    "done": "完了",
+    "reviewedData": "データを確認済み",
     "runAgain": "セットアップを再実行",
     "nothingToQueryHint": "クエリできる登録済みテーブルはありません。",
     "newTablesHint_one": "セットアップ後に登録された {{count}} 個のテーブルにリレーションシップがありません。",

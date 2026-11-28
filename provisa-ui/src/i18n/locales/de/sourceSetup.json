@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "Zum Erstellen von Beziehungen ist das Recht zum Erstellen von Beziehungen nötig. Fragen Sie die Tabellen direkt ab.",
     "complete": "Einrichtung abgeschlossen",
     "skipped": "Übersprungen",
-    "done": "Fertig",
+    "reviewedData": "Daten geprüft",
     "runAgain": "Einrichtung erneut ausführen",
     "nothingToQueryHint": "Es sind keine Tabellen zum Abfragen registriert.",
     "newTablesHint_one": "{{count}} seit der Einrichtung registrierte Tabelle hat keine Beziehung.",

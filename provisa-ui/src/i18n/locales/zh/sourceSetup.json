@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "创建关系需要创建关系的权限。请直接查询这些表。",
     "complete": "设置完成",
     "skipped": "已跳过",
-    "done": "完成",
+    "reviewedData": "已查看数据",
     "runAgain": "重新运行设置",
     "nothingToQueryHint": "没有可查询的已注册表。",
     "newTablesHint_one": "设置后注册的 {{count}} 个表没有关系。",

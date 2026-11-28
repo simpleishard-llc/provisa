@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "יצירת קשרים דורשת את ההרשאה ליצירת קשרים. אפשר להמשיך ולתשאל את הטבלאות.",
     "complete": "ההגדרה הושלמה",
     "skipped": "דולג",
-    "done": "סיום",
+    "reviewedData": "הנתונים נסקרו",
     "runAgain": "הפעל הגדרה שוב",
     "nothingToQueryHint": "אין טבלאות רשומות לשאילתה.",
     "newTablesHint_one": "לטבלה {{count}} שנרשמה מאז ההגדרה אין קשר.",
