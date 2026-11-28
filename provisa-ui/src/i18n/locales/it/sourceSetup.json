@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "Per creare relazioni serve il diritto di creare relazioni. Passa a interrogare le tabelle.",
     "complete": "Configurazione completata",
     "skipped": "Saltato",
-    "done": "Fatto",
+    "reviewedData": "Dati rivisti",
     "runAgain": "Esegui di nuovo la configurazione",
     "nothingToQueryHint": "Nessuna tabella registrata da interrogare.",
     "newTablesHint_one": "{{count}} tabella registrata dopo la configurazione non ha relazioni.",

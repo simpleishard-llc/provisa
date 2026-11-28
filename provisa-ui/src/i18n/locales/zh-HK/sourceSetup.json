@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "建立關係需要建立關係的權限。請直接查詢這些表格。",
     "complete": "設定完成",
     "skipped": "已略過",
-    "done": "完成",
+    "reviewedData": "已查看數據",
     "runAgain": "重新執行設定",
     "nothingToQueryHint": "沒有可查詢的已註冊表格。",
     "newTablesHint_one": "設定後註冊的 {{count}} 個表格沒有關係。",

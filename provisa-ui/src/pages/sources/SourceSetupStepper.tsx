@@ -23,9 +23,9 @@
 // pinned head, PanelActions): the step's primary action, Skip step where the step may be skipped,
 // and Finish later at the end. Register tables' primary is the form's own Register N tables, and it
 // has no Skip step: the later steps read the tables it registers. Review samples shows each
-// table's first rows as a tab and is done once every tab has been opened, or on Done (its Query it
+// table's first rows as a tab and is done once every tab has been opened, or on Reviewed data (its Query it
 // link opens the query explorer, which decides it too, recorded before it opens, so returning
-// resumes at the next step); it has Done and Skip step. Discover relationships has Create relationships (a review, decided either
+// resumes at the next step); it has Reviewed data and Skip step. Discover relationships has Create relationships (a review, decided either
 // way after a run, found or none found) and Skip step. Finish later closes the flow and keeps what
 // is recorded. With every step decided the strip collapses to one "Setup complete" line with Run
 // setup again; it never reopens on its own, but tables registered since, related to nothing, show
@@ -342,7 +342,7 @@ export function SourceSetupStepper({
       {current && shown === REVIEW_SAMPLES && (
         <>
           <Button onClick={() => decideQuery("done")} data-testid="source-setup-done">
-            {t("sourceSetup.done")}
+            {t("sourceSetup.reviewedData")}
           </Button>
           <Button onClick={() => decideQuery("skipped")} data-testid="source-setup-skip">
             {t("sourceSetup.skipStep")}

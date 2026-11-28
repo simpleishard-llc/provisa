@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "Para crear relaciones se necesita el derecho de crear relaciones. Continúe y consulte las tablas.",
     "complete": "Configuración completa",
     "skipped": "Omitido",
-    "done": "Hecho",
+    "reviewedData": "Datos revisados",
     "runAgain": "Volver a ejecutar la configuración",
     "nothingToQueryHint": "No hay tablas registradas para consultar.",
     "newTablesHint_one": "{{count}} tabla registrada desde la configuración no tiene relación.",

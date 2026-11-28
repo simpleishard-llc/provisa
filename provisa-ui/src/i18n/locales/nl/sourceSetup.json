@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "Voor het maken van relaties is het recht om relaties te maken nodig. Ga verder en bevraag de tabellen.",
     "complete": "Instellen voltooid",
     "skipped": "Overgeslagen",
-    "done": "Klaar",
+    "reviewedData": "Gegevens bekeken",
     "runAgain": "Instellen opnieuw uitvoeren",
     "nothingToQueryHint": "Er zijn geen tabellen geregistreerd om te bevragen.",
     "newTablesHint_one": "{{count}} tabel die na het instellen is geregistreerd, heeft geen relatie.",

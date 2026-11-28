@@ -441,7 +441,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     expect(screen.queryByTestId("register-form")).toBeNull();
   });
 
-  it("Review samples: Done, Skip step and Finish later, in that order, in the head", () => {
+  it("Review samples: Reviewed data, Skip step and Finish later, in that order, in the head", () => {
     tables = [table(11, "pg", "orders"), table(12, "pg", "lines"), table(5, "other", "people")];
     renderStepper({ open: true });
     expect(active()).toBe("2");
@@ -451,7 +451,9 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
       "source-setup-skip",
       "source-setup-finish-later",
     ]);
-    expect(head().getByTestId("source-setup-done")).toHaveTextContent("Done");
+    // REQ-2234 (amended 2026-11-28): the button completing Review samples reads Reviewed data.
+    expect(head().getByTestId("source-setup-done")).toHaveTextContent(/^Reviewed data$/);
+    expect(head().queryByText("Done")).toBeNull();
     expect(head().getByTestId("source-setup-skip")).toHaveTextContent("Skip step");
     expectRemovedGone();
   });
@@ -481,7 +483,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("nothing to relate: says so on Review samples, and Done ends setup", async () => {
+  it("nothing to relate: says so on Review samples, and Reviewed data ends setup", async () => {
     tables = [table(11, "pg", "orders")];
     const { onClose } = renderStepper({ open: true });
     expect(screen.getByTestId("source-setup-relate-note")).toHaveTextContent(
@@ -496,7 +498,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("a source whose tables were recorded skipped: nothing to query, Done finishes", async () => {
+  it("a source whose tables were recorded skipped: nothing to query, Reviewed data finishes", async () => {
     tables = [table(5, "other", "people")];
     held = { ...NONE, tables: "skipped" };
     renderStepper({ open: true });
@@ -516,7 +518,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
   // relationships that already touch the source's tables do not decide it (the review runs against
   // every table in the model and can find more).
   it.each([
-    ["Done", "source-setup-done", "done"],
+    ["Reviewed data", "source-setup-done", "done"],
     ["Skip step", "source-setup-skip", "skipped"],
   ])(
     "Review samples: %s with relationships already present goes on to Discover relationships",
@@ -556,7 +558,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
   });
 
   it.each([
-    ["Done", "source-setup-done", "done"],
+    ["Reviewed data", "source-setup-done", "done"],
     ["Skip step", "source-setup-skip", "skipped"],
   ])(
     "Review samples: %s with relationships present but fewer than two tables ends the flow",
@@ -575,7 +577,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
   );
 
   it.each([
-    ["Done", "source-setup-done", "done"],
+    ["Reviewed data", "source-setup-done", "done"],
     ["Skip step", "source-setup-skip", "skipped"],
   ])(
     "Review samples: %s with relationships present, without create_relationship, ends the flow",
@@ -594,7 +596,7 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     },
   );
 
-  it("Review samples: Done with relationships to discover goes on to Discover relationships", async () => {
+  it("Review samples: Reviewed data with relationships to discover goes on to Discover relationships", async () => {
     tables = [table(11, "pg", "orders"), table(5, "other", "people")];
     renderStepper({ open: true });
     await press("source-setup-done");
@@ -605,6 +607,10 @@ describe("SourceSetupStepper opened: the choices are the panel's command bar", (
     });
     expect(active()).toBe("3");
     expect(head().getByTestId("source-setup-skip")).toBeInTheDocument();
+    // REQ-2234 (amended 2026-11-28): Reviewed data is Review samples' own wording; Discover
+    // relationships keeps its Create relationships.
+    expect(head().getByTestId("source-setup-relate")).toHaveTextContent(/^Create relationships$/);
+    expect(head().queryByText("Reviewed data")).toBeNull();
   });
 
   it("every sample opened records Review samples done and goes on to Discover relationships", async () => {
