@@ -68,7 +68,11 @@ export function TableLoadSection({
     <>
       {shownPolicy && <RefreshPolicyAlert policy={shownPolicy} />}
       <FormLayout className="form-card" data-testid="table-section-load-panel">
-        <FormField help={t("tableEditForm.changeSignalHelp")} size="medium">
+        <FormField
+          docs="configuration/#freshness-and-load-who-decides"
+          help={t("tableEditForm.changeSignalHelp")}
+          size="medium"
+        >
           <Select
             label={t("tableEditForm.changeSignalLabel")}
             data={changeSignalChoices(t)}
@@ -118,7 +122,11 @@ export function TableLoadSection({
             const caps = sourceProbeTypes(src?.type);
             if (caps.length === 0) return null;
             return (
-              <FormField help={t("tableEditForm.probeTypeHelp")} size="medium">
+              <FormField
+                docs="configuration/#freshness-and-load-who-decides"
+                help={t("tableEditForm.probeTypeHelp")}
+                size="medium"
+              >
                 <Select
                   label={t("tableEditForm.probeTypeLabel")}
                   data={[
@@ -146,7 +154,11 @@ export function TableLoadSection({
             );
           })()}
         {(editingTable.changeSignal === "probe" || editingTable.changeSignal === "ttl_probe") && (
-          <FormField help={t("tableEditForm.freshnessProbeHelp")} size="medium">
+          <FormField
+            docs="configuration/#freshness-and-load-who-decides"
+            help={t("tableEditForm.freshnessProbeHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("tableEditForm.freshnessProbeLabel")}
               value={editingTable.probeQuery ?? ""}

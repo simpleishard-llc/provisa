@@ -82,7 +82,11 @@ export function SparqlFormSection({
         />
       </FormField>
       {authFields.reasoner && (
-        <FormField size="long" help={t("sourceFormFieldsExtended.axiomsHint")}>
+        <FormField
+          size="long"
+          docs="sources/#reasoner"
+          help={t("sourceFormFieldsExtended.axiomsHint")}
+        >
           <CodeEditorField
             required
             label={t("sourceFormFieldsExtended.axioms")}

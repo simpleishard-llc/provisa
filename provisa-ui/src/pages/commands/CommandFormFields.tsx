@@ -404,6 +404,7 @@ export function CommandFormFields({
               )}
               {isStatement && (
                 <FormField
+                  docs="commands/#creating-command-bindings-for-a-library-you-already-use"
                   help={t("commandFormFields.bindingSqlHint", { placeholder: "{{name}}" })}
                   size="long"
                 >
@@ -434,6 +435,7 @@ export function CommandFormFields({
                     />
                   </FormField>
                   <FormField
+                    docs="commands/#native-sql-on-a-relational-source"
                     help={t("commandFormFields.nativeSqlHint", { placeholder: "{{name}}" })}
                     size="long"
                   >
@@ -453,6 +455,7 @@ export function CommandFormFields({
               )}
               {isTemplate && (
                 <FormField
+                  docs="commands/#creating-command-bindings-for-a-library-you-already-use"
                   help={t("commandFormFields.bindingTemplateHint", { placeholder: "{name}" })}
                   size="long"
                 >
@@ -483,7 +486,11 @@ export function CommandFormFields({
                 // The code takes a row of its own, its dependency list beneath it, as in the code
                 // source form (CodeSourceFields), whose editor and labels these are.
                 <FieldGroup row>
-                  <FormField size="full" help={t("commandFormFields.enteredCodeHint")}>
+                  <FormField
+                    size="full"
+                    docs="commands/#host-code"
+                    help={t("commandFormFields.enteredCodeHint")}
+                  >
                     <CodeEditorField
                       required
                       label={t("codeSourceFields.code")}
@@ -494,7 +501,11 @@ export function CommandFormFields({
                       data-testid="command-entered-code"
                     />
                   </FormField>
-                  <FormField size="long" help={t("codeSourceFields.dependenciesHint_python")}>
+                  <FormField
+                    size="long"
+                    docs="code-sources/#installing-dependencies"
+                    help={t("codeSourceFields.dependenciesHint_python")}
+                  >
                     <Textarea
                       label={t("codeSourceFields.dependencies")}
                       placeholder={t("codeSourceFields.dependenciesPlaceholder_python")}
@@ -509,7 +520,11 @@ export function CommandFormFields({
                       data-testid="command-entered-dependencies"
                     />
                   </FormField>
-                  <FormField size="medium" help={t("commandFormFields.enteredFunctionHint")}>
+                  <FormField
+                    size="medium"
+                    docs="commands/#host-code"
+                    help={t("commandFormFields.enteredFunctionHint")}
+                  >
                     <TextInput
                       label={t("commandFormFields.functionName")}
                       required
@@ -528,7 +543,11 @@ export function CommandFormFields({
                       !isSourceOperation &&
                       !declaresItsShape &&
                       !nativeSql && (
-                        <FormField help={t("commandFormFields.materializeHint")} size="long">
+                        <FormField
+                          docs="commands/#kind-and-written-table"
+                          help={t("commandFormFields.materializeHint")}
+                          size="long"
+                        >
                           <Switch
                             label={t("commandFormFields.materialize")}
                             checked={form.materialize}
@@ -589,7 +608,11 @@ export function CommandFormFields({
               <>
                 {!declaresItsShape && (
                   <FormLayout>
-                    <FormField help={t("commandFormFields.writesTableHint")} size="medium">
+                    <FormField
+                      docs="commands/#writes-table"
+                      help={t("commandFormFields.writesTableHint")}
+                      size="medium"
+                    >
                       <Select
                         label={t("commandFormFields.writesTable")}
                         placeholder={t("commandFormFields.selectTable")}
@@ -608,7 +631,11 @@ export function CommandFormFields({
                     {/* REQ-1986: a registered source operation that reads rows is also a table
                         while this is on; the table is derived from the function. */}
                     {form.exposedAsTable !== null && (
-                      <FormField help={t("commandFormFields.exposedAsTableHint")} size="short">
+                      <FormField
+                        docs="commands/#a-query-reads-and-a-mutation-writes"
+                        help={t("commandFormFields.exposedAsTableHint")}
+                        size="short"
+                      >
                         <Switch
                           label={t("commandFormFields.exposedAsTable")}
                           checked={form.exposedAsTable}
@@ -619,7 +646,11 @@ export function CommandFormFields({
                         />
                       </FormField>
                     )}
-                    <FormField help={t("commandFormFields.requiresApprovalHint")} size="short">
+                    <FormField
+                      docs="commands/#approval"
+                      help={t("commandFormFields.requiresApprovalHint")}
+                      size="short"
+                    >
                       <Switch
                         label={t("commandFormFields.requiresApproval")}
                         checked={form.requiresApproval}
@@ -695,7 +726,11 @@ export function CommandFormFields({
               <>
                 <FormLayout>
                   <FormChecks>
-                    <FormField help={t("commandFormFields.requiresApprovalHint")} size="short">
+                    <FormField
+                      docs="commands/#approval"
+                      help={t("commandFormFields.requiresApprovalHint")}
+                      size="short"
+                    >
                       <Switch
                         label={t("commandFormFields.requiresApproval")}
                         checked={form.requiresApproval}
@@ -806,7 +841,11 @@ export function CommandFormFields({
             </FormField>
             {entered && (
               // What the declared function is, read from the code when the command is saved.
-              <FormField size="full" help={t("commandFormFields.enteredDeclarationHint")}>
+              <FormField
+                size="full"
+                docs="commands/#code-source-declarations"
+                help={t("commandFormFields.enteredDeclarationHint")}
+              >
                 <DetailFields
                   testId="command-entered-declaration"
                   fields={[

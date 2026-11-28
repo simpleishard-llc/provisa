@@ -447,7 +447,11 @@ export function RelationshipDetail({
             </FormField>
             {/* REQ-2141: the server holds the rule (one term grounds both tables, 1:1 on keys)
                 and says why when it refuses. */}
-            <FormField size="short" help={t("relationshipRow.sameEntityHint")}>
+            <FormField
+              size="short"
+              docs="ontology/#the-same-entity-in-several-tables"
+              help={t("relationshipRow.sameEntityHint")}
+            >
               <Checkbox
                 label={t("relationshipRow.sameEntity")}
                 checked={editingRel.sameEntity}

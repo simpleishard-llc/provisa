@@ -28,7 +28,6 @@ import {
 } from "react";
 import { Divider, Text } from "@mantine/core";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
-import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
@@ -38,7 +37,8 @@ import { useHelpNaming } from "./useHelpNaming";
 import { CancelButton } from "./CancelButton";
 import { SaveButton } from "./SaveButton";
 import { usePendingPress } from "./usePendingPress";
-import { Tip } from "../Tip";
+import { FieldHelp } from "./FieldHelp";
+import type { DocsTarget } from "../docsTarget";
 import { readValue } from "./readValue";
 import type { DetailField } from "../detail/DetailFields";
 import {
@@ -241,11 +241,14 @@ export function RequiredMark() {
 export function LabelWithHelp({
   label,
   help,
+  docs,
   required = false,
   textId,
 }: {
   label: ReactNode;
   help: string;
+  /** The docs section that explains the field, linked at the end of the (?) card. */
+  docs?: DocsTarget;
   required?: boolean;
   textId?: string;
 }) {
@@ -255,14 +258,7 @@ export function LabelWithHelp({
         <span id={textId}>{label}</span>
         {required && <RequiredMark />}
       </span>
-      {/* The one tooltip of the application. It opens at once: the (?) exists only to be asked,
-          so nothing is gained by waiting. Its name already is the help, so it is not also its
-          description. */}
-      <Tip text={help} openDelay={0} named>
-        <span className="form-help" role="img" tabIndex={0} aria-label={help}>
-          <CircleHelp size={14} aria-hidden />
-        </span>
-      </Tip>
+      <FieldHelp text={help} docs={docs} />
     </span>
   );
 }
@@ -284,6 +280,7 @@ export function FormField({
   size,
   hint,
   help,
+  docs,
   section,
   afterLabel = false,
   className,
@@ -297,6 +294,8 @@ export function FormField({
   afterLabel?: boolean;
   hint?: string;
   help?: string;
+  /** The docs section that explains the field: the (?) card ends with a link to it. */
+  docs?: DocsTarget;
   style?: CSSProperties;
   /** The section of a sectioned form (`FormSections`) the field is in; its `FormSection`'s, else
    *  the form's first, when not given. */
@@ -342,6 +341,7 @@ export function FormField({
               <LabelWithHelp
                 label={control.props.label}
                 help={help}
+                docs={docs}
                 required={control.props.required === true}
                 textId={textId}
               />

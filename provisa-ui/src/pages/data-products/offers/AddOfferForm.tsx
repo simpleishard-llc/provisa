@@ -280,6 +280,7 @@ export function AddOfferForm({
         </FormField>
         <FormField
           size="short"
+          docs="data-products/#offers"
           help={synthetic ? t("dataProductOffers.syntheticNoProfiles") : undefined}
         >
           <Checkbox
@@ -292,6 +293,7 @@ export function AddOfferForm({
         </FormField>
         <FormField
           size="short"
+          docs="data-products/#offers"
           help={publicData ? t("dataProductOffers.openHint") : t("dataProductOffers.openNotPublic")}
         >
           <Checkbox

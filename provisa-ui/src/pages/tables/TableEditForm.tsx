@@ -307,6 +307,7 @@ export function TableEditForm({
                   <DiscoverColumnsField
                     checked={editingTable.discover === true}
                     onChange={(discover) => setEditingTable({ ...editingTable, discover })}
+                    docs="configuration/#tables"
                     help={t("tableEditForm.discoverHint")}
                   />
                 </FormChecks>

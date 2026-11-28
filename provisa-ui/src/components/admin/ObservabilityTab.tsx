@@ -375,7 +375,11 @@ function OtelSettingsSection({
 
         <Tabs.Panel value="exporter">
           <FormLayout>
-            <FormField help={t("observabilityTab.endpointHelp")} size="long">
+            <FormField
+              docs="configuration/#sending-telemetry-to-your-own-provider"
+              help={t("observabilityTab.endpointHelp")}
+              size="long"
+            >
               <TextInput
                 label={t("observabilityTab.endpointLabel")}
                 value={otel.endpoint}
@@ -391,7 +395,11 @@ function OtelSettingsSection({
                 placeholder="provisa"
               />
             </FormField>
-            <FormField help={t("observabilityTab.sampleRateHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.sampleRateHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.sampleRateLabel")}
                 min={0}
@@ -421,7 +429,12 @@ function OtelSettingsSection({
           <FormLayout>
             <FormChecks>
               {SUBSYSTEM_TRACE_KEYS.map((key) => (
-                <FormField help={t(`observabilityTab.subsystemHelp.${key}`)} size="short" key={key}>
+                <FormField
+                  docs="configuration/#telemetry-filters"
+                  help={t(`observabilityTab.subsystemHelp.${key}`)}
+                  size="short"
+                  key={key}
+                >
                   <Switch
                     data-testid={`subsystem-trace-${key}`}
                     label={t(`observabilityTab.subsystem.${key}`)}
@@ -460,7 +473,11 @@ function OtelSettingsSection({
                 placeholder="* * * * *"
               />
             </FormField>
-            <FormField help={t("observabilityTab.compactBatchSizeHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.compactBatchSizeHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.compactBatchSizeLabel")}
                 min={1}
@@ -468,7 +485,11 @@ function OtelSettingsSection({
                 onChange={(v) => update("compact_batch_size", typeof v === "number" ? v : 0)}
               />
             </FormField>
-            <FormField help={t("observabilityTab.compactFileChunkHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.compactFileChunkHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.compactFileChunkLabel")}
                 min={1}
@@ -476,7 +497,11 @@ function OtelSettingsSection({
                 onChange={(v) => update("compact_file_chunk", typeof v === "number" ? v : 0)}
               />
             </FormField>
-            <FormField help={t("observabilityTab.opsSnapshotRetentionHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.opsSnapshotRetentionHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.opsSnapshotRetentionLabel")}
                 min={0}
@@ -486,7 +511,11 @@ function OtelSettingsSection({
                 }
               />
             </FormField>
-            <FormField help={t("observabilityTab.spanExportDelayHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.spanExportDelayHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.spanExportDelayLabel")}
                 min={0}
@@ -494,7 +523,11 @@ function OtelSettingsSection({
                 onChange={(v) => update("span_export_delay_millis", typeof v === "number" ? v : 0)}
               />
             </FormField>
-            <FormField help={t("observabilityTab.otlp2parquetMaxAgeHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.otlp2parquetMaxAgeHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.otlp2parquetMaxAgeLabel")}
                 min={0}
@@ -502,7 +535,11 @@ function OtelSettingsSection({
                 onChange={(v) => update("otlp2parquet_max_age_secs", typeof v === "number" ? v : 0)}
               />
             </FormField>
-            <FormField help={t("observabilityTab.collectorBatchTimeoutHelp")} size="short">
+            <FormField
+              docs="configuration/#observability"
+              help={t("observabilityTab.collectorBatchTimeoutHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("observabilityTab.collectorBatchTimeoutLabel")}
                 min={0}
@@ -520,7 +557,11 @@ function OtelSettingsSection({
             {t("observabilityTab.supportIntro")}
           </Text>
           <FormLayout>
-            <FormField help={t("observabilityTab.supportEndpointHelp")} size="long">
+            <FormField
+              docs="configuration/#support-endpoint"
+              help={t("observabilityTab.supportEndpointHelp")}
+              size="long"
+            >
               <TextInput
                 label={t("observabilityTab.supportEndpointLabel")}
                 value={otel.support_endpoint}

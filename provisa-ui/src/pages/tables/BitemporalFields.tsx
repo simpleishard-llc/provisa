@@ -44,6 +44,7 @@ export function BitemporalFields({
         <FormField
           size="medium"
           hint={t("tableEditForm.businessKeyHint")}
+          docs="bitemporal-views/#create-the-view"
           help={t("tableEditForm.businessKeyHelp")}
         >
           <MultiSelect
@@ -61,6 +62,7 @@ export function BitemporalFields({
         <FormField
           size="medium"
           hint={t("tableEditForm.validTimeHint")}
+          docs="bitemporal-views/#create-the-view"
           help={t("tableEditForm.validTimeHelp")}
         >
           <Select
@@ -77,6 +79,7 @@ export function BitemporalFields({
       <FormField
         size="medium"
         hint={t("tableEditForm.recordedTimeHint")}
+        docs="bitemporal-views/#create-the-view"
         help={t("tableEditForm.recordedTimeHelp")}
       >
         <Select

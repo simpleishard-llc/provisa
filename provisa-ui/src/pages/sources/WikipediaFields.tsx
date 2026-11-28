@@ -61,7 +61,11 @@ export function WikipediaFields({ fields, setFields }: Props) {
           {...text("wp_language")}
         />
       </FormField>
-      <FormField help={t("sourceFormFieldsExtended.wpMaxDepthHelp")} size="short">
+      <FormField
+        docs="sources/#wikipedia"
+        help={t("sourceFormFieldsExtended.wpMaxDepthHelp")}
+        size="short"
+      >
         <NumberInput
           label={t("sourceFormFieldsExtended.wpMaxDepth")}
           placeholder="1"
@@ -83,7 +87,11 @@ export function WikipediaFields({ fields, setFields }: Props) {
         />
       </FormField>
       <FormChecks>
-        <FormField help={t("sourceFormFieldsExtended.wpFollowSeeAlsoHelp")} size="long">
+        <FormField
+          docs="sources/#wikipedia"
+          help={t("sourceFormFieldsExtended.wpFollowSeeAlsoHelp")}
+          size="long"
+        >
           <Checkbox
             label={t("sourceFormFieldsExtended.wpFollowSeeAlso")}
             checked={followSeeAlso}
@@ -95,7 +103,11 @@ export function WikipediaFields({ fields, setFields }: Props) {
       {/* Asked only of an edition whose "See also" section Provisa cannot name, and in the
           operator's terms: the section's title as a page shows it. */}
       {!followSeeAlso && !WIKIPEDIA_KNOWN_SEE_ALSO.has(language) && (
-        <FormField help={t("sourceFormFieldsExtended.wpSeeAlsoHeadingHelp")} size="long">
+        <FormField
+          docs="sources/#wikipedia"
+          help={t("sourceFormFieldsExtended.wpSeeAlsoHeadingHelp")}
+          size="long"
+        >
           <TextInput
             label={t("sourceFormFieldsExtended.wpSeeAlsoHeading")}
             placeholder="Voir aussi"
@@ -109,7 +121,11 @@ export function WikipediaFields({ fields, setFields }: Props) {
           />
         </FormField>
       )}
-      <FormField help={t("sourceFormFieldsExtended.wpDirectoryHelp")} size="long">
+      <FormField
+        docs="sources/#wikipedia"
+        help={t("sourceFormFieldsExtended.wpDirectoryHelp")}
+        size="long"
+      >
         <TextInput
           label={t("sourceFormFieldsExtended.wpDirectory")}
           placeholder="/data/wikipedia"
@@ -126,7 +142,7 @@ export function WikipediaFields({ fields, setFields }: Props) {
               const description = t(`sourceFormFieldsExtended.wpCrawlHelp.${f.key}`);
               if (f.kind === "list") {
                 return (
-                  <FormField help={description} size="full" key={key}>
+                  <FormField docs="sources/#wikipedia" help={description} size="full" key={key}>
                     <Textarea
                       label={label}
                       placeholder={f.placeholder}
@@ -138,11 +154,11 @@ export function WikipediaFields({ fields, setFields }: Props) {
                 );
               }
               return f.kind === "number" ? (
-                <FormField help={description} size="short" key={key}>
+                <FormField docs="sources/#wikipedia" help={description} size="short" key={key}>
                   <NumberInput label={label} placeholder={f.placeholder} {...number(key)} />
                 </FormField>
               ) : (
-                <FormField help={description} size="medium" key={key}>
+                <FormField docs="sources/#wikipedia" help={description} size="medium" key={key}>
                   <TextInput label={label} placeholder={f.placeholder} {...text(key)} />
                 </FormField>
               );

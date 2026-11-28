@@ -366,7 +366,12 @@ export function SettingField({
   // field's label and its control.
   const name = t(`settings.${s.key}.label`);
   const label = (
-    <LabelWithHelp label={s.unit ? `${name} (${s.unit})` : name} help={help} textId={textId} />
+    <LabelWithHelp
+      label={s.unit ? `${name} (${s.unit})` : name}
+      docs="admin/#runtime-settings"
+      help={help}
+      textId={textId}
+    />
   );
   const canReset = s.editable && s.type !== "secret" && present(s.stored);
   const reset = canReset && (
@@ -406,7 +411,14 @@ export function SettingField({
     return (
       <FormField size="short" className="form-field--action">
         <Checkbox
-          label={<LabelWithHelp label={name} help={told} textId={textId} />}
+          label={
+            <LabelWithHelp
+              label={name}
+              docs="admin/#runtime-settings"
+              help={told}
+              textId={textId}
+            />
+          }
           aria-labelledby={textId}
           aria-description={told}
           checked={draft === "true"}

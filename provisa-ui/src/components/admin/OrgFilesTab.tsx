@@ -93,7 +93,7 @@ export function OrgFilesTab() {
             />
           </FormField>
         </FormChecks>
-        <FormField help={t("orgFilesTab.referenceHelp")} size="long">
+        <FormField docs="admin/#object-storage" help={t("orgFilesTab.referenceHelp")} size="long">
           <TextInput
             label={t("orgFilesTab.referenceLabel")}
             placeholder="${secret:provisa_files_key}"

@@ -28,7 +28,11 @@ export function RowMaterializeField({
 }) {
   const { t } = useTranslation();
   return (
-    <FormField size="long" help={t("rowMaterialize.help")}>
+    <FormField
+      size="long"
+      docs="configuration/#per-source-federation-hints"
+      help={t("rowMaterialize.help")}
+    >
       <Checkbox
         label={t("rowMaterialize.label")}
         checked={checked}

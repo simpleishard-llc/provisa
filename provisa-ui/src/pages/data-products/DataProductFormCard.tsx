@@ -222,7 +222,11 @@ export function DataProductFormCard({
                 data-testid="data-product-support-input"
               />
             </FormField>
-            <FormField size="medium" help={t("dataProductsTab.supportContactHelp")}>
+            <FormField
+              size="medium"
+              docs="data-products/#fields"
+              help={t("dataProductsTab.supportContactHelp")}
+            >
               <TextInput
                 label={t("dataProductsTab.supportContactLabel")}
                 value={form.supportContact}
@@ -276,7 +280,11 @@ export function DataProductFormCard({
         </Panel>
         <Panel id="contents" title={t("dataProductsTab.panelContents")} errors={0}>
           <FormLayout>
-            <FormField help={t("dataProductsTab.tablesDesc")} size="long">
+            <FormField
+              docs="data-products/#fields"
+              help={t("dataProductsTab.tablesDesc")}
+              size="long"
+            >
               <MultiSelect
                 label={t("dataProductsTab.tablesLabel")}
                 placeholder={
@@ -296,7 +304,11 @@ export function DataProductFormCard({
                 data-testid="data-product-tables-input"
               />
             </FormField>
-            <FormField help={t("dataProductsTab.commandsDesc")} size="long">
+            <FormField
+              docs="data-products/#fields"
+              help={t("dataProductsTab.commandsDesc")}
+              size="long"
+            >
               <MultiSelect
                 label={t("dataProductsTab.commandsLabel")}
                 placeholder={

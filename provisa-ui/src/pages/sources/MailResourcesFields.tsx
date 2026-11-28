@@ -73,7 +73,11 @@ export function MailResourcesFields({
       {resources.includes(CALENDAR) && (
         <>
           <FormChecks>
-            <FormField help={t("mailResources.sendUpdatesHelp")} size="long">
+            <FormField
+              docs="sources/#google-workspace-and-microsoft-365"
+              help={t("mailResources.sendUpdatesHelp")}
+              size="long"
+            >
               <Checkbox
                 label={t("mailResources.sendUpdates")}
                 checked={fields[`${prefix}_send_updates`] === "true"}
@@ -85,7 +89,11 @@ export function MailResourcesFields({
             </FormField>
           </FormChecks>
           {checkDays && (
-            <FormField help={t("mailResources.checkDaysHelp")} size="short">
+            <FormField
+              docs="sources/#google-workspace-and-microsoft-365"
+              help={t("mailResources.checkDaysHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("mailResources.checkDays")}
                 min={1}

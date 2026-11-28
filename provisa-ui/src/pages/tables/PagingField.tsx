@@ -54,6 +54,7 @@ export function PagingField({
       <FormField size="full" data-testid="paging-field">
         <FieldLabel
           text={t("tableEditForm.pagingLabel")}
+          docs="sources/#api-sources"
           help={t("tableEditForm.pagingConnectionHelp")}
         />
         <FormLayout>
@@ -91,6 +92,7 @@ export function PagingField({
     <FormField size="full" data-testid="paging-field">
       <FieldLabel
         text={t("tableEditForm.pagingLabel")}
+        docs="sources/#api-sources"
         help={t("tableEditForm.pagingEndpointHelp")}
       />
       <FormLayout>

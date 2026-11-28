@@ -51,6 +51,7 @@ export function RequestDeliverySetting({ onError }: { onError: (message: string)
       <Text size="sm" component="div">
         <LabelWithHelp
           label={t("requestsPage.delivery")}
+          docs="data-products/#request-hooks"
           help={t("requestsPage.deliveryHelp")}
           textId="request-delivery-label"
         />

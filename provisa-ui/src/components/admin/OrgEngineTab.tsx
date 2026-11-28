@@ -285,7 +285,11 @@ export function OrgEngineForm({
 
       {mode === "external" && (
         <FormLayout>
-          <FormField help={t("orgEngineTab.kindHelp")} size="medium">
+          <FormField
+            docs="engines/#engine-lifecycle-hosted-deployment-only"
+            help={t("orgEngineTab.kindHelp")}
+            size="medium"
+          >
             <Select
               label={t("orgEngineTab.kindLabel")}
               required

@@ -60,6 +60,7 @@ export function TableLoadManagementFields({
         <Text size="xs" c="dimmed" component="div" data-testid="load-management-help">
           <LabelWithHelp
             label={t("tableEditForm.loadManagementHelp")}
+            docs="configuration/#freshness-and-load-who-decides"
             help={t("tableEditForm.loadManagementInfo")}
           />
         </Text>
@@ -67,6 +68,7 @@ export function TableLoadManagementFields({
           {/* The three settings share a line; what each one lists or reports follows beneath. */}
           <FormField
             hint={cacheTtlHint(cacheTtlEdits[editingTable.id]?.value ?? editingTable.cacheTtl, t)}
+            docs="configuration/#cache"
             help={t("tableEditForm.cacheTtlHelp")}
             size="short"
           >
