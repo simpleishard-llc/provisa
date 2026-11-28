@@ -268,7 +268,7 @@ The rule is the same on every surface, because each one reads the role's compile
 
 ### Write Grants
 
-Reading a column is controlled by its column restriction (`visible_to`), and a restriction that lists no role means no role can read it. Registering a table puts the registering role and `viewer` in every column's `visible_to`. Writing is controlled per table by `write_grants`. A table holds no grants by default, so no role can write it.
+Reading a column is controlled by its column restriction (`visible_to`). The restriction is an allow-list, and one that lists no role means no role can read the column. Registering a table puts the registering role and your organization's default read roles in every column's `visible_to`. The default read roles are an organization setting, Viewer unless you choose others, and changing it never rewrites a column already registered. Writing is controlled per table by `write_grants`. A table holds no grants by default, so no role can write it.
 
 A write grant states what one role may write to one table by one operation (`insert`, `update` or `delete`):
 
@@ -333,7 +333,7 @@ In this example:
 
 ## Mutation Authorization
 
-A registered mutation (remote GraphQL, OpenAPI, gRPC, Hasura) passes two checks. The role must hold the global `write` capability, and the command must be assigned to it by `visible_to`; an empty list assigns it to every role. A command has no `writable_by` list, and the configuration refuses one by name.
+A registered mutation (remote GraphQL, OpenAPI, gRPC, Hasura) passes two checks. The role must hold the global `write` capability, and the command must be assigned to it by `visible_to`; an empty list assigns it to no role. A command has no `writable_by` list, and the configuration refuses one by name.
 
 Whether something is a write is decided by its contract, not by what the caller says. A `SELECT` that calls a mutation-kind function is treated as a write and goes through the same two checks, so you can't run a mutation by disguising it as a read. Marking a mutation read-safe takes the `access_config` capability and is recorded as a governance decision. No request can opt out.
 

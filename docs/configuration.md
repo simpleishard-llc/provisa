@@ -721,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-A table holds no write grant by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
+### Column restrictions
+
+A column's `visible_to` is an allow-list: the roles named in it read the column, and so does every role built on one of them. An empty list admits no role. A column registered without a list starts with the role that registers it and your organization's default read roles.
+
+The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused by name. The setting applies to columns registered after you save it. Columns already registered keep their lists.
+
+Write lists start empty. A table holds no write grant by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
 
 | Grant field | Meaning |
 | ----------- | ------- |
