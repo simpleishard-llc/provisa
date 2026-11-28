@@ -166,6 +166,8 @@ def test_overridable_keys_exclude_every_deployment_wide_concern():
         "offer_hook",
         # REQ-2266: when the org's scheduled access review is taken.
         "access_review",
+        # REQ-2365: the default read roles a new column's list starts with.
+        "columns",
     }
     for deployment_wide in (
         "federation_engine",
