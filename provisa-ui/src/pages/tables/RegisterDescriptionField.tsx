@@ -36,6 +36,7 @@ export function RegisterDescriptionField({
       <div data-testid="register-table-description-field">
         <FieldLabel
           text={t("registerTableForm.descriptionLabel")}
+          docs="configuration/#descriptions"
           help={t("tableEditForm.descriptionHelp")}
         />
         <DescriptionField

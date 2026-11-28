@@ -15,7 +15,16 @@
 // it is too large to read whole, and "Use this class" closes the picker under its columns.
 
 import { useEffect, useState } from "react";
-import { Button, Group, Loader, MultiSelect, Select, Table, Text, UnstyledButton } from "@mantine/core";
+import {
+  Button,
+  Group,
+  Loader,
+  MultiSelect,
+  Select,
+  Table,
+  Text,
+  UnstyledButton,
+} from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import {
@@ -198,7 +207,7 @@ export function WikidataClassPicker({ language, onUse, onChange }: Props) {
 
   return (
     <>
-      <FormField size="long" help={t("wikidataTable.classHint")}>
+      <FormField size="long" docs="sources/#wikidata" help={t("wikidataTable.classHint")}>
         <Select
           label={t("wikidataTable.class")}
           searchable

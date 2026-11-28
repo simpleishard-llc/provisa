@@ -84,7 +84,14 @@ export function ReplicateSelect({
   return (
     <Select
       {...naming}
-      label={<FieldLabel text={t("replicateSelect.label")} help={help} textId={textId} />}
+      label={
+        <FieldLabel
+          text={t("replicateSelect.label")}
+          docs="configuration/#the-replicate-setting"
+          help={help}
+          textId={textId}
+        />
+      }
       data={[
         ...replicateValues(value).map((replicate) => ({
           value: replicateOptionValue(replicate),

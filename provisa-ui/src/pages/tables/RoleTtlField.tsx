@@ -43,7 +43,11 @@ export function RoleTtlField({ rows, onChange, roles, floorTtl }: RoleTtlFieldPr
   return (
     <FormLayout data-testid="role-ttl-field">
       <FormField size="full">
-        <FieldLabel text={t("tableEditForm.roleTtlLabel")} help={t("tableEditForm.roleTtlHelp")} />
+        <FieldLabel
+          text={t("tableEditForm.roleTtlLabel")}
+          docs="configuration/#cache"
+          help={t("tableEditForm.roleTtlHelp")}
+        />
       </FormField>
       {rows.map((row, i) => {
         const error = roleTtlRowError(rows, i);

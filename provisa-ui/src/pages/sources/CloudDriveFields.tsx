@@ -133,6 +133,7 @@ export function CloudDriveFields({
               <FormField
                 section="authentication"
                 size="long"
+                docs="sources/#google-workspace-and-microsoft-365"
                 help={t("sourceFormFieldsExtended.gdriveServiceAccountKeyHint")}
               >
                 <PasswordInput
@@ -147,6 +148,7 @@ export function CloudDriveFields({
               <FormField
                 section="authentication"
                 size="medium"
+                docs="sources/#google-workspace-and-microsoft-365"
                 help={t("sourceFormFieldsExtended.gdriveSubjectHint")}
               >
                 <TextInput

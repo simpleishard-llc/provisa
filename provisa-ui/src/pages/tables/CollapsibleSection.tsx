@@ -12,9 +12,9 @@
 // (components/collapsible), so it looks like every other panel and opens as it was left.
 
 import type { ReactNode } from "react";
-import { ActionIcon, Badge, Group } from "@mantine/core";
-import { Tip } from "../../components/Tip";
-import { CircleHelp } from "lucide-react";
+import { Badge, Group } from "@mantine/core";
+import type { DocsTarget } from "../../components/docsTarget";
+import { FieldHelp } from "../../components/form/FieldHelp";
 import { FormLayout } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
@@ -35,8 +35,8 @@ export function CollapsibleSection({
   /** REQ-1358: `data-tour` on the section wrapper, so a tour step can highlight the whole panel. */
   tourId?: string;
   badge?: ReactNode;
-  /** Explanatory text behind an (i) icon in the header, shown on hover or keyboard focus. */
-  info?: { label: string; text: string };
+  /** Explanatory text behind a (?) in the header, ending with a link to the docs section `docs`. */
+  info?: { label: string; text: string; docs: DocsTarget };
   defaultOpen?: boolean;
   /** Always open, with no toggle: a section that is a whole tab's content, or most of it. */
   flat?: boolean;
@@ -62,23 +62,12 @@ export function CollapsibleSection({
         </Badge>
       )}
       {info && (
-        <Tip text={info.text}>
-          <ActionIcon
-            component="span"
-            variant="subtle"
-            color="gray"
-            size="xs"
-            role="button"
-            tabIndex={0}
-            aria-label={info.label}
-            data-testid={`${testId}-info`}
-            // The icon sits in the heading; using it must not also open or close the section.
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <CircleHelp size={14} aria-hidden />
-          </ActionIcon>
-        </Tip>
+        <FieldHelp
+          text={info.text}
+          docs={info.docs}
+          ariaLabel={info.label}
+          testId={`${testId}-info`}
+        />
       )}
     </Group>
   );

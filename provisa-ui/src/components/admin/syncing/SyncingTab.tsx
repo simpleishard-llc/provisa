@@ -361,7 +361,11 @@ export function SyncingTab() {
       <Collapsibles id="context.sync.settings" testId="syncing-settings">
         <CollapsibleItem value="schedule" defaultOpen={false} title={t("syncingTab.reconcileCron")}>
           <FormLayout data-testid="syncing-schedule">
-            <FormField help={t("syncingTab.reconcileCronHelp")} size="medium">
+            <FormField
+              docs="metadata-export/#how-the-target-stays-current"
+              help={t("syncingTab.reconcileCronHelp")}
+              size="medium"
+            >
               <TextInput
                 label={t("syncingTab.reconcileCron")}
                 data-testid="syncing-reconcile-cron"

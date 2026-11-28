@@ -102,7 +102,7 @@ export function SparqlQueryField({
 
   return (
     <>
-      <FormField size="full" help={t("tableEditForm.sparqlQueryHelp")}>
+      <FormField size="full" docs="sources/#sparql" help={t("tableEditForm.sparqlQueryHelp")}>
         <Textarea
           autosize
           minRows={4}

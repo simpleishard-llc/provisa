@@ -27,3 +27,10 @@ export function docsHref(target: DocsTarget): string {
 export function isDocsHref(href: string): boolean {
   return /^(?:https?:\/\/provisa\.dev)?\/docs(?:-site)?(?:[/?#]|$)/.test(href);
 }
+
+/** What makes an element a link to the documentation in a new tab: its address, target and rel.
+ *  DocsLink draws with it; an element that must draw its own anchor (a menu item) spreads it, so
+ *  no docs link sets these by hand (docsLinkGuard.test.ts). */
+export function docsAnchorProps(href: string) {
+  return { href, target: "_blank", rel: "noopener noreferrer" } as const;
+}

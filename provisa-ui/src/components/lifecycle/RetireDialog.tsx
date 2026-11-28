@@ -126,7 +126,7 @@ export function RetireDialog<R = undefined>({
               data-testid={`${testId}-retire-reason`}
             />
           </FormField>
-          <FormField size="long" help={text.successorHint}>
+          <FormField size="long" docs="ontology/#retiring-a-term" help={text.successorHint}>
             <Select
               label={text.successor}
               data={successorOptions}

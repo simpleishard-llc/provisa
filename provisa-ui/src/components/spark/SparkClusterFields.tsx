@@ -136,7 +136,11 @@ function PasteAddress({
     <ModalLayout opened={opened} onClose={close} title={t("sparkCluster.pasteTitle")}>
       <FormLayout>
         {held === null ? (
-          <FormField size="long" help={t("sparkCluster.pasteHelp")}>
+          <FormField
+            size="long"
+            docs="spark-connector/#setting-up-a-spark-source"
+            help={t("sparkCluster.pasteHelp")}
+          >
             <TextInput
               label={t("sparkCluster.address")}
               placeholder="sc://spark.example.com:15002/;use_ssl=true"
@@ -155,7 +159,11 @@ function PasteAddress({
                 {t("sparkCluster.pasteToken")}
               </Text>
             </FormField>
-            <FormField size="medium" help={t("sparkCluster.pasteSecretHelp")}>
+            <FormField
+              size="medium"
+              docs="spark-connector/#setting-up-a-spark-source"
+              help={t("sparkCluster.pasteSecretHelp")}
+            >
               <TextInput
                 label={t("sparkCluster.pasteSecretName")}
                 {...required.field("secretName")}
@@ -201,7 +209,11 @@ export function SparkClusterFields({
   return (
     <>
       <FieldGroup>
-        <FormField size="medium" help={t("sparkCluster.hostHelp")}>
+        <FormField
+          size="medium"
+          docs="spark-connector/#setting-up-a-spark-source"
+          help={t("sparkCluster.hostHelp")}
+        >
           <TextInput
             label={t("sparkCluster.host")}
             placeholder="spark.example.com"
@@ -243,7 +255,11 @@ export function SparkClusterFields({
         </FieldGroup>
       )}
       <FormChecks>
-        <FormField size="short" help={t("sparkCluster.tlsHelp")}>
+        <FormField
+          size="short"
+          docs="spark-connector/#setting-up-a-spark-source"
+          help={t("sparkCluster.tlsHelp")}
+        >
           <Switch
             label={t("sparkCluster.tls")}
             checked={fields.tls || tokenGiven}
@@ -254,7 +270,11 @@ export function SparkClusterFields({
         </FormField>
       </FormChecks>
       <FieldGroup>
-        <FormField size="medium" help={t("sparkCluster.userIdHelp")}>
+        <FormField
+          size="medium"
+          docs="spark-connector/#setting-up-a-spark-source"
+          help={t("sparkCluster.userIdHelp")}
+        >
           <TextInput
             label={t("sparkCluster.userId")}
             value={fields.userId}
@@ -265,7 +285,11 @@ export function SparkClusterFields({
           />
         </FormField>
       </FieldGroup>
-      <FormField size="long" help={t("sparkCluster.credentialHelp")}>
+      <FormField
+        size="long"
+        docs="spark-connector/#setting-up-a-spark-source"
+        help={t("sparkCluster.credentialHelp")}
+      >
         <TextInput
           label={t("sparkCluster.credential")}
           placeholder="${secret:spark_token}"

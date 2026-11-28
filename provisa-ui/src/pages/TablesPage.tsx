@@ -1764,7 +1764,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         data-testid="run-now-modal"
       >
         <FormLayout>
-          <FormField size="long" help={translate("tablesPage.runNowReasonHelp")}>
+          <FormField
+            size="long"
+            docs="replicas/#freshness"
+            help={translate("tablesPage.runNowReasonHelp")}
+          >
             <TextInput
               label={translate("tablesPage.runNowReasonLabel")}
               placeholder={translate("tablesPage.runNowReasonPlaceholder")}

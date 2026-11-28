@@ -205,6 +205,7 @@ export function SourceFormFields(props: SourceFormFieldsProps) {
           <FieldGroup>
             <FormField
               size="medium"
+              docs="sources/#mongodb"
               help={form.type === "mongodb" ? t("sourceFormFields.mongoHostHint") : undefined}
             >
               <TextInput

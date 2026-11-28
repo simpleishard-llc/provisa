@@ -534,7 +534,12 @@ function RegionForm({
   };
   const blank = !draft.id || STORE_ROLES.some((role) => !draft[role]);
   const roleField = (role: StoreRole) => (
-    <FormField key={role} size="medium" help={t(`orgRegions.roleHelp.${role}`)}>
+    <FormField
+      key={role}
+      size="medium"
+      docs="regions/#declaring-and-assigning-regions"
+      help={t(`orgRegions.roleHelp.${role}`)}
+    >
       <Select
         label={t(`orgRegions.role.${role}`)}
         required
@@ -550,7 +555,11 @@ function RegionForm({
   return (
     <FormLayout data-testid="org-region-form">
       <FormIdentifiers>
-        <FormField size="medium" help={t("orgRegions.regionHelp")}>
+        <FormField
+          size="medium"
+          docs="regions/#declaring-and-assigning-regions"
+          help={t("orgRegions.regionHelp")}
+        >
           <Select
             label={t("orgRegions.colRegion")}
             required
@@ -625,7 +634,11 @@ function StoreForm({
   return (
     <FormLayout data-testid="org-store-form">
       <FormIdentifiers>
-        <FormField size="medium" help={t("orgRegions.storeIdHelp")}>
+        <FormField
+          size="medium"
+          docs="regions/#declaring-and-assigning-regions"
+          help={t("orgRegions.storeIdHelp")}
+        >
           <TextInput
             label={t("orgRegions.colStore")}
             required
@@ -638,7 +651,11 @@ function StoreForm({
           />
         </FormField>
       </FormIdentifiers>
-      <FormField size="long" help={t("orgRegions.urlHelp")}>
+      <FormField
+        size="long"
+        docs="regions/#declaring-and-assigning-regions"
+        help={t("orgRegions.urlHelp")}
+      >
         <TextInput
           label={t("orgRegions.colUrl")}
           required
@@ -663,7 +680,11 @@ function StoreForm({
           </Alert>
         </FormField>
       )}
-      <FormField size="medium" help={t("orgRegions.kindHelp")}>
+      <FormField
+        size="medium"
+        docs="regions/#declaring-and-assigning-regions"
+        help={t("orgRegions.kindHelp")}
+      >
         <Select
           label={t("orgRegions.colKind")}
           data={kinds}

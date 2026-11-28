@@ -183,6 +183,7 @@ function HubEntry({
       <FieldGroup row className="form-field-group--bare">
         <TextField
           label={t("modelingWizard.vault.concept")}
+          docs="modeling/#hubs"
           help={t("modelingWizard.vault.conceptHelp")}
           required
           testId={`vault-hub-concept-${index}`}
@@ -195,6 +196,7 @@ function HubEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.recordSource")}
+          docs="modeling/#hubs"
           help={t("modelingWizard.vault.recordSourceHelp")}
           required
           size="long"
@@ -205,6 +207,7 @@ function HubEntry({
         />
         <ChoicesField
           label={t("tableEditForm.businessKeyLabel")}
+          docs="modeling/#hubs"
           help={t("modelingWizard.vault.businessKeyHelp")}
           hint={t("modelingForm.keyHint")}
           required
@@ -219,6 +222,7 @@ function HubEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.sameAsSource")}
+          docs="modeling/#hubs"
           help={t("modelingWizard.vault.sameAsHelp")}
           size="long"
           testId={`vault-hub-sameas-source-${index}`}
@@ -278,6 +282,7 @@ function LinkEntry({
       <FieldGroup row className="form-field-group--bare">
         <TextField
           label={t("modelingWizard.vault.linkName")}
+          docs="modeling/#link-measureless-fact"
           help={t("modelingWizard.vault.linkNameHelp")}
           testId={`vault-link-name-${index}`}
           value={link.name}
@@ -289,6 +294,7 @@ function LinkEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.linkSource")}
+          docs="modeling/#link-measureless-fact"
           help={t("modelingWizard.vault.linkSourceHelp")}
           required
           size="long"
@@ -299,6 +305,7 @@ function LinkEntry({
         />
         <ChoicesField
           label={t("modelingWizard.vault.linkHubs")}
+          docs="modeling/#link-measureless-fact"
           help={t("modelingWizard.vault.linkHubsHelp")}
           required
           testId={`vault-link-hubs-${index}`}
@@ -329,6 +336,7 @@ function LinkEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.endsLabel")}
+          docs="modeling/#link-measureless-fact"
           help={t("modelingWizard.vault.endsHelp")}
           required
           testId={`vault-link-ends-${index}`}
@@ -340,6 +348,7 @@ function LinkEntry({
           <>
             <ChoiceField
               label={t("modelingWizard.validTime")}
+              docs="modeling/#history-modes"
               help={t("modelingWizard.validTimeHelp")}
               required
               testId={`vault-link-valid-${index}`}
@@ -349,6 +358,7 @@ function LinkEntry({
             />
             <ChoiceField
               label={t("modelingWizard.recordedTime")}
+              docs="modeling/#history-modes"
               help={t("modelingWizard.recordedTimeHelp")}
               required
               testId={`vault-link-recorded-${index}`}
@@ -390,6 +400,7 @@ function SatelliteEntry({
       <FieldGroup row className="form-field-group--bare">
         <ChoiceField
           label={t("modelingWizard.vault.satParent")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.satParentHelp")}
           required
           testId={`vault-sat-parent-${index}`}
@@ -399,6 +410,7 @@ function SatelliteEntry({
         />
         <TextField
           label={t("modelingWizard.vault.satName")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.satNameHelp")}
           testId={`vault-sat-name-${index}`}
           value={sat.name}
@@ -410,6 +422,7 @@ function SatelliteEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.satSource")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.satSourceHelp")}
           required
           size="long"
@@ -429,6 +442,7 @@ function SatelliteEntry({
         />
         <ChoicesField
           label={t("modelingWizard.vault.satParentKey")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.satParentKeyHelp")}
           required
           testId={`vault-sat-key-${index}`}
@@ -440,6 +454,7 @@ function SatelliteEntry({
         />
         <ChoicesField
           label={t("modelingForm.attributesLabel")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.satAttributesHelp")}
           required
           testId={`vault-sat-attributes-${index}`}
@@ -453,6 +468,7 @@ function SatelliteEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.vault.groupedBy")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.groupedByHelp")}
           required
           testId={`vault-sat-grouping-${index}`}
@@ -465,6 +481,7 @@ function SatelliteEntry({
         />
         <ChoicesField
           label={t("modelingWizard.vault.multiActive")}
+          docs="modeling/#satellite"
           help={t("modelingWizard.vault.multiActiveHelp")}
           size="medium"
           testId={`vault-sat-multiactive-${index}`}
@@ -479,6 +496,7 @@ function SatelliteEntry({
         <FieldGroup>
           <ChoiceField
             label={t("modelingWizard.validTime")}
+            docs="modeling/#history-modes"
             help={t("modelingWizard.validTimeHelp")}
             required
             testId={`vault-sat-valid-${index}`}
@@ -489,6 +507,7 @@ function SatelliteEntry({
           />
           <ChoiceField
             label={t("modelingWizard.recordedTime")}
+            docs="modeling/#history-modes"
             help={t("modelingWizard.recordedTimeHelp")}
             required
             testId={`vault-sat-recorded-${index}`}
@@ -603,6 +622,7 @@ export function DataVaultWizard({
               />
               <ListHead
                 text={t("modelingWizard.vault.hubsLabel")}
+                docs="modeling/#hubs"
                 help={t("modelingWizard.vault.hubsHelp")}
               />
               {a.hubs.map((h, i) => (
@@ -636,6 +656,7 @@ export function DataVaultWizard({
             <>
               <ListHead
                 text={t("modelingWizard.vault.linksLabel")}
+                docs="modeling/#link-measureless-fact"
                 help={t("modelingWizard.vault.linksHelp")}
               />
               {a.links.map((l, i) => (
@@ -666,6 +687,7 @@ export function DataVaultWizard({
             <>
               <ChoiceField
                 label={t("modelingWizard.vault.depthLabel")}
+                docs="modeling/#bridge-aggregate-link"
                 help={t("modelingWizard.vault.depthHelp")}
                 required
                 testId="vault-history-depth"
@@ -678,6 +700,7 @@ export function DataVaultWizard({
               />
               <ListHead
                 text={t("modelingWizard.vault.satellitesLabel")}
+                docs="modeling/#satellite"
                 help={t("modelingWizard.vault.satellitesHelp")}
               />
               {a.satellites.map((s, i) => (
@@ -706,6 +729,7 @@ export function DataVaultWizard({
             <>
               <ListHead
                 text={t("modelingWizard.vault.rulesLabel")}
+                docs="modeling/#data-vault-wizard"
                 help={t("modelingWizard.vault.rulesHelp")}
               />
               {a.rules.map((r, i) => (
