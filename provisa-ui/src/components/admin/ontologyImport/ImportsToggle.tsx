@@ -14,7 +14,6 @@
 import { useTranslation } from "react-i18next";
 import { ActionIcon } from "@mantine/core";
 import { FileUp } from "lucide-react";
-import { Tip } from "../../Tip";
 
 export function ImportsToggle({
   open,
@@ -24,18 +23,18 @@ export function ImportsToggle({
   onChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
+  // Its words are the page header command's card (PageCommand), so the icon carries only its
+  // label, no card of its own.
   return (
-    <Tip text={t("ontologyImport.importsToggle")} named>
-      <ActionIcon
-        size="input-sm"
-        variant={open ? "light" : "subtle"}
-        aria-label={t("ontologyImport.importsToggle")}
-        aria-pressed={open}
-        onClick={() => onChange(!open)}
-        data-testid="glossary-imports-btn"
-      >
-        <FileUp size={16} aria-hidden />
-      </ActionIcon>
-    </Tip>
+    <ActionIcon
+      size="input-sm"
+      variant={open ? "light" : "subtle"}
+      aria-label={t("ontologyImport.importsToggle")}
+      aria-pressed={open}
+      onClick={() => onChange(!open)}
+      data-testid="glossary-imports-btn"
+    >
+      <FileUp size={16} aria-hidden />
+    </ActionIcon>
   );
 }

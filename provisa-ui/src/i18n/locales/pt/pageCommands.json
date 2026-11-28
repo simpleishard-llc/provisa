@@ -27,6 +27,11 @@
     "addSecret": "Armazene um segredo que a configuração referencia pelo nome.",
     "addTag": "Adicione uma tag para rotular tabelas, colunas e termos.",
     "addEnvironment": "Crie um ambiente: uma cópia do modelo para alterar e testar antes de mesclá-la.",
-    "addSyncTarget": "Adicione um catálogo no qual o modelo é publicado."
+    "addSyncTarget": "Adicione um catálogo no qual o modelo é publicado.",
+    "addTerm": "Adicione um termo manualmente, para um conceito que nenhuma coluna sozinha contém.",
+    "termStewardship": "Feche o termo aberto e mostre o resumo de curadoria: o que os agentes veem e o que aguarda uma aprovação.",
+    "ontologyView": "Desenhe os termos e as suas relações como um grafo no lugar da lista.",
+    "ontologyImports": "Importe um arquivo de ontologia e revise os termos e os alinhamentos que ele traz.",
+    "ontologyGenerate": "Rascunhe com IA termos a partir de um documento, ou relações e definições para os seus termos."
   }
 }

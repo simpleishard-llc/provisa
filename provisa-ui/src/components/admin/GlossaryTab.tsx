@@ -64,7 +64,9 @@ import { ImportsToggle } from "./ontologyImport/ImportsToggle";
 import { DeprecateTermDialog } from "./DeprecateTermDialog";
 import { useUnassignTag } from "../../hooks/useTagQueries";
 import { refusalError } from "../../i18n/serverMessage";
-import { HelpBubble } from "../HelpBubble";
+import { PageActions } from "../PageActions";
+import { PageCommand } from "../PageCommand";
+import { useGlossaryBulkGenerate } from "./useGlossaryBulkGenerate";
 import {
   GLOSSARY_EXPERT_KINDS,
   GLOSSARY_REL_TYPES,
@@ -73,8 +75,6 @@ import {
   deleteGlossaryTerm,
   fetchGlossaryTerm,
   GlossaryTermGone,
-  generateAllGlossaryDefinitions,
-  generateGlossaryRelationships,
   fetchGlossaryFindings,
   listAttributablePeople,
   type AttributablePerson,
@@ -287,9 +287,6 @@ export function GlossaryTab() {
   const canCurate = canEdit && detail !== null && detail.curatable;
   const [detailLoading, setDetailLoading] = useState(false);
 
-  // Editable copies of the selected term's name/definition.
-  const [bulkGeneratingDefinitions, setBulkGeneratingDefinitions] = useState(false);
-  const [bulkGeneratingRelationships, setBulkGeneratingRelationships] = useState(false);
   // REQ-2237: the ontology imports in place of the list, for a curator.
   const [imports, setImports] = useState(false);
   // REQ-2179: Find terms, and the review queue of what it proposes.
@@ -535,52 +532,15 @@ export function GlossaryTab() {
     await refreshList();
   };
 
-  const handleBulkGenerateDefinitions = async () => {
-    setBulkGeneratingDefinitions(true);
-    setActionError("");
-    try {
-      const { generated, tables_without_samples } =
-        await generateAllGlossaryDefinitions(viewDomains);
-      notifications.show({
-        color: "green",
-        message: t("glossaryTab.definitionsGenerated", { count: generated }),
-      });
-      // REQ-1387: name the tables the drafts read no samples from; it stays until dismissed.
-      if (tables_without_samples.length > 0)
-        notifications.show({
-          color: "yellow",
-          autoClose: false,
-          message: t("glossaryTab.tablesWithoutSamples", {
-            tables: tables_without_samples.join(", "),
-          }),
-        });
+  const bulk = useGlossaryBulkGenerate({
+    domains: viewDomains,
+    setError: setActionError,
+    setReview,
+    afterRun: async () => {
       if (selectedId !== null) await loadDetail(selectedId);
       await refreshList();
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBulkGeneratingDefinitions(false);
-    }
-  };
-
-  const handleBulkGenerateRelationships = async () => {
-    setBulkGeneratingRelationships(true);
-    setActionError("");
-    try {
-      const { added, review: toResolve } = await generateGlossaryRelationships(viewDomains);
-      notifications.show({
-        color: "green",
-        message: t("glossaryTab.relationshipsGenerated", { count: added }),
-      });
-      setReview(toResolve);
-      if (selectedId !== null) await loadDetail(selectedId);
-      await refreshList();
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBulkGeneratingRelationships(false);
-    }
-  };
+    },
+  });
 
   // After the form's Save. Moving a term's last column away is the retire path: the server settles
   // the term and usually removes it, so the selection is cleared rather than re-read (a bare 404).
@@ -634,10 +594,10 @@ export function GlossaryTab() {
 
   return (
     <Stack gap="md" style={{ height: "100%", minHeight: 420 }}>
-      {/* Same heading row as the other admin tabs: title, filter, actions. The list/detail split
-          below it is this tab's own layout. */}
-      <Group justify="space-between" wrap="wrap">
-        {/* AdminPage suppresses its own page title for this tab, so this is the page heading. */}
+      {/* The standard page header: title (with the page's one (?) help), filter, and the commands,
+          which move into the (...) menu when the header is too narrow for them (PageActions). The
+          list/detail split below it is this page's own layout. */}
+      <div className="page-header">
         <PageTitle icon={BookOpen}>{t("glossaryTab.title")}</PageTitle>
         <FilterInput
           value={query}
@@ -646,17 +606,25 @@ export function GlossaryTab() {
           testId="glossary-search"
           remember={false}
         />
-        <Group gap="xs" data-toolbar>
+        <PageActions>
           {canEdit && (
-            <Button
-              leftSection={<Plus size={14} />}
-              onClick={openNewTerm}
-              data-testid="glossary-new-btn"
+            <PageCommand
+              description={t("pageCommands.addTerm")}
+              docs="ontology/#building-a-glossary-that-grounds"
             >
-              {t("glossaryTab.newTerm")}
-            </Button>
+              <Button
+                leftSection={<Plus size={14} />}
+                onClick={openNewTerm}
+                data-testid="glossary-new-btn"
+              >
+                {t("glossaryTab.newTerm")}
+              </Button>
+            </PageCommand>
           )}
-          <Tip text={t("glossaryTab.noTermHint")} named>
+          <PageCommand
+            description={t("pageCommands.termStewardship")}
+            docs="ontology/#stewardship-summary"
+          >
             <ActionIcon
               size="input-sm"
               variant={!ontology && selectedId === null ? "light" : "subtle"}
@@ -671,74 +639,82 @@ export function GlossaryTab() {
             >
               <ClipboardList size={16} aria-hidden />
             </ActionIcon>
-          </Tip>
-          <OntologyToggle
-            open={ontology && !imports}
-            onChange={(open) => {
-              setImports(false);
-              setOntology(open);
-            }}
-          />
-          {canEdit && <ImportsToggle open={imports} onChange={setImports} />}
+          </PageCommand>
+          <PageCommand
+            description={t("pageCommands.ontologyView")}
+            docs="ontology/#working-with-the-ontology"
+          >
+            <OntologyToggle
+              open={ontology && !imports}
+              onChange={(open) => {
+                setImports(false);
+                setOntology(open);
+              }}
+            />
+          </PageCommand>
+          {canEdit && (
+            <PageCommand
+              description={t("pageCommands.ontologyImports")}
+              docs="ontology/#working-with-the-ontology"
+            >
+              <ImportsToggle open={imports} onChange={setImports} />
+            </PageCommand>
+          )}
           {canEdit ? (
             // The AI drafts, both behind one sparkle: relationships between the terms, and the
             // definitions the terms lack.
-            <Menu position="bottom-end" withinPortal transitionProps={{ duration: 0 }}>
-              <Menu.Target>
-                <Tip text={t("glossaryTab.generateMenu")} named>
+            <PageCommand
+              description={t("pageCommands.ontologyGenerate")}
+              docs="ontology/#finding-terms-in-documents-and-tables"
+            >
+              <Menu position="bottom-end" withinPortal transitionProps={{ duration: 0 }}>
+                <Menu.Target>
                   <ActionIcon
                     size="input-sm"
                     variant="subtle"
-                    loading={bulkGeneratingDefinitions || bulkGeneratingRelationships}
+                    loading={bulk.generating}
                     aria-label={t("glossaryTab.generateMenu")}
                     data-testid="glossary-generate-menu"
                   >
                     <Sparkles size={16} aria-hidden />
                   </ActionIcon>
-                </Tip>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  onClick={() => setFindTermsOpen(true)}
-                  data-testid="glossary-find-terms-btn"
-                >
-                  {t("findTerms.menuItem")}
-                </Menu.Item>
-                <Menu.Item
-                  onClick={() => void handleBulkGenerateRelationships()}
-                  data-testid="glossary-bulk-relationships-btn"
-                >
-                  {t("glossaryTab.bulkGenerateRelationships")}
-                </Menu.Item>
-                <Menu.Item
-                  onClick={() => void handleBulkGenerateDefinitions()}
-                  data-testid="glossary-bulk-definitions-btn"
-                >
-                  {t("glossaryTab.bulkGenerateDefinitions")}
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    onClick={() => setFindTermsOpen(true)}
+                    data-testid="glossary-find-terms-btn"
+                  >
+                    {t("findTerms.menuItem")}
+                  </Menu.Item>
+                  <Menu.Item
+                    onClick={() => void bulk.generateRelationships()}
+                    data-testid="glossary-bulk-relationships-btn"
+                  >
+                    {t("glossaryTab.bulkGenerateRelationships")}
+                  </Menu.Item>
+                  <Menu.Item
+                    onClick={() => void bulk.generateDefinitions()}
+                    data-testid="glossary-bulk-definitions-btn"
+                  >
+                    {t("glossaryTab.bulkGenerateDefinitions")}
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </PageCommand>
           ) : (
             // REQ-1590: say which of the two rights the viewer holds, so a reader who expected to
             // curate knows a right is missing rather than that the buttons failed to render.
-            <Tip text={t("glossaryTab.readOnlyHint")}>
+            <PageCommand
+              description={t("glossaryTab.readOnlyHint")}
+              docs="ontology/#working-with-the-ontology"
+            >
               <Badge variant="light" color="gray" data-testid="glossary-read-only">
                 {t("glossaryTab.readOnly")}
               </Badge>
-            </Tip>
+            </PageCommand>
           )}
-          {/* Most terms arrive derived, so the one thing a curator has to decide here is when
-              adding a term by hand is warranted. The bubble states what the glossary is for
-              rather than what the button does — the button is self-evident, the purpose is not. */}
-          <HelpBubble
-            title={t("glossaryTab.purposeTitle")}
-            paragraphs={[t("glossaryTab.purposeBody"), t("glossaryTab.purposeAdd")]}
-            ariaLabel={t("glossaryTab.purposeAria")}
-            testId="glossary-purpose-help"
-            docs="ontology/#building-a-glossary-that-grounds"
-          />
-        </Group>
-      </Group>
+        </PageActions>
+      </div>
 
       {/* REQ-2130: the Ontology View in place of the list, read and drawn once it is opened. */}
       {imports && canEdit ? (

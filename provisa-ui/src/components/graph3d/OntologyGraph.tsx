@@ -41,7 +41,6 @@ import {
 } from "./ontologyPresets";
 import { useOntology, type Read } from "./useOntology";
 import { useInView } from "./useInView";
-import { Tip } from "../Tip";
 import "../../pages/tables/profile3d/profile3d.css";
 import "./graph3d.css";
 
@@ -166,20 +165,19 @@ export function OntologyToggle({
   onChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
-  // An icon in the page's toolbar, named by its tip and its label, filled while the view is on.
+  // An icon in the page's header, filled while the view is on. Its words are the page header
+  // command's card (PageCommand), so the icon carries only its label, no card of its own.
   return (
-    <Tip text={t("graph3d.ontologyView")} named>
-      <ActionIcon
-        size="input-sm"
-        variant={open ? "light" : "subtle"}
-        onClick={() => onChange(!open)}
-        aria-label={t("graph3d.ontologyView")}
-        aria-pressed={open}
-        data-testid="glossary-ontology-toggle"
-      >
-        <Network size={16} aria-hidden />
-      </ActionIcon>
-    </Tip>
+    <ActionIcon
+      size="input-sm"
+      variant={open ? "light" : "subtle"}
+      onClick={() => onChange(!open)}
+      aria-label={t("graph3d.ontologyView")}
+      aria-pressed={open}
+      data-testid="glossary-ontology-toggle"
+    >
+      <Network size={16} aria-hidden />
+    </ActionIcon>
   );
 }
 
