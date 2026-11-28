@@ -11600,5 +11600,10 @@
   "zh/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh/yourData.json::yourData.rest": "REST",
   "zh/yourData.json::yourData.sql": "SQL",
-  "zh/yourData.json::yourData.title": "Your data"
+  "zh/yourData.json::yourData.title": "Your data",
+  "zh/pageCommands.json::pageCommands.addTerm": "Add a term by hand, for a concept no single column carries.",
+  "zh/pageCommands.json::pageCommands.termStewardship": "Close the open term and show the stewardship summary: what agents see and what waits on an approval.",
+  "zh/pageCommands.json::pageCommands.ontologyView": "Draw the terms and their relationships as a graph in place of the list.",
+  "zh/pageCommands.json::pageCommands.ontologyImports": "Import an ontology file and review the terms and alignments it brings in.",
+  "zh/pageCommands.json::pageCommands.ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI."
 }

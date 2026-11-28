@@ -117,7 +117,12 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     docs: "ontology/#building-a-glossary-that-grounds",
     placement: "title",
   },
-  "/context/ontology": { purpose: p("ontology"), docs: "ontology/", placement: "title" },
+  "/context/ontology": {
+    purpose: p("ontology"),
+    more: ["glossaryTab.purposeBody", "glossaryTab.purposeAdd"],
+    docs: "ontology/",
+    placement: "title",
+  },
   "/context/metrics": {
     purpose: p("contextMetrics"),
     docs: "modeling/#metrics",

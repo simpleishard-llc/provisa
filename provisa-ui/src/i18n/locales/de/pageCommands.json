@@ -27,6 +27,11 @@
     "addSecret": "Speichern Sie ein Secret, auf das die Konfiguration über seinen Namen verweist.",
     "addTag": "Fügen Sie ein Tag hinzu, um Tabellen, Spalten und Begriffe zu kennzeichnen.",
     "addEnvironment": "Erstellen Sie eine Umgebung: eine Kopie des Modells, die Sie vor dem Merge ändern und testen.",
-    "addSyncTarget": "Fügen Sie einen Katalog hinzu, in dem das Modell veröffentlicht wird."
+    "addSyncTarget": "Fügen Sie einen Katalog hinzu, in dem das Modell veröffentlicht wird.",
+    "addTerm": "Fügen Sie einen Begriff von Hand hinzu, für ein Konzept, das keine einzelne Spalte trägt.",
+    "termStewardship": "Schließen Sie den geöffneten Begriff und zeigen Sie die Data-Stewardship-Übersicht: was Agenten sehen und was auf eine Freigabe wartet.",
+    "ontologyView": "Zeichnen Sie die Begriffe und ihre Beziehungen als Graph anstelle der Liste.",
+    "ontologyImports": "Importieren Sie eine Ontologie-Datei und prüfen Sie die Begriffe und Zuordnungen, die sie mitbringt.",
+    "ontologyGenerate": "Entwerfen Sie mit KI Begriffe aus einem Dokument oder Beziehungen und Definitionen für Ihre Begriffe."
   }
 }

@@ -27,6 +27,11 @@
     "addSecret": "儲存一個設定按名稱引用的密鑰。",
     "addTag": "新增標籤，用於標記表、欄和術語。",
     "addEnvironment": "建立環境：模型的副本，可在合併前修改和測試。",
-    "addSyncTarget": "新增發佈模型的目錄。"
+    "addSyncTarget": "新增發佈模型的目錄。",
+    "addTerm": "手動新增詞彙，用於任何單一欄位都不承載的概念。",
+    "termStewardship": "關閉已打開的術語並顯示管理摘要：代理能看到的內容以及等待批准的內容。",
+    "ontologyView": "以圖的形式繪製詞彙及其關係，取代列表。",
+    "ontologyImports": "匯入本體檔案，並審閱其帶來的詞彙和對齊。",
+    "ontologyGenerate": "使用 AI 從文件起草詞彙，或為您的詞彙起草關係和定義。"
   }
 }

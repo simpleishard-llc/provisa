@@ -27,6 +27,11 @@
     "addSecret": "Store a secret that configuration refers to by its name.",
     "addTag": "Add a tag to label tables, columns and terms.",
     "addEnvironment": "Create an environment: a copy of the model to change and test before you merge it.",
-    "addSyncTarget": "Add a catalog the model is published to."
+    "addSyncTarget": "Add a catalog the model is published to.",
+    "addTerm": "Add a term by hand, for a concept no single column carries.",
+    "termStewardship": "Close the open term and show the stewardship summary: what agents see and what waits on an approval.",
+    "ontologyView": "Draw the terms and their relationships as a graph in place of the list.",
+    "ontologyImports": "Import an ontology file and review the terms and alignments it brings in.",
+    "ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI."
   }
 }
