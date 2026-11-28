@@ -8812,7 +8812,7 @@
   "he/sourceSetup.json::sourceSetup.complete": "Setup complete",
   "he/sourceSetup.json::sourceSetup.connect": "Connect source",
   "he/sourceSetup.json::sourceSetup.createRelationships": "Create relationships",
-  "he/sourceSetup.json::sourceSetup.done": "Done",
+  "he/sourceSetup.json::sourceSetup.reviewedData": "Reviewed data",
   "he/sourceSetup.json::sourceSetup.finishLater": "Finish later",
   "he/sourceSetup.json::sourceSetup.label": "Source setup",
   "he/sourceSetup.json::sourceSetup.newTablesHint_one": "{{count}} table registered since setup has no relationship.",

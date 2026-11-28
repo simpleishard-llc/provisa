@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "Creating relationships needs the create relationship right. Go on to query the tables.",
     "complete": "Setup complete",
     "skipped": "Skipped",
-    "done": "Done",
+    "reviewedData": "Reviewed data",
     "runAgain": "Run setup again",
     "nothingToQueryHint": "No tables are registered to query.",
     "newTablesHint_one": "{{count}} table registered since setup has no relationship.",

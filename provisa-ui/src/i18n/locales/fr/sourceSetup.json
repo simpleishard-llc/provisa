@@ -19,7 +19,7 @@
     "relateNotAllowedHint": "La création de relations nécessite le droit de créer des relations. Passez à l'interrogation des tables.",
     "complete": "Configuration terminée",
     "skipped": "Ignorée",
-    "done": "Terminé",
+    "reviewedData": "Données vérifiées",
     "runAgain": "Relancer la configuration",
     "nothingToQueryHint": "Aucune table n'est enregistrée pour être interrogée.",
     "newTablesHint_one": "{{count}} table enregistrée depuis la configuration n'a aucune relation.",
