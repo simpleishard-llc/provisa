@@ -12,7 +12,11 @@
 // descendants carries +N, which lists the roles inheriting the grant in place; the cell is at most
 // three chip rows tall and scrolls inside itself.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+// REQ-2277 rule 6: each role name links to its role for a viewer who opens Roles (EntityLink).
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config"] }),
+}));
 import { fireEvent, render, screen } from "../../test-utils/render";
 import { GRANT_CELL_MAX_HEIGHT, GrantRolesCell } from "../GrantRolesCell";
 import { inheritingRoles } from "../grantRoles";
@@ -103,5 +107,26 @@ describe("GrantRolesCell", () => {
       "analyst and region__eu",
     );
     expect(screen.getByTestId("grant-roles-more-analyst+region__eu")).toHaveTextContent("+1");
+  });
+
+  it("links every role it names to that role (REQ-2277 rule 6), the +N staying a button", () => {
+    render(<GrantRolesCell entries={["analyst+region__eu"]} roles={ROLES} allLabel="All" />);
+    const chip = screen.getByTestId("grant-roles-chip-analyst+region__eu");
+    const links = [...chip.querySelectorAll("a")];
+    expect(links.map((a) => a.textContent)).toEqual(["analyst", "region__eu"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      expect.stringContaining("analyst"),
+      expect.stringContaining("region__eu"),
+    ]);
+    expect(links.every((a) => a.getAttribute("href")?.startsWith("/security/roles"))).toBe(true);
+
+    const more = screen.getByTestId("grant-roles-more-analyst+region__eu");
+    expect(more.tagName).toBe("BUTTON");
+    expect(more.querySelector("a")).toBeNull();
+    fireEvent.click(more);
+    const inherited = screen.getByTestId("grant-roles-inherited-analyst+region__eu-eu_finance");
+    const link = inherited.querySelector("a");
+    expect(link).toHaveTextContent("eu_finance");
+    expect(link?.getAttribute("href")).toMatch(/^\/security\/roles.*eu_finance/);
   });
 });

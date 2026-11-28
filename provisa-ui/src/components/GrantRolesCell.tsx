@@ -14,10 +14,11 @@
 // +N button that shows, in place after it, the roles holding the grant by inheriting it; collapsed
 // by default. The cell is at most three chip rows tall and scrolls inside itself beyond that.
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Group, Text } from "@mantine/core";
-import { grantLabel } from "../lib/grants";
+import { grantLabel, grantParts } from "../lib/grants";
+import { EntityLink } from "./EntityLink";
 import { Tip } from "./Tip";
 import { inheritingRoles, type RoleNode } from "./grantRoles";
 
@@ -30,6 +31,19 @@ const CHIP_HEIGHT = "1.125rem * var(--mantine-scale)";
 export const GRANT_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_GAP}px)`;
 
 const chipStyle = { textTransform: "none" as const };
+
+/** REQ-2277 rule 6: an entry's roles, each a link to its role; a composite's joined by "and". */
+function EntryRoles({ entry }: { entry: string }) {
+  const { t } = useTranslation();
+  return grantParts(entry).map((role, i) => (
+    <Fragment key={role}>
+      {i > 0 && ` ${t("grantPicker.and")} `}
+      <EntityLink kind="role" id={role}>
+        {role}
+      </EntityLink>
+    </Fragment>
+  ));
+}
 
 function GrantChip({
   entry,
@@ -53,7 +67,7 @@ function GrantChip({
         style={chipStyle}
         data-testid={`${testId}-chip-${entry}`}
       >
-        {label}
+        <EntryRoles entry={entry} />
       </Badge>
       {inheriting.length > 0 && (
         // A badge drawn as a button, so the +N is a chip row's height and the cap stays three rows.
@@ -90,7 +104,9 @@ function GrantChip({
               style={{ ...chipStyle, opacity: 0.75 }}
               data-testid={`${testId}-inherited-${entry}-${role}`}
             >
-              {role}
+              <EntityLink kind="role" id={role}>
+                {role}
+              </EntityLink>
             </Badge>
           </Tip>
         ))}

@@ -13,6 +13,10 @@
 // either way: without them it shows no governance column and its save names none.
 
 import { describe, it, expect, vi } from "vitest";
+// A grant cell's role names link to their roles (EntityLink, REQ-2277 rule 6).
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config"] }),
+}));
 import { fireEvent, render, screen } from "../../../test-utils/render";
 import "../../../i18n";
 import { TableReadView } from "../TableReadView";
