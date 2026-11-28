@@ -114,15 +114,22 @@ You may hold several roles, and by default you act with their union. What you ma
 
 ### Role Inheritance
 
-A role names its parents on the Security page under "Inherits from", and it may have several. It holds what it is given intersected with the union of what its parents hold, for capabilities, domains and regions alike, so a child can only narrow its parents. Saving a right no parent holds is refused by name. Grants are not narrowed: a column, metric, function or webhook granted to an ancestor is granted to the child.
+Rights and grants inherit differently.
 
-You can give a role reach only to domains you reach yourself.
+| | Child role gets |
+|---|---|
+| **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
+| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
 
-Row rules narrow too. A role's rows are its own rule AND its parents' rules combined with OR. A parent with no rule stands for every row, so a role with no rule anywhere in its ancestry reads every row.
+A role names its parents on the Security page under "Inherits from". A parent role that holds `query` and `export` can give a child role only `query`. That child holds `query`. Saving `export` on the child role is refused, naming that right, because no parent holds `export`. A role with no parents holds exactly what you give it.
 
-Rate limits, row limits and session variables are properties. A role's own value is used; failing that, the first ancestor that sets one supplies it. The search is depth-first, in the order the parents are declared.
+You can give a child role reach to a domain only if you hold that domain yourself.
 
-Nothing in the model subtracts. A role that should lack an inherited capability is built from narrower parents, and [Access Model](access-model.md#no-deny) gives the additive form of each other use of a deny.
+Row filters apply the same logic. A child role's row predicate is the child's own rule AND the OR of each parent's rules. A parent role with no row rule allows every row, so one permissive parent removes that restriction for the child role.
+
+Properties (rate limit, row limit, session variables) come from the role itself first. When a role sets none, the first ancestor that declares one supplies it. Parents are searched depth-first, in the order the parents are declared.
+
+Nothing in the model subtracts. A role that should lack an inherited capability needs narrower parents. [Access Model](access-model.md#no-deny) covers each other use of a deny.
 
 ## Roles: granted, derived and meta
 
@@ -130,7 +137,9 @@ Three kinds of role work together in Provisa's access model. The Roles page list
 
 ### Granted roles
 
-A granted role is assigned directly to a user. It holds rights: capabilities, domain access, masking entries, row filters. A role with parents holds what it is given of what they hold, so a child narrows its parents: a right they hold that it is not given is not its own. Grants are not narrowed: the child reads every ancestor's column grants, and mask entries are read against the role and its ancestors, the first entry it holds deciding. To restrict one reader on a column, grant to a composite that names both the role and a condition, or place a mask entry before the permissive one. A role with no capabilities can do nothing. It may carry a name or session values, run a command that names it, or be a parent holding only grants.
+A granted role is assigned directly to a user. It holds capabilities, domain access and row filters. When a child role has parent roles, the child holds what it is given, narrowed to what the parent roles hold. A parent role that holds a right does not automatically pass that right to a child role. The child must be explicitly given the right, and the child may only be given rights that at least one parent holds. Grants work differently: a column, metric, function or webhook granted to a parent role is automatically granted to every child role. No explicit action is needed. A role with no capabilities can do nothing with data. It may carry a name or session values, be named by a command, or serve as a parent that holds only grants.
+
+For how mask entries resolve through the role chain, see [Column-Level Masking](#column-level-masking).
 
 ### Expiring and unused grants
 
