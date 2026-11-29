@@ -1,2 +1,0 @@
-# Patches and pins are byte-exact on every platform (the release tag digests them).
-packaging/duckdb-ext/** -text
