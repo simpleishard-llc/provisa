@@ -40,6 +40,7 @@ import threading
 import weakref
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 import psycopg
@@ -54,6 +55,7 @@ from psycopg_pool import ConnectionPool
 
 from provisa.core import request_deadline
 from provisa.core.ir_types import interval_value
+from provisa.core.pg_money import cash_in
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.result import QueryResult
@@ -112,6 +114,24 @@ class _PgIntervalBinaryLoader(Loader):
         return interval_value(months, days, micros)
 
 
+class _PgMoneyLoader(Loader):
+    """money's text, as PostgreSQL writes it under lc_monetary (provisa.core.pg_money), as its
+    numeric value: every JSON surface writes money as its number (REQ-2171, amended 2026-11-29),
+    as the DuckDB landing read already holds it. psycopg has no money loader and reads the text."""
+
+    def load(self, data: Buffer) -> Decimal:
+        return Decimal(cash_in(bytes(data).decode())).scaleb(-2)
+
+
+class _PgMoneyBinaryLoader(Loader):
+    """money's binary form, an int8 count of cents, as its numeric value."""
+
+    format = Format.BINARY
+
+    def load(self, data: Buffer) -> Decimal:
+        return Decimal(struct.unpack("!q", data)[0]).scaleb(-2)
+
+
 #: The built-in range and multirange types: read as the text PostgreSQL writes of them, the form a
 #: range is held in everywhere (provisa.core.pg_range; REQ-2171). psycopg's Range is no such text:
 #: its str() of an unbounded int4range is '(None, 4)', where PostgreSQL writes '(,4)'.
@@ -125,7 +145,7 @@ _RANGE_TYPES = tuple(
 def _configure(conn: psycopg.Connection[Any]) -> None:
     """Match the value types the asyncpg driver returned: json/jsonb as text (uuid as UUID, inet as
     ipaddress objects, bytea as bytes and numeric as Decimal are psycopg's own defaults), read a
-    range as its PostgreSQL text and an interval with its months, and bound the per-connection
+    range as its PostgreSQL text, an interval with its months and money as its numeric value, and bound the per-connection
     prepared-statement cache."""
     conn.adapters.register_loader("json", TextLoader)
     conn.adapters.register_loader("jsonb", TextLoader)
@@ -133,6 +153,8 @@ def _configure(conn: psycopg.Connection[Any]) -> None:
         conn.adapters.register_loader(name, TextLoader)
     conn.adapters.register_loader("interval", _PgIntervalLoader)
     conn.adapters.register_loader("interval", _PgIntervalBinaryLoader)
+    conn.adapters.register_loader("money", _PgMoneyLoader)
+    conn.adapters.register_loader("money", _PgMoneyBinaryLoader)
     conn.prepared_max = _PREPARED_MAX
 
 
