@@ -755,19 +755,26 @@ def _fractions(argument: exp.Expr) -> list[float | None]:
 _FIRST_DESCENDING = 5e-324
 
 
-def _of_intervals(node: exp.WithinGroup, fractions: list[float], array: bool) -> exp.Expr:
-    """DuckDB's percentile_cont of intervals interpolates microseconds, carrying months and days
-    into hours: as PostgreSQL's, each fraction's two neighbours among the keys sorted as
-    PostgreSQL compares intervals, and interval_lerp between them where they differ."""
+def _lerped(
+    node: exp.WithinGroup,
+    fractions: list[float],
+    array: bool,
+    key: str,
+    order: str,
+    lerp: Callable[[str, str, str], str],
+) -> exp.Expr:
+    """percentile_cont as PostgreSQL's (percentile_cont_final_common): each fraction's two
+    neighbours among the keys sorted by ``order``, the lower alone where the fraction's place is a
+    row, else ``lerp`` between them -- even where the two are equal, so two equal infinities answer
+    NaN as PostgreSQL's float8_lerp does."""
     ordered = node.expression.expressions[0]
-    key = ordered.this.sql(dialect="duckdb")
     direction = " DESC" if ordered.args.get("desc") else ""
     place = "(_f * (_n - 1))"
     lo = f"_k[CAST(floor({place}) AS BIGINT) + 1]"
     hi = f"_k[CAST(ceil({place}) AS BIGINT) + 1]"
     each = (
         f"CASE WHEN ceil({place}) = floor({place}) THEN {lo} "
-        f"ELSE {pg_forms.interval_lerp(lo, hi, f'{place} - floor({place})')} END"
+        f"ELSE {lerp(lo, hi, f'{place} - floor({place})')} END"
     )
     said = ", ".join(map(repr, fractions))
     answer = (
@@ -775,11 +782,31 @@ def _of_intervals(node: exp.WithinGroup, fractions: list[float], array: bool) ->
     )
     written = pg_forms.bound(
         "_k",
-        f"list({key} ORDER BY {pg_forms.interval_span(key)}{direction}) "
-        f"FILTER (WHERE {key} IS NOT NULL)",
+        f"list({key} ORDER BY {order}{direction}) FILTER (WHERE {key} IS NOT NULL)",
         pg_forms.bound("_n", f"count({key})", f"CASE WHEN _n = 0 THEN NULL ELSE {answer} END"),
     )
     return sqlglot.parse_one(written, read="duckdb")
+
+
+def _of_intervals(node: exp.WithinGroup, fractions: list[float], array: bool) -> exp.Expr:
+    """DuckDB's percentile_cont of intervals interpolates microseconds, carrying months and days
+    into hours: as PostgreSQL's, the keys sorted as PostgreSQL compares intervals, and
+    interval_lerp between two that differ."""
+    key = node.expression.expressions[0].this.sql(dialect="duckdb")
+    return _lerped(node, fractions, array, key, pg_forms.interval_span(key), pg_forms.interval_lerp)
+
+
+def _float8_lerp(lo: str, hi: str, fraction: str) -> str:
+    """float8_lerp: ``lo + (hi - lo) * fraction``, NaN of two equal infinities."""
+    return f"({lo} + ({hi} - {lo}) * ({fraction}))"
+
+
+def _of_doubles(node: exp.WithinGroup, fractions: list[float], array: bool) -> exp.Expr:
+    """DuckDB's percentile_cont of doubles answers the lower of two equal keys where PostgreSQL
+    interpolates them, so two equal infinities answer the infinity where PostgreSQL's answer
+    is NaN: as PostgreSQL's, float8_lerp between each fraction's two neighbours."""
+    key = f"CAST({node.expression.expressions[0].this.sql(dialect='duckdb')} AS DOUBLE)"
+    return _lerped(node, fractions, array, key, key, _float8_lerp)
 
 
 #: The rows' keys, sorted, bound to ``_s``, and each fraction, bound to ``_f`` where there are
@@ -933,8 +960,8 @@ def _of_the_known(node: exp.WithinGroup, known: list[float], array: bool, dialec
     if dialect in _TRINO or dialect == "clickhouse":
         return _exact(node, known, array, dialect)
     said = said_type(ordered.this) == "interval"
-    if said and isinstance(node.this, exp.PercentileCont) and dialect in _DUCKDB:
-        return _of_intervals(node, known, array)
+    if isinstance(node.this, exp.PercentileCont) and dialect in _DUCKDB:
+        return _of_intervals(node, known, array) if said else _of_doubles(node, known, array)
     if dialect in _DUCKDB and ordered.args.get("desc"):
         known = [fraction or _FIRST_DESCENDING for fraction in known]
     numbers = [exp.Literal.number(repr(fraction)) for fraction in known]

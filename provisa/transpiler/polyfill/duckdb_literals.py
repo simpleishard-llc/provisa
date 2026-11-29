@@ -184,6 +184,61 @@ FEATURES: tuple[Feature, ...] = (
 )
 
 
+#: The refusal of an empty bit string: DuckDB's BIT holds at least one bit, and reads '' as '0'.
+EMPTY_BITS = "an empty bit string has no form on duckdb"
+_EMPTY_BITS_MENTIONED = r"\bb''|''\s*::\s*(?:bit|varbit)\b|\bcast\s*\(\s*''\s+as\s+(?:bit|varbit)\b"
+
+
+def _of_bits(node: exp.Expr) -> bool:
+    """Whether ``node`` is a type of bit strings: bit, or bit varying (pg_syntax's varbit)."""
+    return node.is_type(exp.DataType.Type.BIT) or (
+        node.is_type(exp.DataType.Type.USERDEFINED)
+        and str(node.args.get("kind")).lower() == "varbit"
+    )
+
+
+def empty_bits(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """An empty bit string the statement writes (B'', or '' cast to bit or bit varying), refused by
+    name: DuckDB's BIT holds none, and its cast of '' answers the one bit '0'. None for any
+    other node."""
+    if isinstance(node, exp.BitString):
+        empty = node.this == ""
+    else:
+        empty = (
+            isinstance(node, exp.Cast)
+            and not isinstance(node, exp.TryCast)
+            and _of_bits(node.to)
+            and isinstance(node.this, exp.Literal)
+            and node.this.is_string
+            and node.this.this == ""
+        )
+    if empty:
+        raise Refused(Refusal("0A000", EMPTY_BITS), ruling=True)
+    return None
+
+
+FEATURES += (
+    Feature(
+        "an empty bit string on duckdb",
+        FAMILY,
+        "A bit string of no bits.",
+        read=Side(
+            # Read case-blind (function_macros._grid_mentioned): B'', or '' cast to a bit type.
+            rules=(Rule(None, {_DUCKDB: Rewrite(empty_bits, mentions=_EMPTY_BITS_MENTIONED)}),),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "A bit string of one bit or more. An empty one the statement writes raises "
+                        f"0A000 ({EMPTY_BITS}): DuckDB's BIT holds at least one bit.",
+                        Refusal("0A000", EMPTY_BITS),
+                    ),
+                )
+            },
+        ),
+    ),
+)
+
+
 def _infinite_difference(name: str, sql_type: str) -> Feature:
     """``name``, the interval between two instants, on DuckDB: PostgreSQL 17 answers an infinite
     interval where either is infinite, which DuckDB holds none of (its subtraction raises its own

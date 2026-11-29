@@ -461,6 +461,9 @@ def concat(left: str, right: str) -> str:
 def delete(text: str, key: str) -> str:
     """jsonb_delete of a text, of an integer, of a text[]: ``key`` is the argument's to_json."""
     value, target = _jsonb(text), _jsonb(key)
+    if isinstance(target, list) and any(isinstance(k, list) for k in target):
+        # jsonb_delete_array refuses a text[] of more than one dimension before reading the value.
+        raise _error("2202E", "wrong number of array subscripts")
     if _is_scalar(value):
         raise _error("22023", "cannot delete from scalar")
     if isinstance(target, Decimal):

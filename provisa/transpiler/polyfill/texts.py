@@ -576,6 +576,27 @@ ASCII = Feature(
     read=Side(rules=(Rule("ascii($t::text)", _ch(_ASCII)),)),
 )
 
+#: initcap (formatting.c's str_initcap): each character upper case after one that is no letter or
+#: digit, lower case after one that is. DuckDB's own (sqlglot's form) starts a word only after a
+#: listed punctuation character, where PostgreSQL starts one after any character that is not
+#: alphanumeric -- a combining mark among them. The text in runs of letters and digits (Unicode's
+#: L and N) and runs of the rest: a run of letters and digits is capitalized, and the first character of
+#: any other run is lower case after one of letters and digits.
+_INITCAP = (
+    r"array_to_string(list_transform(regexp_extract_all($t, '[\pL\pN]+|[^\pL\pN]+'), "
+    r"(_w, _i) -> CASE WHEN regexp_matches(_w, '^[\pL\pN]') "
+    "THEN upper(left(_w, 1)) || lower(substring(_w, 2)) "
+    "WHEN _i > 1 THEN lower(left(_w, 1)) || upper(substring(_w, 2)) "
+    "ELSE upper(_w) END), '')"
+)
+
+INITCAP = Feature(
+    "initcap",
+    FAMILY,
+    "A text with the first letter of each word upper case and the rest lower case.",
+    read=Side(rules=(Rule("initcap($t::text)", {_DUCKDB: _INITCAP}),)),
+)
+
 #: A character(n) literal's lengths and text (varchar.c's bpcharlen, bpcharoctetlen, rtrim1 and
 #: bpchar_name): its characters without trailing spaces, its bytes with them, its text without
 #: them. ClickHouse holds the literal as the text written, unpadded: each is answered here of the
@@ -658,5 +679,6 @@ FEATURES: tuple[Feature, ...] = (
     SUBSTRINGS,
     *PADS,
     ASCII,
+    INITCAP,
     OF_CHARACTER,
 )

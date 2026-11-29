@@ -320,6 +320,27 @@ def _time_part(value: exp.Expr, offset: exp.Expr) -> exp.Expr:
     return exp.Cast(this=_string(f"{fields[2]} microseconds"), to=cast.to.copy())
 
 
+def _of_time(value: exp.Expr) -> bool:
+    """Whether in_range's value is a time without a zone the statement casts."""
+    kind = _unwrapped(value)
+    return isinstance(kind, exp.Cast) and kind.to.this == _T.TIME
+
+
+def _microseconds(value: exp.Expr) -> exp.Expr:
+    """A time's microseconds since midnight (24:00:00 its whole day), or an interval's time part's
+    (its months and days are no part of it), as a number."""
+
+    def part(name: str, scale: int) -> exp.Expr:
+        read = exp.Extract(this=exp.Var(this=name), expression=value.copy())
+        return read if scale == 1 else exp.Mul(this=read, expression=_int(scale))
+
+    return exp.Paren(
+        this=_plus(
+            _plus(part("HOUR", 3_600_000_000), part("MINUTE", 60_000_000)), part("MICROSECOND", 1)
+        )
+    )
+
+
 def _int(value: int) -> exp.Expr:
     return exp.Literal.number(value)
 
@@ -2093,6 +2114,10 @@ class _Rewrite:
         """in_range(value, base, offset, subtract, less): a window frame's bound, a comparison."""
         value, base, offset, subtract, less = args
         offset = _time_part(value, offset)
+        if _of_time(value):
+            # in_range_time_interval adds the offset's time to the base's microseconds without
+            # wrapping past midnight, where a time plus an interval wraps.
+            value, base, offset = (_microseconds(a) for a in (value, base, offset))
         sum_ = _case([(subtract.copy(), _minus(base, offset))], _plus(base, offset))
         below = exp.LTE(this=value.copy(), expression=sum_.copy())
         above = exp.GTE(this=value.copy(), expression=sum_.copy())
