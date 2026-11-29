@@ -204,7 +204,7 @@ async def _graphql_config(path: str, mapping: dict, limits: Any) -> dict:
 async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     """REQ-2192: an OData source's configuration: its URI interpreted against its service's
     $metadata (read with the credential the reference names, read now), its capability settings
-    seeded where the mapping keeps none for a table, and its auth."""
+    seeded where the mapping keeps none for a table, its page bound, and its auth."""
     from provisa.core.secrets_store import resolved_credential
     from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
     from provisa.odata_source.code_source import configuration, declared_secrets, interpret
@@ -217,7 +217,13 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
         called = {**auth, field: await resolved_credential(auth[field])}
     interpreted = await interpret(await resolved_credential(path), called)
     # A source saved for the first time keeps no capability settings yet: each is seeded.
-    return configuration(source_id, interpreted, auth, mapping.get("capabilities") or {})
+    return configuration(
+        source_id,
+        interpreted,
+        auth,
+        mapping.get("capabilities") or {},
+        mapping.get("max_pages"),  # None: a source saved without one starts at the default
+    )
 
 
 async def write(
@@ -251,6 +257,7 @@ async def write(
             write_odata(directory, source_id, config)
             # REQ-2192: the capability settings are kept in the model, a steward's prevailing.
             mapping["capabilities"] = config["capabilities"]
+            mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
         else:
             config = await _graphql_config(path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)

@@ -22,6 +22,10 @@ provisa_services.ReadContext).
   and only where the service takes ``$top``.
 - Paging is the service's ``@odata.nextLink`` wherever it gives one, else ``$skip`` where the
   service takes it.
+- A read follows at most the source's ``max_pages`` pages (a setting, code_source.py). One that
+  reaches it with more to read is refused by name (:class:`ReadBoundReached`), never cut: the
+  statement's filters and order are applied to every row the read returns, so a cut read would
+  answer wrong, not merely short. A read its limit stops within the bound is answered.
 
 The pushed condition stays in the statement and is applied again to the rows (REQ-2138's rule):
 Provisa applies the whole statement to what the read returns. So a service that ignores a filter
@@ -57,6 +61,20 @@ _COMPARISON = {"eq": "eq", "ne": "ne", "gt": "gt", "gte": "ge", "lt": "lt", "lte
 
 class ODataError(RuntimeError):
     """The service refused a read: its status and its own message."""
+
+
+class ReadBoundReached(ODataError):
+    """A read followed its ``max_pages`` pages and the service had more (see the module's
+    docstring): refused by name, never cut."""
+
+    def __init__(self, table: str, max_pages: int, rows: int) -> None:
+        self.params = {"table": table, "max_pages": max_pages, "rows": rows}
+        super().__init__(
+            f"{table}: the read was refused at max_pages={max_pages} ({rows:,} rows read): the "
+            "OData service has more. A read is never cut, since the statement applies its filters "
+            "and order to every row; filter on a column the service filters, or raise the "
+            "source's max_pages setting."
+        )
 
 
 @dataclass(frozen=True)
@@ -285,8 +303,10 @@ async def read(
     columns: tuple[tuple[str, str], ...],
     capability: Capability,
     headers: dict,
+    max_pages: int,
 ) -> list[dict]:
-    """Every row ``request`` reads, page by page (see the module's docstring)."""
+    """Every row ``request`` reads, page by page, at most ``max_pages`` pages (see the module's
+    docstring)."""
     import httpx
 
     edm = dict(columns)
@@ -296,9 +316,13 @@ async def read(
     url = f"{request.url}?{_query(request.options)}"
     last_page: str | None = None
     sent = list(request.sent)
+    pages = 0
     async with httpx.AsyncClient(timeout=60.0) as client:
         while True:
+            if pages == max_pages:
+                raise ReadBoundReached(table, max_pages, len(rows))
             body = await _get(client, url, headers, table)
+            pages += 1
             page = body.get("value")
             if not isinstance(page, list):
                 raise ODataError(f"{table}: the OData service answered with no value collection")

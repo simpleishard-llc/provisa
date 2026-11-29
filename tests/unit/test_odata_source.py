@@ -497,6 +497,86 @@ async def test_a_write_to_an_odata_table_is_refused_by_name(saving, monkeypatch,
         await writes.plan(state, 7, tree, None)
 
 
+# -- the read's bound and the whole-table replica ------------------------------------------------------
+
+
+async def test_the_page_bound_is_a_setting_seeded_and_kept(saving, monkeypatch, service):
+    from provisa.odata_source.code_source import DEFAULT_MAX_PAGES
+
+    _, mapping = await _saved(saving, monkeypatch, service.root)
+    assert mapping["max_pages"] == DEFAULT_MAX_PAGES
+    # A steward's setting prevails on the next save.
+    mapping["max_pages"] = 7
+    _, again = await _saved(saving, monkeypatch, service.root, mapping)
+    assert again["max_pages"] == 7
+
+
+async def test_a_page_bound_that_is_not_a_positive_whole_number_is_refused_by_name(
+    saving, monkeypatch, service
+):
+    from provisa.api.admin._code_source_registration import record_code
+
+    (saving.code / "od-src").mkdir(exist_ok=True)
+    refusal = await record_code("od-src", "odata", {"max_pages": 0}, service.root)
+    assert refusal is not None and "max_pages" in refusal.message
+
+
+async def test_a_read_within_its_page_bound_returns_every_row(saving, monkeypatch, service):
+    ready, _ = await _saved(saving, monkeypatch, service.root, {"max_pages": 3})
+    service.page_size = 5
+    before = len(service.requests)
+    rows = _rows(ready, "Orders", {})
+    assert len(service.requests[before:]) == 3  # 5 + 5 + 2: three pages, the bound
+    assert [r["OrderID"] for r in rows] == list(range(1, 13))
+
+
+async def test_a_read_past_its_page_bound_is_refused_by_name_never_cut(
+    saving, monkeypatch, service
+):
+    ready, _ = await _saved(saving, monkeypatch, service.root, {"max_pages": 2})
+    service.page_size = 5
+    before = len(service.requests)
+    with pytest.raises(Exception, match=r"Orders: .*max_pages=2.*10 rows"):
+        _rows(ready, "Orders", {})
+    # It stops at the bound: no third page is asked for.
+    assert len(service.requests[before:]) == 2
+
+
+async def test_a_read_its_limit_stops_within_the_bound_is_answered(saving, monkeypatch, service):
+    # A read that stops at its limit on the first page never meets the bound.
+    ready, _ = await _saved(saving, monkeypatch, service.root, {"max_pages": 1})
+    service.page_size = 5
+    rows = _rows(ready, "Orders", {"limit": 3})
+    assert [r["OrderID"] for r in rows] == [1, 2, 3]
+
+
+async def test_an_odata_table_replicates_whole_through_the_code_loader(
+    saving, monkeypatch, service
+):
+    from provisa.events.app_wiring import build_adapter_loaders
+    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
+    from provisa.federation.engine import build_duckdb_engine
+
+    engine = SimpleNamespace(engine=build_duckdb_engine())
+    loaders = build_adapter_loaders(SimpleNamespace(federation_engine=engine), engine)
+    assert "odata" in loaders and "odata" in _ADAPTER_FETCH_ONLY
+    ready, mapping = await _saved(saving, monkeypatch, service.root)
+    service.page_size = 5
+    source = SimpleNamespace(id="od-src", type=SimpleNamespace(value="odata"), mapping=mapping)
+    rows = await loaders["odata"](source, _code_table(ready.manifest, "Orders"))
+    assert sorted(r["OrderID"] for r in rows) == list(range(1, 13))
+
+
+async def test_a_replica_past_its_page_bound_is_refused_by_name(saving, monkeypatch, service):
+    from provisa.codesource.table import make_code_loader
+
+    ready, mapping = await _saved(saving, monkeypatch, service.root, {"max_pages": 2})
+    service.page_size = 5
+    source = SimpleNamespace(id="od-src", type=SimpleNamespace(value="odata"), mapping=mapping)
+    with pytest.raises(Exception, match=r"Orders: .*max_pages=2"):
+        await make_code_loader()(source, _code_table(ready.manifest, "Orders"))
+
+
 # -- the interpreter and the metadata reader, without a service --------------------------------------
 
 
