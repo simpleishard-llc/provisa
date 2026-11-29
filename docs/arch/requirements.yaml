@@ -83656,7 +83656,7 @@
     pm local time for German, French and Dutch trades. A failed settlement accrues 1.25 basis points a day
     for US trades (as funding cost) and 1 basis point a day for EU trades (the CSDR rate for liquid shares).
     Polly''s part in the tour uses the existing step kinds: stored Polly answers and a live Explore-agent
-    step.'
+    step. (Amended 2026-11-28, maintainer, start demos faster without more cloud cost.) An idle sandbox VM is suspended rather than stopped, so a wake resumes its running servers instead of rebooting them. A visit to a demo whose VM is off or suspended wakes it within 5 seconds of the request, never after a long connect wait. Suspended state bills disk and stored memory only.'
   use_case: A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa
     a few seconds later, without an account.
   scenario: 'Given demo/named/weblogs/demo.yaml says published: true
