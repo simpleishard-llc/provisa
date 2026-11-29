@@ -28419,3 +28419,13 @@ Maintainer 2026-11-28: the ERD draws at most 300 nodes. When the selected domain
 **Code:** —
 
 **Tests:** —
+
+### REQ-2369 · UI Standards {#REQ-2369}
+
+**Status:** ✓ accepted · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-11-29, on the Resend modal: every modal's action buttons carry keyboard shortcuts and show them. The primary button shows the submit shortcut (Cmd+Enter on macOS, Ctrl+Enter elsewhere), which submits from anywhere in the modal, a text area included; the cancel button shows Esc, which closes it. In a modal whose primary action is destructive (delete, retire, revoke), the submit shortcut goes to the cancel button, so a reflex keystroke never destroys anything. One shared modal footer gives every modal these buttons, and a guard test fails any modal drawn without it.
+
+**Code:** —
+
+**Tests:** —
