@@ -18,6 +18,7 @@ import { useScreenInputs } from "../../mcp/screenState";
 import { useTranslation } from "react-i18next";
 import { Button, Group, Loader, Text } from "@mantine/core";
 import { FilterInput } from "../admin/FilterInput";
+import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useUrlFilter } from "../list/useUrlFilter";
 import { useTagAssignments } from "../../hooks/useTagQueries";
 import { useLeaveGuard } from "../list/panelLeave";
@@ -88,31 +89,14 @@ function ErdOverCap({
 }) {
   const { t } = useTranslation();
   return (
-    <>
-      <Text size="sm" data-testid="erd-over-cap-message">
-        {t("erdModal.overCap", { tables: count, cap })}
-      </Text>
-      <Group gap="xs">
-        {onDomains !== null && (
-          <Button
-            size="compact-sm"
-            variant="default"
-            onClick={onDomains}
-            data-testid="erd-over-cap-domains"
-          >
-            {t("erdModal.overCapDomains")}
-          </Button>
-        )}
-        <Button
-          size="compact-sm"
-          variant="default"
-          onClick={onFilter}
-          data-testid="erd-over-cap-filter"
-        >
-          {t("erdModal.overCapFilter")}
-        </Button>
-      </Group>
-    </>
+    <OverCapHint
+      testId="erd"
+      message={t("erdModal.overCap", { tables: count, cap })}
+      domainsLabel={t("erdModal.overCapDomains")}
+      filterLabel={t("erdModal.overCapFilter")}
+      onDomains={onDomains}
+      onFilter={onFilter}
+    />
   );
 }
 

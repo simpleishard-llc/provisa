@@ -19,7 +19,7 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../test-utils/render";
 import type { ListedTable, TagAssignment } from "../types/admin";
-import { GRAPH_NODE_CAP } from "../components/provisa-graph/cap";
+import { GRAPH_NODE_CAPS } from "../components/provisa-graph/cap";
 
 vi.mock("cytoscape", async (importOriginal) => {
   type Real = ((...a: unknown[]) => unknown) & { use: (e: unknown) => void };
@@ -131,7 +131,7 @@ afterEach(() => {
 
 describe("REQ-2368: the ERD draws at most the graph's node cap", () => {
   it("is one shared value of 300", () => {
-    expect(GRAPH_NODE_CAP).toBe(300);
+    expect(GRAPH_NODE_CAPS.erd).toBe(300);
   });
 
   it("draws nothing for 420 tables and says 420 against 300, with both ways down", async () => {

@@ -16,7 +16,7 @@
 // or a command's line opens where it is defined, a double click on a relation opens the relation
 // (REQ-2116); hovering a field lights everything upstream and downstream of it.
 
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text } from "@mantine/core";
 import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
@@ -25,6 +25,9 @@ import type { LineageGraphData } from "../../api/lineage";
 import { CONTROL_ICON } from "../provisa-graph/CanvasControls";
 import type { GraphCommandButton } from "../provisa-graph/GraphControls";
 import { ProvisaGraph, type GraphHover } from "../provisa-graph/ProvisaGraph";
+import { OverCapHint } from "../provisa-graph/OverCapHint";
+import { FilterInput } from "../admin/FilterInput";
+import { useDomainFilter } from "../../context/DomainFilterContext";
 import type { DescribeColumn } from "./column-descriptions";
 import { buildLineageModel, edgeWords } from "./lineage-layout";
 import type { LineageLinks } from "./lineage-links";
@@ -54,6 +57,10 @@ interface LineageDagProps {
   // REQ-2116: where each element is defined, as far as the user's rights open it.
   links?: LineageLinks;
   onOpenLink?: (href: string) => void;
+  // REQ-2368: the lineage filter, over each node's relation and column; the page holds it and has
+  // narrowed `graph` by it, since the node cap counts what remains. Absent where the view has none.
+  filter?: string;
+  onFilter?: (value: string) => void;
   testId?: string;
 }
 
@@ -71,9 +78,13 @@ export function LineageDag({
   relationLabel,
   links,
   onOpenLink,
+  filter,
+  onFilter,
   testId = "lineage-dag",
 }: LineageDagProps): React.ReactElement {
   const { t } = useTranslation();
+  const { domainsEnabled, domains: filterDomains, setDomainMenuOpen } = useDomainFilter();
+  const filterRef = useRef<HTMLInputElement | null>(null);
   const words = useMemo<LineageWords>(
     () => ({
       ...edgeWords(t),
@@ -255,6 +266,33 @@ export function LineageDag({
           ) : undefined
         }
         hint={t("provisaGraph.hint")}
+        header={
+          onFilter && (
+            <FilterInput
+              value={filter ?? ""}
+              onChange={onFilter}
+              placeholder={t("lineageDag.filterPlaceholder")}
+              testId="lineage-filter"
+              remember={false}
+              inputRef={filterRef}
+            />
+          )
+        }
+        capped={{
+          kind: "lineage",
+          hint: (count, cap) => (
+            <OverCapHint
+              testId="lineage"
+              message={t("provisaGraph.overCap", { count, cap })}
+              domainsLabel={t("provisaGraph.overCapDomains")}
+              filterLabel={t("provisaGraph.overCapFilter")}
+              onDomains={
+                domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
+              }
+              onFilter={onFilter ? () => filterRef.current?.focus() : null}
+            />
+          ),
+        }}
       />
     </div>
   );

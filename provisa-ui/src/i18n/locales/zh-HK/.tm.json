@@ -3849,6 +3849,7 @@
   "zh-HK/lineageDag.json::lineageDag.errorCycle": "in a cycle that is an error",
   "zh-HK/lineageDag.json::lineageDag.expandAll": "Expand all datasets",
   "zh-HK/lineageDag.json::lineageDag.feedbackCycle": "in a feedback cycle",
+  "zh-HK/lineageDag.json::lineageDag.filterPlaceholder": "Filter by relation or column",
   "zh-HK/lineageDag.json::lineageDag.job": "OpenLineage job",
   "zh-HK/lineageDag.json::lineageDag.materialized": "materialized",
   "zh-HK/lineageDag.json::lineageDag.outsideModel": "outside the model",
@@ -6027,6 +6028,9 @@
   "zh-HK/provisaGraph.json::provisaGraph.hint": "Drag to pan · scroll to move · Ctrl/⌘-scroll to zoom",
   "zh-HK/provisaGraph.json::provisaGraph.layingOut": "Laying out…",
   "zh-HK/provisaGraph.json::provisaGraph.legend": "Legend",
+  "zh-HK/provisaGraph.json::provisaGraph.overCap": "This view holds {{count}} nodes, over the {{cap}} the graph draws. Select fewer domains, or use the filter.",
+  "zh-HK/provisaGraph.json::provisaGraph.overCapDomains": "Select domains",
+  "zh-HK/provisaGraph.json::provisaGraph.overCapFilter": "Filter",
   "zh-HK/provisaGraph.json::provisaGraph.type.checker": "Quality check",
   "zh-HK/provisaGraph.json::provisaGraph.type.class": "Class",
   "zh-HK/provisaGraph.json::provisaGraph.type.column": "Column",
@@ -6478,6 +6482,7 @@
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.grpc": "Read {{name}} in gRPC",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.heading": "Query it",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.jsonapi": "Read {{name}} in JSON:API",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.rest": "Read {{name}} in REST",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.sparql": "Read {{name}} in SPARQL",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.sql": "Read {{name}} in SQL",
@@ -6485,6 +6490,7 @@
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.graphql": "GraphQL",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.grpc": "gRPC",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.jsonapi": "JSON:API",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.rest": "REST",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.sparql": "SPARQL",
   "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.sql": "SQL",
@@ -11624,7 +11630,5 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data",
-  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
-  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData"
+  "zh-HK/yourData.json::yourData.title": "Your data"
 }

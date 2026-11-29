@@ -3849,6 +3849,7 @@
   "de/lineageDag.json::lineageDag.errorCycle": "in a cycle that is an error",
   "de/lineageDag.json::lineageDag.expandAll": "Expand all datasets",
   "de/lineageDag.json::lineageDag.feedbackCycle": "in a feedback cycle",
+  "de/lineageDag.json::lineageDag.filterPlaceholder": "Filter by relation or column",
   "de/lineageDag.json::lineageDag.job": "OpenLineage job",
   "de/lineageDag.json::lineageDag.materialized": "materialized",
   "de/lineageDag.json::lineageDag.outsideModel": "outside the model",
@@ -6027,6 +6028,9 @@
   "de/provisaGraph.json::provisaGraph.hint": "Drag to pan · scroll to move · Ctrl/⌘-scroll to zoom",
   "de/provisaGraph.json::provisaGraph.layingOut": "Laying out…",
   "de/provisaGraph.json::provisaGraph.legend": "Legend",
+  "de/provisaGraph.json::provisaGraph.overCap": "This view holds {{count}} nodes, over the {{cap}} the graph draws. Select fewer domains, or use the filter.",
+  "de/provisaGraph.json::provisaGraph.overCapDomains": "Select domains",
+  "de/provisaGraph.json::provisaGraph.overCapFilter": "Filter",
   "de/provisaGraph.json::provisaGraph.type.checker": "Quality check",
   "de/provisaGraph.json::provisaGraph.type.class": "Class",
   "de/provisaGraph.json::provisaGraph.type.column": "Column",
@@ -6478,6 +6482,7 @@
   "de/relationshipRow.json::relationshipRow.queryLinks.grpc": "Read {{name}} in gRPC",
   "de/relationshipRow.json::relationshipRow.queryLinks.heading": "Query it",
   "de/relationshipRow.json::relationshipRow.queryLinks.jsonapi": "Read {{name}} in JSON:API",
+  "de/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
   "de/relationshipRow.json::relationshipRow.queryLinks.rest": "Read {{name}} in REST",
   "de/relationshipRow.json::relationshipRow.queryLinks.sparql": "Read {{name}} in SPARQL",
   "de/relationshipRow.json::relationshipRow.queryLinks.sql": "Read {{name}} in SQL",
@@ -6485,6 +6490,7 @@
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.graphql": "GraphQL",
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.grpc": "gRPC",
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.jsonapi": "JSON:API",
+  "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData",
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.rest": "REST",
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.sparql": "SPARQL",
   "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.sql": "SQL",
@@ -11624,7 +11630,5 @@
   "de/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "de/yourData.json::yourData.rest": "REST",
   "de/yourData.json::yourData.sql": "SQL",
-  "de/yourData.json::yourData.title": "Your data",
-  "de/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
-  "de/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData"
+  "de/yourData.json::yourData.title": "Your data"
 }
