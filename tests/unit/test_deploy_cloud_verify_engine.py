@@ -175,7 +175,14 @@ def _run_verify_engine(tmp_path: Path, *, answer: str, code: int) -> subprocess.
         capture_output=True,
         text=True,
         timeout=30,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "REPO": str(repo), "CAPTURE": str(tmp_path)},
+        # REPO_ENV named: the library reads the primary checkout's .env from `git worktree list`
+        # when it is not, and this stand-in repo is no git checkout.
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "REPO": str(repo),
+            "REPO_ENV": str(repo / ".env"),
+            "CAPTURE": str(tmp_path),
+        },
     )
 
 

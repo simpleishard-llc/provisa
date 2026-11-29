@@ -16,9 +16,9 @@ ZONE="${ZONE:-us-central1-a}"
 PROJECT="${PROJECT:-provisa-test-473}"
 CONTAINERS="${CONTAINERS:-compose-provisa-1 compose-provisa-ui-1 compose-provisa-sandbox-1}"
 SITE="${SITE:-https://cloud.provisa.dev}"
-# The control plane lives on Cloud SQL. Nothing on the node holds it and no container is a
-# long-lived psql client, so SQL runs in a throwaway container joined to the app's own network —
-# which is the network that reaches the private Cloud SQL address.
+# The control plane is the control-db service on the coordinator (terraform/gcp-saas/main.tf,
+# control_db_setup). No app container is a psql client, so SQL runs in a throwaway container joined
+# to the app's own network, which is the network control-db answers on.
 SQL_IMAGE="${SQL_IMAGE:-postgres:16}"
 API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 
@@ -206,9 +206,9 @@ push_plugins() {
   CONTAINERS="$(node_containers)" push_commercial
 }
 
-# Runs SQL against the control plane, which is Cloud SQL — there is no database container on the
-# node to exec into. A throwaway psql container is joined to the API container's own network,
-# because that network is what carries the route to the private Cloud SQL address; the DSN is read
+# Runs SQL against the control plane, the control-db service on the coordinator. A throwaway psql
+# container is joined to the API container's own network, because that network is what reaches
+# control-db (and, run against the sandbox VM, the coordinator's control-db address); the DSN is read
 # out of the API container's env inside the remote shell and passed by file, so the password stays
 # out of both the transcript and the node's process list. The +driver part of the SQLAlchemy URL is
 # stripped because libpq rejects it.
@@ -541,3 +541,94 @@ verify_engine() {
 # The sandbox tier's own VM (terraform/gcp-saas/sandbox.tf, var.sandbox_vm), when the deployment
 # has one.
 SANDBOX_NODE="${SANDBOX_NODE:-provisa-saas-sandbox}"
+
+# REQ-2006: the coordinator (its front door, after idle_stop_minutes with no traffic through it)
+# and the sandbox VM (its own stop_idle_sandbox_vm job) suspend when idle, so a deploy finds either
+# suspended as a matter of course. A deploy reaches them over ssh through IAP, which neither idle
+# clock sees: every deploy wakes the VMs it touches before its first ssh (wake_vm) and holds them
+# awake until it exits (hold_awake, released by release_awake in the caller's EXIT trap).
+
+# The instance $1 RUNNING and answering ssh: a SUSPENDED one resumed (GCE refuses to start it), a
+# TERMINATED or STOPPED one started, one mid-suspend or mid-stop awaited until it settles and then
+# woken. Each bound passed is refused by name, the ssh one with ssh's last error (an IAP 4003
+# "failed to connect to backend" while the VM's sshd is not yet up).
+wake_vm() {
+  local name="$1" status="" now err="" i
+  for i in $(seq 1 120); do
+    status="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
+      --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+    case "$status" in
+      RUNNING) break ;;
+      SUSPENDED | TERMINATED | STOPPED)
+        local verb=start
+        [ "$status" = SUSPENDED ] && verb=resume
+        echo "== wake: $name $status; $verb"
+        if ! err="$(gcloud compute instances "$verb" "$name" --zone "$ZONE" --project "$PROJECT" 2>&1 >/dev/null)"; then
+          # The front door (or the UI server, for the sandbox VM) may have woken it first: a
+          # refusal that found it moved on is that race, asked again; one that did not is the
+          # deploy's failure.
+          now="$(gcloud compute instances describe "$name" --zone "$ZONE" --project "$PROJECT" \
+            --format='value(status)')" || { echo "wake: cannot describe $name" >&2; exit 1; }
+          [ "$now" != "$status" ] || { echo "wake: $verb $name ($status) failed: $err" >&2; exit 1; }
+        fi
+        ;;
+    esac
+    [ "$i" = 120 ] && { echo "wake: $name still $status after 600s" >&2; exit 1; }
+    sleep 5
+  done
+  for i in $(seq 1 60); do
+    if err="$(NODE="$name" ssh_node true 2>&1 >/dev/null)"; then
+      echo "== wake: $name RUNNING, ssh answers after $((i * 5 - 5))s"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "wake: $name is RUNNING but ssh did not answer in 300s; last error: $(tail -n 3 <<<"$err")" >&2
+  exit 1
+}
+
+# The demo the sandbox checks open (deploy-cloud.sh verify_sandbox_demo) and the hold asks after:
+# the first of the tier's bundles.
+sandbox_demo() {
+  tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles" | cut -d, -f1
+}
+
+# What hold_awake asks for, to hold the VM $1 awake. The coordinator: /health, through the front
+# door, which resets its idle clock. The sandbox VM: a demo's status (GET /public/demos/<demo>/status),
+# which the coordinator's UI server routes to the sandbox tier and the tier counts as use of it
+# (demo_sandbox.demo_status calls used()): one request through the front door holds both.
+hold_url() {
+  if [ "$1" = "$SANDBOX_NODE" ]; then
+    echo "$SITE/public/demos/$(sandbox_demo)/status"
+  else
+    echo "$SITE/health"
+  fi
+}
+
+# One request to $1 a minute until release_awake, or until the deploy's own process is gone. Its
+# answer is not checked: a restart in progress refuses it, and the next minute's asks again.
+KEEPALIVE_PID=""
+hold_awake() {
+  release_awake
+  local parent=$$
+  ( while kill -0 "$parent" 2>/dev/null; do curl -s -o /dev/null --max-time 20 "$1" || true; sleep 60; done ) \
+    </dev/null >/dev/null 2>&1 &
+  KEEPALIVE_PID=$!
+}
+
+release_awake() {
+  [ -z "$KEEPALIVE_PID" ] || kill "$KEEPALIVE_PID" 2>/dev/null
+  KEEPALIVE_PID=""
+}
+
+# Each of the instances $@ woken (wake_vm), in order, and held awake from the moment it is up.
+# Named coordinator first, sandbox VM second: the coordinator is held while the sandbox VM wakes,
+# and the sandbox VM's hold (hold_url) then holds both.
+wake_and_hold() {
+  local vm url
+  for vm in "$@"; do
+    wake_vm "$vm"
+    url="$(hold_url "$vm")"
+    hold_awake "$url"
+  done
+}

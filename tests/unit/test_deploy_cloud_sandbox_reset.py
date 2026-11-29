@@ -104,6 +104,8 @@ def _reset(
             'ssh_node() { bash -c "$1"; }',
             'run_sql() { echo "control plane: $2" >> "$LOG"; cat "$1" >> "$LOG.sql";'
             " [ \"$2\" != kept-templates ] || printf 'Tuples only is on.\\n%s\\n' $KEPT; }",
+            'KEEPALIVE_PID=""',
+            _function("release_awake"),
             _function("sandbox_containers"),
             _function("reset_sandbox_state"),
             "reset_sandbox_state",
@@ -154,8 +156,10 @@ def test_a_store_that_lists_no_database_fails_the_reset_by_name(tmp_path):
     result, log = _reset(tmp_path, "compose-region-pg-us-1=postgres,provisa")
     assert result.returncode != 0
     assert "compose-region-pg-eu-1" in result.stderr
-    # The tier is started again on the way out (the reset's EXIT trap).
+    # The tier is started again on the way out (the reset's EXIT trap), and the deploy's hold
+    # released (test_deploy_cloud_wake_hold.py).
     assert "start compose-provisa-sandbox-1" in log, log
+    assert "release_awake: command not found" not in result.stderr
 
 
 def _folders(tmp_path: Path, *names: str) -> list[Path]:
