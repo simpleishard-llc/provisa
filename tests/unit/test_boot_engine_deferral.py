@@ -24,6 +24,10 @@ as "restarted" — the first query does the wake and the restore.
 
 import inspect
 
+import pytest
+
+from provisa.core.config_loader import parse_config_dict
+
 from provisa.api import app as app_module
 from provisa.api import app_loaders, startup_seed
 
@@ -67,7 +71,6 @@ def test_every_engine_step_of_the_boot_is_behind_the_flag():
         "    )"
     ) in src
     assert "if not engine_deferred:\n        await state.federation_engine.provision_infra()" in src
-    assert "None if engine_deferred else state.federation_engine" in src
     assert "if apply and not engine_deferred:" in src
     assert src.index("attach_store_sources(") > src.index("if apply and not engine_deferred:")
     # The landed tables' DDL is issued on the coordinator; restore_shared_terminal reconciles them.
@@ -145,3 +148,70 @@ def test_the_seed_asks_for_an_address_only_when_there_is_one():
     # supply is not a column it may name in the update list.
     # (is_system is written by the seed itself, so it is always in the row and always updated.)
     assert "*(c for c in _DERIVED_FROM_DEPLOYMENT if c in _otel_row)" in src
+
+
+def test_the_seed_is_given_the_engine_whether_or_not_the_wake_is_deferred():
+    """REQ-471: the seed settles each table's registered name from the configured engine. That
+    engine is built (build_engine) before the boot reaches the seed, deferred or not, so a deferred
+    boot hands the seed the same engine a live one does rather than none (r515-seed-rename-clash:
+    a deferred demo boot stored animalBreed where a live one stored animal_breed)."""
+    src = inspect.getsource(app_module._load_and_build)
+    assert "_seed_engine = state.federation_engine\n" in src
+    assert "None if engine_deferred" not in src
+
+
+class _LiveTerminal:
+    """The terminal a live boot has opened on the engine by the time it seeds."""
+
+    connected = True
+
+
+@pytest.mark.parametrize("kind", ["trino", "duckdb"])
+def test_a_deferred_boot_settles_the_names_a_live_boot_does(kind):
+    """REQ-471 with REQ-1619: the names a table is registered under depend on the engine's
+    connectors, which are fixed when it is built and need no connection. A boot whose wake is
+    deferred (the engine built, its terminal never opened) settles exactly the names a boot with a
+    live engine settles: a table the engine cannot attach in place is named by apply_sql_name."""
+    from provisa.core.config_loader import _settle_table_names
+    from provisa.federation.engine import build_engine
+
+    def declared():
+        return parse_config_dict(
+            {
+                "sources": [
+                    {"id": "pets", "type": "openapi", "base_url": "https://pets.example.test"}
+                ],
+                "domains": [{"id": "pets"}],
+                "roles": [
+                    {
+                        "id": "keeper",
+                        "description": "Test role.",
+                        "capabilities": [],
+                        "domain_access": ["pets"],
+                    }
+                ],
+                "tables": [
+                    {
+                        "source_id": "pets",
+                        "domain_id": "pets",
+                        "schema": "public",
+                        "table": "animalBreed",
+                        "columns": [
+                            {"name": "id", "visible_to": ["keeper"], "data_type": "integer"}
+                        ],
+                    }
+                ],
+                "relationships": [],
+            }
+        )
+
+    deferred_config, live_config = declared(), declared()
+    deferred = build_engine(kind)
+    live = build_engine(kind)
+    live._backend = _LiveTerminal()
+
+    _settle_table_names(deferred, deferred_config)
+    _settle_table_names(live, live_config)
+
+    assert [t.table_name for t in deferred_config.tables] == ["animal_breed"]
+    assert [t.table_name for t in live_config.tables] == ["animal_breed"]
