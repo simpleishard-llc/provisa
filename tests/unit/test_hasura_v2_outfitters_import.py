@@ -91,15 +91,19 @@ def test_custom_column_names_are_read_from_column_config(converted):
     assert aliases["first_name"] == "givenName" and aliases["last_name"] == "familyName"
 
 
-def test_root_field_names_beyond_select_are_reported(converted):
-    # REQ-627: a custom root field the table serves under its Hasura name is carried; one it
-    # serves under another name is a warning naming the field the app's queries must use.
+def test_custom_root_fields_are_kept_under_their_hasura_names(converted):
+    # REQ-627, REQ-194 (amended 2026-11-29): select is the table's alias; select_by_pk and
+    # select_aggregate are kept as Hasura set them, each carried, none renamed.
     config, collector = converted
-    assert _table(config, "products").alias == "catalog"
+    products = _table(config, "products")
+    assert products.alias == "catalog"
+    assert products.root_fields == {
+        "select_by_pk": "catalog_item",
+        "select_aggregate": "catalog_aggregate",
+    }
     carried = {c.item for c in collector.carried if c.category == "names"}
-    assert "catalog_aggregate" in carried
-    [renamed] = [w.message for w in collector.warnings if w.category == "names"]
-    assert "'catalog_item'" in renamed and "'catalog_by_pk'" in renamed
+    assert {"catalog_item", "catalog_aggregate"} <= carried
+    assert [w.message for w in collector.warnings if w.category == "names"] == []
 
 
 # --- relationships ----------------------------------------------------------------------------

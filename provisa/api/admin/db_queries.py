@@ -117,6 +117,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "enable_aggregates, enable_group_by, view_sql, dq_contract, profiler_source_id, "  # REQ-1443/1934
         "live, push_debounce_quiet, push_debounce_max_delay, cache_ttl, "  # REQ-1733, REQ-1730
         "row_materialize, role_ttl, replicate, load_protected, region, "  # REQ-1865/1907/826/1141/1921
+        "root_fields, "  # REQ-194, REQ-627: the custom root fields a Hasura import kept
         f"{WITHDRAWN_TABLE} AS withdrawn, "  # REQ-1921: the table's or its source's
         f"{WITHDRAWN_SOURCE} AS source_withdrawn, "  # REQ-1921: its source's alone
         "off_peak_window, off_peak_tz, "  # REQ-1141: when a load-protected table is refreshed
@@ -168,6 +169,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         table["live"] = _as_dict(row.get("live"))  # REQ-1733
         table["delta"] = row.get("delta")  # REQ-874: dict or None, reconstructed on the registry
         table["role_ttl"] = _as_dict(row["role_ttl"])  # REQ-1907
+        table["root_fields"] = _as_dict(row["root_fields"])  # REQ-194, REQ-627
         # REQ-2109: NULL = not bitemporal
         table["business_key"] = (
             None if row["business_key"] is None else _as_list(row["business_key"])

@@ -175,6 +175,7 @@ tables:
   schema: public
   table: products
   alias: catalog
+  root_fields: {select_by_pk: catalog_item, select_aggregate: catalog_aggregate}
   description: The catalog the store sells
   enable_aggregates: true
   columns:

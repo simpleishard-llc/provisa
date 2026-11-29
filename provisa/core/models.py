@@ -1989,6 +1989,10 @@ class Table(
     # {jsonb_column, field (dot-path), target_column, target_type}.
     promotions: list[dict] = Field(default_factory=list)
     alias: str | None = None  # GraphQL type/field name override
+    # REQ-194, REQ-627: the custom root fields Hasura set for the table beyond its select (which
+    # is its alias), by Hasura's custom_root_fields key (naming.CUSTOM_ROOT_FIELDS): a table
+    # served in a Hasura preset serves each under that exact name. Empty = none set.
+    root_fields: dict[str, str] = Field(default_factory=dict)
     description: str | None = None  # GraphQL type description
     cache_ttl: int | None = None  # overrides source-level; None = inherit; -1 never expires
     # REQ-1907: operator-set role -> TTL seconds. A reader's effective TTL on this table is
@@ -2364,6 +2368,18 @@ class Table(
                 self.table_name,
                 self.landing_filter,
                 [c.name for c in self.columns if not c.native_filter_type],
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_root_fields(self) -> "Table":  # REQ-194, REQ-627
+        from provisa.compiler.naming import CUSTOM_ROOT_FIELDS
+
+        unknown = sorted(set(self.root_fields) - set(CUSTOM_ROOT_FIELDS))
+        if unknown:
+            raise ValueError(
+                f"table {self.table_name!r}: root_fields names {unknown}; a table keeps a custom "
+                f"name for {', '.join(CUSTOM_ROOT_FIELDS)} (its select is its alias)"
             )
         return self
 

@@ -490,21 +490,24 @@ def _table_rows(
         row("proto_field", naming.proto_field_name(tm.field_name), ("proto_query_field",)),
         row("proto_rpc", naming.proto_table_rpcs(proto_type)["query"], ("proto_rpc",)),
     ]
-    for variant in ("aggregate", "group_by", "connection"):
-        out.append(
-            row(
-                f"graphql_{variant}",
-                naming.root_field_variant(tm.field_name, variant, convention),
-                ("graphql_query",),
-            )
-        )
     hasura = naming.hasura_convention_of(convention)
+    # REQ-194, REQ-627: a Hasura-preset table's custom root fields, as Hasura set them.
+    root_fields: Mapping[str, str] = dict(tm.root_fields) if hasura is not None else {}
+    for variant in ("aggregate", "group_by", "connection"):
+        name = naming.root_field_variant(tm.field_name, variant, convention)
+        if variant == "aggregate" and hasura is not None:
+            name = naming.custom_root_field(root_fields, "select_aggregate", name)
+        out.append(row(f"graphql_{variant}", name, ("graphql_query",)))
     if hasura is not None and ctx.pk_columns.get(tm.table_id):
         # REQ-194: a Hasura-preset table's read of one row by its primary key.
         out.append(
             row(
                 "graphql_by_pk",
-                naming.hasura_root_field(hasura, tm.field_name, suffix="by_pk"),
+                naming.custom_root_field(
+                    root_fields,
+                    "select_by_pk",
+                    naming.hasura_root_field(hasura, tm.field_name, suffix="by_pk"),
+                ),
                 ("graphql_query",),
             )
         )

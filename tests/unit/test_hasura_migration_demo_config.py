@@ -83,8 +83,8 @@ def test_the_same_tables_with_the_same_names(imported, demo):
 
 
 def test_the_same_served_names(imported, demo):
-    # REQ-627: the names the app's queries use -- Hasura's convention on the store's source and
-    # each table's aggregate -- are the import's.
+    # REQ-627: the names the app's queries use -- Hasura's convention on the store's source, each
+    # table's aggregate and its custom root fields -- are the import's.
     def sources(config):
         return {
             s.id: s.gql_naming_convention for s in config.sources if s.id not in DEMO_ONLY_SOURCES
@@ -92,8 +92,8 @@ def test_the_same_served_names(imported, demo):
 
     assert sources(demo) == sources(imported)
     got, want = _tables(demo), _tables(imported)
-    assert {n: t.enable_aggregates for n, t in got.items()} == {
-        n: t.enable_aggregates for n, t in want.items()
+    assert {n: (t.enable_aggregates, t.root_fields) for n, t in got.items()} == {
+        n: (t.enable_aggregates, t.root_fields) for n, t in want.items()
     }
 
 

@@ -535,6 +535,7 @@ async def store_effective_names(conn: "Connection", ids: list[str] | None = None
         relationships.c.cypher_type,
         relationships.c.graphql_field,
         target.c.table_name.label("target_table_name"),
+        target.c.schema_name.label("target_schema_name"),
         target.c.alias.label("target_alias"),
         target.c.gql_naming_convention.label("target_convention"),
         target_source.c.gql_naming_convention.label("target_source_convention"),
@@ -563,6 +564,7 @@ async def store_effective_names(conn: "Connection", ids: list[str] | None = None
                 r["target_alias"],
                 rules,
                 r["target_convention"] or r["target_source_convention"],
+                schema_name=r["target_schema_name"],
             )
             if r["target_table_name"]
             else "",

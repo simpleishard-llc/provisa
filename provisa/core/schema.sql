@@ -244,6 +244,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     schema_name TEXT NOT NULL,
     table_name  TEXT NOT NULL,
     alias       TEXT,
+    root_fields JSONB NOT NULL DEFAULT '{}',  -- REQ-194, REQ-627: Hasura custom root field -> its name
     description TEXT,
     cache_ttl   INTEGER,
     role_ttl    JSONB NOT NULL DEFAULT '{}',  -- REQ-1907: role -> TTL seconds; effective = max(cache_ttl, role_ttl)

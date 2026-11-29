@@ -172,3 +172,109 @@ def test_the_demo_runs_the_apps_support_order_query_as_it_is():
         if "SupportOrder" in p.read_text()
     ]
     assert [print_ast(d) for d in shipped] == [print_ast(app)]
+
+
+# --- a domain-prefixed deployment (REQ-194, amended 2026-11-29) --------------------------------
+
+
+def _table(i: int, domain: str, table: str, *, hasura: bool, schema: str = "public", **extra):
+    return {
+        "id": i,
+        "source_id": "store" if hasura else "warehouse",
+        "source_gql_naming_convention": "hasura_graphql" if hasura else None,
+        "domain_id": domain,
+        "schema_name": schema,
+        "table_name": table,
+        "enable_aggregates": True,
+        "columns": [
+            {"column_name": "id", "visible_to": ["support"], "is_primary_key": True},
+            {"column_name": "name", "visible_to": ["support"]},
+        ],
+        "write_ops": [],
+        "write_returns_rows": False,
+        "write_refused_forms": [],
+        **extra,
+    }
+
+
+def _prefixed(tables: list[dict]) -> SchemaInput:
+    naming.configure(gql="apollo_graphql", sql="snake")
+    return SchemaInput(
+        tables=tables,
+        relationships=[],
+        column_types={
+            t["id"]: [
+                ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
+                ColumnMetadata(column_name="name", data_type="text", is_nullable=True),
+            ]
+            for t in tables
+        },
+        naming_rules=[],
+        role=SUPPORT,
+        domains=[{"id": d, "description": ""} for d in sorted({t["domain_id"] for t in tables})],
+        domain_prefix=True,
+        source_types={"store": "postgresql", "warehouse": "postgresql"},
+    )
+
+
+PREFIXED = [
+    _table(1, "store", "orders", hasura=True),
+    _table(
+        2,
+        "store",
+        "products",
+        hasura=True,
+        alias="catalog",
+        root_fields={"select_by_pk": "catalog_item", "select_aggregate": "catalog_aggregate"},
+    ),
+    _table(3, "store", "items", hasura=True, schema="inventory"),
+    _table(4, "finance", "ledger", hasura=False),
+]
+
+
+def test_a_prefixed_deployment_serves_hasura_preset_tables_unprefixed():
+    roots = set(generate_schema(_prefixed(PREFIXED)).query_type.fields)
+    # A Hasura-preset table: its root fields as Hasura names them, no domain prefix.
+    assert {"orders", "orders_by_pk", "orders_aggregate"} <= roots
+    # Its custom root fields under their exact names.
+    assert {"catalog", "catalog_item", "catalog_aggregate"} <= roots
+    assert "catalog_by_pk" not in roots
+    # A table outside public is named <schema>_<table>, as Hasura names it.
+    assert {"inventory_items", "inventory_items_by_pk"} <= roots
+    # Every other table keeps the deployment's prefix.
+    assert "f__ledger" in roots and "ledger" not in roots
+    assert not [r for r in roots if r.startswith("store__")]
+
+
+def test_the_hasura_names_compile_and_resolve_to_their_tables():
+    si = _prefixed(PREFIXED)
+    ctx = build_context(si)
+    for query in (
+        "{ catalog_item(id: 1) { id name } }",
+        "{ catalog_aggregate { aggregate { count } } }",
+        "{ inventory_items { id } }",
+        "{ f__ledger { id } }",
+    ):
+        doc = parse(query)
+        assert validate(generate_schema(si), doc) == [], query
+        assert compile_query(doc, ctx, {}), query
+
+
+def test_cypher_and_sql_names_follow_the_graphql_names():
+    from provisa.compiler.names_table import context_names
+
+    names = context_names(build_context(_prefixed(PREFIXED)))
+    assert names.table_row(3, "sql").name == "inventory_items"
+    assert names.table_row(3, "cypher_label").name == "InventoryItems"
+    assert names.table_row(1, "sql").name == "orders"
+    assert names.table_row(4, "graphql_field").name == "f__ledger"
+
+
+def test_a_clash_of_unprefixed_hasura_names_is_refused_by_name():
+    si = _prefixed(
+        [_table(1, "store", "orders", hasura=True), _table(2, "archive", "orders", hasura=True)]
+    )
+    with pytest.raises(
+        ValueError, match="archive.orders and store.orders|store.orders and archive.orders"
+    ):
+        generate_schema(si)

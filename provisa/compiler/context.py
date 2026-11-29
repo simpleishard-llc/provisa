@@ -122,6 +122,7 @@ def _register_table_in_ctx(
         original_table_name=t.table_name if physical_name != t.table_name else "",
         display_name=t.alias or "",
         gql_convention=t.gql_convention_override,
+        root_fields=tuple(sorted(t.root_fields.items())),  # REQ-194, REQ-627
     )
     ctx.tables[t.field_name] = meta
     _display = semantic_table_name(meta)

@@ -105,6 +105,8 @@ def _views_schema(home: Path, role: dict, *, include_tables: bool = False):
                 "schema_name": view.get("schema", "default"),
                 "table_name": config_table_name(view),
                 "alias": view.get("alias"),
+                # REQ-627: a Hasura import's custom root fields, served under their own names.
+                "root_fields": view.get("root_fields", {}),
                 **({"view_sql": view["view_sql"]} if "view_sql" in view else {}),
                 **{name: view.get(name, default) for name, default in fields.items()},
                 # A parameter column keeps what makes it a field argument (REQ-1986).

@@ -1526,27 +1526,51 @@ def hasura_relationship_aggregate(convention: str, name: str) -> str:  # REQ-194
 # their fields, stays in front, as on every other table).
 
 
+#: REQ-194, REQ-627 (amended 2026-11-29): the custom root fields a table keeps beyond its select
+#: (which is its alias), each served under the exact name Hasura set.
+CUSTOM_ROOT_FIELDS: tuple[str, ...] = ("select_by_pk", "select_aggregate")
+
+
 def hasura_served_names(  # REQ-194
-    preset: str, table_name: str, naming_rules: list[dict], alias: str | None
+    preset: str,
+    table_name: str,
+    naming_rules: list[dict],
+    alias: str | None,
+    *,
+    schema: str,
+    root_fields: Mapping[str, str],
 ) -> HasuraTableNames:
-    """A Hasura-preset table's names, unprefixed: from its alias as written, else from its name
-    after the naming rules (``hasura_table_names``)."""
+    """A Hasura-preset table's names, never domain-prefixed (REQ-194, amended 2026-11-29): from
+    its alias as written, else from its name after the naming rules, ``<schema>_<table>`` for a
+    table outside ``public`` as Hasura names it (``hasura_table_names``). Each custom root field
+    in ``root_fields`` (:data:`CUSTOM_ROOT_FIELDS`) is served under that exact name."""
     conv = HASURA_PRESETS[normalize_convention(preset)]
     if alias:
         custom = _to_field_name(alias) if conv == HASURA_DEFAULT else alias
-        names = hasura_table_names(conv, custom, custom_name=custom)
-    else:
-        named = _to_field_name(_apply_naming_rules(table_name, naming_rules))
-        if not named:
-            raise ValueError(
-                f"Naming rules produced empty name for table {table_name!r}. "
-                f"Check naming rule configuration."
-            )
-        # hasura-default keeps the database name as defined; graphql-default composes its words.
-        names = hasura_table_names(
-            conv, named, custom_name=named if conv == HASURA_DEFAULT else None
+        return hasura_table_names(conv, custom, custom_name=custom, custom_root_fields=root_fields)
+    named = _to_field_name(_apply_naming_rules(table_name, naming_rules))
+    if not named:
+        raise ValueError(
+            f"Naming rules produced empty name for table {table_name!r}. "
+            f"Check naming rule configuration."
         )
-    return names
+    if conv == HASURA_DEFAULT:
+        # hasura-default keeps the database name as defined, qualified by a schema not public.
+        qualified = named if schema == "public" else f"{schema}_{named}"
+        return hasura_table_names(
+            conv, qualified, custom_name=qualified, custom_root_fields=root_fields
+        )
+    # graphql-default composes the words of the schema-qualified name.
+    return hasura_table_names(conv, named, schema=schema, custom_root_fields=root_fields)
+
+
+def custom_root_field(root_fields: Mapping[str, str], kind: str, derived: str) -> str:
+    """REQ-194, REQ-627: a Hasura-preset table's ``kind`` root field (:data:`CUSTOM_ROOT_FIELDS`):
+    the name Hasura set for it as written; ``derived``, the name composed from the table's root
+    field, for a table that set none (Hasura composes it the same way)."""
+    if kind not in CUSTOM_ROOT_FIELDS:
+        raise ValueError(f"{kind!r} is not a custom root field ({', '.join(CUSTOM_ROOT_FIELDS)})")
+    return root_fields.get(kind) or derived
 
 
 def _hasura_phrase(convention: str, phrase: str, *, first: bool) -> str:

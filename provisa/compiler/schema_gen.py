@@ -48,6 +48,7 @@ from provisa.compiler.naming import (
     hasura_argument_name,
     hasura_convention_of,
     hasura_pk_constraint,
+    custom_root_field,
     hasura_served_names,
     root_field_variant,
     apply_gql_name,
@@ -255,6 +256,7 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 native_filter_columns=native_filter_cols,
                 column_metadata=col_meta,
                 alias=table.get("alias"),
+                root_fields=dict(table.get("root_fields", {})),  # REQ-194, REQ-627
                 description=table.get("description"),
                 gql_convention_override=resolved_conv,
                 relay_pagination=resolved_relay,
@@ -402,15 +404,23 @@ def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-
             t.field_name = generate_name(
                 base_table_name, naming_rules, alias=t.alias, convention=convention
             )
-            hasura_type = None
             if domain_id not in SYSTEM_SCHEMA_GQL_PREFIX:
                 t.hasura = hasura_convention_of(convention)
             if t.hasura is not None:
-                # REQ-194: a Hasura-preset table is named as Hasura names it.
-                served = hasura_served_names(convention, base_table_name, naming_rules, t.alias)
-                t.field_name, hasura_type = served.select, served.type
+                # REQ-194 (amended 2026-11-29): a Hasura-preset table is named as Hasura names it,
+                # its custom root fields as Hasura set them, and takes no domain prefix whatever
+                # domain_prefix says: an imported app's queries run unchanged.
+                served = hasura_served_names(
+                    convention,
+                    base_table_name,
+                    naming_rules,
+                    t.alias,
+                    schema=t.schema_name,
+                    root_fields=t.root_fields,
+                )
+                t.field_name, t.type_name = served.select, served.type
                 t.hasura_constraint = served.constraint
-            if domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
+            elif domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
                 # REQ-2163: a system schema's names carry its own prefix, domains prefixed or not.
                 t.field_name, t.type_name = system_schema_names(domain_id, t.field_name)
             elif domain_prefix:
@@ -423,14 +433,27 @@ def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-
                     t.type_name = to_type_name(t.field_name)
                 else:
                     t.type_name = to_type_name(t.field_name)
-                if hasura_type is not None and "__" in t.type_name:
-                    t.type_name = f"{t.type_name.split('__', 1)[0]}__{hasura_type}"
-                    t.hasura_constraint = f"{t.field_name.split('__', 1)[0]}__{t.hasura_constraint}"
-                elif hasura_type is not None:
-                    t.type_name = hasura_type
             else:
-                t.type_name = hasura_type or to_type_name(t.field_name)
+                t.type_name = to_type_name(t.field_name)
     _refuse_system_schema_names(tables)
+    _refuse_hasura_name_clashes(tables)
+
+
+def _refuse_hasura_name_clashes(tables: list[_TableInfo]) -> None:
+    """REQ-194 (amended 2026-11-29): a Hasura-preset table takes no domain prefix, so its served
+    names can meet another table's; a clash is refused at the build naming both tables, as any
+    clash is, rather than one table's field shadowing the other's."""
+    holders: dict[str, _TableInfo] = {}
+    for t in tables:
+        names = {t.field_name, t.type_name, *(t.root_fields.values() if t.hasura else ())}
+        for name in sorted(names):
+            held = holders.setdefault(name, t)
+            if held is not t and (held.hasura or t.hasura):
+                raise ValueError(
+                    f"the tables {held.domain_id}.{held.table_name} and "
+                    f"{t.domain_id}.{t.table_name} are both served in GraphQL as {name!r}; "
+                    f"give one an alias"
+                )
 
 
 def _refuse_system_schema_names(tables: list[_TableInfo]) -> None:
@@ -999,6 +1022,9 @@ def _build_aggregate_query_field(
     agg_field_name = root_field_variant(
         t.field_name, "aggregate", t.gql_convention_override or active_gql_convention()
     )
+    if t.hasura is not None:
+        # REQ-627: a Hasura-preset table's custom select_aggregate, as Hasura set it.
+        agg_field_name = custom_root_field(t.root_fields, "select_aggregate", agg_field_name)
     return agg_field_name, GraphQLField(agg_type, args=agg_args)
 
 
@@ -1542,9 +1568,10 @@ def generate_schema(
             # REQ-194: Hasura's read of one row by its primary key.
             pk = _pk_input_fields(t)
             if pk:
-                query_fields[hasura_schema.root_field(t, suffix="by_pk")] = (
-                    hasura_schema.by_pk_field(gql_type, pk)
+                by_pk = custom_root_field(
+                    t.root_fields, "select_by_pk", hasura_schema.root_field(t, suffix="by_pk")
                 )
+                query_fields[by_pk] = hasura_schema.by_pk_field(gql_type, pk)
 
         # Build agg_fields_type once to avoid duplicate GraphQL type names when both flags on.
         shared_agg_fields_type = None
