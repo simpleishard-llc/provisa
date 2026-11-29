@@ -190,7 +190,7 @@ describe("a SPARQL-defined table's query", () => {
     });
     const warning = await screen.findByTestId("table-edit-sparql-drops");
     expect(warning).toHaveTextContent("name (a mask)");
-    expect(warning).toHaveTextContent("capital (a write grant)");
+    expect(warning).toHaveTextContent("capital (a write restriction)");
   });
 
   it("says why a query's columns cannot be read from it", async () => {
