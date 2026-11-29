@@ -42,12 +42,24 @@ function drawn(spec: GraphSpec): Core {
   }) as Core;
 }
 
-/** The flow preset run on `cy`, to its end; the milliseconds it took. */
-function laidOut(cy: Core): Promise<number> {
+/** The flow preset's layered options before REQ-2368 (thoroughness was ELK's default, 7): the
+ * reference the scale options are timed against in the same run, so the bound holds on any runner. */
+const FORMER_OPTIONS = {
+  "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+  "elk.layered.thoroughness": "7",
+  "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+  "elk.layered.crossingMinimization.hierarchicalSweepiness": "1",
+} as const;
+
+/** The flow preset run on `cy`, to its end, its layered options overridden by `elk`; the
+ * milliseconds it took. */
+function laidOut(cy: Core, elk: Record<string, string> = {}): Promise<number> {
   const gap = layerGap(cy.edges().map((e) => (e.data("label") as string) ?? ""));
-  const layout = cy.layout(
-    flowLayout(cy.elements(), gap) as unknown as Parameters<Core["layout"]>[0],
-  ) as unknown as RunningLayout;
+  const preset = flowLayout(cy.elements(), gap);
+  const layout = cy.layout({
+    ...preset,
+    elk: { ...preset.elk, ...elk },
+  } as unknown as Parameters<Core["layout"]>[0]) as unknown as RunningLayout;
   return new Promise((resolve, reject) => {
     const started = performance.now();
     layout.one("layoutstop", () => resolve(performance.now() - started));
@@ -104,13 +116,33 @@ describe("the lineage flow preset at scale", () => {
     cy.destroy();
   });
 
-  it("lays a 1000-node lineage graph out in under 3 s, and it still reads", async () => {
+  // Timed against the former options in the same run, not against a clock bound: a runner's speed
+  // scales both sides. Measured locally: 400 nodes 0.44 s against 5.1 s former (12x), 1000 nodes
+  // 1.4 s; the former options' gap widens with size (3x at 200 nodes, 17x at 500).
+  it("lays a lineage graph out 5x faster than the former options, and 1000 nodes faster than they lay out 400, and it still reads", async () => {
+    // Warm the layout code first, so neither timed side pays for its loading.
+    await laidOut(drawn(lineageFixture(3, 2, 3, 2, 1)));
+
+    const mid = lineageFixture(8, 5, 10, 3, 6);
+    expect(mid.nodes).toHaveLength(400);
+    const scaled = drawn(mid);
+    const scaledMs = await laidOut(scaled);
+    expectReadable(scaled);
+    scaled.destroy();
+    const former = drawn(mid);
+    const formerMs = await laidOut(former, FORMER_OPTIONS);
+    former.destroy();
+    expect(scaledMs * 5, `scale options ${scaledMs} ms, former ${formerMs} ms`).toBeLessThan(
+      formerMs,
+    );
+
     const spec = lineageFixture(20, 5, 10, 3, 6);
     expect(spec.nodes).toHaveLength(1000);
     const cy = drawn(spec);
+    PageWorker.made = [];
     const ms = await laidOut(cy);
     expect(PageWorker.made).toHaveLength(1);
-    expect(ms).toBeLessThan(3000);
+    expect(ms, `1000 nodes ${ms} ms, former options on 400 ${formerMs} ms`).toBeLessThan(formerMs);
     expectReadable(cy);
     cy.destroy();
   });
