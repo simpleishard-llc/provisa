@@ -4582,6 +4582,11 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     send_module_logs_to_server_log()
     state.schema_boot_id = uuid.uuid4().hex
+    # REQ-1316: background work a shutdown refused is accepted again by this start (an earlier
+    # lifespan in this process whose shutdown raised before reopening it).
+    from provisa.core.connection_loop import reopen_background
+
+    reopen_background()
     # REQ-1316: an engine an earlier lifespan in this process closed refuses work until a lifespan
     # opens it (NativeEngineBackend.open). The shared engine outlives each app; so may an org's.
     for _oid in state.org_registry.all_org_ids():
@@ -4935,7 +4940,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     # REQ-074: the audit records still queued are written before their databases close.
     await asyncio.to_thread(shutdown_audit_writer)
-    await asyncio.to_thread(shutdown_background)
+    # REQ-1316: background work stays refused until every database and engine below has closed
+    # (reopen_background, at the end): work started meanwhile would open a connection after them.
+    await asyncio.to_thread(functools.partial(shutdown_background, reopen=False))
 
     _shutdown_otel()
 
@@ -4989,6 +4996,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         from provisa.core import org_files
 
         await org_files.release_all()
+    from provisa.core.connection_loop import reopen_background
+
+    reopen_background()
     reset_current_org(_boot_org_token)
 
 
