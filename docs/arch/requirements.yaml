@@ -87046,7 +87046,7 @@ And a cell that reads shop.orders into a DataFrame, fits a model and plots it sh
     The writes a table''s source accepts are shown in the table''s Query section, among what the table''s
     API offers clients (beside Aggregates and Group By), labelled as what the source accepts, with No writes
     when it accepts none. The Write grants sub-tab refers to it: the source sets which writes exist, the
-    grants decide which roles may use them.'
+    grants decide which roles may use them. (Amended 2026-11-29, maintainer.) Terminology. A grant is a verb only, so a write grant is not a grant. The UI calls the table''s write entries Writes, beside Read access. Each entry is a restriction, the write counterpart of Restricted to on a read, stating which role may insert, update or delete and within what bounds, labelled Columns it may set, Rows it may change, Rows it may leave and Preset values. An empty list admits no role. A write the entry admits still needs the person''s entitlement to the table and to every column it names, and is refused otherwise. A refusal reads that the role is not permitted to write by that operation on the table. No feature changes.'
   use_case: An administrator lets a customer place orders for themselves only (insert of ship_to, with
     customer_id set from their session and status set to placed) and lets support change the status of
     placed or packed orders only, without either role gaining any other write.
