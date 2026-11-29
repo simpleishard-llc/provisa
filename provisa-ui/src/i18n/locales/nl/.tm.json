@@ -3959,6 +3959,7 @@
   "nl/loginPage.json::loginPage.firstLoginHeading": "Set up this deployment",
   "nl/loginPage.json::loginPage.firstLoginTitle": "This is the first login",
   "nl/loginPage.json::loginPage.haveAccountSignIn": "Have an account? Sign in",
+  "nl/loginPage.json::loginPage.inviteNoLongerValid": "That invitation link is no longer valid, so it was not used. Sign in again to continue without it.",
   "nl/loginPage.json::loginPage.loading": "Loading...",
   "nl/loginPage.json::loginPage.loggingIn": "Logging in...",
   "nl/loginPage.json::loginPage.loginTitle": "Login",

@@ -67,11 +67,22 @@ vi.mock("../context/AuthContext", async (importOriginal) => ({
   useAuth: () => mockAuth,
 }));
 
-import { fetchInviteInfo, fetchProviderType, redeemInvite } from "../api/admin";
+import {
+  claimBootstrap,
+  fetchBootstrapStatus,
+  fetchInviteInfo,
+  fetchProviderType,
+  InviteRefusedError,
+  redeemInvite,
+} from "../api/admin";
+import { registerWithEmailPassword } from "../lib/firebase";
 
 const mockInviteInfo = vi.mocked(fetchInviteInfo);
 const mockProviderType = vi.mocked(fetchProviderType);
 const mockRedeem = vi.mocked(redeemInvite);
+const mockBootstrapStatus = vi.mocked(fetchBootstrapStatus);
+const mockClaim = vi.mocked(claimBootstrap);
+const mockRegister = vi.mocked(registerWithEmailPassword);
 
 const TOKEN = "d3011ee8-01db-408c-ac79-10226898b649";
 
@@ -82,6 +93,8 @@ beforeEach(() => {
   forgetInvite();
   setQuery("");
   mockProviderType.mockResolvedValue("firebase");
+  mockBootstrapStatus.mockResolvedValue(false);
+  mockClaim.mockResolvedValue(true);
   mockInviteInfo.mockResolvedValue({
     token: TOKEN,
     org_id: "sandbox",
@@ -188,5 +201,78 @@ describe("REQ-1616 onboarding spends an invitation that went unredeemed", () => 
     expect(await screen.findByLabelText("Join with an invite")).not.toBeChecked();
     expect(screen.queryByTestId("onboard-org-invite")).not.toBeInTheDocument();
     expect(mockRedeem).not.toHaveBeenCalled();
+  });
+});
+
+// Found on cloud.provisa.dev after a reset deleted every account and invite: the browser still held
+// an invitation from before it, and the first sign-in -- the one claiming platform admin -- was
+// refused with "Invalid or expired invite token" on every attempt.
+describe("REQ-1616 an invitation left over from before a reset", () => {
+  const registerByEmail = async () => {
+    fireEvent.click(await screen.findByTestId("firebase-email-disclosure"));
+    fireEvent.click(screen.getByTestId("firebase-email-toggle"));
+    fireEvent.change(screen.getByTestId("firebase-email-input"), {
+      target: { value: "admin@example.com" },
+    });
+    fireEvent.change(screen.getByTestId("firebase-password-input"), {
+      target: { value: "s3cret-pass" },
+    });
+    fireEvent.change(screen.getByTestId("firebase-confirm-password-input"), {
+      target: { value: "s3cret-pass" },
+    });
+    fireEvent.click(screen.getByTestId("firebase-email-submit"));
+  };
+
+  it("does not stop a first-login email claim, and is dropped", async () => {
+    rememberInvite(TOKEN);
+    mockBootstrapStatus.mockResolvedValue(true);
+    mockRegister.mockResolvedValue("firebase-id-token");
+    mockRedeem.mockRejectedValue(new InviteRefusedError("Invalid or expired invite token"));
+    const onLoginSuccess = vi.fn();
+    renderRouted(<LoginPage onLoginSuccess={onLoginSuccess} authDisabled={false} />);
+    await screen.findByTestId("first-login-notice");
+
+    await registerByEmail();
+
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalledWith("firebase-id-token"));
+    expect(mockClaim).toHaveBeenCalledTimes(1);
+    expect(mockRedeem).not.toHaveBeenCalled();
+    expect(pendingInvite()).toBeNull();
+  });
+
+  it("does not stop a first-login provider claim, and is dropped", async () => {
+    rememberInvite(TOKEN);
+    mockBootstrapStatus.mockResolvedValue(true);
+    mockRedeem.mockRejectedValue(new InviteRefusedError("Invalid or expired invite token"));
+    const onLoginSuccess = vi.fn();
+    renderRouted(<LoginPage onLoginSuccess={onLoginSuccess} authDisabled={false} />);
+    await screen.findByTestId("first-login-notice");
+
+    fireEvent.click(screen.getByTestId("firebase-signin-button"));
+
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalledWith("firebase-id-token"));
+    expect(mockClaim).toHaveBeenCalledTimes(1);
+    expect(mockRedeem).not.toHaveBeenCalled();
+    expect(pendingInvite()).toBeNull();
+  });
+
+  it("is dropped when the server refuses it, the visitor is told, and the next attempt signs in", async () => {
+    rememberInvite(TOKEN);
+    mockRedeem.mockRejectedValue(new InviteRefusedError("Invalid or expired invite token"));
+    const onLoginSuccess = vi.fn();
+    renderRouted(<LoginPage onLoginSuccess={onLoginSuccess} authDisabled={false} />);
+
+    fireEvent.click(await screen.findByTestId("firebase-signin-button"));
+
+    expect(await screen.findByTestId("login-error")).toHaveTextContent(
+      "That invitation link is no longer valid",
+    );
+    expect(pendingInvite()).toBeNull();
+    expect(onLoginSuccess).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("firebase-signin-button"));
+
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalledWith("firebase-id-token"));
+    expect(mockRedeem).toHaveBeenCalledTimes(1);
   });
 });

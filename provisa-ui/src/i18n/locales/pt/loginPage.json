@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "As senhas não coincidem",
     "registrationFailed": "Falha no registro",
     "firebaseSignInFailed": "Falha no login com Firebase",
+    "inviteNoLongerValid": "Esse link de convite não é mais válido, por isso não foi usado. Entre novamente para continuar sem ele.",
     "operatorSignIn": "Acesso do operador",
     "operatorSignInTitle": "Acesso do operador",
     "backToSignIn": "Voltar ao login",

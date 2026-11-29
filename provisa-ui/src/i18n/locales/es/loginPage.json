@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "Las contraseñas no coinciden",
     "registrationFailed": "Error en el registro",
     "firebaseSignInFailed": "Error al iniciar sesión con Firebase",
+    "inviteNoLongerValid": "Ese enlace de invitación ya no es válido, por lo que no se usó. Inicie sesión de nuevo para continuar sin él.",
     "operatorSignIn": "Acceso de operador",
     "operatorSignInTitle": "Acceso de operador",
     "backToSignIn": "Volver al inicio de sesión",
