@@ -1,0 +1,21 @@
+{
+  "query": "MATCH (a:PetStore:Complaints)-[r:NEIGHBORHOOD]->(b:PetStore:Budget)\nOPTIONAL MATCH (b)-[rPermits:HAS_PERMIT]-(mBuildingPerm:PetStore:BuildingPerm)\nOPTIONAL MATCH (mBuildingPerm)-[rInspections:IS_INSPECTION]-(mInspections:PetStore:Inspections)\nRETURN a, r, b, rPermits, mBuildingPerm, rInspections, mInspections",
+  "hide": [
+    {
+      "tableLabel": "Budget",
+      "pkCol": "neighborhood",
+      "pkValue": "Riverside"
+    },
+    {
+      "tableLabel": "BuildingPerm",
+      "pkCol": "address",
+      "pkValue": "2 Oak Ave"
+    },
+    {
+      "tableLabel": "Budget",
+      "pkCol": "neighborhood",
+      "pkValue": "Riverside"
+    }
+  ],
+  "excluded": "MATCH (a:PetStore:Complaints)-[r:NEIGHBORHOOD]->(b:PetStore:Budget)\nWHERE NOT b.neighborhood IN ['Riverside']\nOPTIONAL MATCH (b)-[rPermits:HAS_PERMIT]-(mBuildingPerm:PetStore:BuildingPerm)\nWHERE NOT mBuildingPerm.address IN ['2 Oak Ave']\nOPTIONAL MATCH (mBuildingPerm)-[rInspections:IS_INSPECTION]-(mInspections:PetStore:Inspections)\nRETURN a, r, b, rPermits, mBuildingPerm, rInspections, mInspections"
+}

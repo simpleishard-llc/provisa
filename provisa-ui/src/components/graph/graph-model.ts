@@ -234,8 +234,8 @@ export function extractElements(rows: unknown[]): {
 // ── Remaining relationships query builder ────────────────────────────────────
 
 // ── Query exclusion injection ─────────────────────────────────────────────────
-// Injects a WHERE NOT clause before the RETURN clause for the variable matching
-// `label` in the query. Uses `n.<pkCol> IN [<pkValue>]` when a PK is available,
+// Excludes a node from the query: a WHERE NOT on the MATCH clause binding the variable matching
+// `label` in the query (see placeExclusion). Uses `n.<pkCol> IN [<pkValue>]` when a PK is available,
 // falling back to `id(n) IN [<nodeId>]` otherwise.
 // Returns null if the label/variable can't be found.
 export function injectExclusion(
@@ -359,30 +359,101 @@ export function injectExclusion(
     : isNaN(Number(nodeId))
       ? `'${nodeId.replace(/'/g, "\\'")}'`
       : nodeId;
-  const clause = usePk ? `${varName}.${pkCol} IN [${valLit}]` : `id(${varName}) IN [${valLit}]`;
+  return placeExclusion(
+    workingQuery,
+    varName,
+    usePk ? `${varName}.${pkCol}` : `id(${varName})`,
+    valLit,
+  );
+}
 
-  // If we already have an exclusion for this variable+column, extend the IN list
-  const existingRePk = usePk
-    ? new RegExp(`(WHERE|AND)\\s+NOT\\s+${varName}\\.${pkCol}\\s+IN\\s+\\[([^\\]]*)\\]`, "i")
-    : new RegExp(`(WHERE|AND)\\s+NOT\\s+id\\(${varName}\\)\\s+IN\\s+\\[([^\\]]*)\\]`, "i");
-  const existing = workingQuery.match(existingRePk);
-  if (existing) {
-    const prefix = existing[1].toUpperCase();
-    const currentList = existing[2];
-    const replacement = usePk
-      ? `${prefix} NOT ${varName}.${pkCol} IN [${currentList}, ${valLit}]`
-      : `${prefix} NOT id(${varName}) IN [${currentList}, ${valLit}]`;
-    return workingQuery.replace(existingRePk, replacement);
+// Clause keywords that end a MATCH clause (and its WHERE) at the top nesting level.
+const CLAUSE_START_RE =
+  /\b(OPTIONAL\s+MATCH|MATCH|WITH|RETURN|UNWIND|CALL|UNION|CREATE|MERGE|SET|DELETE|DETACH|REMOVE|FOREACH|ORDER\s+BY|SKIP|LIMIT)\b/iy;
+
+/** The start offsets and keywords of the query's top-level clauses, skipping string literals and
+ *  anything nested in (), [] or {} (an EXISTS { MATCH ... } subquery is not a clause of its own). */
+function topLevelClauses(query: string): { start: number; keyword: string }[] {
+  const out: { start: number; keyword: string }[] = [];
+  let depth = 0;
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      i++;
+      while (i < query.length && query[i] !== ch) {
+        if (query[i] === "\\") i++;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (depth === 0 && /[A-Za-z]/.test(ch) && (i === 0 || !/\w/.test(query[i - 1]))) {
+      CLAUSE_START_RE.lastIndex = i;
+      const m = CLAUSE_START_RE.exec(query);
+      if (m) {
+        out.push({ start: i, keyword: m[1].replace(/\s+/g, " ").toUpperCase() });
+        i += m[0].length - 1;
+      }
+    }
   }
+  return out;
+}
 
-  // Inject before RETURN. The backend translator guards optional variables with
-  // IS NULL so this WHERE does not filter out rows where the variable is NULL.
-  const returnIdx = workingQuery.search(/\bRETURN\b/i);
-  if (returnIdx === -1) return null;
-  const before = workingQuery.slice(0, returnIdx).trimEnd();
-  const after = workingQuery.slice(returnIdx);
-  const connector = /\bWHERE\b/i.test(before) ? "\nAND NOT " : "\nWHERE NOT ";
-  return `${before}${connector}${clause}\n${after}`;
+/** The items of a Cypher list literal's body (numbers and single-quoted strings), as written. */
+function listItems(body: string): string[] {
+  const items: string[] = [];
+  const itemRe = /\s*('(?:[^'\\]|\\.)*'|[^,'\s]+)\s*(?:,|$)/gy;
+  let m: RegExpExecArray | null;
+  while (itemRe.lastIndex < body.length && (m = itemRe.exec(body)) !== null) items.push(m[1]);
+  return items;
+}
+
+/** Puts `NOT <target> IN [<valLit>]` on the MATCH clause that first binds `varName`, so it filters
+ *  what Cypher binds there: a MATCH-bound node's rows are dropped, and an OPTIONAL MATCH-bound node
+ *  is unbound (its row kept with the variable null). A WHERE before RETURN would belong to the last
+ *  OPTIONAL MATCH and constrain only that one. An exclusion of the same target already on that
+ *  clause has the value added to its IN list once. Returns null when no MATCH clause binds it. */
+function placeExclusion(
+  query: string,
+  varName: string,
+  target: string,
+  valLit: string,
+): string | null {
+  const clauses = topLevelClauses(query);
+  const bindsRe = new RegExp(`\\(\\s*${varName}\\s*[:){\\s]`);
+  const idx = clauses.findIndex((c, k) => {
+    if (c.keyword !== "MATCH" && c.keyword !== "OPTIONAL MATCH") return false;
+    const end = k + 1 < clauses.length ? clauses[k + 1].start : query.length;
+    return bindsRe.test(query.slice(c.start, end));
+  });
+  if (idx === -1) return null;
+  const start = clauses[idx].start;
+  const end = idx + 1 < clauses.length ? clauses[idx + 1].start : query.length;
+  const clause = query.slice(start, end).trimEnd();
+  const tail = query.slice(start + clause.length);
+
+  const escTarget = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const existingRe = new RegExp(`(\\bNOT\\s+${escTarget}\\s+IN\\s+\\[)([^\\]]*)\\]`, "i");
+  const existing = clause.match(existingRe);
+  let newClause: string;
+  if (existing) {
+    const items = [...new Set([...listItems(existing[2]), valLit])];
+    newClause = clause.replace(existingRe, (_m, head: string) => `${head}${items.join(", ")}]`);
+  } else {
+    const exclusion = `NOT ${target} IN [${valLit}]`;
+    const whereAt = clause.search(/\bWHERE\b/i);
+    if (whereAt === -1) {
+      newClause = `${clause}\nWHERE ${exclusion}`;
+    } else {
+      const cond = clause.slice(whereAt + "WHERE".length).trim();
+      // AND binds tighter than OR/XOR: a condition with either is parenthesised so the
+      // exclusion applies to all of it.
+      const kept = /\b(OR|XOR)\b/i.test(cond) ? `(${cond})` : cond;
+      newClause = `${clause.slice(0, whereAt)}WHERE ${kept}\nAND ${exclusion}`;
+    }
+  }
+  return query.slice(0, start) + newClause + tail;
 }
 
 // ── Graph stats ───────────────────────────────────────────────────────────────
