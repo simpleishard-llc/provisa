@@ -60,6 +60,7 @@ import os
 import re
 import select
 import threading
+import time
 import urllib.parse
 import weakref
 from collections.abc import Callable, Iterator
@@ -70,6 +71,7 @@ from typing import TYPE_CHECKING, Any, AsyncGenerator, NamedTuple
 import sqlalchemy as sa
 from sqlalchemy import Table, event, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
 
 from provisa.core import request_deadline
@@ -93,6 +95,72 @@ _CHECKOUT_WAIT: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 class PoolBusy(TimeoutError):
     """No control-plane connection freed within the checkout's wait: every one is checked out.
     Not a database that cannot be reached -- one that is busy (REQ-1900)."""
+
+
+#: REQ-2006: the longest a control-plane advisory lock is waited for while another session holds
+#: it. Every hold of one is a block of seconds (a seed phase, a view rebuild, a schema create); a
+#: wait this long means the holder is stuck -- a suspended VM's frozen session keeps its locks
+#: until the server sees the peer gone -- so the wait is refused by name, naming the holder.
+CONTROL_PLANE_LOCK_WAIT_S = 300.0
+
+#: PostgreSQL's SQLSTATE for a lock wait that passed ``lock_timeout`` (lock_not_available).
+_LOCK_NOT_AVAILABLE = "55P03"
+
+#: The sessions holding a session-or-transaction advisory lock taken with one bigint key: the server
+#: keeps such a key's high half as ``classid``, its low half as ``objid``, with ``objsubid`` 1.
+_PG_LOCK_HOLDERS_SQL = (
+    "SELECT a.pid, host(a.client_addr), a.application_name, a.state, a.state_change"
+    " FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+    " WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1"
+    " AND l.classid = CAST(:hi AS oid) AND l.objid = CAST(:lo AS oid)"
+)
+
+
+class AdvisoryLockTimeout(TimeoutError):
+    """A control-plane advisory lock another session held was not freed within the wait's bound
+    (:data:`CONTROL_PLANE_LOCK_WAIT_S`): refused by name, with the holders the server named, rather
+    than waited on without end (REQ-2006)."""
+
+    def __init__(self, key: int, wait_s: float, holders: list[str]) -> None:
+        self.key = key
+        self.wait_s = wait_s
+        self.holders = holders
+        held_by = "; ".join(holders) if holders else "a session the server no longer lists"
+        super().__init__(
+            f"control-plane advisory lock {key} not taken within {wait_s:g}s: held by {held_by}"
+        )
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    return getattr(getattr(exc, "orig", None), "sqlstate", None)
+
+
+def pg_lock_holders(conn: sa.Connection, key: int) -> list[str]:
+    """Who holds the bigint-keyed advisory lock ``key`` on ``conn``'s server, one line each."""
+    unsigned = key & 0xFFFFFFFFFFFFFFFF
+    rows = conn.execute(
+        text(_PG_LOCK_HOLDERS_SQL), {"hi": unsigned >> 32, "lo": unsigned & 0xFFFFFFFF}
+    ).fetchall()
+    return [
+        f"pid {pid} from {addr or 'a local socket'} ({app or 'no application name'}),"
+        f" {state} since {since}"
+        for pid, addr, app, state, since in rows
+    ]
+
+
+def take_pg_session_lock(lock: sa.Connection, key: int, wait_s: float) -> None:
+    """Take the session advisory lock ``key`` on ``lock`` -- an autocommit session of its own
+    (:func:`control_plane_lock_connection`) -- waiting at most ``wait_s`` for another session to
+    free it; past that, :class:`AdvisoryLockTimeout` names the holders. The server bounds the wait
+    (``lock_timeout``), so it holds while this thread blocks in the driver."""
+    lock.execute(text(f"SET lock_timeout = {int(wait_s * 1000)}"))
+    try:
+        lock.execute(text(f"SELECT pg_advisory_lock({key})"))
+    except OperationalError as exc:
+        if _sqlstate(exc) != _LOCK_NOT_AVAILABLE:
+            raise
+        raise AdvisoryLockTimeout(key, wait_s, pg_lock_holders(lock, key)) from exc
+    lock.execute(text("RESET lock_timeout"))
 
 
 @contextmanager
@@ -1112,36 +1180,63 @@ class Connection:
 
     # -- advisory locks (dialect-portable; a no-op where the backend has none) --
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
-    async def advisory_xact_lock(self, key: int) -> None:
-        """Take a transaction-scoped advisory lock keyed by ``key`` (auto-released at commit).
-        A no-op on backends without advisory locks — single-writer file DBs (SQLite) need none."""
+    async def advisory_xact_lock(self, key: int, wait_s: float = CONTROL_PLANE_LOCK_WAIT_S) -> None:
+        """Take a transaction-scoped advisory lock keyed by ``key`` (auto-released at commit),
+        waiting at most ``wait_s`` for another session to free it; past that,
+        :class:`AdvisoryLockTimeout` names the holders (REQ-2006). A no-op on backends without
+        advisory locks — single-writer file DBs (SQLite) need none."""
         caps = self.capabilities
         if not caps.advisory_lock:
             return
         if caps.dialect == "postgresql":
-            await self.execute(f"SELECT pg_advisory_xact_lock({key})")
+            # One statement: the bound is set, the lock taken and the transaction's own bound put
+            # back together, so no later statement of the caller's transaction inherits it.
+            try:
+                await self.execute(
+                    "DO $$ DECLARE prior text := current_setting('lock_timeout'); BEGIN"
+                    f" PERFORM set_config('lock_timeout', '{int(wait_s * 1000)}', true);"
+                    f" PERFORM pg_advisory_xact_lock({key});"
+                    " PERFORM set_config('lock_timeout', prior, true); END $$"
+                )
+            except OperationalError as exc:
+                if _sqlstate(exc) != _LOCK_NOT_AVAILABLE:
+                    raise
+                # This transaction is aborted: the holders are read on a session of their own.
+                with control_plane_lock_connection(self._sc.engine) as probe:
+                    holders = pg_lock_holders(probe, key)
+                raise AdvisoryLockTimeout(key, wait_s, holders) from exc
         elif caps.dialect in ("mysql", "mariadb"):
-            await self.execute(f"SELECT GET_LOCK('{key}', -1)")
+            await self._mysql_get_lock(key, wait_s)
+
+    async def _mysql_get_lock(self, key: int, wait_s: float) -> None:
+        if not await self.fetchval(f"SELECT GET_LOCK('{key}', {int(wait_s)})"):
+            holder = await self.fetchval(f"SELECT IS_USED_LOCK('{key}')")
+            raise AdvisoryLockTimeout(key, wait_s, [f"connection {holder}"] if holder else [])
 
     @asynccontextmanager
-    async def advisory_lock(self, key: int) -> "AsyncGenerator[Connection]":
-        """Hold a session advisory lock keyed by ``key`` for the ``with`` block, released on exit.
-        A no-op on backends without advisory locks. On PostgreSQL the lock is taken on a session of
-        its own on the server itself (:func:`control_plane_lock_connection`), not on this pooled
-        connection, so it holds across this connection's transactions even behind PgBouncer."""
+    async def advisory_lock(
+        self, key: int, wait_s: float = CONTROL_PLANE_LOCK_WAIT_S
+    ) -> "AsyncGenerator[Connection]":
+        """Hold a session advisory lock keyed by ``key`` for the ``with`` block, released on exit,
+        waiting at most ``wait_s`` for another session to free it; past that,
+        :class:`AdvisoryLockTimeout` names the holders (REQ-2006). A no-op on backends without
+        advisory locks. On PostgreSQL the lock is taken on a session of its own on the server
+        itself (:func:`control_plane_lock_connection`), not on this pooled connection, so it holds
+        across this connection's transactions even behind PgBouncer, and ends with the block: no
+        pooled session is left holding it."""
         caps = self.capabilities
         if not caps.advisory_lock:
             yield self
             return
         if caps.dialect == "postgresql":
             with control_plane_lock_connection(self._sc.engine) as lock:
-                lock.execute(text(f"SELECT pg_advisory_lock({key})"))
+                take_pg_session_lock(lock, key, wait_s)
                 try:
                     yield self
                 finally:
                     lock.execute(text(f"SELECT pg_advisory_unlock({key})"))
             return
-        await self.execute(f"SELECT GET_LOCK('{key}', -1)")
+        await self._mysql_get_lock(key, wait_s)
         try:
             yield self
         finally:
@@ -1687,24 +1782,30 @@ class Database:
             return self._listener
 
     @asynccontextmanager
-    async def advisory_lock(self, key: int) -> AsyncGenerator[None]:
+    async def advisory_lock(
+        self, key: int, wait_s: float = CONTROL_PLANE_LOCK_WAIT_S
+    ) -> AsyncGenerator[None]:
         """Hold a session advisory lock keyed by ``key`` for the ``with`` block, released on exit.
 
         Unlike :meth:`Connection.advisory_lock`, waiting yields to the event loop: the lock is
         asked for without waiting and asked again until it is free, so a holder that is itself a
         coroutine on this loop (two scheduled jobs of one org) is never starved by the waiter. No
-        pooled connection is kept for the block, which acquires what it needs. A no-op on backends
-        without advisory locks."""
+        pooled connection is kept for the block, which acquires what it needs. Waiting past
+        ``wait_s`` raises :class:`AdvisoryLockTimeout`, naming the holders (REQ-2006). A no-op on
+        backends without advisory locks."""
         import asyncio
 
         caps = self.capabilities
         if not caps.advisory_lock:
             yield
             return
+        deadline = time.monotonic() + wait_s
         if caps.dialect == "postgresql":
             # A session of its own on the server itself, as Connection.advisory_lock's.
             with control_plane_lock_connection(self._engine) as lock:
                 while not lock.execute(text(f"SELECT pg_try_advisory_lock({key})")).scalar():
+                    if time.monotonic() >= deadline:
+                        raise AdvisoryLockTimeout(key, wait_s, pg_lock_holders(lock, key))
                     await asyncio.sleep(_ADVISORY_LOCK_POLL_S)
                 try:
                     yield
@@ -1714,6 +1815,11 @@ class Database:
         # MySQL's GET_LOCK belongs to the session that took it: that session is kept for the block.
         async with self.acquire() as conn:
             while not await conn.fetchval(f"SELECT GET_LOCK('{key}', 0)"):
+                if time.monotonic() >= deadline:
+                    holder = await conn.fetchval(f"SELECT IS_USED_LOCK('{key}')")
+                    raise AdvisoryLockTimeout(
+                        key, wait_s, [f"connection {holder}"] if holder else []
+                    )
                 await asyncio.sleep(_ADVISORY_LOCK_POLL_S)
             try:
                 yield

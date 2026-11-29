@@ -22,7 +22,13 @@ tracking between them, gave up on it while this VM was paused, and a pooled one 
 first use until TCP gives up. So each process, on seeing a resume, drops its control-plane pools
 (:func:`reconnect_after_resume`); the next checkout opens fresh connections. A control-plane
 database on the same VM (the coordinator's) was suspended with it and would have survived; its
-pool is dropped all the same, as a drop costs one connect."""
+pool is dropped all the same, as a drop costs one connect.
+
+Before the sandbox VM suspends itself, each of its sessions on the control plane must have ended:
+a frozen session keeps every lock it holds until the server sees its peer gone, and a lock another
+node's boot waits for then holds that boot. So the suspend first asks the server whether any session
+from this VM is doing work, and suspends only when none is, after dropping its pools so the server
+sees their sessions close (:func:`quiesce`)."""
 
 from __future__ import annotations
 
@@ -33,6 +39,8 @@ import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
+
+from sqlalchemy import text as sa_text
 
 #: A wall clock that advanced this many seconds more than the monotonic clock between two looks
 #: (:func:`resumed_at`) says the VM was suspended between them: CLOCK_MONOTONIC does not count the
@@ -50,6 +58,18 @@ _clocks: tuple[float, float] | None = None
 _resumed: datetime | None = None
 _wall = time.time
 _monotonic = time.monotonic
+
+#: The sessions from this VM (the address the server sees this session come from) doing work on the
+#: control plane: in a statement or a transaction, or holding a lock taken for a block, keyed by one
+#: bigint (``objsubid`` 1). A claim held for the life of a process -- the scheduler holder's, keyed
+#: by two ints -- is not work in progress, and it is not this VM's to give up.
+_BUSY_SESSIONS_SQL = (
+    "SELECT a.pid, a.state, a.application_name FROM pg_stat_activity a"
+    " WHERE a.client_addr IS NOT DISTINCT FROM inet_client_addr()"
+    " AND a.pid <> pg_backend_pid() AND a.backend_type = 'client backend'"
+    " AND (a.state <> 'idle' OR EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid"
+    " AND l.locktype = 'advisory' AND l.granted AND l.objsubid = 1))"
+)
 
 
 def resumed_at() -> datetime | None:
@@ -108,3 +128,25 @@ async def watch(reconnect: Reconnect) -> None:
             reconnect.after_resume()
         except Exception:
             _log.exception("reconnecting the control-plane pools after a resume failed")
+
+
+def quiesce(engines: Iterable[Any]) -> list[str]:
+    """Ready this VM to suspend (REQ-2006): when no session from it is doing work on any of the
+    control planes of ``engines`` (:data:`_BUSY_SESSIONS_SQL`), drop every pool, so the server sees
+    their sessions close, and return no sessions; else return the busy ones, one line each, and
+    drop nothing -- the VM is not idle, and suspended now it would freeze them with their locks."""
+    from provisa.core.database import control_plane_lock_connection
+
+    distinct = list({id(engine): engine for engine in engines}.values())
+    busy: list[str] = []
+    for engine in distinct:
+        if engine.dialect.name != "postgresql":
+            continue
+        with control_plane_lock_connection(engine) as conn:
+            rows = conn.execute(sa_text(_BUSY_SESSIONS_SQL)).fetchall()
+        busy += [f"pid {pid} {state} ({app or 'no application name'})" for pid, state, app in rows]
+    if busy:
+        return busy
+    for engine in distinct:
+        engine.dispose()
+    return []
