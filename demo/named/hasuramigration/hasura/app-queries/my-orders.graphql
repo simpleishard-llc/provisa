@@ -1,5 +1,5 @@
 # The storefront's order-history screen as the app sent it to Hasura, with the customer's token
-# (x-hasura-user-id). Provisa's shape of the same request: ../../queries/1-my-orders.graphql.
+# (x-hasura-user-id). The demo runs it as it is: ../../queries/1-my-orders.graphql.
 query MyOrders {
   orders(order_by: { placed_at: desc }) {
     id

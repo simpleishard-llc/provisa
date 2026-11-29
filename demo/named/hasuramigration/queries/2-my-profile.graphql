@@ -1,8 +1,8 @@
-# The storefront's profile screen, reshaped for Provisa: a read by key is a filter on the table,
-# and the full name the Hasura computed field returned is put together from the two names. Run as
-# ana, it returns her own row alone. (Hasura's shape: hasura/app-queries/my-profile.graphql.)
-query MyProfile {
-  s__customers(where: { id: { eq: 1 } }) {
+# The storefront's profile screen, the app's own read by key (hasura/app-queries/my-profile.graphql)
+# under Hasura's names, without the full_name computed field, which the import listed to redo by
+# hand. Run as ana, it returns her own row alone.
+query MyProfile($id: Int! = 1) {
+  customers_by_pk(id: $id) {
     id
     givenName
     familyName

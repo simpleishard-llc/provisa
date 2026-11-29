@@ -296,7 +296,14 @@ def test_no_graphql_field_name_clash_between_columns_and_relationships():
 
         # store_effective_names stores graphql_field named for the target's GraphQL field
         gql_field = derive_graphql_alias(
-            target_field_name(tgt_raw, alias_of[tgt_id], [], None), cardinality
+            target_field_name(
+                tgt_raw,
+                alias_of[tgt_id],
+                [],
+                None,
+                schema_name=table_by_id[tgt_id]["schema"],
+            ),
+            cardinality,
         )
         src_cols = col_names.get(src_id, set())
         if gql_field and gql_field in src_cols:

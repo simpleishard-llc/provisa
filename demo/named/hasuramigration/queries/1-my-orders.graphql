@@ -1,15 +1,15 @@
-# The storefront's order-history screen, reshaped for Provisa: the same orders, lines and products
-# the app read from Hasura. Run as ana, a customer: her own orders and nobody else's, by the row
-# rules the import carried. (Hasura's shape: hasura/app-queries/my-orders.graphql.)
+# The storefront's order-history screen, the app's own query as it ran on Hasura
+# (hasura/app-queries/my-orders.graphql), unchanged. Run as ana, a customer: her own orders and
+# nobody else's, by the row rules the import carried.
 query MyOrders {
-  s__orders(order_by: [{ placedAt: desc }]) {
+  orders(order_by: { placed_at: desc }) {
     id
     status
-    totalCents
-    placedAt
+    total_cents
+    placed_at
     items {
       quantity
-      unitPriceCents
+      unit_price_cents
       product {
         name
         sku

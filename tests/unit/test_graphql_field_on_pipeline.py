@@ -165,6 +165,7 @@ async def test_an_aggregate_reads_its_nodes_in_its_one_plan(pipeline):
             ),
         ],
         has_nodes=True,
+        is_aggregate=True,
         api_args={"region": "EU"},
         agg_alias="aggregate",
     )
@@ -179,6 +180,27 @@ async def test_an_aggregate_reads_its_nodes_in_its_one_plan(pipeline):
         "aggregate": {"count": 2},
         "nodes": [{"id": 1}, {"id": 2}],
     }
+
+
+async def test_an_aggregate_without_its_nodes_answers_its_object(pipeline):
+    """REQ-196, REQ-627: ``{ orders_aggregate { aggregate { count } } }`` answers Hasura's
+    ``{aggregate: {count}}``, not a list of rows, whether or not it selects its nodes."""
+    from graphql import parse
+
+    from tests.unit.test_hasura_names_unchanged import PREFIXED, _prefixed
+
+    from provisa.compiler.context import build_context
+    from provisa.compiler.sql_gen import compile_query
+
+    si = _prefixed(PREFIXED)
+    [compiled] = compile_query(
+        parse("{ orders_aggregate { aggregate { count } } }"), build_context(si), {}
+    )
+    assert compiled.is_aggregate and not compiled.has_nodes
+    pipeline.results.append(QueryResult(rows=[(42,)], column_names=["count"]))
+    root, field_rows, redirect, hit = await _field(compiled)
+    assert root == "orders_aggregate"
+    assert json.loads(field_rows.body) == {"aggregate": {"count": 42}}
 
 
 async def test_a_refused_field_reaches_the_caller_as_403():

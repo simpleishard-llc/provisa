@@ -50,7 +50,7 @@ steps:
   route: /query
   capability: query_development
   role: support
-  example: 3-order-with-account
+  example: 4-order-with-account
 - key: hasuramigrationByIndustry
   route: /sql
   capability: query_development

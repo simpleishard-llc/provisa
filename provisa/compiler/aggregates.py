@@ -766,6 +766,7 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
         sources=set(sources),
         table_ids=frozenset(sources.table_ids),
         has_nodes=nodes is not None,
+        is_aggregate=True,  # REQ-196: answered as {aggregate, nodes}, nodes selected or not
         agg_alias=agg_key,
         api_args=api_args,
     )

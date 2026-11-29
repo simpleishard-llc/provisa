@@ -1,5 +1,5 @@
 # The storefront's profile screen as the app sent it to Hasura: the signed-in customer by key,
-# with the full_name computed field. Provisa's shape: ../../queries/2-my-profile.graphql.
+# with the full_name computed field. The demo's, without it: ../../queries/2-my-profile.graphql.
 query MyProfile($id: Int!) {
   customers_by_pk(id: $id) {
     id

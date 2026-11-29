@@ -674,6 +674,7 @@ async def _upsert(
         else None,  # REQ-874
         "cache_ttl": getattr(table, "cache_ttl", None),
         "role_ttl": dict(table.role_ttl),  # REQ-1907
+        "root_fields": dict(table.root_fields),  # REQ-194, REQ-627
         "pagination": paging_row(table.pagination),  # REQ-318
         "arguments": dict(table.arguments) or None,  # REQ-2061
         "landing_filter": table.landing_filter,  # REQ-2062
@@ -741,6 +742,7 @@ async def _upsert(
         "delta",  # REQ-874
         "cache_ttl",  # REQ-1865
         "role_ttl",  # REQ-1907
+        "root_fields",  # REQ-194, REQ-627
         "pagination",  # REQ-318
         "arguments",  # REQ-2061
         "landing_filter",  # REQ-2062
@@ -1025,6 +1027,7 @@ KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "hot",
     "promotions",
     "relay_pagination",
+    "root_fields",  # REQ-627: set by a Hasura import
 )
 # REQ-2000: a column's embedding and its model are carried by the form, which sets them.
 COLUMN_KEPT_ON_FORM_EDIT: tuple[str, ...] = (

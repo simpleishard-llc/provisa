@@ -758,8 +758,8 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
             answer = FieldAnswer(kept.parts[0], facts["rows"], facts["joined"], facts["truncated"])
     if answer is None:
         raised_before = raised()
-        if compiled.has_nodes and not compiled.is_group_by:
-            # An aggregate's answer is a map ({aggregate, nodes}), not rows.
+        if compiled.is_aggregate:
+            # REQ-196: an aggregate's answer is a map ({aggregate, nodes}), not rows.
             body = graphql_aggregate(result_batches(result), compiled.columns, compiled.agg_alias)
             answer = FieldAnswer(body, None, {}, [])
         else:
@@ -828,6 +828,7 @@ def _graphql_encoded_field(compiled: Any, output_format: str) -> str:  # noqa: A
         output_format,
         plan_tuples(compiled.columns),
         compiled.has_nodes,
+        compiled.is_aggregate,
         compiled.is_group_by,
         compiled.agg_alias,
         compiled.result_limit,

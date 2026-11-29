@@ -91,11 +91,19 @@ def test_custom_column_names_are_read_from_column_config(converted):
     assert aliases["first_name"] == "givenName" and aliases["last_name"] == "familyName"
 
 
-def test_root_field_names_beyond_select_are_reported(converted):
+def test_custom_root_fields_are_kept_under_their_hasura_names(converted):
+    # REQ-627, REQ-194 (amended 2026-11-29): select is the table's alias; select_by_pk and
+    # select_aggregate are kept as Hasura set them, each carried, none renamed.
     config, collector = converted
-    assert _table(config, "products").alias == "catalog"
-    reported = " ".join(m.item + " " + m.detail for m in collector.mapped)
-    assert "catalog_item" in reported and "catalog_aggregate" in reported
+    products = _table(config, "products")
+    assert products.alias == "catalog"
+    assert products.root_fields == {
+        "select_by_pk": "catalog_item",
+        "select_aggregate": "catalog_aggregate",
+    }
+    carried = {c.item for c in collector.carried if c.category == "names"}
+    assert {"catalog_item", "catalog_aggregate"} <= carried
+    assert [w.message for w in collector.warnings if w.category == "names"] == []
 
 
 # --- relationships ----------------------------------------------------------------------------
@@ -268,7 +276,8 @@ def test_the_report_says_what_was_carried_mapped_and_left_to_redo(converted):
     for item in collector.mapped:
         assert item.detail, item  # each mapping says why
     redo_categories = {w.category for w in collector.warnings}
-    assert redo_categories <= {"sources", "computed_fields", "triggers", "environment"}, (
+    # "names": a custom root field Provisa serves under another name (REQ-627), catalog_item.
+    assert redo_categories <= {"sources", "computed_fields", "triggers", "environment", "names"}, (
         collector.warnings
     )
 

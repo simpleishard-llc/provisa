@@ -44,6 +44,7 @@ class _TableInfoProto(Protocol):
     metrics: list[dict]  # REQ-1319: role-visible single-table metrics for this table
     write_ops: frozenset[str]  # REQ-209: the operations the table's source takes
     gql_convention_override: str | None  # the table's own GraphQL convention; None: the active one
+    root_fields: dict[str, str]  # REQ-194, REQ-627: Hasura custom root field -> its name
 
 
 # --- Compilation context (built from SchemaInput alongside schema) ---
@@ -67,6 +68,9 @@ class TableMeta:
     # REQ-194, REQ-467: the table's own GraphQL convention (its root-field variants' spelling);
     # None: the active convention (naming.active_gql_convention).
     gql_convention: str | None = None
+    # REQ-194, REQ-627: the custom root fields Hasura set for the table (Table.root_fields), as
+    # (kind, name) pairs, served under their names when the table is in a Hasura preset.
+    root_fields: tuple[tuple[str, str], ...] = ()
 
 
 def extracts_paths(source_type: str, table: str) -> bool:  # REQ-151, REQ-152
@@ -391,8 +395,10 @@ class CompiledQuery:
     api_args: dict = field(default_factory=dict)
     # Python-level row limit applied after grouping (used when LATERAL ops joins are present)
     result_limit: int | None = None
-    # Aggregate MV routing fields (REQ-198/199)
+    # REQ-196, REQ-627: an aggregate root field (aggregates._compile_aggregate_field), answered as
+    # its {aggregate, nodes} object whether or not it selects its nodes, never as a list of rows.
     is_aggregate: bool = False
+    # Aggregate MV routing fields (REQ-198/199)
     agg_columns: list[str] = field(default_factory=list)
     table: str = ""
     filters: list[str] = field(default_factory=list)

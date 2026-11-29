@@ -276,6 +276,8 @@ registered_tables = Table(
     Column("schema_name", Text, nullable=False),
     Column("table_name", Text, nullable=False),
     Column("alias", Text),
+    # REQ-194, REQ-627: Hasura custom root field -> its name (models.Table.root_fields).
+    Column("root_fields", JSON, nullable=False, default=dict, server_default="{}"),
     Column("description", Text),
     Column("cache_ttl", Integer),
     # REQ-1907: role -> TTL seconds; effective TTL = max(cache_ttl, role_ttl(role)).

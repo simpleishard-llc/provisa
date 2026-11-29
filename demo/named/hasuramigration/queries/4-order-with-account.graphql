@@ -1,0 +1,20 @@
+# What Hasura could not do: beside each order's customer, the Salesforce account the customer buys
+# for, from the sales team's org. The orders and customers keep the app's Hasura names; the account,
+# added after the import, is read in Provisa's names. Run as support.
+query OrdersWithAccounts {
+  orders(order_by: { total_cents: desc }, limit: 20) {
+    id
+    status
+    total_cents
+    customer {
+      givenName
+      familyName
+      email
+      account {
+        name
+        industry
+        billingCity
+      }
+    }
+  }
+}

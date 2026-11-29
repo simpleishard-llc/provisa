@@ -14,10 +14,12 @@
 # through Admin > Import: the tables, their custom names, every relationship, the roles with their
 # row rules, column lists and write permissions, the action, the cron and the event trigger below
 # are the import's output, as the import wrote them (tests/unit/test_hasura_migration_demo_config.py
-# checks they match). Added by hand: the column types and descriptions, which a preview reads from
-# the database; and, as the demo has no payments, fulfilment or reports service, a default for each
-# handler URL's variable (the import names each to set) and the nightly digest switched off. Then what Hasura could not do: the sales team's Salesforce accounts,
-# joined to the business customers who buy for them.
+# checks they match). So are the names the app's queries use (REQ-627): the store's source serves
+# Hasura's names (hasura_graphql) and each table its aggregate. Added by hand: the column types and
+# descriptions, which a preview reads from the database; and, as the demo has no payments,
+# fulfilment or reports service, a default for each handler URL's variable (the import names each
+# to set) and the nightly digest switched off. Then what Hasura could not do: the sales team's
+# Salesforce accounts, joined to the business customers who buy for them.
 #
 #   outfitters   the store's Postgres, read live as provisa_reader (db/init.sql)
 #   crm          the sales team's Salesforce org: its Account object, landed once when the demo is
@@ -55,6 +57,7 @@ sources:
   database: hasuramigration${env:HASURAMIGRATION_PG_NS}
   username: provisa_reader
   password: provisa_reader
+  gql_naming_convention: hasura_graphql
   description: The store's database, which the Hasura app read and wrote
 - id: crm
   type: salesforce
@@ -73,6 +76,7 @@ tables:
   schema: public
   table: customers
   description: The store's customers; a business customer names its Salesforce account
+  enable_aggregates: true
   columns:
   - {name: email, data_type: text, description: Email address, visible_to: [customer, data_steward, support, support_lead]}
   - {name: first_name, data_type: text, alias: givenName, description: First name, visible_to: [customer, data_steward, support, support_lead]}
@@ -103,6 +107,7 @@ tables:
   schema: public
   table: order_items
   description: The lines of each order
+  enable_aggregates: true
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The line's id, visible_to: [analyst, customer, data_steward, support, support_lead]}
   - {name: order_id, data_type: integer, description: The order it belongs to, visible_to: [analyst, customer, data_steward, support, support_lead]}
@@ -127,6 +132,7 @@ tables:
   schema: public
   table: orders
   description: Each order a customer placed, its status and total
+  enable_aggregates: true
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The order's id, visible_to: [analyst, customer, data_steward, support, support_lead]}
   - {name: placed_at, data_type: timestamptz, description: When it was placed, visible_to: [analyst, customer, data_steward, support, support_lead]}
@@ -169,7 +175,9 @@ tables:
   schema: public
   table: products
   alias: catalog
+  root_fields: {select_by_pk: catalog_item, select_aggregate: catalog_aggregate}
   description: The catalog the store sells
+  enable_aggregates: true
   columns:
   - {name: id, data_type: integer, is_primary_key: true, description: The product's id, visible_to: [analyst, customer, data_steward, support, support_lead]}
   - {name: name, data_type: text, description: Product name, visible_to: [analyst, customer, data_steward, support, support_lead]}

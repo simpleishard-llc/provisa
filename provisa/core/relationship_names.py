@@ -28,15 +28,26 @@ def target_field_name(  # REQ-155, REQ-194
     alias: str | None,
     naming_rules: list[dict],
     convention: str | None,
+    *,
+    schema_name: str,
 ) -> str:
     """The GraphQL field name of the table a relationship reaches, as the schema build names it
     (``schema_gen._assign_names``): its alias, else its name under the naming rules, in its own
-    convention (``convention``: the table's, else its source's) or the one in force."""
-    from provisa.compiler.naming import active_gql_convention, generate_name
-
-    return generate_name(
-        table_name, naming_rules, alias=alias, convention=convention or active_gql_convention()
+    convention (``convention``: the table's, else its source's) or the one in force; a table in a
+    Hasura preset as Hasura names it (``<schema>_<table>`` outside ``public``), never prefixed."""
+    from provisa.compiler.naming import (
+        active_gql_convention,
+        generate_name,
+        hasura_convention_of,
+        hasura_served_names,
     )
+
+    resolved = convention or active_gql_convention()
+    if hasura_convention_of(resolved) is not None:
+        return hasura_served_names(
+            resolved, table_name, naming_rules, alias, schema=schema_name, root_fields={}
+        ).select
+    return generate_name(table_name, naming_rules, alias=alias, convention=resolved)
 
 
 def derive_graphql_alias(  # REQ-155, REQ-194, REQ-351, REQ-1586

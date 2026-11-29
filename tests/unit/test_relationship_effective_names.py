@@ -167,9 +167,11 @@ async def test_a_change_of_naming_convention_respells_the_stored_graphql_field(c
             assert (await conn.execute_core(field)).scalar() == "lineItems"
             naming.configure(gql="hasura_graphql")
             await store_effective_names(conn)
-            assert (await conn.execute_core(field)).scalar() == "line_items"
+            # REQ-194 (amended 2026-11-29): under a Hasura preset the shop schema's line_items
+            # is named shop_line_items, as Hasura names a table outside public.
+            assert (await conn.execute_core(field)).scalar() == "shop_line_items"
             served = {r["id"]: r for r in await fetch_relationships(conn)}
-            assert served["order-to-line-items"]["graphql_alias"] == "line_items"
+            assert served["order-to-line-items"]["graphql_alias"] == "shop_line_items"
     finally:
         naming.configure()
 

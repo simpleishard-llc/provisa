@@ -92,16 +92,21 @@ def _views_schema(home: Path, role: dict, *, include_tables: bool = False):
     }
     config = views_as_tables(raw)
     views = [t for t in config["tables"] if include_tables or "view_sql" in t]
+    # A source's GraphQL naming convention reaches its tables, as the server passes it.
+    conventions = {s["id"]: s.get("gql_naming_convention") for s in config.get("sources") or []}
     tables, column_types = [], {}
     for i, view in enumerate(views, start=1):
         tables.append(
             {
                 "id": i,
                 "source_id": view["source_id"],
+                "source_gql_naming_convention": conventions.get(view["source_id"]),
                 "domain_id": view["domain_id"],
                 "schema_name": view.get("schema", "default"),
                 "table_name": config_table_name(view),
                 "alias": view.get("alias"),
+                # REQ-627: a Hasura import's custom root fields, served under their own names.
+                "root_fields": view.get("root_fields", {}),
                 **({"view_sql": view["view_sql"]} if "view_sql" in view else {}),
                 **{name: view.get(name, default) for name, default in fields.items()},
                 # A parameter column keeps what makes it a field argument (REQ-1986).
@@ -109,6 +114,7 @@ def _views_schema(home: Path, role: dict, *, include_tables: bool = False):
                     {
                         "column_name": c["name"],
                         "visible_to": c["visible_to"],
+                        "is_primary_key": bool(c.get("is_primary_key")),
                         # A published name is the column's field, as the server serves it.
                         **({"alias": c["alias"]} if c.get("alias") else {}),
                         **{k: c[k] for k in _PARAMETER_KEYS if k in c},
