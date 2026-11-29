@@ -59323,7 +59323,7 @@
     so the first query pays for the wake and the restore. The catch is narrow on purpose - the provisioner''s
     own K8sProvisioningError, only on a deployment that provisions engines, logged at ERROR with its traceback
     - because a control plane that reports itself healthy while queries fail is the outcome this must
-    not produce.'
+    not produce. (Amended 2026-11-28, maintainer, wake trino async.) On a deployment that provisions engines, boot starts the engine wake in the background and never waits for it; the control plane serves once its own phases finish. One wake serves the boot and any early query, which waits on that same wake. Writing the engine''s address and restoring the shared terminal happen when the wake completes. Nothing on a demo''s path waits on the engine; demos run on their own embedded engine.'
   code:
   - provisa/api/app.py
   - provisa/api/app_loaders.py
