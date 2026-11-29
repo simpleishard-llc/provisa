@@ -5,11 +5,13 @@
 # coordinator's control-plane database, redis and minio at its internal address, and the
 # coordinator's UI server reaches the tier at this VM's.
 #
-# The VM stops itself once no sandbox has been used for sandbox_idle_stop_minutes
-# (provisa.scheduler.jobs.stop_idle_sandbox_vm). The front door starts it beside the coordinator
-# when a request for a demo wakes that (front-door/proxy.py), and the UI server when a request for
-# the tier finds it down (provisa/sandbox_wake.py), both through the Compute API, the UI server as
-# the node service account, on this instance only.
+# The VM suspends itself once no sandbox has been used for sandbox_idle_stop_minutes
+# (provisa.scheduler.jobs.stop_idle_sandbox_vm): suspended it keeps its memory, so its servers and
+# their built demo templates resume as they were in seconds instead of booting and seeding again.
+# The front door resumes it beside the coordinator when a request for a demo wakes that
+# (front-door/proxy.py), and the UI server when a request for the tier finds it down
+# (provisa/sandbox_wake.py), both through the Compute API, the UI server as the node service
+# account, on this instance only.
 
 locals {
   sandbox_instance_name = "provisa-saas-sandbox"
@@ -116,7 +118,7 @@ resource "google_compute_instance" "sandbox" {
   # Its certificate is read from Secret Manager at boot (secrets.tf).
   depends_on = [google_secret_manager_secret_iam_member.tls_reader]
 
-  # It stops itself and the coordinator starts it; terraform must not undo either.
+  # It suspends itself and the coordinator resumes it; terraform must not undo either.
   desired_status = null
 
   lifecycle {
@@ -158,11 +160,12 @@ resource "google_project_iam_custom_role" "sandbox_power" {
   count       = var.sandbox_vm ? 1 : 0
   role_id     = "provisaSaasSandboxPower"
   title       = "Provisa SaaS sandbox VM power"
-  description = "Start, stop, resume and read the sandbox VM: the coordinator wakes it, it stops itself."
+  description = "Start, suspend, resume and read the sandbox VM: the coordinator wakes it, it suspends itself."
   permissions = [
     "compute.instances.get",
     "compute.instances.start",
     "compute.instances.stop",
+    "compute.instances.suspend",
     "compute.instances.resume",
   ]
 }

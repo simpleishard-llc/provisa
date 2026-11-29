@@ -112,13 +112,16 @@ def test_a_wake_starts_a_stopped_coordinator(proxy):
     assert ("POST", "instances/coordinator/start") in proxy.calls
 
 
-@pytest.mark.parametrize("status", ["TERMINATED", "STOPPED", "SUSPENDED"])
-def test_every_stopped_state_is_wakeable(proxy, status):
+@pytest.mark.parametrize(
+    "status, verb", [("TERMINATED", "start"), ("STOPPED", "start"), ("SUSPENDED", "resume")]
+)
+def test_every_stopped_state_is_wakeable(proxy, status, verb):
+    """A suspended instance is resumed: the Compute API refuses to start one."""
     proxy.set_status(status)
 
     proxy.trigger_wake()
 
-    assert ("POST", "instances/coordinator/start") in proxy.calls
+    assert ("POST", f"instances/coordinator/{verb}") in proxy.calls
 
 
 @pytest.mark.parametrize("status", ["RUNNING", "STAGING", "PROVISIONING"])
@@ -992,6 +995,15 @@ def test_a_demo_request_starts_the_sandbox_vm_beside_the_coordinator(proxy):
     proxy.wake_sandbox(wait=True)
     proxy.wake_sandbox(wait=True)
     assert proxy.calls.count(("POST", "instances/sandbox/start")) == 1
+
+
+def test_a_suspended_sandbox_vm_is_resumed(proxy):
+    """The sandbox VM suspends itself when idle (provisa.scheduler.jobs.stop_idle_sandbox_vm), and
+    the Compute API refuses to start a suspended instance."""
+    proxy.set_status("SUSPENDED")
+    proxy.start_sandbox()
+    assert ("POST", "instances/sandbox/resume") in proxy.calls
+    assert ("POST", "instances/sandbox/start") not in proxy.calls
 
 
 def test_a_sandbox_vm_already_up_is_not_started_again(proxy):

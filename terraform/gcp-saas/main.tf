@@ -696,9 +696,11 @@ resource "google_compute_firewall" "front_door_status" {
 resource "google_project_iam_custom_role" "front_door" {
   role_id     = "provisaSaasFrontDoor"
   title       = "Provisa SaaS Front Door"
-  description = "Start/stop/get on compute instances for wake-on-hit and idle-stop."
+  description = "Start/resume/stop/get on compute instances for wake-on-hit and idle-stop."
   permissions = [
     "compute.instances.start",
+    # The sandbox VM suspends itself when idle; a suspended instance is resumed, never started.
+    "compute.instances.resume",
     "compute.instances.stop",
     "compute.instances.get",
   ]

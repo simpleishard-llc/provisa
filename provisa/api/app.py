@@ -1660,51 +1660,31 @@ async def _load_and_build(
         announce_breakglass(_breakglass_password)
     del _breakglass_password
 
-    # REQ-1448: the wake precedes every use of the engine's address, and the seed below is the
-    # first — it writes the endpoint into the built-in source rows. A shard's address exists only
-    # between a wake and the next idle-to-zero (the provisioner reads it from the ready pod), so
-    # asking for it before the wake asks for an address nothing holds. On any deployment that does
-    # not provision engines — desktop, self-hosted, tests — this is a no-op.
-    from provisa.federation.engine_wake import converge_boot_shard
-    from provisa.federation.k8s_provisioner import K8sProvisioningError, provisioning_available
+    # REQ-1448: a shard's address exists only between a wake and the next idle-to-zero (the
+    # provisioner reads it from the ready pod), so nothing below may ask for it before the wake.
+    # On any deployment that does not provision engines — desktop, self-hosted, tests — there is
+    # no wake and the engine is addressed as configured.
+    from provisa.federation.engine_wake import boot_shard, start_boot_wake
+    from provisa.federation.k8s_provisioner import provisioning_available
 
-    # REQ-1619: set when the shard could not be allocated, and read by every boot step below that
-    # needs the coordinator's address. It is NOT an error being swallowed — the failure is logged at
-    # ERROR with its traceback, the engine phase of the boot is skipped rather than half-run, and the
-    # query path does the work instead (see the except branch).
+    # REQ-1619: set where the boot has no coordinator address, and read by every boot step below
+    # that needs one: each is skipped, and restore_shared_terminal does that work on the shard
+    # once it is up (the generation left unstamped is what reads as "restarted").
+    #
+    # Maintainer 2026-11-28 ("wake trino async"): the boot never waits for the engine. It starts
+    # the shard's converge in the background and goes on deferred; the converge and the restore
+    # complete behind it (engine_wake.finish_boot_wake, from the lifespan), and a query that needs
+    # the engine meanwhile waits on that same wake. A cold shard took 140 s of one measured boot,
+    # and every surface -- sign-in, administration, the demo pages, which never use this engine --
+    # waited behind it.
     engine_deferred = False
 
     if provisioning_available():
-        try:
-            shard = await converge_boot_shard()
-        except K8sProvisioningError:
-            # REQ-1619: THE CONTROL PLANE DOES NOT DEPEND ON THE ENGINE BEING ALLOCATABLE. A shard is
-            # a pod the cluster must find a node for, and scale-to-zero means every cold start asks
-            # for a brand-new one; a cluster that cannot supply it right now (quota, capacity) used
-            # to take the whole site down with it — `Application startup failed. Exiting.` — even
-            # though sign-in, org administration, settings, invites and every metadata surface owe
-            # the engine nothing. The recovery is already written and already exercised on every
-            # shard restart: ensure_engine_awake wakes the shard on the query path and
-            # restore_shared_terminal rebuilds the terminal on whatever coordinator it lands on
-            # (REQ-1448). So boot skips its engine phase and leaves default_rt.engine_generation
-            # unstamped, which is exactly what that comparison reads as "restarted" — the first
-            # query pays for the wake and the restore. Narrow on purpose: only the provisioner's own
-            # failure, and only on a deployment that provisions engines.
-            log.exception(
-                "boot could not wake the shared engine shard; starting the control plane without "
-                "an engine — the first query wakes it and rebuilds the shared terminal (REQ-1619)"
-            )
-            engine_deferred = True
-        else:
-            # Stamp the default runtime with the coordinator this boot is about to load the shared
-            # terminal onto. The query path compares the two to decide whether the coordinator
-            # holding the terminal's catalogs is still the one it connected to (REQ-1448); an
-            # unstamped default runtime reads as "restarted" on the first query of every process.
-            from provisa.federation.engine_wake import generation as _boot_generation
-
-            default_rt = state._default_runtime()
-            default_rt.shard = shard
-            default_rt.engine_generation = _boot_generation(shard)
+        start_boot_wake()
+        # The shard is named by this control plane, not by its wake: it is recorded now, and the
+        # generation is stamped by the restore when the shard serves.
+        state._default_runtime().shard = boot_shard()
+        engine_deferred = True
 
     _mark("engine-wake")
 
@@ -2040,12 +2020,17 @@ async def _load_and_build(
     # and attach their read views — DDL only, no data landed (that is the refresh's job).
     # Best-effort at boot so a store hiccup never bricks startup (matches the live-engine reconcile
     # pattern); materialized sources become queryable once it succeeds.
-    try:
-        _landed = await state.federation_engine.reconcile_landed_tables()
-        if _landed:
-            log.info("reconciled %d landed table(s) into the materialization store", len(_landed))
-    except Exception:
-        log.exception("landed-table schema reconcile failed")
+    # REQ-1619: a deferred boot has no coordinator to issue the DDL on; restore_shared_terminal
+    # reconciles them on the shard once it serves.
+    if not engine_deferred:
+        try:
+            _landed = await state.federation_engine.reconcile_landed_tables()
+            if _landed:
+                log.info(
+                    "reconciled %d landed table(s) into the materialization store", len(_landed)
+                )
+        except Exception:
+            log.exception("landed-table schema reconcile failed")
     _mark("reconcile landed tables")
 
     await _rebuild_schemas(raw_config, cause=rebuild_trace.BOOT)
@@ -4639,6 +4624,14 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     except Exception:
         _log.exception("Startup failed during _load_and_build")
         raise
+
+    # Maintainer 2026-11-28: the engine wake the boot started and did not wait for is finished in
+    # the background -- its converge, then the shared terminal restored on the shard. Before any
+    # server below starts, so a query that needs the engine finds the wake under way and waits on
+    # it rather than starting a second. A no-op where engines are not provisioned.
+    from provisa.federation.engine_wake import finish_boot_wake
+
+    finish_boot_wake(state, record_endpoint=not _applied_elsewhere)
 
     # REQ-1574: teach the encryption accessor how to find the bound org, and record which orgs hold
     # a key ring of their own. The roster is what makes selection fail closed -- an org named here

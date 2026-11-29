@@ -8,12 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Starting and stopping the sandbox tier's VM (REQ-2006).
+"""Waking and suspending the sandbox tier's VM (REQ-2006).
 
-Where the sandbox tier runs on a VM of its own, that VM powers itself off when no demo sandbox
-has been used for a while, and the UI server starts it again when a request for the tier finds
-it down: the VM's Compute Engine instance is started through the API with this node's own
-service account (the metadata server's token). The visitor is answered "starting" meanwhile. A tier
+Where the sandbox tier runs on a VM of its own, that VM suspends itself when no demo sandbox
+has been used for a while, and the UI server resumes it when a request for the tier finds
+it down: the VM's Compute Engine instance is resumed (started, if it was stopped) through the API
+with this node's own service account (the metadata server's token). Suspended, the VM keeps its
+memory: its servers, their built templates and their stores come back as they were in seconds,
+where a stop and start booted the VM, its containers and every server again, seeding each demo's
+template anew (about eight minutes on cloud, 2026-11-28). The visitor is answered "starting" meanwhile. A tier
 still refusing connections past what a cold start takes is not starting, and is said to have failed
 (:func:`refused`)."""
 
@@ -24,6 +27,7 @@ import logging
 import os
 import threading
 import time
+from datetime import UTC, datetime
 
 import httpx
 
@@ -36,7 +40,7 @@ _METADATA_TOKEN = (
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 )
 _COMPUTE = "https://compute.googleapis.com/compute/v1/"
-#: Instance states a start brings back (SUSPENDED is resumed instead).
+#: Instance states a start brings back (SUSPENDED, the idle suspend's, is resumed instead).
 _STOPPED = frozenset({"TERMINATED", "STOPPED"})
 #: One start call at a time, and none again within this many seconds of the last.
 _DEBOUNCE_S = 30.0
@@ -52,6 +56,11 @@ FAILED_AFTER_S = 600.0
 #: A refusal this long after the tier's last one is a new outage: no request reached it meanwhile
 #: to say it had come back.
 REFUSAL_GAP_S = 900.0
+
+#: A wall clock that advanced this many seconds more than the monotonic clock between two looks
+#: (:func:`resumed_at`) says the VM was suspended between them: CLOCK_MONOTONIC does not count the
+#: time a suspended VM is paused, and the wall clock does. Far above any scheduling delay.
+RESUME_GAP_S = 60.0
 
 _log = logging.getLogger(__name__)
 _claim = threading.Lock()
@@ -85,8 +94,8 @@ async def wake(instance: str) -> str:
         return status
 
 
-async def stop(instance: str) -> None:
-    """Stop ``instance`` -- the sandbox tier stopping its own VM when it has been idle
+async def suspend(instance: str) -> None:
+    """Suspend ``instance`` -- the sandbox tier suspending its own VM when it has been idle
     (provisa.scheduler.jobs.stop_idle_sandbox_vm). A failed call raises."""
     async with _client() as client:
         token = (
@@ -96,9 +105,32 @@ async def stop(instance: str) -> None:
             )
         ).json()["access_token"]
         await _ok(
-            client.post(f"{_COMPUTE}{instance}/stop", headers={"Authorization": f"Bearer {token}"}),
-            f"stop {instance}",
+            client.post(
+                f"{_COMPUTE}{instance}/suspend", headers={"Authorization": f"Bearer {token}"}
+            ),
+            f"suspend {instance}",
         )
+
+
+#: The clocks at this process's last look (wall, monotonic), and when it last saw the VM resume.
+_clocks: tuple[float, float] | None = None
+_resumed: datetime | None = None
+_wall = time.time
+_monotonic = time.monotonic
+
+
+def resumed_at() -> datetime | None:
+    """When this VM last resumed from a suspend, as far as this process has seen: None when it has
+    not been suspended since the process started. Looked at once a minute by the idle job, which
+    counts a resume as a start: the request that resumed the VM has not reached its sandbox yet,
+    and every use recorded before the suspend is older than the idle window."""
+    global _clocks, _resumed
+    wall, mono = _wall(), _monotonic()
+    with _claim:
+        if _clocks is not None and (wall - _clocks[0]) - (mono - _clocks[1]) > RESUME_GAP_S:
+            _resumed = datetime.fromtimestamp(wall, UTC)
+        _clocks = (wall, mono)
+        return _resumed
 
 
 def refused(base: str, found: str) -> float:

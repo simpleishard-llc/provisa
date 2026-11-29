@@ -33,6 +33,8 @@ def _no_use_seen(monkeypatch):
 
     monkeypatch.setattr(demo_sandbox, "_last_used", None)
     monkeypatch.setattr(demo_sandbox, "_opening", 0)
+    # Nor has it seen the VM resume: a resume another test staged is not this test's.
+    monkeypatch.setattr(sandbox_wake, "_resumed", None)
 
 
 @pytest.fixture
@@ -198,7 +200,7 @@ def _idle_case(monkeypatch, latest):
 
     _control_plane(monkeypatch)
     monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", INSTANCE)
-    monkeypatch.setattr(sandbox_wake, "stop", _stop)
+    monkeypatch.setattr(sandbox_wake, "suspend", _stop)
     monkeypatch.setattr(demo_sandbox, "last_active", _last_active)
     monkeypatch.setenv("PROVISA_SANDBOX_IDLE_STOP_SECONDS", "1800")
     return (
@@ -233,10 +235,48 @@ def test_a_vm_just_started_is_given_the_whole_window(monkeypatch):
     assert stopped == [INSTANCE]
 
 
-def test_a_stop_is_a_call_to_the_compute_api(compute):
+def test_the_idle_vm_is_suspended_not_stopped(compute):
+    """Suspended, the VM resumes with its servers and their built templates as they were, in
+    seconds; stopped, it booted every server again and seeded each demo's template anew (about
+    eight minutes on cloud, 2026-11-28)."""
     _state, calls = compute
-    asyncio.run(sandbox_wake.stop(INSTANCE))
-    assert calls[-1] == f"POST /compute/v1/{INSTANCE}/stop"
+    asyncio.run(sandbox_wake.suspend(INSTANCE))
+    assert calls[-1] == f"POST /compute/v1/{INSTANCE}/suspend"
+
+
+def _clocks(monkeypatch, wall: float, mono: float) -> None:
+    monkeypatch.setattr(sandbox_wake, "_wall", lambda: wall)
+    monkeypatch.setattr(sandbox_wake, "_monotonic", lambda: mono)
+
+
+def test_a_resume_is_seen_by_the_wall_clock_running_ahead_of_the_monotonic(monkeypatch):
+    monkeypatch.setattr(sandbox_wake, "_clocks", None)
+    monkeypatch.setattr(sandbox_wake, "_resumed", None)
+    _clocks(monkeypatch, 1_000_000.0, 50.0)
+    assert sandbox_wake.resumed_at() is None
+    # A minute later on both clocks: running, not suspended.
+    _clocks(monkeypatch, 1_000_060.0, 110.0)
+    assert sandbox_wake.resumed_at() is None
+    # Three hours on the wall clock, a minute on the monotonic: suspended between the two looks.
+    _clocks(monkeypatch, 1_010_860.0, 170.0)
+    resumed = sandbox_wake.resumed_at()
+    assert resumed is not None and resumed.timestamp() == 1_010_860.0
+    # And remembered at the next look.
+    _clocks(monkeypatch, 1_010_920.0, 230.0)
+    assert sandbox_wake.resumed_at() == resumed
+
+
+def test_a_vm_just_resumed_is_given_the_whole_window(monkeypatch):
+    """Every use recorded before the suspend is older than the window, and the request that
+    resumed the VM has not reached its sandbox yet: the resume counts as a start, so the VM is not
+    suspended again under the visitor who woke it."""
+    stopped, job, ago = _idle_case(monkeypatch, latest=9000)
+    monkeypatch.setattr(sandbox_wake, "resumed_at", lambda: ago(60))
+    asyncio.run(job(since=ago(20000)))
+    assert stopped == []
+    monkeypatch.setattr(sandbox_wake, "resumed_at", lambda: ago(1900))
+    asyncio.run(job(since=ago(20000)))
+    assert stopped == [INSTANCE]
 
 
 def test_an_empty_instance_names_no_vm(monkeypatch):
@@ -317,7 +357,7 @@ def test_a_vm_building_ahead_is_not_stopped(monkeypatch):
 
     _control_plane(monkeypatch)
     monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", INSTANCE)
-    monkeypatch.setattr(sandbox_wake, "stop", _stop)
+    monkeypatch.setattr(sandbox_wake, "suspend", _stop)
     monkeypatch.setenv("PROVISA_SANDBOX_IDLE_STOP_SECONDS", "1800")
     since = datetime.now(UTC) - timedelta(hours=5)
 
@@ -372,7 +412,7 @@ def _no_sandbox_open(monkeypatch, open_at=None, tiers=None):
 
     recorded = _control_plane(monkeypatch, open_at, tiers)
     monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", INSTANCE)
-    monkeypatch.setattr(sandbox_wake, "stop", _stop)
+    monkeypatch.setattr(sandbox_wake, "suspend", _stop)
     monkeypatch.setattr(demo_templates, "building_ahead", lambda: False)
     monkeypatch.setenv("PROVISA_SANDBOX_IDLE_STOP_SECONDS", "1800")
     return stopped, datetime.now(UTC) - timedelta(hours=2), recorded

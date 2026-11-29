@@ -1033,6 +1033,22 @@ async def _init_control_planes(
     return host or "", port, database, username or "", _pw or ""
 
 
+async def record_engine_endpoint() -> None:
+    """provisa-otel's host and port, the coordinator's address, written once the boot's background
+    wake has given the coordinator one (engine_wake.finish_boot_wake). The boot's seed runs before
+    that wake completes and leaves the two columns as the last wake wrote them
+    (``engine_addressable=False``); this is the write the seed would have made. Run bound to the
+    deployment's own org."""
+    from provisa.federation.engine import configured_engine_endpoint
+
+    host, port = configured_engine_endpoint()
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(_sources_t).where(_sources_t.c.id == "provisa-otel").values(host=host, port=port)
+        )
+
+
 async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
     pg_host: str,
     pg_port: int,
