@@ -36,6 +36,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
       { id: 9, domainId: "meta", tableName: "table_columns" },
       { id: 8, domainId: "meta", tableName: "registered_tables" },
       { id: 7, domainId: "meta", tableName: "data_products" },
+      { id: 6, domainId: "meta", tableName: "domains" },
     ],
   }),
 }));
@@ -254,6 +255,37 @@ describe("termsCypherGraph", () => {
     expect(fetchMock).toHaveBeenCalledWith("/data/graph-schema", {
       headers: { "X-Provisa-Role": "analyst" },
     });
+  });
+});
+
+// The meta and ontology tables' graph as the server serves it to a role reading them all (the
+// seeded relationships, test_cypher_meta_relationships' label map): with the constant link every
+// row of a table has to its own registration (HAS_TABLE, REQ-2135), which from a term reaches the
+// registered tables beside a class term's GROUNDS.
+const SERVED = WALKS.graphSchema;
+
+// Maintainer 2026-11-29: the term graph with every layer on (Ontology, Domains, Data, Columns) at
+// Hops 1 offered no Cypher and no SPARQL.
+describe("every layer, from the graph the server serves", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("has a hop for each layer, the constant link to a table's registration none", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => SERVED })),
+    );
+    expect(await termsCypherGraph("analyst")).toEqual(WALKS.graph);
+  });
+
+  it("writes Hops 1 with every layer as the walk the view draws", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => SERVED })),
+    );
+    const w = WALKS.walks.find((x) => x.name === "Hops 1 from one root, every layer")!;
+    expect(
+      allHopsCypher(await termsCypherGraph("analyst"), w.roots, w.depth, w.edgeTypes, w.shown),
+    ).toBe(w.cypher);
   });
 });
 

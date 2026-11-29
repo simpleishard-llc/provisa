@@ -13,7 +13,7 @@
 // the SPARQL the server writes from that Cypher, in every state it opens as the Cypher (maintainer
 // 2026-11-28: SPARQL was never offered in the 3D graph).
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 
@@ -25,6 +25,23 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
       compiles.calls += 1;
       return compiles.answer;
     },
+  }),
+}));
+
+// The tables the ontology's terms and the meta elements its layers draw are rows of, as the role
+// reads them (termsCypherGraph's first read).
+vi.mock("../../../api/metaGraph", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/metaGraph")>()),
+  metaReader: async () => ({ schema: null, roots: new Map() }),
+  rootQuery: () => "query OntologyTermsTable { registered_tables { id } }",
+  dataGraphql: async () => ({
+    registered_tables: [
+      { id: 41, domainId: "ontology", tableName: "_terms" },
+      { id: 9, domainId: "meta", tableName: "table_columns" },
+      { id: 8, domainId: "meta", tableName: "registered_tables" },
+      { id: 7, domainId: "meta", tableName: "data_products" },
+      { id: 6, domainId: "meta", tableName: "domains" },
+    ],
   }),
 }));
 
@@ -45,7 +62,7 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
 }));
 
 import { OpenAsQuery, type CypherOf } from "../OpenAsQuery";
-import { allHopsCypher, drawnCypher } from "../ontologyCypher";
+import { allHopsCypher, drawnCypher, termsCypherGraph } from "../ontologyCypher";
 import WALKS from "./ontologyWalks.json";
 import type { QueryLanguage } from "../useOntology";
 
@@ -209,5 +226,51 @@ describe("a view's own Cypher as SPARQL", () => {
     await waitFor(() => expect(screen.getByTestId("x-open-as-sql")).not.toBeDisabled());
     expect(screen.getByTestId("x-open-as-sparql")).toBeDisabled();
     expect(sparqls.calls).toEqual([]);
+  });
+});
+
+// Maintainer 2026-11-29: the term graph with every layer on (Ontology, Domains, Data, Columns) at
+// Hops 1 offered GraphQL and SQL, its Cypher and SPARQL off: the writer took a term's constant
+// link to its table's registration (HAS_TABLE) for a second type of a class term's tables.
+describe("the term graph with every layer on", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens as the Cypher written from the graph the server serves, and as its SPARQL", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => WALKS.graphSchema })),
+    );
+    const w = WALKS.walks.find((x) => x.name === "Hops 1 from one root, every layer")!;
+    const build = async () =>
+      allHopsCypher(await termsCypherGraph("analyst"), w.roots, w.depth, w.edgeTypes, w.shown);
+    view({ key: "k", build }, false);
+    fireEvent.click(screen.getByTestId("x-open-as-query"));
+    await waitFor(() => expect(screen.getByTestId("x-open-as-cypher")).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("x-open-as-sparql")).not.toBeDisabled());
+    expect(sparqls.calls).toEqual([["analyst", w.cypher]]);
+    fireEvent.click(screen.getByTestId("x-open-as-cypher"));
+    expect(landed()).toEqual(["/graph", { query: w.cypher }]);
+  });
+});
+
+describe("an Open as target that is off", () => {
+  it("says why on hover", async () => {
+    view(
+      {
+        key: "k",
+        build: async () => {
+          throw new Error("the role's graph serves no hop to a term's domains");
+        },
+      },
+      false,
+    );
+    fireEvent.click(screen.getByTestId("x-open-as-query"));
+    await waitFor(() => expect(screen.getByTestId("x-open-as-sql")).not.toBeDisabled());
+    const cypher = screen.getByTestId("x-open-as-cypher");
+    expect(cypher).toBeDisabled();
+    fireEvent.mouseEnter(cypher.parentElement!);
+    expect(
+      await screen.findByText("the role's graph serves no hop to a term's domains"),
+    ).toBeInTheDocument();
   });
 });

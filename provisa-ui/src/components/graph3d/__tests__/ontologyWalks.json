@@ -23,6 +23,115 @@
       "label": "Meta:Domains"
     }
   },
+  "graphSchema": {
+    "node_labels": [
+      { "label": "Meta:TableColumns", "table_id": 9 },
+      { "label": "Meta:RegisteredTables", "table_id": 8 },
+      { "label": "Meta:DataProducts", "table_id": 7 },
+      { "label": "Meta:Domains", "table_id": 6 },
+      { "label": "Ontology:Terms", "table_id": 41 }
+    ],
+    "relationship_types": [
+      {
+        "type": "KIND_OF",
+        "source": "Ontology:Terms",
+        "target": "Ontology:Terms",
+        "junction_table_name": "_term_edges",
+        "constant_source": false
+      },
+      {
+        "type": "RELATED_TO",
+        "source": "Ontology:Terms",
+        "target": "Ontology:Terms",
+        "junction_table_name": "_term_edges",
+        "constant_source": false
+      },
+      {
+        "type": "REFERENCED_BY",
+        "source": "Ontology:Terms",
+        "target": "Meta:TableColumns",
+        "junction_table_name": "_term_refs",
+        "constant_source": false
+      },
+      {
+        "type": "TABLE_COLUMNS",
+        "source": "Meta:RegisteredTables",
+        "target": "Meta:TableColumns",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "IS_DOMAIN",
+        "source": "Meta:RegisteredTables",
+        "target": "Meta:Domains",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "HAS_REGISTERED_TABLES",
+        "source": "Meta:Domains",
+        "target": "Meta:RegisteredTables",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "GROUNDS",
+        "source": "Ontology:Terms",
+        "target": "Meta:RegisteredTables",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "CLASS_TERM",
+        "source": "Meta:RegisteredTables",
+        "target": "Ontology:Terms",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "MEMBER_TABLES",
+        "source": "Meta:DataProducts",
+        "target": "Meta:RegisteredTables",
+        "junction_table_name": "data_product_tables",
+        "constant_source": false
+      },
+      {
+        "type": "PRODUCT",
+        "source": "Meta:RegisteredTables",
+        "target": "Meta:DataProducts",
+        "junction_table_name": "data_product_tables",
+        "constant_source": false
+      },
+      {
+        "type": "IS_DOMAIN",
+        "source": "Meta:DataProducts",
+        "target": "Meta:Domains",
+        "junction_table_name": null,
+        "constant_source": false
+      },
+      {
+        "type": "IN_DOMAIN",
+        "source": "Ontology:Terms",
+        "target": "Meta:Domains",
+        "junction_table_name": "_domains",
+        "constant_source": false
+      },
+      {
+        "type": "HAS_TABLE",
+        "source": "Ontology:Terms",
+        "target": "Meta:RegisteredTables",
+        "junction_table_name": null,
+        "constant_source": true
+      },
+      {
+        "type": "HAS_TABLE",
+        "source": "Meta:TableColumns",
+        "target": "Meta:RegisteredTables",
+        "junction_table_name": null,
+        "constant_source": true
+      }
+    ]
+  },
   "data": {
     "terms": [
       [1, "a"],
@@ -286,6 +395,28 @@
         ["c:12:name", "t:12"]
       ],
       "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b, rc, c, rt, ct"
+    },
+    {
+      "name": "Hops 1 from one root, every layer",
+      "writer": "walk",
+      "roots": [6],
+      "depth": 1,
+      "edgeTypes": [],
+      "shown": {
+        "tables": true,
+        "columns": true,
+        "products": true,
+        "domains": true,
+        "within": []
+      },
+      "nodes": ["term:6", "term:7", "c:12:name", "t:12", "d:pets"],
+      "edges": [
+        ["term:6", "term:7"],
+        ["term:6", "c:12:name"],
+        ["c:12:name", "t:12"],
+        ["term:6", "d:pets"]
+      ],
+      "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
     },
     {
       "name": "All hops from one root, every layer",
