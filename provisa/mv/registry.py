@@ -38,6 +38,8 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
         # registers and unregisters views: every walk is over _snapshot(), never the dict itself.
         self._mvs: dict[str, MVDefinition] = {}
         self._tenant_id = tenant_id
+        # REQ-2006: builds carried in with their rows, by view id, until the view is registered.
+        self._carried: dict[str, dict] = {}
 
     def _snapshot(self) -> list[MVDefinition]:
         """The views registered now, as one list: ``list()`` copies the dict's values in one step
@@ -49,7 +51,30 @@ class MVRegistry:  # REQ-133, REQ-135, REQ-158, REQ-159, REQ-160
             return f"{self._tenant_id}:{mv_id}"
         return mv_id
 
+    def carry(self, builds: list[dict]) -> None:  # REQ-2006
+        """Builds carried in with their stored rows before any view is registered (a demo
+        sandbox's, from its template: demo_replicas.copy_built_views_to_sandbox). A view later
+        registered under one's id is registered fresh, with its rows, in the same step: no reader
+        ever sees it stale and expands its SQL against its sources. Fresh as of the registration:
+        the rows are those the template's inputs gave, which are refreshed only on a signal."""
+        self._carried.update({build["mv_id"]: build for build in builds})
+
+    def require_carried_registered(self) -> None:  # REQ-2006
+        """Refuse by name each carried build no view was registered for: its record would describe
+        a build nothing reads."""
+        if self._carried:
+            raise RuntimeError(
+                f"views {', '.join(sorted(self._carried))} were carried and their runtime "
+                "registers none"
+            )
+
     def register(self, mv: MVDefinition) -> None:  # REQ-543
+        build = self._carried.pop(mv.id, None)
+        if build is not None:
+            mv.status = MVStatus.FRESH
+            mv.last_refresh_at = time.time()
+            mv.row_count = build["row_count"]
+            mv.last_error = None
         self._mvs[self._key(mv.id)] = mv
 
     def unregister(self, mv_id: str) -> None:  # REQ-234
