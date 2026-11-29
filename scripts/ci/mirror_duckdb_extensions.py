@@ -19,7 +19,9 @@ SOURCES FOR DUCKDB 2.0; provisa.federation.duckdb_extensions.CORE_EXTENSION_WHEE
 only what those wheels lack: the community extensions the connector definitions declare (single
 source of truth) and the extensions DuckDB's own repositories do not carry
 (provisa.federation.duckdb_extensions.EXTENSION_REPOSITORIES: crypto and airport, from Query.Farm's repository),
-installed from the named repository their publisher documents. packaging/duckdb-ext/collect.py then
+installed from the named repository their publisher documents, and the extensions Provisa builds
+patched (packaging/duckdb-ext/patched_extensions.py: postgres_scanner), taken from the release their
+pin names and installed from the ``provisa`` repository. packaging/duckdb-ext/collect.py then
 fills each platform's wheel from this mirror in priority order, under PyPI's size limit.
 
 Output (into $OUT, default dist/duckdb-ext/<platform>):
@@ -29,13 +31,14 @@ Output (into $OUT, default dist/duckdb-ext/<platform>):
   manifest.json    {duckdb_version, platform, extensions:[{name,repo:community|<repo>,file,
                                                             sha256,loaded,required}]}
 
-Required members (crypto, airport) must load; community members are best-effort (availability varies per version/
+Required members (crypto, airport, the patched ones) must load; community members are best-effort (availability varies per version/
 platform) and recorded but non-fatal. Usage: python mirror_duckdb_extensions.py [out-dir]
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import shutil
 import sys
@@ -47,6 +50,45 @@ import duckdb
 # crypto: sha224/sha384/sha512 (REQ-2171) -- the maintainer's decision (2026-11-05) is that it ships.
 # airport: Query.Farm's build, the only one DuckDB 2.0 loads (maintainer decision 2026-11-07).
 _REQUIRED = {"crypto", "airport"}
+
+
+def _patched():
+    """packaging/duckdb-ext/patched_extensions.py: the extensions Provisa builds patched, each
+    taken from the release its pin names."""
+    path = (
+        Path(__file__).resolve().parents[2] / "packaging" / "duckdb-ext" / "patched_extensions.py"
+    )
+    spec = importlib.util.spec_from_file_location("patched_extensions", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: its dataclass looks its own module up by name.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _mirror_patched(out: Path, scratch: Path, raw_version: str, platform: str) -> list[dict]:
+    """Take each patched extension's build for this platform from its release, INSTALL and LOAD it
+    from the ``provisa`` repository (proving its signature against the anchor beside it), and copy
+    it, its .info and the anchor into the mirror under ``repositories/provisa/``."""
+    patched = _patched()
+    records = []
+    for name in patched.patched_names():
+        pin = patched.load_pin(name)
+        extension, anchor = patched.fetch(pin, platform, scratch / "patched" / name)
+        installed, _info = patched.install(
+            name, extension, anchor, scratch / "patched-install", scratch / "patched-repositories"
+        )
+        sub = Path(raw_version, platform, "repositories", patched.REPOSITORY)
+        dst_dir = out / sub
+        _copy_extension(installed, dst_dir)
+        shutil.copy(anchor, dst_dir / anchor.name)
+        records.append({"name": name, "repo": patched.REPOSITORY,
+                        "file": (sub / installed.name).as_posix(),
+                        "sha256": _sha256(dst_dir / installed.name), "loaded": True,
+                        "required": True, "release": pin.release_tag()})  # fmt: skip
+        print(f"  OK   {name:12} ({patched.REPOSITORY}, {pin.release_tag()})")
+    return records
 
 
 def _extension_list() -> list[str]:
@@ -134,7 +176,8 @@ def main(out: Path) -> int:
 
     print(f"DuckDB {version} / {platform}")
     sources = _sources()
-    records, failures = [], []
+    failures: list[str] = []
+    records = _mirror_patched(out, scratch, raw_version, platform)
     for name in sorted(sources):
         repo = sources[name]
         required = name in _REQUIRED
