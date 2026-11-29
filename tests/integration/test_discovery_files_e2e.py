@@ -54,6 +54,7 @@ from provisa.discovery.context import (
     SHARED_CEILING,
     TABLES_HEADER,
     Scoring,
+    hybrid,
     measured_score,
 )
 from provisa.discovery.runner import NOT_NAMED
@@ -352,8 +353,9 @@ _PERMIT = ("inspections", "permit_id", "building_permits", "permit_id")
 _ADDRESS = ("complaints_2026_08", "address", "building_permits", "address")
 
 #: The same-name column pairs of the five tables the model named none of: each is measured
-#: whatever the model answered (REQ-413, amended 2026-11-20), scored by its measure, the model's
-#: confidence zero, and listed under the threshold, in the order the run lists them.
+#: whatever the model answered (REQ-413, amended 2026-11-20), its Score its key match alone, no
+#: confidence stated (amended 2026-11-28), and listed under the threshold, in the order the run
+#: lists them. The shared-ceiling ones score above the neighborhood pairs the model named.
 _SAME_NAME_UNNAMED = [
     (
         ("building_permits", "neighborhood", "complaints_2026_08", "neighborhood"),
@@ -380,8 +382,15 @@ _SAME_NAME_UNNAMED = [
         SHARED_CEILING,
         "many-to-many",
     ),
-    (("complaints_2026_09", "address", "building_permits", "address"), None, "many-to-one"),
 ]
+
+#: Unnamed, its key match (84 of the complaints' 219 addresses among the permits' 128: 0.3644)
+#: just above the Score of the address pair the model named (0.3641).
+_UNNAMED_ADDRESS = (
+    ("complaints_2026_09", "address", "building_permits", "address"),
+    None,
+    "many-to-one",
+)
 
 #: Measured after the address pair the model named: under it.
 _SAME_NAME_UNNAMED_LOW = [
@@ -407,7 +416,7 @@ _NOT_WANTED = _NAMED_NEIGHBORHOODS[0]
 #: Every pair of the five tables the first run's reviewer leaves undecided.
 _LEFT_ALONE = {
     *_NAMED_NEIGHBORHOODS[1:],
-    *(edge for edge, _, _ in (*_SAME_NAME_UNNAMED, *_SAME_NAME_UNNAMED_LOW)),
+    *(edge for edge, _, _ in (*_SAME_NAME_UNNAMED, _UNNAMED_ADDRESS, *_SAME_NAME_UNNAMED_LOW)),
 }
 
 
@@ -464,8 +473,9 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
     # The request says what a confidence states and where a suggestion is kept.
     assert "A relationship is suggested at 0.7 or more" in text
 
-    # Each pair is in the band, so scored by its measure: the key relationship is the one
-    # suggestion, admitted on matching key values.
+    # Each pair is in the band, so admitted by its key match: the key relationship is the one
+    # suggestion, admitted on matching key values, stored with its Score, the hybrid of its key
+    # match and the model's 0.55 (REQ-413, amended 2026-11-28).
     semantics = report["semantics"]
     assert (semantics["proposed"], semantics["suggested"]) == (5, 1)
     assert semantics["below_threshold"] - semantics["zero_scored"] == 4
@@ -473,23 +483,42 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
     assert semantics["scored"] == 0 and semantics["scored_below_threshold"] == 0
     mine = [c for c in _candidates(instance) if c["scope"] == f"run:{run['id']}"]
     suggested = {_edge(files, c): c["confidence"] for c in mine}
-    assert suggested == {_PERMIT: KEY_SCORE}
+    assert suggested == {_PERMIT: hybrid(KEY_SCORE, 0.55, None)}
 
-    # Nothing read is dropped: one table of the run's proposals, the highest score (the
-    # measure's) first, each with the model's confidence beside it and why it is not suggested.
-    # Every same-name pair the model did not name is measured too (REQ-413, amended 2026-11-20).
+    # Nothing read is dropped: one table of the run's proposals, the highest Score first, each
+    # with its key match and the model's confidence beside it and why it is not suggested. Every
+    # same-name pair the model did not name is measured too (REQ-413, amended 2026-11-20); its
+    # confidence is empty and its Score is its key match (amended 2026-11-28).
     listed = _proposals(instance, run["id"])
-    address_score = measured_score(75 / 215, 75 / 128, True, Scoring(CONTAINED_AT, SHARED_CEILING))
+    address_match = measured_score(75 / 215, 75 / 128, True, Scoring(CONTAINED_AT, SHARED_CEILING))
     rows = [
-        (_edge(files, r), r["confidence"], r["score"], r["cardinality"], r["reason"])
+        (
+            _edge(files, r),
+            r["confidence"],
+            r["key_match"],
+            r["score"],
+            r["cardinality"],
+            r["reason"],
+        )
         for r in listed
     ]
-    unnamed = {edge for edge, _, _ in (*_SAME_NAME_UNNAMED, *_SAME_NAME_UNNAMED_LOW)}
-    # The measured scores the expectation does not state (the address pairs) are read back.
+    unnamed = {
+        edge for edge, _, _ in (*_SAME_NAME_UNNAMED, _UNNAMED_ADDRESS, *_SAME_NAME_UNNAMED_LOW)
+    }
+    # The key matches the expectation does not state (the address pairs) are read back.
     measured = {row[0]: row[2] for row in rows}
+
+    def _unnamed(edge: tuple, match: float | None, cardinality: str) -> tuple:
+        match = measured[edge] if match is None else match
+        return (edge, None, match, match, cardinality, "below_threshold")
+
+    neighborhood = hybrid(SHARED_CEILING, 0.5, None)
     assert rows == [
         # 60 inspections, each of a different permit, all 60 among the 128 permits.
-        (_PERMIT, 0.55, KEY_SCORE, "one-to-one", None),
+        (_PERMIT, 0.55, KEY_SCORE, hybrid(KEY_SCORE, 0.55, None), "one-to-one", None),
+        # The same-name pairs the model did not name at the shared ceiling, above the
+        # neighborhood pairs the model named at 0.5.
+        *(_unnamed(edge, match, cardinality) for edge, match, cardinality in _SAME_NAME_UNNAMED),
         # Six neighborhoods on every side, repeated in each file: a key of none. Scored alike,
         # they keep the order the call lists their tables in (by name).
         *(
@@ -497,21 +526,25 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
                 (table, "neighborhood", "budget_2026__budget", "neighborhood"),
                 0.5,
                 SHARED_CEILING,
+                neighborhood,
                 "many-to-many",
                 "below_threshold",
             )
             for table in ("building_permits", "complaints_2026_08", "complaints_2026_09")
         ),
-        # The same-name pairs the model did not name, at the shared ceiling or under it.
-        *(
-            (edge, 0.0, measured[edge] if score is None else score, cardinality, "below_threshold")
-            for edge, score, cardinality in _SAME_NAME_UNNAMED
-        ),
+        _unnamed(*_UNNAMED_ADDRESS),
         # 75 of the complaints' 215 addresses are among the permits' 128, each permit's own.
-        (_ADDRESS, 0.4, address_score, "many-to-one", "below_threshold"),
+        (
+            _ADDRESS,
+            0.4,
+            address_match,
+            hybrid(address_match, 0.4, None),
+            "many-to-one",
+            "below_threshold",
+        ),
         *(
-            (edge, 0.0, measured[edge] if score is None else score, cardinality, "below_threshold")
-            for edge, score, cardinality in _SAME_NAME_UNNAMED_LOW
+            _unnamed(edge, match, cardinality)
+            for edge, match, cardinality in _SAME_NAME_UNNAMED_LOW
         ),
     ]
     assert all(0.0 <= measured[edge] < 0.7 for edge in unnamed)
