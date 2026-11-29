@@ -55,7 +55,14 @@ import { CapabilityNames } from "./security/CapabilityNames";
 import { CapabilityGrid, DomainsNote, SubtreeNote } from "./security/RoleFormParts";
 import { parentRights, reachable, withParents } from "./security/roleParents";
 import { useRegionChoices } from "../hooks/useRegionQueries";
-import { ListTable, ListHead, ListRow, ListItems, ListEmpty } from "../components/list/ListTable";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListItems,
+  ListPager,
+  ListEmpty,
+} from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { derivedId, readDerivedId, useRememberedDetail } from "../components/list/useDetailParam";
@@ -863,6 +870,7 @@ export function SecurityRolesPage() {
                 )}
               </Table.Tbody>
             </ListTable>
+            <ListPager state={roleSortGroup} />
           </>
         }
       >

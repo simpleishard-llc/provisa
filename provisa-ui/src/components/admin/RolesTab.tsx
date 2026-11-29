@@ -12,15 +12,13 @@ import { CapabilityNames } from "../../pages/security/CapabilityNames";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { ActionIcon, Group, Pagination, Stack, Table, Title } from "@mantine/core";
+import { ActionIcon, Stack, Table, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Trash2 } from "lucide-react";
 import { fetchOrgRoles, deleteOrgRole } from "../../api/admin";
 import type { Role } from "../../types/auth";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../list/ListTable";
-import { useListSortGroup, pageItems, type ListColumn } from "../list/useListSortGroup";
-
-const PAGE_SIZE = 50;
+import { ListTable, ListHead, ListRow, ListEmpty, ListItems, ListPager } from "../list/ListTable";
+import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 
 interface RolesTabProps {
   orgId: string;
@@ -29,7 +27,6 @@ interface RolesTabProps {
 export function RolesTab({ orgId }: RolesTabProps) {
   const { t } = useTranslation();
   const [orgRoles, setOrgRoles] = useState<Role[]>([]);
-  const [rolePage, setRolePage] = useState(1);
 
   useEffect(() => {
     fetchOrgRoles(orgId)
@@ -43,7 +40,6 @@ export function RolesTab({ orgId }: RolesTabProps) {
     notifications.show({ message: t("rolesTab.deleted", { roleId }) });
   };
 
-  const totalPages = Math.max(1, Math.ceil(orgRoles.length / PAGE_SIZE));
   // REQ-1940: sort and group are the shared list mechanism.
   const roleColumns: ListColumn<Role>[] = [
     { key: "id", label: t("rolesTab.colId"), sortValue: (r) => r.id },
@@ -82,7 +78,6 @@ export function RolesTab({ orgId }: RolesTabProps) {
           {orgRoles.length === 0 && <ListEmpty colSpan={5}>{t("rolesTab.empty")}</ListEmpty>}
           <ListItems
             state={sortGroup}
-            items={pageItems(sortGroup, rolePage - 1, PAGE_SIZE)}
             colSpan={5}
             rowKey={(role) => role.id}
             render={(role) => (
@@ -135,11 +130,7 @@ export function RolesTab({ orgId }: RolesTabProps) {
           />
         </Table.Tbody>
       </ListTable>
-      {totalPages > 1 && sortGroup.groupBy.length === 0 && (
-        <Group justify="flex-end">
-          <Pagination total={totalPages} value={rolePage} onChange={setRolePage} size="sm" />
-        </Group>
-      )}
+      <ListPager state={sortGroup} />
     </Stack>
   );
 }

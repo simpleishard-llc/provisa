@@ -15,8 +15,6 @@ import {
   ActionIcon,
   Button,
   Collapse,
-  Group,
-  Pagination,
   Stack,
   Table,
   Text,
@@ -44,8 +42,6 @@ import { SortGroupTable } from "../list/SortGroupTable";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import { MemberAccessForm } from "./MemberAccessForm";
-
-const PAGE_SIZE = 50;
 
 /**
  * A user's row opens and closes on its name. The name asks for no more than a list column's cap;
@@ -114,7 +110,6 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
   const [userAssignments, setUserAssignments] = useState<Record<string, UserAssignment[]>>({});
   const day = (value: string | null) =>
     value ? new Date(value).toLocaleDateString(i18n.language) : t("localUsers.none");
-  const [userPage, setUserPage] = useState(1);
 
   useEffect(() => {
     fetchLocalUsers()
@@ -222,8 +217,6 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
     }));
   };
 
-  const [grouped, setGrouped] = useState(false);
-  const totalPages = Math.max(1, Math.ceil(localUsers.length / PAGE_SIZE));
   const domainOptions = [
     { value: "*", label: t("localUsers.allDomains") },
     ...allDomains.map((d) => ({ value: d, label: d })),
@@ -319,8 +312,6 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
         colSpan={5}
         rowKey={(u) => u.id}
         empty={t("localUsers.empty")}
-        page={{ index: userPage - 1, size: PAGE_SIZE }}
-        onGroupedChange={setGrouped}
         render={(u) => {
           const expanded = expandedUserId === u.id;
           return (
@@ -415,11 +406,6 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
           );
         }}
       />
-      {totalPages > 1 && !grouped && (
-        <Group justify="flex-end">
-          <Pagination total={totalPages} value={userPage} onChange={setUserPage} size="sm" />
-        </Group>
-      )}
 
       <ModalLayout
         opened={removing !== null}

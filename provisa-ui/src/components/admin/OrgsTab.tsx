@@ -15,7 +15,6 @@ import {
   Badge,
   Button,
   Group,
-  Pagination,
   Stack,
   Table,
   Tabs,
@@ -56,8 +55,6 @@ import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/Form
 import { useRequiredFields } from "../form/useRequiredFields";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
-
-const PAGE_SIZE = 50;
 
 const VIEWS = ["orgs", "invites"] as const;
 type View = (typeof VIEWS)[number];
@@ -150,10 +147,6 @@ export function OrgsTab({ title }: { title: string }) {
   const [inviteRoleId, setInviteRoleId] = useState<string>("org_admin");
   const [inviteRoles, setInviteRoles] = useState<string[]>([]);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
-  const [orgPage, setOrgPage] = useState(1);
-  const [invitePage, setInvitePage] = useState(1);
-  const [orgsGrouped, setOrgsGrouped] = useState(false);
-  const [invitesGrouped, setInvitesGrouped] = useState(false);
   const orgRequired = useRequiredFields({ id: newOrgId, name: newOrgName });
   const inviteRequired = useRequiredFields({ org: inviteOrgId });
   const memberRequired = useRequiredFields({ user: addMemberUserId });
@@ -302,11 +295,7 @@ export function OrgsTab({ title }: { title: string }) {
   const allOrgs = orgs ?? [];
   const allInvites = orgInvites ?? [];
   const filteredOrgs = shownBy(allOrgs, orgNarrowings);
-  const orgTotalPages = Math.max(1, Math.ceil(filteredOrgs.length / PAGE_SIZE));
-  const orgSafePage = Math.min(orgPage, orgTotalPages);
   const filteredInvites = shownBy(allInvites, inviteNarrowings);
-  const invTotalPages = Math.max(1, Math.ceil(filteredInvites.length / PAGE_SIZE));
-  const invSafePage = Math.min(invitePage, invTotalPages);
   const orgSelectData = allOrgs.map((o) => ({ value: o.id, label: `${o.name} (${o.id})` }));
 
   const openOrg = view === "orgs" ? (allOrgs.find((o) => o.id === orgDetail.id) ?? null) : null;
@@ -614,8 +603,6 @@ export function OrgsTab({ title }: { title: string }) {
         rowKey={(org) => org.id}
         // A list a filter emptied says so, never that there are none.
         empty={allOrgs.length === 0 ? t("orgsTab.empty") : t("orgsTab.noMatch")}
-        page={{ index: orgSafePage - 1, size: PAGE_SIZE }}
-        onGroupedChange={setOrgsGrouped}
         render={(org) => (
           <ListRow
             key={org.id}
@@ -633,17 +620,6 @@ export function OrgsTab({ title }: { title: string }) {
           </ListRow>
         )}
       />
-      {orgTotalPages > 1 && !orgsGrouped && (
-        <Group justify="flex-end">
-          <Pagination
-            total={orgTotalPages}
-            value={orgSafePage}
-            onChange={setOrgPage}
-            size="sm"
-            aria-label={t("orgsTab.orgPagination")}
-          />
-        </Group>
-      )}
     </>
   );
 
@@ -698,8 +674,6 @@ export function OrgsTab({ title }: { title: string }) {
         colSpan={6}
         rowKey={(inv) => inv.token}
         empty={allInvites.length === 0 ? t("orgsTab.noInvites") : t("orgsTab.noInvitesMatch")}
-        page={{ index: invSafePage - 1, size: PAGE_SIZE }}
-        onGroupedChange={setInvitesGrouped}
         render={(inv) => (
           <ListRow
             key={inv.token}
@@ -728,17 +702,6 @@ export function OrgsTab({ title }: { title: string }) {
           </ListRow>
         )}
       />
-      {invTotalPages > 1 && !invitesGrouped && (
-        <Group justify="flex-end">
-          <Pagination
-            total={invTotalPages}
-            value={invSafePage}
-            onChange={setInvitePage}
-            size="sm"
-            aria-label={t("orgsTab.invitePagination")}
-          />
-        </Group>
-      )}
     </>
   );
 
@@ -750,8 +713,6 @@ export function OrgsTab({ title }: { title: string }) {
           value={search}
           onChange={(v) => {
             setSearch(v);
-            setOrgPage(1);
-            setInvitePage(1);
           }}
           placeholder={t(
             view === "orgs" ? "orgsTab.orgsFilterPlaceholder" : "orgsTab.invitesFilterPlaceholder",

@@ -43,15 +43,40 @@ export interface ListSortGroup<T> {
   toggleCollapsed: (key: string) => void;
   /** Sorted, then grouped; collapsed groups contribute only their header. */
   items: ListItem<T>[];
+  /** REQ-2367: zero-based page, clamped to the pages that exist. */
+  page: number;
+  setPage: (page: number) => void;
+  pageCount: number;
+  /** The one page of `items` the list draws (`ListItems` draws this unless handed other items). */
+  paged: ListItem<T>[];
+}
+
+/** REQ-2367: the one page size of every list. */
+export const LIST_PAGE_SIZE = 50;
+
+/** REQ-2367: how many pages `count` items make. */
+export function pageCountOf(count: number, size: number): number {
+  return Math.max(1, Math.ceil(count / size));
 }
 
 /**
- * The items one page shows. A grouped list shows every group on one page (the group headers are
- * the navigation), so paging applies only while ungrouped.
+ * The items one page shows. Paging runs over the whole sorted, grouped item list, so filter, sort
+ * and group have already acted on every row. A page that opens inside a group is led by that
+ * group's headers, so the rows are never shown without the group they belong to.
  */
 export function pageItems<T>(state: ListSortGroup<T>, page: number, size: number): ListItem<T>[] {
-  if (state.groupBy.length > 0) return state.items;
-  return state.items.slice(page * size, (page + 1) * size);
+  const slice = state.items.slice(page * size, (page + 1) * size);
+  if (page === 0 || slice.length === 0 || slice[0].type === "header") return slice;
+  const lead: ListItem<T>[] = [];
+  let level = Infinity;
+  for (let i = page * size - 1; i >= 0 && level > 1; i--) {
+    const item = state.items[i];
+    if (item.type === "header" && item.level < level) {
+      lead.unshift(item);
+      level = item.level;
+    }
+  }
+  return [...lead, ...slice];
 }
 
 export function useListSortGroup<T>(
@@ -67,9 +92,11 @@ export function useListSortGroup<T>(
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [groupBy, setGroupBy] = useState<string[]>(initialGroupBy);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(0);
 
   const toggleSort = useCallback(
     (key: string) => {
+      setPage(0);
       if (sortCol !== key) {
         setSortCol(key);
         setSortDir("asc");
@@ -84,6 +111,7 @@ export function useListSortGroup<T>(
   );
 
   const toggleGroup = useCallback((key: string) => {
+    setPage(0);
     setGroupBy((prev) => (prev.includes(key) ? prev.filter((g) => g !== key) : [...prev, key]));
     // A different grouping has different group keys: collapsed state from the old one is stale.
     setCollapsed(new Set());
@@ -151,7 +179,9 @@ export function useListSortGroup<T>(
     return out;
   }, [rows, columns, sortCol, sortDir, groupBy, collapsed]);
 
-  return {
+  const pageCount = pageCountOf(items.length, LIST_PAGE_SIZE);
+  const safePage = Math.min(page, pageCount - 1);
+  const state: ListSortGroup<T> = {
     columns,
     testPrefix,
     sortCol,
@@ -162,5 +192,11 @@ export function useListSortGroup<T>(
     collapsed,
     toggleCollapsed,
     items,
+    page: safePage,
+    setPage,
+    pageCount,
+    paged: [],
   };
+  state.paged = pageItems(state, safePage, LIST_PAGE_SIZE);
+  return state;
 }

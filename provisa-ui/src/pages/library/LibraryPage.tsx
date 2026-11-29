@@ -32,6 +32,7 @@ import {
   ListEmpty,
   ListHead,
   ListItems,
+  ListPager,
   ListRow,
   ListTable,
 } from "../../components/list/ListTable";
@@ -339,73 +340,76 @@ export function LibraryPage() {
           backToList: t("tablesPage.backToList"),
         }}
         list={
-          <ListTable testId="reflib-table">
-            <ListHead
-              sortGroup={sortGroup}
-              columns={[
-                { col: "title" },
-                { col: "source" },
-                { col: "index" },
-                { col: "readers" },
-                { col: "changed" },
-              ]}
-            />
-            <Table.Tbody>
-              {filtered.length === 0 && (
-                <ListEmpty colSpan={5} testId="reflib-empty">
-                  {/* A list a filter emptied says so, never that the library is empty. */}
-                  {(documents ?? []).length === 0
-                    ? t("referenceLibrary.empty")
-                    : t("referenceLibrary.noMatch")}
-                </ListEmpty>
-              )}
-              <ListItems
-                state={sortGroup}
-                colSpan={5}
-                rowKey={(d) => String(d.id)}
-                render={(d) => (
-                  <React.Fragment key={d.id}>
-                    <ListRow
-                      testId={`reflib-row-${d.id}`}
-                      // REQ-2201: a demo's tour points at a document by the address it was read from.
-                      data-reflib-source={documentMark(d.source)}
-                      selected={selected === d.id && !adding}
-                      onClick={() => {
-                        setAdding(false);
-                        setSelected(selected === d.id ? null : d.id);
-                      }}
-                    >
-                      <Table.Td>
-                        <Group gap={6} wrap="nowrap">
-                          <Text size="sm" fw={600}>
-                            {d.title}
-                          </Text>
-                          {d.status === "proposed" && <StatusBadge status={d.status} />}
-                        </Group>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="xs" ff="monospace" style={{ wordBreak: "break-all" }}>
-                          {d.source}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Group gap={4} wrap="wrap">
-                          <IndexBadge doc={d} testId={`reflib-index-${d.id}`} />
-                          <StaleBadge doc={d} />
-                        </Group>
-                      </Table.Td>
-                      <Table.Td>
-                        <ReaderBadges domains={d.domains} />
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="xs">{when(addedOrRefreshed(d), i18n.language)}</Text>
-                      </Table.Td>
-                    </ListRow>
-                  </React.Fragment>
-                )}
+          <>
+            <ListTable testId="reflib-table">
+              <ListHead
+                sortGroup={sortGroup}
+                columns={[
+                  { col: "title" },
+                  { col: "source" },
+                  { col: "index" },
+                  { col: "readers" },
+                  { col: "changed" },
+                ]}
               />
-            </Table.Tbody>
-          </ListTable>
+              <Table.Tbody>
+                {filtered.length === 0 && (
+                  <ListEmpty colSpan={5} testId="reflib-empty">
+                    {/* A list a filter emptied says so, never that the library is empty. */}
+                    {(documents ?? []).length === 0
+                      ? t("referenceLibrary.empty")
+                      : t("referenceLibrary.noMatch")}
+                  </ListEmpty>
+                )}
+                <ListItems
+                  state={sortGroup}
+                  colSpan={5}
+                  rowKey={(d) => String(d.id)}
+                  render={(d) => (
+                    <React.Fragment key={d.id}>
+                      <ListRow
+                        testId={`reflib-row-${d.id}`}
+                        // REQ-2201: a demo's tour points at a document by the address it was read from.
+                        data-reflib-source={documentMark(d.source)}
+                        selected={selected === d.id && !adding}
+                        onClick={() => {
+                          setAdding(false);
+                          setSelected(selected === d.id ? null : d.id);
+                        }}
+                      >
+                        <Table.Td>
+                          <Group gap={6} wrap="nowrap">
+                            <Text size="sm" fw={600}>
+                              {d.title}
+                            </Text>
+                            {d.status === "proposed" && <StatusBadge status={d.status} />}
+                          </Group>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="xs" ff="monospace" style={{ wordBreak: "break-all" }}>
+                            {d.source}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Group gap={4} wrap="wrap">
+                            <IndexBadge doc={d} testId={`reflib-index-${d.id}`} />
+                            <StaleBadge doc={d} />
+                          </Group>
+                        </Table.Td>
+                        <Table.Td>
+                          <ReaderBadges domains={d.domains} />
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="xs">{when(addedOrRefreshed(d), i18n.language)}</Text>
+                        </Table.Td>
+                      </ListRow>
+                    </React.Fragment>
+                  )}
+                />
+              </Table.Tbody>
+            </ListTable>
+            <ListPager state={sortGroup} />
+          </>
         }
       >
         {panel}

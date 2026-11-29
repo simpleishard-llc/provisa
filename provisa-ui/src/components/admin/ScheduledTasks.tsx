@@ -22,7 +22,6 @@ import {
   Badge,
   Button,
   Group,
-  Pagination,
   Stack,
   Table,
   Text,
@@ -52,17 +51,15 @@ import { useRoles, useTables } from "../../hooks/useAdminQueries";
 import { fetchActions, type TrackedFunction, type TrackedWebhook } from "../../api/actions";
 import type { ScheduledTask } from "../../api/admin";
 import { DetailFields, type DetailField } from "../detail/DetailFields";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { PanelActions, SplitPane } from "../list/SplitPane";
-import { pageItems, useListSortGroup, type ListColumn } from "../list/useListSortGroup";
+import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 
 import { useListSelection } from "../list/listSelection";
 import { ListBulkBar } from "../list/ListBulkBar";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
-const PAGE_SIZE = 50;
-
 type Kind = ScheduledTask["kind"];
 type FiresOn = ScheduledTask["firesOn"];
 
@@ -230,7 +227,6 @@ export function ScheduledTasks({ title }: { title: string }) {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState("");
-  const [page, setPage] = useState(1);
 
   const selected = tasks.find((task) => task.id === selectedId) ?? null;
   const tableNames = useMemo(
@@ -288,7 +284,6 @@ export function ScheduledTasks({ title }: { title: string }) {
   const shownTaskIds = useMemo(() => shownTasks.map((task) => task.id), [shownTasks]);
   const selection = useListSelection(shownTaskIds);
   const deleteScheduledTasks = useDeleteScheduledTasks();
-  const totalPages = Math.max(1, Math.ceil(shownTasks.length / PAGE_SIZE));
 
   // A trigger's toggle or delete: the server's refusal, or the error it raised, is said above the list.
   const listAction = async (
@@ -693,7 +688,6 @@ export function ScheduledTasks({ title }: { title: string }) {
           value={search}
           onChange={(v) => {
             setSearch(v);
-            setPage(1);
           }}
           placeholder={t("scheduledTasks.filterPlaceholder")}
           testId="scheduled-tasks-filter"
@@ -774,7 +768,6 @@ export function ScheduledTasks({ title }: { title: string }) {
                   )}
                   <ListItems
                     state={sortGroup}
-                    items={pageItems(sortGroup, page - 1, PAGE_SIZE)}
                     colSpan={7}
                     rowKey={(task) => task.id}
                     render={(task) => (
@@ -822,11 +815,7 @@ export function ScheduledTasks({ title }: { title: string }) {
                   />
                 </Table.Tbody>
               </ListTable>
-              {totalPages > 1 && sortGroup.groupBy.length === 0 && (
-                <Group justify="flex-end" mt="sm">
-                  <Pagination total={totalPages} value={page} onChange={setPage} size="sm" />
-                </Group>
-              )}
+              <ListPager state={sortGroup} />
             </>
           }
         >

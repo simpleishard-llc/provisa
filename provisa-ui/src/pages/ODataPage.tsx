@@ -19,7 +19,14 @@ import { PageTitle } from "../components/PageTitle";
 import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { PageLoading } from "../components/PageLoading";
 import { SplitPane } from "../components/list/SplitPane";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../components/list/ListTable";
+import {
+  ListEmpty,
+  ListHead,
+  ListItems,
+  ListPager,
+  ListRow,
+  ListTable,
+} from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
@@ -225,54 +232,57 @@ export function ODataPage() {
               backToList: t("tablesPage.backToList"),
             }}
             list={
-              <ListTable testId="odata-sets">
-                <ListHead
-                  sortGroup={sortGroup}
-                  columns={[
-                    { col: "name" },
-                    { col: "key" },
-                    { col: "properties" },
-                    { col: "navigations" },
-                  ]}
-                />
-                <Table.Tbody>
-                  {sets.length === 0 && model.state === "read" && (
-                    <ListEmpty colSpan={4} testId="odata-sets-empty">
-                      {t("odataPage.noEntitySets")}
-                    </ListEmpty>
-                  )}
-                  <ListItems
-                    state={sortGroup}
-                    colSpan={4}
-                    rowKey={(s) => s.name}
-                    render={(s) => (
-                      <ListRow
-                        key={s.name}
-                        testId={`odata-set-row-${s.name}`}
-                        selected={selected === s.name}
-                        onClick={() => setSelected(selected === s.name ? null : s.name)}
-                      >
-                        <Table.Td>
-                          <Text size="sm" fw={600} ff="monospace">
-                            {s.name}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Text size="xs" ff="monospace">
-                            {s.key.join(", ")}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Text size="xs">{s.properties.length}</Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Text size="xs">{s.navigations.length}</Text>
-                        </Table.Td>
-                      </ListRow>
-                    )}
+              <>
+                <ListTable testId="odata-sets">
+                  <ListHead
+                    sortGroup={sortGroup}
+                    columns={[
+                      { col: "name" },
+                      { col: "key" },
+                      { col: "properties" },
+                      { col: "navigations" },
+                    ]}
                   />
-                </Table.Tbody>
-              </ListTable>
+                  <Table.Tbody>
+                    {sets.length === 0 && model.state === "read" && (
+                      <ListEmpty colSpan={4} testId="odata-sets-empty">
+                        {t("odataPage.noEntitySets")}
+                      </ListEmpty>
+                    )}
+                    <ListItems
+                      state={sortGroup}
+                      colSpan={4}
+                      rowKey={(s) => s.name}
+                      render={(s) => (
+                        <ListRow
+                          key={s.name}
+                          testId={`odata-set-row-${s.name}`}
+                          selected={selected === s.name}
+                          onClick={() => setSelected(selected === s.name ? null : s.name)}
+                        >
+                          <Table.Td>
+                            <Text size="sm" fw={600} ff="monospace">
+                              {s.name}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" ff="monospace">
+                              {s.key.join(", ")}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs">{s.properties.length}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs">{s.navigations.length}</Text>
+                          </Table.Td>
+                        </ListRow>
+                      )}
+                    />
+                  </Table.Tbody>
+                </ListTable>
+                <ListPager state={sortGroup} />
+              </>
             }
           >
             {entity && (

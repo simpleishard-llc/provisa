@@ -46,7 +46,7 @@ import {
 } from "../../api/regions";
 import { DetailFields } from "../detail/DetailFields";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { PanelActions, SplitPane } from "../list/SplitPane";
 import { PanelDelete } from "../list/PanelDelete";
 import { PanelDuplicate } from "../list/PanelDuplicate";
@@ -360,6 +360,7 @@ export function GrantEditor({ data: given, onSave, storageKey }: GrantEditorProp
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={regionSort} />
             <Title order={5}>{t("orgRegions.storesHeading")}</Title>
             <ListTable testId="org-stores-table">
               <ListHead
@@ -413,6 +414,7 @@ export function GrantEditor({ data: given, onSave, storageKey }: GrantEditorProp
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={storeSort} />
             <PurposesLegend />
           </Stack>
         }
