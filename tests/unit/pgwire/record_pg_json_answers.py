@@ -24,7 +24,7 @@ import psycopg
 from psycopg import pq
 
 _TARGET = Path(__file__).with_name("pg17_json_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 3d9a6f70-14c8-4e2b-b7d5-08f1a2c6e93d
 #
 # This source code is licensed under the Business Source License 1.1

@@ -36,7 +36,7 @@ _SETTINGS = (
     "SET IntervalStyle TO 'postgres'",
     "SET extra_float_digits TO 1",
 )
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 61f7d2a8-c04e-4b39-8e1d-a95c37e0b6d4
 #
 # This source code is licensed under the Business Source License 1.1

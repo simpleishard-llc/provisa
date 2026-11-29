@@ -37,7 +37,7 @@ PROTOS = ("FlightSql.proto", "Flight.proto")
 # ``# Canary:`` line after the first); the check ignores that line.
 def _header(proto: str) -> str:
     return (
-        "# Copyright (c) 2026 Kenneth Stott\n#\n"
+        "# Copyright (c) 2026 SimpleIsHard LLC\n#\n"
         f"# Generated from {proto} (Apache Arrow, Apache-2.0) by scripts/gen_flightsql_proto.py.\n\n"
     )
 

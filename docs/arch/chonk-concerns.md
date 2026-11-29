@@ -5,8 +5,7 @@ file and line that establishes it. Companion to [rag-features.md](rag-features.m
 which covers the integration design; this document covers what has to be true of
 chonk before that design can ship.
 
-Reviewed against `chonk` at `d03adaef` (2026-06-20), working tree, at
-`/Volumes/main/Users/kennethstott/PycharmProjects/chonk`.
+Reviewed against the `chonk` repository at `d03adaef` (2026-06-20), working tree.
 
 ## Summary
 

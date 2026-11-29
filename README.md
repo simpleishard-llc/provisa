@@ -468,4 +468,4 @@ license. See [LICENSE](LICENSE).
 
 The Licensor does not consent to use of this work for AI/ML training. See
 [NOTICE](NOTICE), [ai.txt](ai.txt), and [robots.txt](robots.txt). For commercial
-or AI-training licenses: <kennethstott@gmail.com>
+or AI-training licenses: <support@provisa.dev>

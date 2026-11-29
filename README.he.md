@@ -445,4 +445,4 @@ Business Source License 1.1 (ללא שינוי, לפי התחייבויות ה-L
 
 ה-Licensor אינו מסכים לשימוש ביצירה זו לאימון AI/ML. ראו
 [NOTICE](NOTICE), [ai.txt](ai.txt), ו-[robots.txt](robots.txt). לרישיונות מסחריים
-או רישיונות אימון AI: <kennethstott@gmail.com>
+או רישיונות אימון AI: <support@provisa.dev>

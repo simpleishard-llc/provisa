@@ -445,4 +445,4 @@ comercial. Consulte [LICENSE](LICENSE).
 
 El Licenciante no consiente el uso de esta obra para entrenamiento de IA/ML. Consulte
 [NOTICE](NOTICE), [ai.txt](ai.txt) y [robots.txt](robots.txt). Para licencias comerciales
-o de entrenamiento de IA: <kennethstott@gmail.com>
+o de entrenamiento de IA: <support@provisa.dev>

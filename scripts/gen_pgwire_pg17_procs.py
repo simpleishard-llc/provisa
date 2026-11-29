@@ -88,7 +88,7 @@ select json_agg(json_build_array(d.objoid::bigint, d.classoid::bigint, d.objsubi
 from pg_description d where d.objoid < 16384
 """
 
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 54508974-2f97-4b60-a213-cb02a8bb9599
 #
 # This source code is licensed under the Business Source License 1.1

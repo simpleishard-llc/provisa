@@ -35,7 +35,7 @@ from tests.unit.pgwire.aggregate_corpus import (
 )
 
 _ANSWERS = Path(__file__).with_name("pg17_aggregate_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 3ba96e17-d025-48c1-b7f4-6c0e12d9a785
 #
 # This source code is licensed under the Business Source License 1.1

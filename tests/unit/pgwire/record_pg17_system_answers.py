@@ -27,7 +27,7 @@ from tests.unit.pgwire.record_pg17_function_rules import _answer
 from tests.unit.pgwire.system_corpus import statements
 
 ANSWERS = Path(__file__).with_name("pg17_system_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 7c0d42e8-b16f-4e93-a572-d9c38f1e6a04
 #
 # This source code is licensed under the Business Source License 1.1

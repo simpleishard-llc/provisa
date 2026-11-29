@@ -10,7 +10,7 @@
 """Prove the benchmark against a small local stack (REQ-1911). Run it through the machine-wide
 one-heavy-job lock:
 
-    /Users/kennethstott/.claude/jobs/c770c3fd/tmp/heavy.sh \\
+    ~/.provisa-agent/heavy.sh \\
         .venv/bin/python3 demo/named/perf/bench/local_proof.py --output-dir ~/bench_local_proof
 
 It provisions, runs and tears down everything inside this one command:

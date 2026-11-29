@@ -632,7 +632,7 @@ CREATE TABLE er.entity_person_bridge (
 """
 
 SEED_HEADER = """\
--- Copyright (c) 2026 Kenneth Stott
+-- Copyright (c) 2026 SimpleIsHard LLC
 --
 -- This source code is licensed under the Business Source License 1.1
 -- found in the LICENSE file in the root directory of this source tree.
