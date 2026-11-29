@@ -18,7 +18,8 @@ import type { MouseEventHandler } from "react";
 import { Button, Loader } from "@mantine/core";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { KeyHint, PRIMARY_ATTR } from "../modal/modalKeys";
+import { KeyHint } from "../modal/KeyHint";
+import { PRIMARY_ATTR } from "../modal/modalKeys";
 
 export function SaveButton({
   onClick,

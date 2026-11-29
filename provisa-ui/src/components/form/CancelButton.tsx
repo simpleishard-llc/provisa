@@ -16,7 +16,8 @@
 import { Button } from "@mantine/core";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { KeyHint, CANCEL_ATTR } from "../modal/modalKeys";
+import { KeyHint } from "../modal/KeyHint";
+import { CANCEL_ATTR } from "../modal/modalKeys";
 
 export function CancelButton({
   onClick,
