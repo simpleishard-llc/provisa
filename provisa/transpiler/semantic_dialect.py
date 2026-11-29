@@ -531,6 +531,33 @@ def _guarded(expression: exp.Expr, test: exp.Expr) -> bool:
     return len(tests) == 1 and tests[0].this == test
 
 
+def _filtered(elements: exp.Expr) -> bool:
+    """Whether ``elements`` is _duckdb_joined's filter of the elements that are not NULL."""
+    if not isinstance(elements, exp.ArrayFilter):
+        return False
+    kept = elements.expression
+    return (
+        isinstance(kept, exp.Lambda)
+        and [e.name for e in kept.expressions] == ["_e"]
+        and kept.this == exp.Not(this=exp.Is(this=exp.to_identifier("_e"), expression=exp.null()))
+    )
+
+
+def _duckdb_joined(self: DuckDB.Generator, expression: exp.ArrayToString) -> str:
+    """array_to_string of the elements that are not NULL: of an array of NULLs only, the empty
+    text, as PostgreSQL joins none (REQ-2236), where DuckDB's answers NULL. With a text for NULL
+    elements, sqlglot's form."""
+    if expression.args.get("null") is not None or expression.args.get("null_is_empty"):
+        return self.arraytostring_sql(expression)
+    elements = self.sql(expression.this)
+    if _filtered(expression.this):  # this form read and written again
+        return self.func("ARRAY_TO_STRING", expression.this, expression.expression)
+    return (
+        f"ARRAY_TO_STRING(LIST_FILTER({elements}, LAMBDA _e : _e IS NOT NULL), "
+        f"{self.sql(expression.expression)})"
+    )
+
+
 def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.ArrayToString) -> str:
     """array_to_string is strict in its separator: a NULL one answers NULL (REQ-2236), where
     DuckDB's joins the elements with nothing. A constant text separator is written as it is."""
@@ -542,10 +569,10 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
         or _guarded(expression, exp.Is(this=separator.copy(), expression=exp.null()))
         or (isinstance(constant, exp.Literal) and constant.is_string)
     ):
-        return self.arraytostring_sql(expression)
+        return _duckdb_joined(self, expression)
     return (
         f"CASE WHEN {self.sql(separator)} IS NULL THEN NULL "
-        f"ELSE {self.arraytostring_sql(expression)} END"
+        f"ELSE {_duckdb_joined(self, expression)} END"
     )
 
 

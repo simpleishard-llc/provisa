@@ -15,7 +15,9 @@ regexp_count counts an empty match, as PostgreSQL does, and none from a start pa
 and the place after it; a literal text of flags is read. mod, numeric_mod and int8_sum of a numeric
 of a scale past 18 are exact at the larger scale of their operands, where DuckDB's remainder of two
 decimals of more than 38 digits together was a double's, and numeric_mod's and int8_sum's forms
-held 18 places. Each answer PostgreSQL's, compared as a number, as the measure compares a
+held 18 places. lcm of two integers past an integer raises 22003, where DuckDB's answers a
+bigint. array_to_string of an array of NULLs only is the empty text, where DuckDB's answers NULL.
+Each answer PostgreSQL's, compared as a number, as the measure compares a
 numeric (its number-value rule)."""
 
 # Requirements: REQ-2236
@@ -62,6 +64,9 @@ ANSWERED: dict[str, str] = {
     _call("numeric_mod", "2.5::numeric", _TINY): "0.000000000000000000000",
     _call("int8_sum", "1.5::numeric", "3::bigint"): "4.5",
     _call("int8_sum", "NULL::numeric", "3::bigint"): "3",
+    _call("lcm", "'-4'::integer", "6::integer"): "12",
+    _call("lcm", "0::integer", "6::integer"): "0",
+    _call("lcm", "'2147483647'::integer", "1::integer"): "2147483647",
 }
 
 #: statement -> the SQLSTATE and message it raises, as PostgreSQL does.
@@ -74,6 +79,9 @@ RAISED: dict[str, tuple[str, str]] = {
         "22012",
         "division by zero",
     ),
+    # run 46225372387's wrong answer: an integer's lcm past the type (int4lcm)
+    _call("lcm", "'-2147483648'::integer", "3::integer"): ("22003", "integer out of range"),
+    _call("lcm", "'-2147483648'::integer", "1::integer"): ("22003", "integer out of range"),
 }
 
 
@@ -97,7 +105,7 @@ def test_a_call_answers_as_postgresql_answers_it(conn: Any, sql: str, answer: st
 
 
 @pytest.mark.parametrize(("sql", "raised"), list(RAISED.items()), ids=list(RAISED))
-def test_a_zero_divisor_raises_as_postgresql_does(conn: Any, sql: str, raised: tuple[str, str]):
+def test_a_call_raises_as_postgresql_does(conn: Any, sql: str, raised: tuple[str, str]):
     res = _result(conn, sql)
     assert res.status == pq.ExecStatus.FATAL_ERROR, "answered where it raises"
     said = (
@@ -105,3 +113,27 @@ def test_a_zero_divisor_raises_as_postgresql_does(conn: Any, sql: str, raised: t
         _field(res, pq.DiagnosticField.MESSAGE_PRIMARY),
     )
     assert said == raised
+
+
+_NULLS = "'{NULL}'::integer[]"
+
+#: statement -> the text PostgreSQL answers (None: NULL).
+JOINED: dict[str, str | None] = {
+    # run 46225372387's wrong answer
+    _call("array_to_string", _NULLS, "'abc'::text"): "",
+    # inside the domain
+    _call("array_to_string", "'{1,NULL,2}'::integer[]", "','::text"): "1,2",
+    _call("array_to_string", _NULLS, "'abc'::text", "'*'::text"): "*",
+    _call("array_to_string", "'{}'::integer[]", "','::text"): "",
+    _call("array_to_string", "NULL::integer[]", "','::text"): None,
+}
+
+
+@pytest.mark.parametrize(("sql", "answer"), list(JOINED.items()), ids=list(JOINED))
+def test_an_array_joins_as_postgresql_joins_it(conn: Any, sql: str, answer: str | None):
+    res = _result(conn, sql)
+    assert res.status == pq.ExecStatus.TUPLES_OK, (
+        f"raised {_field(res, pq.DiagnosticField.MESSAGE_PRIMARY)}"
+    )
+    got = res.get_value(0, 0)
+    assert (None if got is None else got.decode()) == answer

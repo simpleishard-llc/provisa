@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError, raising
+from provisa.pgwire import function_types
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.matching import graft
@@ -468,6 +469,39 @@ FEATURES += (
                     ),
                 )
             },
+        ),
+    ),
+)
+
+
+#: The integer types whose lcm is an integer's (int4lcm; a smallint is read as an integer).
+_INTEGER_LCM = frozenset({"smallint", "integer"})
+_INTEGER_LARGEST = 2147483647
+_LCM_PAST = raising("22003", "'integer out of range'")
+
+
+def integer_lcm(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """lcm of two integers the statement says are integers or smallints: an integer, and past it
+    PostgreSQL's 22003 (int4lcm), where DuckDB's answers the bigint. Any other keeps DuckDB's."""
+    call = trino.called(node)
+    if call is None or "lcm" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+        return None
+    if not all(function_types.argument_type(a) in _INTEGER_LCM for a in call[1]):
+        return None
+    form = (
+        f"CASE WHEN LCM($a, $b) > {_INTEGER_LARGEST} THEN {_LCM_PAST} "
+        "ELSE CAST(LCM($a, $b) AS INTEGER) END"
+    )
+    return graft(replacement(form, dialect, "f($a, $b)"), {"a": call[1][0], "b": call[1][1]})
+
+
+FEATURES += (
+    Feature(
+        "an integer's lcm on duckdb",
+        FAMILY,
+        "The least common multiple of two integers.",
+        read=Side(
+            rules=(Rule(None, {_DUCKDB: Rewrite(integer_lcm, mentions=r"\blcm\b", first=True)}),),
         ),
     ),
 )
