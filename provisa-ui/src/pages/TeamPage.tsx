@@ -55,7 +55,14 @@ import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collaps
 import { useRoles } from "../hooks/useAdminQueries";
 import { useAuth } from "../context/AuthContext";
 import { inviteUrl } from "../lib/authHost";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { Tip } from "../components/Tip";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
@@ -531,7 +538,10 @@ export function TeamPage() {
             testId="team-members-filter"
           />
           <PageActions>
-            <PageCommand description={t("pageCommands.invite")} docs="access-model/#read-constraints-and-grants">
+            <PageCommand
+              description={t("pageCommands.invite")}
+              docs="access-model/#read-constraints-and-grants"
+            >
               <Button
                 variant={inviting ? "outline" : "filled"}
                 onClick={() => {
@@ -587,53 +597,56 @@ export function TeamPage() {
               backToList: t("teamPage.backToMembers"),
             }}
             list={
-              <ListTable minWidth={640} testId="team-members">
-                <ListHead
-                  sortGroup={memberSortGroup}
-                  columns={[{ col: "person" }, { col: "provider" }, { col: "orgAdmin" }]}
-                />
-                <Table.Tbody>
-                  {shownMembers.length === 0 && (
-                    <ListEmpty colSpan={3} testId="team-members-empty">
-                      {/* A list a filter emptied says so. */}
-                      {members.length === 0
-                        ? t("teamPage.noMembers")
-                        : t("teamPage.noMembersMatch")}
-                    </ListEmpty>
-                  )}
-                  <ListItems
-                    state={memberSortGroup}
-                    colSpan={3}
-                    rowKey={(m) => m.user_id}
-                    render={(m) => {
-                      return (
-                        <ListRow
-                          testId={`team-member-${m.user_id}`}
-                          selected={!inviting && m.user_id === selectedMemberId}
-                          onClick={() => {
-                            setInviting(false);
-                            if (m.user_id === selectedMemberId) detail.close();
-                            else detail.open(m.user_id);
-                          }}
-                        >
-                          <Table.Td>
-                            <Text size="sm">{m.display_name ?? m.email ?? m.user_id}</Text>
-                            {m.email && m.display_name && (
-                              <Text size="xs" c="dimmed">
-                                {m.email}
-                              </Text>
-                            )}
-                          </Table.Td>
-                          <Table.Td>{m.provider ?? "—"}</Table.Td>
-                          <Table.Td>
-                            {m.is_org_admin ? t("teamPage.yes") : t("teamPage.no")}
-                          </Table.Td>
-                        </ListRow>
-                      );
-                    }}
+              <>
+                <ListTable minWidth={640} testId="team-members">
+                  <ListHead
+                    sortGroup={memberSortGroup}
+                    columns={[{ col: "person" }, { col: "provider" }, { col: "orgAdmin" }]}
                   />
-                </Table.Tbody>
-              </ListTable>
+                  <Table.Tbody>
+                    {shownMembers.length === 0 && (
+                      <ListEmpty colSpan={3} testId="team-members-empty">
+                        {/* A list a filter emptied says so. */}
+                        {members.length === 0
+                          ? t("teamPage.noMembers")
+                          : t("teamPage.noMembersMatch")}
+                      </ListEmpty>
+                    )}
+                    <ListItems
+                      state={memberSortGroup}
+                      colSpan={3}
+                      rowKey={(m) => m.user_id}
+                      render={(m) => {
+                        return (
+                          <ListRow
+                            testId={`team-member-${m.user_id}`}
+                            selected={!inviting && m.user_id === selectedMemberId}
+                            onClick={() => {
+                              setInviting(false);
+                              if (m.user_id === selectedMemberId) detail.close();
+                              else detail.open(m.user_id);
+                            }}
+                          >
+                            <Table.Td>
+                              <Text size="sm">{m.display_name ?? m.email ?? m.user_id}</Text>
+                              {m.email && m.display_name && (
+                                <Text size="xs" c="dimmed">
+                                  {m.email}
+                                </Text>
+                              )}
+                            </Table.Td>
+                            <Table.Td>{m.provider ?? "—"}</Table.Td>
+                            <Table.Td>
+                              {m.is_org_admin ? t("teamPage.yes") : t("teamPage.no")}
+                            </Table.Td>
+                          </ListRow>
+                        );
+                      }}
+                    />
+                  </Table.Tbody>
+                </ListTable>
+                <ListPager state={memberSortGroup} />
+              </>
             }
           >
             {inviting ? (
@@ -708,83 +721,86 @@ export function TeamPage() {
         >
           {/* The table keeps every column; what its card leaves too little room for scrolls. */}
           <div className="card-table-scroll">
-            <ListTable minWidth={640} testId="team-invites">
-              <ListHead
-                sortGroup={inviteSortGroup}
-                columns={[
-                  { col: "token" },
-                  { col: "email" },
-                  { col: "role" },
-                  { col: "expires" },
-                  { col: "uses" },
-                  { col: "environment" },
-                  { col: "status" },
-                  t("teamPage.colActions"),
-                ]}
-              />
-              <Table.Tbody>
-                {invites.length === 0 && (
-                  <ListEmpty colSpan={8}>{t("teamPage.noInvites")}</ListEmpty>
-                )}
-                <ListItems
-                  state={inviteSortGroup}
-                  colSpan={8}
-                  rowKey={(inv) => inv.token}
-                  render={(inv) => (
-                    <ListRow>
-                      <Table.Td>
-                        <Text ff="monospace" span>
-                          {inv.token.slice(0, 8)}…
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>{inv.email ?? "—"}</Table.Td>
-                      <Table.Td>{entityName("role", inv.role_id) ?? "—"}</Table.Td>
-                      <Table.Td>{new Date(inv.expires_at).toLocaleDateString()}</Table.Td>
-                      <Table.Td>
-                        {inv.max_uses === null
-                          ? t("teamPage.usesUnlimited", { used: inv.uses })
-                          : t("teamPage.usesOf", { used: inv.uses, max: inv.max_uses })}
-                      </Table.Td>
-                      <Table.Td>{envSummary(inv)}</Table.Td>
-                      <Table.Td>
-                        {isSpent(inv)
-                          ? t("teamPage.spentStatus")
-                          : inv.used_at
-                            ? t("teamPage.usedStatus", {
-                                date: new Date(inv.used_at).toLocaleDateString(),
-                              })
-                            : t("teamPage.activeStatus")}
-                      </Table.Td>
-                      <Table.Td>
-                        <Group gap="xs">
-                          {!isSpent(inv) && (
-                            <Button
-                              size="compact-xs"
-                              variant="default"
-                              onClick={() => handleCopy(inv.org_id, inv.token)}
-                            >
-                              {copiedToken === inv.token
-                                ? t("teamPage.copiedButton")
-                                : t("teamPage.copyButton")}
-                            </Button>
-                          )}
-                          {!isSpent(inv) && (
-                            <Button
-                              size="compact-xs"
-                              color="red"
-                              variant="light"
-                              onClick={() => handleRevoke(inv.token)}
-                            >
-                              {t("teamPage.revokeButton")}
-                            </Button>
-                          )}
-                        </Group>
-                      </Table.Td>
-                    </ListRow>
-                  )}
+            <>
+              <ListTable minWidth={640} testId="team-invites">
+                <ListHead
+                  sortGroup={inviteSortGroup}
+                  columns={[
+                    { col: "token" },
+                    { col: "email" },
+                    { col: "role" },
+                    { col: "expires" },
+                    { col: "uses" },
+                    { col: "environment" },
+                    { col: "status" },
+                    t("teamPage.colActions"),
+                  ]}
                 />
-              </Table.Tbody>
-            </ListTable>
+                <Table.Tbody>
+                  {invites.length === 0 && (
+                    <ListEmpty colSpan={8}>{t("teamPage.noInvites")}</ListEmpty>
+                  )}
+                  <ListItems
+                    state={inviteSortGroup}
+                    colSpan={8}
+                    rowKey={(inv) => inv.token}
+                    render={(inv) => (
+                      <ListRow>
+                        <Table.Td>
+                          <Text ff="monospace" span>
+                            {inv.token.slice(0, 8)}…
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>{inv.email ?? "—"}</Table.Td>
+                        <Table.Td>{entityName("role", inv.role_id) ?? "—"}</Table.Td>
+                        <Table.Td>{new Date(inv.expires_at).toLocaleDateString()}</Table.Td>
+                        <Table.Td>
+                          {inv.max_uses === null
+                            ? t("teamPage.usesUnlimited", { used: inv.uses })
+                            : t("teamPage.usesOf", { used: inv.uses, max: inv.max_uses })}
+                        </Table.Td>
+                        <Table.Td>{envSummary(inv)}</Table.Td>
+                        <Table.Td>
+                          {isSpent(inv)
+                            ? t("teamPage.spentStatus")
+                            : inv.used_at
+                              ? t("teamPage.usedStatus", {
+                                  date: new Date(inv.used_at).toLocaleDateString(),
+                                })
+                              : t("teamPage.activeStatus")}
+                        </Table.Td>
+                        <Table.Td>
+                          <Group gap="xs">
+                            {!isSpent(inv) && (
+                              <Button
+                                size="compact-xs"
+                                variant="default"
+                                onClick={() => handleCopy(inv.org_id, inv.token)}
+                              >
+                                {copiedToken === inv.token
+                                  ? t("teamPage.copiedButton")
+                                  : t("teamPage.copyButton")}
+                              </Button>
+                            )}
+                            {!isSpent(inv) && (
+                              <Button
+                                size="compact-xs"
+                                color="red"
+                                variant="light"
+                                onClick={() => handleRevoke(inv.token)}
+                              >
+                                {t("teamPage.revokeButton")}
+                              </Button>
+                            )}
+                          </Group>
+                        </Table.Td>
+                      </ListRow>
+                    )}
+                  />
+                </Table.Tbody>
+              </ListTable>
+              <ListPager state={inviteSortGroup} />
+            </>
           </div>
         </CollapsibleItem>
 

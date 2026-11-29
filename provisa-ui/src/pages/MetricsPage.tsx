@@ -34,7 +34,14 @@ import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftO
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { PageLoading } from "../components/PageLoading";
 import { listGlossaryTerms } from "../api/glossary";
@@ -649,6 +656,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
                   />
                 </Table.Tbody>
               </ListTable>
+              <ListPager state={sortGroup} />
             </>
           }
         >

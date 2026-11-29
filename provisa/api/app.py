@@ -1872,7 +1872,10 @@ async def _load_and_build(
         # CONFIG): every launch rebuilds its model from the file, so it starts as the file says.
         from provisa.core.demo import is_demo
 
-        _seed_engine = None if engine_deferred else state.federation_engine
+        # REQ-471: the seed settles each table's registered name from the configured engine's
+        # connectors, which are fixed when the engine is built (build_engine) and need no
+        # connection. A deferred boot (REQ-1619) therefore settles the same names a live one does.
+        _seed_engine = state.federation_engine
         if apply:
             # REQ-2095: the secrets the file names, in the org's vault before the model is read.
             from provisa.core.demo_secrets import launched_directory
@@ -1888,8 +1891,6 @@ async def _load_and_build(
         elif apply and not await is_seeded(conn):
             # The org-prefixed catalog names the seed's registrations resolve under (REQ-1266).
             _populate_source_catalog_names(_seed_file)
-            # REQ-1619: with no coordinator the seed settles no engine-specific table names;
-            # engine=None is the seed's "register the metadata only" mode.
             _seeded_now = await seed_config(_seed_file, conn, _seed_engine)
         domain_policy.configure(_seed_file.naming.use_domains, _seed_file.naming.default_domain)
 

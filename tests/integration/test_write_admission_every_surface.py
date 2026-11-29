@@ -380,10 +380,10 @@ def test_a_column_that_does_not_name_the_role_is_not_written(server, source, sur
         (lambda: s.set_id(server, "region_only", 2, 20), column),
         # an INSERT writes id too
         (lambda: s.insert(server, "region_only", 21, "west"), column),
-        # it holds no delete grant
+        # it may not delete this table
         (
             lambda: s.delete(server, "region_only", 2),
-            "DELETE on 'orders': role 'region_only' holds no delete grant on this table",
+            "DELETE on 'orders': role 'region_only' is not permitted to delete this table",
         ),
     ):
         before = source()

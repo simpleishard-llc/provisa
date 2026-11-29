@@ -57,7 +57,7 @@ import {
   type GraphFilter,
   type Neighbourhood,
 } from "./marks";
-import { GRAPH_NODE_CAP, graphNodeCount } from "./cap";
+import { GRAPH_NODE_CAPS, graphNodeCount, type CappedGraph } from "./cap";
 import { graphElements, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
 import { GROUPED_ELK_LAYOUT } from "./presets";
@@ -166,9 +166,9 @@ export interface ProvisaGraphProps {
   overlay?: ReactNode;
   /** One line of help under the canvas. */
   hint?: string;
-  /** REQ-2368: caps the graph at GRAPH_NODE_CAP nodes. Holding more, it is not drawn and the canvas
-   * shows this instead: the view's words, from the count and the cap, and its ways down. */
-  overCap?: (count: number, cap: number) => ReactNode;
+  /** REQ-2368: caps the graph at its kind's GRAPH_NODE_CAPS. Holding more, it is not drawn and the
+   * canvas shows `hint` instead: the view's words, from the count and the cap, and its ways down. */
+  capped?: { kind: CappedGraph; hint: (count: number, cap: number) => ReactNode };
 }
 
 /** How long a card stays once the pointer leaves its node: time to reach the card's links. */
@@ -216,14 +216,15 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
 const NO_IDS: string[] = [];
 const NO_GROUPS: ReadonlySet<string> = new Set();
 
-/** REQ-2368: the graph, or -- capped and holding more nodes than GRAPH_NODE_CAP -- its header over
+/** REQ-2368: the graph, or -- capped and holding more nodes than its kind's cap -- its header over
  * a canvas that draws nothing and says so. The library is never started for a graph over the cap. */
-export function ProvisaGraph({ overCap, ...props }: ProvisaGraphProps) {
+export function ProvisaGraph({ capped, ...props }: ProvisaGraphProps) {
   const count = graphNodeCount(props.graph);
-  if (overCap === undefined || count <= GRAPH_NODE_CAP) return <GraphCanvas {...props} />;
+  if (capped === undefined || count <= GRAPH_NODE_CAPS[capped.kind])
+    return <GraphCanvas {...props} />;
   return (
     <OverCap testId={props.testId} header={props.header} count={count}>
-      {overCap(count, GRAPH_NODE_CAP)}
+      {capped.hint(count, GRAPH_NODE_CAPS[capped.kind])}
     </OverCap>
   );
 }
@@ -289,7 +290,7 @@ function GraphCanvas({
   header,
   overlay,
   hint,
-}: Omit<ProvisaGraphProps, "overCap">) {
+}: Omit<ProvisaGraphProps, "capped">) {
   const { t } = useTranslation();
   const isDark = useComputedColorScheme("dark") === "dark";
   const tokens = graphTokens(isDark);

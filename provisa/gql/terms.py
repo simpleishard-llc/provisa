@@ -41,6 +41,7 @@ import sqlglot.expressions as exp
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import (
     AxiomObject,
+    Case,
     CypherExpr,
     IriConst,
     Property,
@@ -214,6 +215,21 @@ class TermsMixin:  # REQ-2135
         value = node.value
         if isinstance(value, IriConst):
             return iri_term(value.iri)
+        # REQ-2136: an IRI an OPTIONAL binds (BIND(rel:X AS ?r) inside it) is that IRI where the
+        # OPTIONAL matched and unbound where not: the term is chosen by the condition, the IRI
+        # itself never compared in SQL.
+        if (
+            isinstance(value, Case)
+            and value.subject is None
+            and value.default is None
+            and all(isinstance(v, IriConst) for _, v in value.whens)
+        ):
+            return exp.Case(
+                ifs=[
+                    exp.If(this=self._lower_expr(c), true=iri_term(v.iri))  # type: ignore[union-attr]
+                    for c, v in value.whens
+                ]
+            )
         if isinstance(value, TermIri):
             return _present(self._lower_expr(value.value), lambda name: _json(term=name))
         if isinstance(value, AxiomObject):

@@ -25,7 +25,7 @@ import {
 import React, { useCallback, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Badge, Button, Group, Table, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
@@ -156,8 +156,15 @@ import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { PageLoading } from "../components/PageLoading";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
-import { useListSortGroup, pageItems, type ListColumn } from "../components/list/useListSortGroup";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { KeptTablesNotice } from "../components/KeptTablesNotice";
 import { keptTablesOf } from "../lib/keptTables";
 import type { KeptTable } from "../lib/keptTables";
@@ -296,8 +303,6 @@ export function SourcesPage() {
     credentialsLeft: boolean;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
-  const PAGE_SIZE = 50;
   // REQ-1940: sort and group are the shared list mechanism.
   const filteredSources = useMemo(
     () => shownBy(listableSources, [searchNarrowed]),
@@ -402,7 +407,6 @@ export function SourcesPage() {
 
   const updateSearch = (v: string) => {
     setSourceSearch(v);
-    setPage(0);
     setSearchParams(
       (p) => {
         const n = new URLSearchParams(p);
@@ -2033,7 +2037,6 @@ export function SourcesPage() {
                   return (
                     <ListItems
                       state={sortGroup}
-                      items={pageItems(sortGroup, page, PAGE_SIZE)}
                       colSpan={hasRegions ? 9 : 8}
                       rowKey={(s) => s.id}
                       render={(s) => {
@@ -2103,48 +2106,7 @@ export function SourcesPage() {
               </Table.Tbody>
             </ListTable>
 
-            {(() => {
-              const filtered = filteredSources;
-              const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-              if (totalPages === 1 || sortGroup.groupBy.length > 0) return null;
-              return (
-                <Group justify="flex-end" gap="xs" align="center" py="xs">
-                  <ActionIcon
-                    variant="subtle"
-                    aria-label={t("sourcesPage.firstPage")}
-                    onClick={() => setPage(0)}
-                    disabled={page === 0}
-                  >
-                    «
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    aria-label={t("sourcesPage.previousPage")}
-                    onClick={() => setPage((p) => p - 1)}
-                    disabled={page === 0}
-                  >
-                    ‹
-                  </ActionIcon>
-                  <Text fz="sm">{t("sourcesPage.pageStatus", { page: page + 1, totalPages })}</Text>
-                  <ActionIcon
-                    variant="subtle"
-                    aria-label={t("sourcesPage.nextPage")}
-                    onClick={() => setPage((p) => p + 1)}
-                    disabled={page >= totalPages - 1}
-                  >
-                    ›
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    aria-label={t("sourcesPage.lastPage")}
-                    onClick={() => setPage(totalPages - 1)}
-                    disabled={page >= totalPages - 1}
-                  >
-                    »
-                  </ActionIcon>
-                </Group>
-              );
-            })()}
+            <ListPager state={sortGroup} />
           </>
         }
       >

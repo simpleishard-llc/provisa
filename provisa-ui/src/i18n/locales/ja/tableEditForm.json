@@ -268,7 +268,7 @@
       "naming": "名前",
       "type": "型とキー",
       "access": "読み取りアクセス",
-      "writeGrants": "書き込み権限",
+      "writeGrants": "書き込み",
       "testing": "テスト",
       "errors": "要修正 {{count}} 件"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "このクエリは使用中のカラムを削除します: {{columns}}。保存すると、それらを使用しているものと一緒に削除されます。",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "マスキング",
-    "sparqlQueryUse_grant": "書き込み権限",
+    "sparqlQueryUse_grant": "書き込み制限",
     "sparqlQueryUse_relationship": "リレーションシップ",
     "sparqlQueryDropAgree": "これらのカラムを削除"
   }

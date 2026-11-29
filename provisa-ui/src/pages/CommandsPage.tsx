@@ -22,7 +22,6 @@ import {
   Button,
   Card,
   Group,
-  Pagination,
   Stack,
   Table,
   TextInput,
@@ -89,8 +88,15 @@ import {
 import { CommandColumnsFields, CommandColumnsRead } from "./commands/CommandColumns";
 import type { CommandSection } from "./commands/bindingLanguages";
 import { PageLoading } from "../components/PageLoading";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
-import { useListSortGroup, pageItems, type ListColumn } from "../components/list/useListSortGroup";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
@@ -219,9 +225,6 @@ export function CommandsPage() {
   const openCommand = (kind: ActionType, name: string | null) =>
     name === null ? detail.close() : detail.open(commandId(kind, name));
   const opened = detail.id === null ? null : readCommandId(detail.id);
-  const [fnPage, setFnPage] = useState(1);
-  const [whPage, setWhPage] = useState(1);
-  const PAGE_SIZE = 50;
   const [availableFunctions, setAvailableFunctions] = useState<TableMetadata[]>([]);
   const [loadingFunctions, setLoadingFunctions] = useState(false);
 
@@ -508,12 +511,10 @@ export function CommandsPage() {
   const filteredFunctions = functions.filter((fn) =>
     shownCommands.has(commandId("function", fn.name)),
   );
-  const fnTotalPages = Math.max(1, Math.ceil(filteredFunctions.length / PAGE_SIZE));
 
   const filteredWebhooks = webhooks.filter((wh) =>
     shownCommands.has(commandId("webhook", wh.name)),
   );
-  const whTotalPages = Math.max(1, Math.ceil(filteredWebhooks.length / PAGE_SIZE));
 
   // REQ-1940: sort and group are the shared list mechanism.
   const fnColumns: ListColumn<TrackedFunction>[] = [
@@ -807,8 +808,6 @@ export function CommandsPage() {
           value={cmdSearch}
           onChange={(v) => {
             setCmdSearch(v);
-            setFnPage(1);
-            setWhPage(1);
           }}
           placeholder={t("commandsPage.filterPlaceholder")}
         />
@@ -890,7 +889,6 @@ export function CommandsPage() {
                 )}
                 <ListItems
                   state={fnSortGroup}
-                  items={pageItems(fnSortGroup, fnPage - 1, PAGE_SIZE)}
                   colSpan={7}
                   rowKey={(fn) => `fn:${fn.name}`}
                   render={(fn) => {
@@ -940,11 +938,7 @@ export function CommandsPage() {
                 />
               </Table.Tbody>
             </ListTable>
-            {fnTotalPages > 1 && fnSortGroup.groupBy.length === 0 && (
-              <Group justify="flex-end">
-                <Pagination total={fnTotalPages} value={fnPage} onChange={setFnPage} size="sm" />
-              </Group>
-            )}
+            <ListPager state={fnSortGroup} />
 
             <Title order={3} mt="md">
               {t("commandsPage.webhooksHeading")}
@@ -974,7 +968,6 @@ export function CommandsPage() {
                 )}
                 <ListItems
                   state={whSortGroup}
-                  items={pageItems(whSortGroup, whPage - 1, PAGE_SIZE)}
                   colSpan={9}
                   rowKey={(wh) => `wh:${wh.name}`}
                   render={(wh) => {
@@ -1035,11 +1028,7 @@ export function CommandsPage() {
                 />
               </Table.Tbody>
             </ListTable>
-            {whTotalPages > 1 && whSortGroup.groupBy.length === 0 && (
-              <Group justify="flex-end">
-                <Pagination total={whTotalPages} value={whPage} onChange={setWhPage} size="sm" />
-              </Group>
-            )}
+            <ListPager state={whSortGroup} />
           </>
         }
       >

@@ -17,11 +17,14 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Anchor, Button, Chip, Group, SegmentedControl, Text } from "@mantine/core";
+import { Anchor, Button, Chip, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { SummaryMultiSelect } from "./SummaryMultiSelect";
+import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
+import { OverCapHint } from "../provisa-graph/OverCapHint";
+import { useDomainFilter } from "../../context/DomainFilterContext";
 import { AttractionSlider } from "../../pages/tables/profile3d/Attraction";
 import { ATTRACTION_MAX, ATTRACTION_MIN } from "../../pages/tables/profile3d/attractionState";
 import { Tip } from "../Tip";
@@ -537,15 +540,22 @@ export function GraphExplorer({
   );
   const layeredPossible = useMemo(() => openingLayout(folded).layeredPossible, [folded]);
   // REQ-2174: in 2D the graph is a lane diagram (laneDiagram.ts), laid out by ELK as it is drawn.
+  // REQ-2368: each of 2D and 3D draws at most its own cap of nodes; over it no lane diagram is built
+  // and no layout is run, and the canvas says so (the stage below).
+  const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
+  const foldedOver = folded.nodes.length > cap;
   const lanes = useMemo(
-    () => (flat ? laneDiagram(shown, data, expanded) : null),
-    [flat, shown, data, expanded],
+    () => (flat && !foldedOver ? laneDiagram(shown, data, expanded) : null),
+    [flat, foldedOver, shown, data, expanded],
   );
   const drawn = lanes?.graph ?? folded;
+  const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
     () =>
-      flat ? new Map<string, [number, number, number]>() : layoutGraph(folded, layout, attraction),
-    [folded, layout, attraction, flat],
+      flat || over
+        ? new Map<string, [number, number, number]>()
+        : layoutGraph(folded, layout, attraction),
+    [folded, layout, attraction, flat, over],
   );
   // What can be focused: the terms and products read, and -- the focus being the query's own, so
   // what is read narrows to its neighbourhood -- those the controls choose from (query.all).
@@ -575,6 +585,8 @@ export function GraphExplorer({
 
   const selected = drawn.nodes.some((n) => n.id === picked) ? picked : null;
   const navigate = useNavigate();
+  const { domainsEnabled, domains: filterDomains, setDomainMenuOpen } = useDomainFilter();
+  const filtersRef = useRef<HTMLDivElement | null>(null);
   // In the overview a domain picked is the domain the graph is narrowed to. A snippet has no
   // detail panel: a node clicked in it opens on its own page.
   const select = (id: string | null) => {
@@ -670,6 +682,30 @@ export function GraphExplorer({
       <Text size="sm" c="dimmed">
         {query.notice}
       </Text>
+    </div>
+  ) : over ? (
+    <div
+      className="p3d-stage g3d-empty"
+      role="status"
+      data-testid={`${testId}-over-cap`}
+      data-count={drawn.nodes.length}
+    >
+      <Stack gap="sm" maw={480}>
+        <OverCapHint
+          testId={testId}
+          message={t("provisaGraph.overCap", { count: drawn.nodes.length, cap })}
+          domainsLabel={t("provisaGraph.overCapDomains")}
+          filterLabel={t("provisaGraph.overCapFilter")}
+          onDomains={
+            domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
+          }
+          onFilter={
+            snippet
+              ? null
+              : () => filtersRef.current?.querySelector<HTMLElement>("input, button")?.focus()
+          }
+        />
+      </Stack>
     </div>
   ) : drawn.nodes.length === 0 ? (
     <div className="p3d-stage g3d-empty" data-testid={`${testId}-empty`}>
@@ -809,7 +845,7 @@ export function GraphExplorer({
             ))}
         </Group>
       )}
-      <Group className="p3d-toolbar g3d-filters" gap="xs" wrap="wrap">
+      <Group ref={filtersRef} className="p3d-toolbar g3d-filters" gap="xs" wrap="wrap">
         {scope.menus && !flat && (
           <LayersMenu
             offered={scope.layerOrder.filter(

@@ -310,7 +310,7 @@ def test_a_delete_needs_a_delete_grant():
     sql = _translated("MATCH (n:Person) WHERE n.id = 1 DELETE n")
     without = _person_gov()
     del without.write_grants[TABLE_ID_PERSON]["delete"]
-    with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
         admitted(sql, without)
     assert admitted(sql, _person_gov()) == sql
 

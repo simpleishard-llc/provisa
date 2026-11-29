@@ -45,7 +45,7 @@ import {
 } from "../../api/accessReview";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { useCapability } from "../../hooks/useCapability";
 
@@ -487,6 +487,7 @@ export function AccessReviews() {
             />
           </Table.Tbody>
         </ListTable>
+        <ListPager state={sortGroup} />
       </div>
     </Stack>
   );

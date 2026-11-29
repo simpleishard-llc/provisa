@@ -336,7 +336,7 @@ describe("TableReadView — a column's test data is the last tab", () => {
       "Naming",
       "Type and keys",
       "Read access",
-      "Write grants",
+      "Writes",
       "Testing",
     ]);
     fireEvent.click(screen.getByTestId("column-tab-testing"));

@@ -54,7 +54,14 @@ import { useMetaProducts, useMetaReader, useProductCore } from "./data-products/
 import { ProductMapButton } from "../components/graph3d/OntologyGraph";
 import { EMPTY_FORM, type DataProductForm } from "./data-products/types";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import {
@@ -861,6 +868,7 @@ export function DataProductsPage() {
                     />
                   </Table.Tbody>
                 </ListTable>
+                <ListPager state={sortGroup} />
               </>
             }
           >

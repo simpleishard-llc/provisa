@@ -39,7 +39,7 @@
     "dq_read": "Lire les contrôles de qualité des données et leurs résultats.",
     "dq_rw": "Gérer les contrôles de qualité des données, les attentes et les promesses.",
     "ignore_relationships": "Joindre des tables qu'aucune relation approuvée ne couvre.",
-    "write": "Écrire des données, là où le rôle a un droit d'écriture.",
+    "write": "Écrire des données, là où une restriction d'écriture nomme le rôle.",
     "command_execution": "Exécuter les commandes attribuées à ce rôle, dans les domaines qu'il indique.",
     "no_aggregations": "Retirer à ce rôle les requêtes d'agrégation.",
     "data_residency": "Définir où résident les données d'une table, d'une source ou d'une vue matérialisée, pour les régions indiquées.",

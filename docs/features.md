@@ -157,7 +157,7 @@ A trigger runs a command, a SQL statement or a webhook on a cron schedule or on 
 
 ### Writes
 
-A write goes to the one source that owns the table. What a role may write is stated per table and per operation as a write grant: the columns an insert or update may set, the rows an update or delete may touch, a check every written row must pass, and presets the grant fills in itself. A table holds no grants until one is given, mutation inputs show only the columns a grant names, and a child role inherits its parent's grants. Only registered tables get mutations. Upserts and batched mutations are available.
+A write goes to the one source that owns the table. What a role may write is stated per table and per operation as a write restriction: the columns an insert or update may set, the rows an update or delete may touch, a check every written row must pass, and presets the grant fills in itself. A table holds no grants until one is given, mutation inputs show only the columns a grant names, and a child role inherits its parent's grants. Only registered tables get mutations. Upserts and batched mutations are available.
 { #writes-governed-mutations }
 
 Writes take the best available path for the source: its native driver, a generic SQLAlchemy driver, the source's own bundled PostgreSQL-wire server for Salesforce, SharePoint and ServiceNow, the engine's write-capable connector, or the application's API for calendar and task writes. A statement over a Qdrant collection is written to Qdrant directly. Every write on every surface passes through one admission step.
@@ -653,7 +653,7 @@ An org can make the workspace its own. An admin sets a display name and logo for
 Point the converter at a Hasura v2 metadata export or a DDN supergraph project and get Provisa YAML back. Tracked tables, relationships with their cardinality, source kinds, column naming and aggregate expressions are carried across, DDN field names are resolved to physical columns, and Hasura filter expressions become SQL. The result either validates as Provisa config or does not come out at all.
 { #hasura-migration-converters }
 
-Permissions come across in Provisa's own vocabulary. Select permissions become per-role column visibility and row-level security rules, and insert, update and delete permissions become write grants with their columns, row filter, check and column presets. JWT settings become an OAuth provider with role mapping, and the admin secret becomes the superuser. Roles are collected only from permission entries, so a role nobody granted anything is not invented.
+Permissions come across in Provisa's own vocabulary. Select permissions become per-role column visibility and row-level security rules, and insert, update and delete permissions become write restrictions with their columns, row filter, check and column presets. JWT settings become an OAuth provider with role mapping, and the admin secret becomes the superuser. Roles are collected only from permission entries, so a role nobody granted anything is not invented.
 { #hasura-migration-permissions }
 
 The same conversion runs from the admin console as Import Hasura Config, so a migration no longer needs shell access to the deployment. The preview lists each converted SQL source with the connection the conversion guessed, ready to edit, and then types every column from the live source. Remote schemas land as GraphQL remote sources with a table per query root field, and a relationship declared only by a foreign-key column is resolved from the export itself.

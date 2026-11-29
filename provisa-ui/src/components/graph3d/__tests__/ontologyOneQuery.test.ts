@@ -35,6 +35,11 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
   termsCypherGraph: async () => ({
     label: "Ontology:Terms",
     links: ["KIND_OF", "PART_OF", "RELATED_TO"],
+    columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
+    columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
+    tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
+    products: { type: "PRODUCT", label: "Meta:DataProducts" },
+    domains: { type: "IN_DOMAIN", label: "Meta:Domains" },
   }),
 }));
 
@@ -147,10 +152,21 @@ describe("All hops", () => {
     if (loaded === null || loaded.over !== undefined) throw new Error("not drawn");
     expect(loaded.language).toBe("cypher");
     // Typed to the term links, its ends terms, four steps out: as far as the walk went (5 is four
-    // steps from 7), each term reached once and the links between them, never every path.
+    // steps from 7), each term reached once and the links between them, never every path; and
+    // from each term reached a single typed hop to each meta element its layers draw (REQ-2136,
+    // maintainer 2026-11-29): its columns and their tables, its class tables, those tables'
+    // products and its domains.
     expect(loaded.query).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(a:Ontology:Terms) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        "OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)" +
+        "<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) " +
+        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
+        "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
+        "OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d",
     );
     // It draws the connected part to its end.
     expect(
@@ -170,20 +186,23 @@ describe("All hops", () => {
   });
 });
 
+// Every layer the snippet draws: the meta elements a walk takes single hops to.
+const SHOWN = { tables: true, columns: true, products: true, domains: true, within: [] };
+
 describe("every Hops value opens as Cypher too (REQ-2136, REQ-2174)", () => {
   for (const depth of [1, 2, 3])
     it(`walks ${depth} hops from the focus, as the view reads`, async () => {
       wire.read = server(WORLD).read;
       const loaded = await loadOntology("analyst", snippet(depth));
       if (loaded === null || loaded.over !== undefined) throw new Error("not drawn");
-      expect(loaded.walk).toEqual({ roots: [7], depth, edgeTypes: [] });
+      expect(loaded.walk).toEqual({ roots: [7], depth, edgeTypes: [], shown: SHOWN });
     });
 
   it("walks All's own depth: as far as its walk went", async () => {
     wire.read = server(WORLD).read;
     const loaded = await loadOntology("analyst", snippet(Infinity));
     if (loaded === null || loaded.over !== undefined) throw new Error("not drawn");
-    expect(loaded.walk).toEqual({ roots: [7], depth: 4, edgeTypes: [] });
+    expect(loaded.walk).toEqual({ roots: [7], depth: 4, edgeTypes: [], shown: SHOWN });
   });
 
   it("with no focus and no search, reads every term its filters keep at no hop", async () => {
@@ -194,6 +213,11 @@ describe("every Hops value opens as Cypher too (REQ-2136, REQ-2174)", () => {
       edgeTypes: ["KIND_OF"],
     });
     if (loaded === null || loaded.over !== undefined) throw new Error("not drawn");
-    expect(loaded.walk).toEqual({ roots: [1, 2, 3, 4, 5, 7], depth: 0, edgeTypes: ["KIND_OF"] });
+    expect(loaded.walk).toEqual({
+      roots: [1, 2, 3, 4, 5, 7],
+      depth: 0,
+      edgeTypes: ["KIND_OF"],
+      shown: SHOWN,
+    });
   });
 });

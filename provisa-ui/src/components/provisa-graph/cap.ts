@@ -10,10 +10,18 @@
 
 import type { GraphSpec } from "./model";
 
-/** REQ-2368: the most nodes a capped graph draws (one passing `overCap`, the ERD first). Over it
- * nothing is drawn and the canvas says how many the graph holds against this, with the view's ways
- * down. One value, so every graph that adopts the cap draws the same most. */
-export const GRAPH_NODE_CAP = 300;
+/** REQ-2368: the most nodes each kind of graph draws, one table for every graph that adopts the
+ * cap. Each is measured (GRAPH-SCALE-BENCH): the largest count at which that graph still lays out,
+ * first draws, and pans and zooms smoothly on a typical laptop. Over its cap a graph draws nothing
+ * and its canvas says how many nodes the view holds, with the view's ways down. */
+export const GRAPH_NODE_CAPS = {
+  erd: 300,
+  lineage: 250,
+  ontology2d: 1500,
+  ontology3d: 600,
+} as const;
 
-/** The nodes a graph would draw, against GRAPH_NODE_CAP: its boxes, a fold node included. */
+export type CappedGraph = keyof typeof GRAPH_NODE_CAPS;
+
+/** The nodes a graph would draw, against its cap: its boxes, a fold node included. */
 export const graphNodeCount = (graph: GraphSpec): number => graph.nodes.length;

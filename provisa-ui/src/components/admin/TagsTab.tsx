@@ -23,7 +23,6 @@ import {
   Checkbox,
   Group,
   List as MantineList,
-  Pagination,
   Stack,
   Switch,
   Table,
@@ -86,8 +85,6 @@ import { CommandColumnTags } from "./CommandColumnTags";
 import { ColumnRules } from "./ColumnRules";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
-
-const PAGE_SIZE = 50;
 
 // REQ-1634, REQ-2145, REQ-2208: a data product, a glossary term, a row rule, a role, a metric, and a
 // reference library document and its sections are tagged as the other objects are.
@@ -217,7 +214,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     ),
   );
   const openTag = detail.id === null ? undefined : tags.find((g) => g.id === detail.id);
-  const [page, setPage] = useState(1);
   // The panel holds the create form while it is open; else the open tag, read or in its form.
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -255,9 +251,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
   const filtered = shownBy(tags, narrowings).sort((a, b) =>
     a.isSystem === b.isSystem ? a.id.localeCompare(b.id) : a.isSystem ? -1 : 1,
   );
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const [grouped, setGrouped] = useState(false);
   // REQ-2240: tags selected and deleted together; a system tag is refused by its own delete.
   const selection = useListSelection(filtered.map((tag) => tag.id));
   const deleteTags = useDeleteTags();
@@ -818,7 +811,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
           value={search}
           onChange={(v) => {
             setSearch(v);
-            setPage(1);
           }}
           placeholder={t("tagsTab.filterPlaceholder")}
         />
@@ -846,7 +838,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         onChange={(v) => {
           if (v === null) return;
           setScope(v as TagObjectType);
-          setPage(1);
         }}
         mb="sm"
       >
@@ -929,8 +920,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               rowKey={(tag) => tag.id}
               // A list a filter emptied says so, never that there are no tags.
               empty={inScope.length === 0 ? t("tagsTab.empty") : t("tagsTab.noMatch")}
-              page={{ index: safePage - 1, size: PAGE_SIZE }}
-              onGroupedChange={setGrouped}
               render={(tag) => [
                 <ListRow
                   key={tag.id}
@@ -999,17 +988,6 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
                 </ListRow>,
               ]}
             />
-            {totalPages > 1 && !grouped && (
-              <Group justify="flex-end">
-                <Pagination
-                  total={totalPages}
-                  value={safePage}
-                  onChange={setPage}
-                  size="sm"
-                  aria-label={t("tagsTab.pagination")}
-                />
-              </Group>
-            )}
             {/* REQ-1159: a command's output columns are tagged here, where the scope names them. */}
             {!readOnly && scope === "command_column" && <CommandColumnTags />}
           </>

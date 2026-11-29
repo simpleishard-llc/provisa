@@ -97,7 +97,7 @@ const VOCAB: SparqlVocabulary = {
     {
       iri: "https://provisa.example/sales/clients_name",
       kind: "column",
-      label: "Clients",
+      label: "SalesClients",
       property: "name",
       datatype: "string",
     },

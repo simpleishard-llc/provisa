@@ -167,9 +167,9 @@ describe("a just-registered table's Identity query links", () => {
       </>,
       { mocks: MOCKS },
     );
-    // Read before the registration (its schema, its root fields, its graph schema and its
-    // vocabulary): the role is served no tickets, so there are no links.
-    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(4));
+    // Read before the registration (its schema, its root fields, its graph schema, its
+    // vocabulary and its OData $metadata): the role is served no tickets, so there are no links.
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(5));
     expect(screen.queryByTestId("table-identity-query-links")).toBeNull();
 
     fireEvent.click(screen.getByText("register"));

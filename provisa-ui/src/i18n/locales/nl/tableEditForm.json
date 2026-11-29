@@ -268,7 +268,7 @@
       "naming": "Naamgeving",
       "type": "Type en sleutels",
       "access": "Leestoegang",
-      "writeGrants": "Schrijfrechten",
+      "writeGrants": "Schrijfacties",
       "testing": "Testen",
       "errors": "{{count}} te herstellen"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "Deze query verwijdert kolommen die in gebruik zijn: {{columns}}. Opslaan verwijdert ze samen met wat ze gebruikt.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "een maskering",
-    "sparqlQueryUse_grant": "een schrijfrecht",
+    "sparqlQueryUse_grant": "een schrijfbeperking",
     "sparqlQueryUse_relationship": "een relatie",
     "sparqlQueryDropAgree": "Deze kolommen verwijderen"
   }

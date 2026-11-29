@@ -1,59 +1,116 @@
 {
-  "version": "v0.1.0-alpha.513",
-  "previous": "v0.1.0-alpha.512",
-  "date": "2026-11-27",
+  "version": "v0.1.0-alpha.515",
+  "previous": "v0.1.0-alpha.514",
+  "date": "2026-11-29",
   "features": [
+    {
+      "category": "API & Integration",
+      "entries": [
+        {
+          "text": "For all remote schema adapters (GraphQL, gRPC, OpenAPI), a root query/GET operation whose return type is a scalar (not an object or message) MUST be registered as a tracked function with `return_schema [{\"name\": \"value\", \"type\": <scalar_type>}]`, not as a virtual table.",
+          "changes": []
+        }
+      ]
+    },
     {
       "category": "Authentication",
       "entries": [
         {
-          "text": "First verified Firebase login provisions a user_profile record, decoupled from the local_users/bcrypt-password path.",
+          "text": "A claimed platform-admin slot lands the administrator in a populated deployment, not an empty one.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Business Glossary & Ontology",
+      "category": "Authorization",
       "entries": [
         {
-          "text": "Maintainer 2026-11-19.",
+          "text": "The deployment can never be left with zero platform_admins.",
+          "changes": []
+        },
+        {
+          "text": "Pressing delete on an organization downloads that org's configuration before the deletion is confirmed.",
+          "changes": []
+        },
+        {
+          "text": "Deletion scrubs personal data while preserving the record that the deletion happened.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Correctness",
+      "category": "Boot-Time Replica Landing",
       "entries": [
         {
-          "text": "New e2e coverage (provisa-ui/e2e/source-to-query-special-cases.spec.ts) for five SourceTypes that don't fit the plain register-a-table-and-SELECT shape well enough to share source-to-query.spec.ts: google_sheets, govdata, grpc_remote, soda, great_expectations.",
+          "text": "Split 2026-11-27 from (Boot-time replicas are schema-only and idempotent) after verification.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Data Governance",
+      "category": "Clustered Deployment Configuration",
       "entries": [
         {
-          "text": "PII is on columns, and Provisa offers to cover every column with the same meaning, including future ones.",
+          "text": "Secondary nodes in a cluster deployment run application tier only (Provisa API/UI + in-process protocol listeners on ports 3000, 5439, 7687, etc.).",
           "changes": []
         }
       ]
     },
     {
-      "category": "Installer & Packaging",
+      "category": "Compiler & Schema",
       "entries": [
         {
-          "text": "Maintainer 2026-11-22 (idea raised 2026-11-20).",
-          "changes": [
-            "install-host.sh installs Provisa with Trino on a Linux host",
-            "Config federation_engine wins over the native launch profile's default",
-            "Register the platform-config provider before the deployment engine is built",
-            "Trino owns its exchange spool; a refused selection stops install-host",
-            "install-host starts PostgreSQL, MinIO and Zaychik beside Trino",
-            "aarch64 loads Zaychik from the release's core-images asset",
-            "Trino's materialize store is the install's PostgreSQL",
-            "installed-host smoke config is one file on the install's engine"
-          ]
+          "text": "Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Control Plane & Deployment",
+      "entries": [
+        {
+          "text": "WSL2 Windows deployment: `start-ui.sh` and install scripts detect WSL2 environment and adjust host network bindings accordingly.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Data Catalog Integration",
+      "entries": [
+        {
+          "text": "Every metadata export target has an end-to-end test against the real service, and no target is complete without one.",
+          "changes": []
+        },
+        {
+          "text": "Split 2026-11-27 from (Data contracts per output port (ODPS/ODCS)) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Data Discovery",
+      "entries": [
+        {
+          "text": "The create_source mutation (provisa/api/admin/schema_mutation.py) shall support an opt-in discover_tables_now flag that, when true, triggers an automatic background crawl_directory call immediately after source creation succeeds.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Data Quality Sources",
+      "entries": [
+        {
+          "text": "Split 2026-11-27 from (Profiler classification kinds (SSN, IBAN, cities...)) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Kubernetes Deployment",
+      "entries": [
+        {
+          "text": "Helm chart cert provisioning must be a values.yaml toggle: supply an existing TLS Secret name, or specify cert-manager issuer configuration to auto-provision certificates.",
+          "changes": []
         }
       ]
     },
@@ -61,84 +118,47 @@
       "category": "Naming Convention",
       "entries": [
         {
-          "text": "The naming authority is the single source of truth for all client-facing names.",
-          "changes": [
-            "The names table spans the data estate",
-            "Dataplex, OpenLineage and Snowflake Horizon record catalog bindings",
-            "Dataplex, OpenLineage and Snowflake Horizon bind each column they publish",
-            "Collibra, DataHub, DataZone, OpenMetadata and Unity Catalog bind each column they publish"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Protocol Conformance",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-04: the catalog queries that DBeaver, Metabase, Grafana and psql's \\d commands send when they connect and browse a schema are captured from each tool at a pinned version, stored as statements, and replayed against both PostgreSQL 17 and a Provisa test instance serving the same fixture model; the answers are compared as the catalog check compares them.",
-          "changes": [
-            "A scalar function in a catalog statement's FROM is its one row"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Public Data Publishing",
-      "entries": [
-        {
-          "text": "Public-publish anonymous access: unauthenticated requests carry no tenant_id claim; the org is resolved from Host subdomain only, and the request is bound to a built-in read-only 'public' role scoped to that org.",
-          "changes": [
-            "Refuse an import granting the public role a write, by name",
-            "An imported public role starts with only the read rights it may hold"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Security",
-      "entries": [
-        {
-          "text": "Per-reader masks: a column's masking is one ordered list of entries, each {to: a grant list (composites allowed), a mask or unmasked}; the first entry matching the request's roles applies, and an entry for everyone last is the default.",
+          "text": "Split 2026-11-27 from (naming authority) after verification.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Source Connectors",
+      "category": "Onboarding & Entry Points",
       "entries": [
         {
-          "text": "A Visual Studio Code extension for Node and Python code sources, published on the VS Code Marketplace.",
-          "changes": [
-            "Forward PROVISA_SERVICES into terminals and debug sessions; ship the.vsix as a release asset",
-            "Serve a dev-mode source's services on its developer's PAT route; shims accept https"
-          ]
-        },
-        {
-          "text": "Maintainer 2026-11-23 (Spark is the default expectation for data engineers; this work is done before the feature freeze).",
-          "changes": [
-            "Spark command table arguments read over Arrow Flight SQL",
-            "Provisa data source e2e against a one-node Spark, docs page, lock",
-            "Describe a governed relation's masked column under SELECT *",
-            "get_flight_info's minted-token dispatch runs inside _run_rpc",
-            "Describe a masked column by its declared type in the quick path",
-            "JVM DataSource V2 jar for spark.read.format(\"provisa\") over Arrow Flight"
-          ]
+          "text": "Website-to-SaaS entry-point wiring: the marketing site's primary CTAs (calls-to-action) map to the specified onboarding paths: \"Try it now\" initiates an anonymous ephemeral sandbox session; [SUPERSEDED by a private commercial requirement, 2026-10-03 -- is superseded; on a deployment that sells the org, org creation waits at awaiting_checkout until a subscription pays for it.",
+          "changes": []
         }
       ]
     },
     {
-      "category": "Table Registration",
+      "category": "Platform Admin Break-Glass Access",
       "entries": [
         {
-          "text": "A table declares its parameters: the values a caller passes to the source to read the table.",
-          "changes": [
-            "A table a derived table reads through a call's arguments is not deleted under it",
-            "The refusal of a table something still reads is worded in every locale",
-            "A retired view's storage row blocks none of the tables it read"
-          ]
+          "text": "Split 2026-11-27 from (Seeded break-glass platform admin account) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Profile Runs Terrain View",
+      "entries": [
+        {
+          "text": "Split 2026-11-27 from (3D/2D graph stage: best view, layouts, lanes, one ontology graph) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Registration & Governance",
+      "entries": [
+        {
+          "text": "Catalog preparation is centralized per query language.",
+          "changes": []
         },
         {
-          "text": "A table Provisa reads itself for each statement (a parameterized or native-query table: a MongoDB pipeline, a Cosmos DB query, a Qdrant search, a code source's function, a live-only table's part) is kept for its TTL, [SUPERSEDED by 2026-10-23 -- a parameterized table's TTL is its own, else 0; only a table with no parameter takes the chain.",
+          "text": "Maintainer 2026-11-25.",
           "changes": []
         }
       ]
@@ -146,411 +166,240 @@
   ],
   "changes": [
     {
-      "scope": "api",
+      "scope": "auth",
       "entries": [
-        "Sized numeric is exact digits on GraphQL, gRPC and Bolt; filters compare as numbers"
+        "Test instances and demos seed an org_admin by first-run setup, not the config superuser"
       ]
     },
     {
-      "scope": "bolt",
+      "scope": "boot",
       "entries": [
-        "A Bolt row keeps a decimal for its exact digits; update mutation and REST tests to the String contract"
-      ]
-    },
-    {
-      "scope": "cache",
-      "entries": [
-        "A rows entry's mixed-scale Decimals read back as Decimal",
-        "Request pre-key; GraphQL text-only kept document",
-        "Encoded responses kept beside the Arrow result entry"
-      ]
-    },
-    {
-      "scope": "ch",
-      "entries": [
-        "Untyped NULL column described by PostgreSQL's type of the call on both ClickHouse engines"
+        "Wake the engine shard in the background, never on the boot"
       ]
     },
     {
       "scope": "clickhouse",
       "entries": [
-        "DIRECT reads arrive as Arrow; a server older than 26 is refused at connect",
-        "A DIRECT read gives DateTime and Date as the Arrow temporals their integers encode"
+        "Refuse a server before 26 at connect; test on ClickHouse 26.10 with UUID",
+        "array_cat, arrays of two dimensions, hash_array, width_bucket, json_array_length and instant edges",
+        "State instant rows' refusal by name; array_cat's form replaces its refusal",
+        "regexp_replace and regexp_substr of the empty pattern answer PostgreSQL's",
+        "regexp_replace's Nth match from start of an empty-matching pattern searches as PostgreSQL",
+        "A streamed DIRECT read converts its batches as a whole read does",
+        "Read PostgreSQL's regex escapes as PostgreSQL does before RE2",
+        "ASCII digits in regex escapes; tests follow the RE2 form",
+        "Substring of a pattern, SIMILAR TO, the Nth match's pattern, column patterns and leftmost-first matches read as PostgreSQL does",
+        "The catalog's regex functions read their pattern as PostgreSQL does",
+        "Literal readers raise PostgreSQL's range errors; numerics held to 38 digits each side",
+        "PostgreSQL's longest match where RE2 chooses another, and six-argument regexp_replace",
+        "A constant pattern of regexp_replace from a start is read where its checks pass; stale regex tests follow the RE2 form",
+        "Hold dates and timestamps outside 1900..2299 in calls of literals",
+        "A constant range past a far bound raises 22000 first; measured and expected follow the hold",
+        "A pattern that can match the empty text is searched as PostgreSQL searches it",
+        "Money times or divided by a NaN or infinite float raises 22003, not CH407",
+        "Money times or divided by a float with a NULL argument answers NULL",
+        "Scale is the Decimal type's; mod reads its literal arguments",
+        "One DIRECT Arrow conversion for every read; DateTime in the server type's unit",
+        "Engine integration tests on ClickHouse 26.10",
+        "Two result columns of one name answer as PostgreSQL's"
       ]
     },
     {
-      "scope": "code-sources",
+      "scope": "commands",
       "entries": [
-        "@discover relationships, call warnings, credentials as secret references"
-      ]
-    },
-    {
-      "scope": "codehost",
-      "entries": [
-        "A native connector host listens on loopback alone",
-        "DuckDB preserve_insertion_order=False with threads>=2 returns batches in parallel-completion order, breaking FETCH on a cursor without ORDER BY under CPU contention (xdist)"
-      ]
-    },
-    {
-      "scope": "codesource",
-      "entries": [
-        "A local Python worker reads its table arguments through a Flight listener minted for the call",
-        "The services PAT route refuses every bad token opaquely and serves the token's environment",
-        "Pgwire sidecar for dev-mode code sources",
-        "Write @discover relationships once both tables are registered; offer them in the registration review"
+        "A quoted SQL literal is read as its argument's declared type",
+        "Relation argument table names its served name, read governed"
       ]
     },
     {
       "scope": "compiler",
       "entries": [
-        "Judge a stored view's code-command table argument as the call's read",
-        "A code call's table read keeps the caller's relationship-guard setting"
+        "A window's or FILTER's call is named for its function, as FigureColname names it",
+        "A governed relation under a mixed-case alias is quoted with the qualifiers that read it"
       ]
     },
     {
       "scope": "conformance",
       "entries": [
-        "Documented limit as its own category in every conformance report",
-        "Functions edge counts carry documented limits, so base passed is the edge sides' sum",
-        "REST/OpenAPI, JSON:API, gRPC and MCP conformance runs",
-        "A value-free answer holds its NULLs and its types text forms",
-        "functions.json and polyfill docs from run 45453337906 at c82a9c938c",
+        "functions.json from run 45541980979 on 655b434255, nothing below the floor",
+        "A float's last-digits difference from an engine's math library is a documented difference",
+        "Take the two fixed clickhouse-server float cases off functions.json",
+        "Take the two fixed regexp_replace cases off functions.json",
         "mysql-family interval_out/intervaltypmodout refuse by name, not wrong answers",
-        "MySQL-family intervaltypmodout refuses both edges by name"
+        "clickhouse-server base passed 2091, edge served 1820 as run 45686505128 measured (dexp/dlog1 are documented differences, not passes)",
+        "Measured tables read each overload's samples; ClickHouse DESCRIBE in its driver"
       ]
     },
     {
       "scope": "cypher",
       "entries": [
-        "A sized numeric is its exact digit string on Cypher HTTP, the Neo4j Query API and NL jobs",
-        "A float literal is a DOUBLE, compared as written"
-      ]
-    },
-    {
-      "scope": "data-products",
-      "entries": [
-        "Demo contracts offer pet_analyst; a role reading nothing says so",
-        "Preview offer contracts as the acting role",
-        "The decision hook decides a cancel sent to a hook",
-        "Signed external decisions through the decision hook",
-        "Suggest a product from a listed table"
-      ]
-    },
-    {
-      "scope": "demo",
-      "entries": [
-        "A demo rebuild replaces only what its config declares; admin registrations survive a restart",
-        "A sandbox template keeps the full rebuild; a demo org's boot keeps admin work",
-        "customer360's entity resolution reads its tables over Flight; archive repacked",
-        "Local test cluster from the pinned pyspark sdist on PyPI"
+        "graph-schema names a junction by its registered table; Open as query e2e reads the prettified hand-off"
       ]
     },
     {
       "scope": "deploy",
       "entries": [
-        "Install the release's python dependency set on every node deploy-cloud pushes to"
+        "cloud-dev deploy installs a release from its own artifacts",
+        "Verify the cloud engine path with no account after a reset",
+        "Release deploy replaces a stack whose API is down",
+        "Release deploy runs the installer rendered from the tag's terraform",
+        "Release deploy rolls the shard to the release's engine images"
       ]
     },
     {
-      "scope": "direct",
+      "scope": "discovery",
       "entries": [
-        "Flight DIRECT, airport scan and replica read the driver's Arrow batches cast to registered types"
+        "Hybrid Score, key match, empty confidence, likely coincidence"
       ]
     },
     {
       "scope": "drivers",
       "entries": [
-        "Snowflake, Databricks and BigQuery read DIRECT results as Arrow",
-        "Athena reads DIRECT results as Arrow; an unreadable output location is refused",
-        "Athena reads no result file for a statement with no result set; an empty result is a typed empty Arrow table"
+        "ClickHouse reads DIRECT results as Arrow, each value the row read's"
       ]
     },
     {
-      "scope": "duckdb-ext",
+      "scope": "erd",
       "entries": [
-        "DuckDB installs outside the mirror; the fill reads only the mirror's layout"
+        "Node cap of 300 and the ERD filter"
       ]
     },
     {
-      "scope": "executor",
+      "scope": "functions",
       "entries": [
-        "DIRECT streams carry the driver Arrow batches end to end",
-        "Oracle DIRECT reads results as Arrow through fetch_df_all/fetch_df_batches",
-        "Oracle Arrow casts ROWID, UROWID, JSON and XMLTYPE in the database",
-        "Sized numerics exact in redirect JSON/NDJSON, CSV, and Parquet"
+        "Read a command's relation argument whole, held to the role's hard row cap",
+        "Hold a relation argument to the default row limit unless the role holds FULL_RESULTS"
       ]
     },
     {
-      "scope": "federation",
+      "scope": "geometric",
       "entries": [
-        "Roll back the SQLAlchemy runtime's held connection after a failed statement"
-      ]
-    },
-    {
-      "scope": "files",
-      "entries": [
-        "A glob table on a files source created in the admin restarts its server",
-        "Every start of a files server reads the glob tables the build recorded",
-        "A file pattern's files of more than one type are refused by name"
-      ]
-    },
-    {
-      "scope": "generated-plan",
-      "entries": [
-        "A sized numeric filter's shape is kept, its digits bound as their decimal"
+        "poly_contain is lseg_inside_poly's recursion on ClickHouse, DuckDB and Trino; length of a shape by its type; ClickHouse bounding box"
       ]
     },
     {
       "scope": "graph",
       "entries": [
-        "One label's or relationship's refused read is its own entry, never the whole answer",
-        "Show each relationship type auto-impute could not read, with its reason"
+        "Apply an edge's restyled label room at once, so its label box is re-measured"
       ]
     },
     {
-      "scope": "graph-session",
+      "scope": "graph3d",
       "entries": [
-        "A region node starts hearing graph sessions once its state store is bound"
+        "Ontology All hops opens as a typed, bounded Cypher walk",
+        "Ontology opens as Cypher in every state; RETURN DISTINCT of graph values runs on PostgreSQL"
       ]
     },
     {
-      "scope": "graph-session-cache",
+      "scope": "integrate",
       "entries": [
-        "Stale G0 notification must not drop a fresh G0+1 copy",
-        "A stopped listener has closed its connection when stop returns"
+        "Tests and grid rows follow the merged ClickHouse stack"
       ]
     },
     {
-      "scope": "grpc",
+      "scope": "ontology",
       "entries": [
-        "A sized numeric parameter stays a double, as its GraphQL argument"
-      ]
-    },
-    {
-      "scope": "helm",
-      "entries": [
-        "Production sizing in values.yaml; minikube lane deploys lean ci-values.yaml"
-      ]
-    },
-    {
-      "scope": "i18n",
-      "entries": [
-        "Every locale's translation memory records the English its key was translated from",
-        "owner/steward strings follow the glossary; TM keys carry the locale prefix",
-        "Drop TM entries for the removed ownerPlaceholder and ownerRole keys"
-      ]
-    },
-    {
-      "scope": "install-host",
-      "entries": [
-        "Trino reads the install's files directory; a wildcard bind names localhost"
-      ]
-    },
-    {
-      "scope": "mcp",
-      "entries": [
-        "Route native tools through offered_tables and add table_registration gate",
-        "Hooks over the native tools change; requirements edits are the lead's",
-        "Polly reads the docs the app serves in every run mode"
-      ]
-    },
-    {
-      "scope": "metadata-export",
-      "entries": [
-        "An unreadable DQ checker table publishes as status unreadable"
-      ]
-    },
-    {
-      "scope": "mv",
-      "entries": [
-        "A view over a code command's call reads its table argument from its lowered SQL"
-      ]
-    },
-    {
-      "scope": "owner-j2j4",
-      "entries": [
-        "Every owner-row path rewrites object_owners; expiry ends owner rows"
-      ]
-    },
-    {
-      "scope": "owners",
-      "entries": [
-        "Test doubles follow the owners rewrite and the renamed seeded_domains",
-        "Owners reached through per-kind owners meta views",
-        "Owners views list named principals as entered with their kind; pages show them",
-        "Boot key pass skips computed owners views; hook test names its owner by a data_product_owner row",
-        "call.fetchall() on execute_core result in owned_objects"
-      ]
-    },
-    {
-      "scope": "packaging",
-      "entries": [
-        "Assets come from package repositories",
-        "Prune third-party test payload from the macOS runtime before signing",
-        "Bound every AppImage build download with retries and a named failure"
-      ]
-    },
-    {
-      "scope": "pgwire",
-      "entries": [
-        "char(n) is listed as bpchar; prove char/varchar typmods and JSON surfaces"
-      ]
-    },
-    {
-      "scope": "pip-path",
-      "entries": [
-        "Every host outside PyPI, Maven Central and npm is listed with its move; Swagger UI from npm"
+        "Open as query offers SPARQL wherever it offers the view's Cypher"
       ]
     },
     {
       "scope": "polly",
       "entries": [
-        "search_docs and read_doc read the shipped docs site",
-        "source-type descriptor, source_types tool and the no-secret-in-chat rule",
-        "Add owners/ownerRoles to RelationshipInput prompt; strip provisa-ui/ prefix in focused-tests CI"
+        "State how code functions are tagged (@table, @query, @command)"
       ]
     },
     {
       "scope": "polyfill",
       "entries": [
-        "ClickHouse forms the 24.3 server takes; rows state only real bounds",
-        "ClickHouse regexp_count of an empty match, replace and typed-NULL tests, pages",
-        "DuckDB float edges raise PostgreSQL's SQLSTATE",
-        "DuckDB literals past their type raise PostgreSQL's SQLSTATE",
-        "A TRY_CAST past its type answers NULL, not PostgreSQL's refusal",
-        "DuckDB arrays of more than one dimension read as PostgreSQL does",
-        "J2 refusals in their own module; interval past its type is 22008 in measured rows",
-        "DuckDB guards NULL and integer-extreme edges with PostgreSQL's answer",
-        "DuckDB answers PostgreSQL's infinite dates and timestamps",
-        "DuckDB answers PostgreSQL's text and character edges",
-        "DuckDB format() writes each value as its output function does",
-        "Add generated= to transpile() calls and add max_character to GRID",
-        "Regenerate polyfill pages; state max/min of character(n) as enforced"
+        "DuckDB timestamp edges answer or raise as PostgreSQL does",
+        "DuckDB's date-against-timestamp tweaks stated in the tweak guard; a statement sqlglot cannot read is left to the transpile",
+        "ClickHouse timestamptz_larger/smaller and isfinite answer edge literals exactly",
+        "DuckDB cot of a zero is infinity; an infinite instant's difference refused by name",
+        "An instant's difference is DuckDB's row alone; other dialects keep their own",
+        "regexp_replace g of an empty-matching pattern on ClickHouse searches as PostgreSQL",
+        "Engine and source hint rows in the grid and its pages",
+        "Area of a shape on DuckDB's whole path is geo_ops' row form, NaN and infinities included",
+        "DuckDB's Date wrong answers: extract and age of an infinity, interval scaling rounds half to even",
+        "DuckDB's sum(interval) past a field raises 22008; a mark in DuckDB's echoed cast column is no raise"
       ]
     },
     {
-      "scope": "relationships",
+      "scope": "provisa-graph",
       "entries": [
-        "A save of what is stored keeps its version"
+        "Each node role its own colour across kinds; sidebar legend in its view's canvas colours; ERD edges in the shared edge colour"
       ]
     },
     {
-      "scope": "release",
+      "scope": "regex",
       "entries": [
-        "DMG dry run: one plugin artifact upload, SDK tests in the project env, docs link",
-        "A dry run's app image stages the provisa-duckdb-ext wheels its own run built",
-        "Core images ship one asset per image under 2 GiB, with a sha256 manifest"
+        "An empty match where a non-empty one ended is replaced as PostgreSQL replaces it on DuckDB, Trino and openGauss"
       ]
     },
     {
-      "scope": "release-gate",
+      "scope": "registration",
       "entries": [
-        "Accept a suite's green run from an ancestor when every later commit is docs-only or proved by its targeted runs",
-        "The release notes the UI bundles count as documentation, so a re-cut accepts the previous cut's notes commit"
+        "Refuse a column typed as NULL"
       ]
     },
     {
-      "scope": "setup",
+      "scope": "sandbox",
       "entries": [
-        "setup.sh checks and installs the dev toolchain at the dev container pins",
-        "macOS without Homebrew installs Node and Go from pinned tarballs, offers Homebrew for Docker"
+        "Suspend the idle sandbox VM and detect a down VM in seconds"
       ]
     },
     {
-      "scope": "smoke",
+      "scope": "security",
       "entries": [
-        "Register the parquet table where Trino's file catalog exposes it (main.products)"
+        "Default read roles org setting; restriction cell compares with it"
       ]
     },
     {
-      "scope": "sources",
+      "scope": "telemetry",
       "entries": [
-        "Stripe and Shopify are brands only; drop their SourceType stubs",
-        "The site picker reads the descriptor; Spark counted in the docs index and the tour",
-        "Form builders read keys, flags, choices and defaults from the source-type descriptor",
-        "The remaining inline builders read their keys from the source-type descriptor"
-      ]
-    },
-    {
-      "scope": "spark",
-      "entries": [
-        "Org default Spark cluster setting, connection test, admin tab; unit tests",
-        "Polly entry for /admin/spark-cluster; probe through the grpc owner; generic secret name in a message",
-        "Hold the cluster connection test to sandbox egress before any dial",
-        "The demo's Spark Connect server is checked ready on loopback, not through probe",
-        "The script validation panel in 12 locales",
-        "Spark is a built-in source type in the Code group; cluster as structured fields",
-        "Register spark code loader so replica uses function path not engine"
-      ]
-    },
-    {
-      "scope": "sparql",
-      "entries": [
-        "SPARQL Update session objects in the Cypher session tables",
-        "Reasoner as a precompiled Maven Central jar on jdk4py's Java",
-        "Reads of session objects; WITH, USING, DELETE WHERE and GRAPH in WHERE on session graphs",
-        "RDF export test stub reads the SessionRead; refresh sparql expected list from run 45191380582",
-        "A session property of many values answers one solution per value; a variable in several graphs joins across them",
-        "Refuse a reasoner source reading its own tables' output",
-        "A sparql source reads its endpoint under its declared credential"
-      ]
-    },
-    {
-      "scope": "surface",
-      "entries": [
-        "role_tables reads visibility through _build_visible_tables; role-surface stand-in finds its tables"
-      ]
-    },
-    {
-      "scope": "tables",
-      "entries": [
-        "Suggest dialog's tables field is long, tests wait for the opened dialog",
-        "suggestion-count badge per table opens its suggestions"
-      ]
-    },
-    {
-      "scope": "test-setup",
-      "entries": [
-        "Polyfill Range.getClientRects for CodeMirror in jsdom; guard bindStorageScope/bindViewer for node env; stub useAuth in openapiBrand and wikidata tests"
+        "No compaction removal while a query may open a landed trace file"
       ]
     },
     {
       "scope": "transpiler",
       "entries": [
-        "PostgreSQL's array dimensions only for client SQL; graph IR keeps nested lists",
-        "Every caller states the statement's origin; generated has no default",
-        "DuckDB reads and writes dates and timestamps BC as PostgreSQL does",
-        "DuckDB's BC year correction leaves an interval's years and to_char's ISO year alone",
-        "DuckDB's to_char reads ISO's year from PostgreSQL's EXTRACT",
-        "DuckDB's year-of-era form lives in pg_literals, which the code image carries",
-        "Use provisa_raise in _said_refusal so MySQL-family dialects raise instead of answering '0'",
-        "Revert _said_refusal to CAST approach; drop 7 stale psycopg expected failures",
-        "Folded refusal raises by engine capability, CAST where provisa_raise is absent"
+        "Folded refusal raises by engine capability, CAST where provisa_raise is absent",
+        "Integer forms' unchosen branches are total on embedded ClickHouse",
+        "Mod and gcd of integers and mod of numerics answer or raise as PostgreSQL on ClickHouse",
+        "Type I/O reads time 24:00:00, timetz offsets to 15:59 and dates BC; 24:00:00 reaches the client",
+        "An unaliased polyfilled column is named as PostgreSQL names it: ?column? for an operator, the type for a cast"
       ]
     },
     {
       "scope": "ui",
       "entries": [
-        "File Crawler Path / Glob takes the long field width, its hint behind (?)",
-        "Relationship panel links its source, target and junction tables",
-        "Vite refuses to start naming a missing npm package",
-        "Connector script field in the code editor",
-        "Code source views in the code editor",
-        "Code source dialog links its language's reference section; /docs opens a page at a section",
-        "Remaining code fields in the code editor",
-        "Command read view shows SQL in the code editor",
-        "Polly reads and fills every code-editor field",
-        "Green r513 UI unit tests — useAuth stubs, namedOwners/owners fixtures, golden recapture, formRequiredGuard, oneTableSqlName",
-        "SparkClusterFields and SuggestProductModal validate on click"
-      ]
-    },
-    {
-      "scope": "",
-      "entries": [
-        "Free worker lane on cursor close and exit sidecar on bridge EOF",
-        "Shutdown bridge socket before close so sidecar sees EOF on Linux",
-        "r513 integration blockers — bulk_copy INTRANS, domain-alias collision, and test fixes",
-        "Spark setup values on the request's loop, perf ClickHouse 26, test drift to/2219/2135 and glob serving"
+        "Open a GraphQL query handed to the explorer prettified",
+        "Graph detail panel hides and shows by its edge handle",
+        "Command Visible To fields are the multi-select of the org's roles",
+        "A saved or deleted command rereads what the role is served",
+        "Command Returns shows its dataset's shape",
+        "Page header actions overflow into a (...) menu; one (?) per page header",
+        "A query forwarded into the Cypher explorer always runs",
+        "A write CALL or a query with parameter placeholders opens unrun in Cypher and SPARQL",
+        "Open every docs link in a new tab through DocsLink",
+        "The Cypher frame's stats view scrolls inside the frame",
+        "Product map is an icon-only header command",
+        "The role inheritance graph drawn as before: one box per role listing its capabilities",
+        "Every shared graph draws compact nodes",
+        "Graphs open at no more than natural size; a group is as wide as its title",
+        "Review samples finish button reads Reviewed data",
+        "Source detail panel tabs: Overview, Settings, Governance",
+        "Profiler settings take their section on the field, per the form guard",
+        "Read grants cells name granted roles as chips, +N lists inheriting roles, three rows tall",
+        "Read grants cell cap uses the chip height itself; the badge height var is scoped to the badge",
+        "A field (?) closes on Escape from its icon",
+        "Read grants cell links each role name to its role",
+        "A column role list is a restriction, labelled Restricted to",
+        "A restriction admitting only the default readers shows nothing",
+        "Ontology page head overflows its commands into (...) like every page",
+        "Every dropdown shows at most 100 options and says when more match",
+        "The more-match hint in every locale",
+        "Point grants docs targets at \"Read constraints and grants\"; link default read roles help",
+        "Discover suggestions show Score, Key match, Confidence, Jev; tick by the hybrid"
       ]
     }
   ]

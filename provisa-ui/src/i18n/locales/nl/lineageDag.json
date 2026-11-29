@@ -16,6 +16,7 @@
     "expandAll": "Alle datasets uitvouwen",
     "collapseAll": "Alle datasets samenvouwen",
     "enlarge": "Vergroten",
-    "stats": "{{columns}} kolommen · {{edges}} lijnen"
+    "stats": "{{columns}} kolommen · {{edges}} lijnen",
+    "filterPlaceholder": "Filteren op relatie of kolom"
   }
 }

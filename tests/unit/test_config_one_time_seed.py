@@ -958,6 +958,59 @@ async def test_a_demo_rebuild_of_an_unchanged_config_changes_nothing(db):
     assert _given(await _model(db)) == _given(first)
 
 
+async def test_a_demo_rebuild_replaces_its_source_s_earlier_registration_of_a_renamed_table(db):
+    """REQ-1919 (DEMO ORGANISATIONS ARE THEIR CONFIG): a source's table registered before under
+    one table name (an earlier release's seed, or another engine's naming, REQ-471) and declared
+    now under another, publishing the same name, is the same table: the rebuild replaces the
+    earlier registration in place, keeping its id, rather than refusing a clash with it."""
+    from provisa.core.config_loader import rebuild_from_config
+
+    def raw(table: str) -> dict:
+        return _raw(
+            tables=[_table(table, alias="animal_breed"), _table("customers")],
+            relationships=[
+                {**_ORDERS_TO_CUSTOMERS, "source_table_id": "animal_breed"},
+            ],
+        )
+
+    async with db.acquire() as conn:
+        await rebuild_from_config(parse_config_dict(raw("animal_breed")), conn)
+    (before,) = [
+        r for r in await _rows(db, "registered_tables", "id", "table_name") if r[1] != "customers"
+    ]
+    async with db.acquire() as conn:
+        await rebuild_from_config(parse_config_dict(raw("animalBreed")), conn)
+    assert await _rows(db, "registered_tables", "id", "table_name", "alias") == sorted(
+        [(before[0], "animalBreed", "animal_breed")]
+        + [
+            r
+            for r in await _rows(db, "registered_tables", "id", "table_name", "alias")
+            if r[1] == "customers"
+        ]
+    )
+    assert await _rows(db, "relationships", "id") == [("orders-to-customers",)]
+
+
+async def test_a_demo_rebuild_still_refuses_two_sources_publishing_one_name(db):
+    """A rebuild replaces only a source's own earlier registration: a table of another source
+    publishing the same name in the same domain is a second table, refused by name."""
+    from provisa.core.config_loader import rebuild_from_config
+
+    async with db.acquire() as conn:
+        await rebuild_from_config(
+            parse_config_dict(_raw(sources=("cfg", "old"), tables=[_table("orders")])), conn
+        )
+    before = await _model(db)
+    other = {**_table("orders"), "source_id": "old"}
+    with pytest.raises(config_loader.PublishedNameClash) as err:
+        async with db.acquire() as conn:
+            await rebuild_from_config(
+                parse_config_dict(_raw(sources=("cfg", "old"), tables=[other])), conn
+            )
+    assert "cfg.public.orders" in str(err.value) and "old.public.orders" in str(err.value)
+    assert await _model(db) == before
+
+
 # --- Kafka sources are model ----------------------------------------------------------------------
 
 

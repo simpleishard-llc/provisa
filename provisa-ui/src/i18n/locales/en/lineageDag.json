@@ -16,6 +16,7 @@
     "expandAll": "Expand all datasets",
     "collapseAll": "Collapse all datasets",
     "enlarge": "Enlarge",
-    "stats": "{{columns}} columns · {{edges}} edges"
+    "stats": "{{columns}} columns · {{edges}} edges",
+    "filterPlaceholder": "Filter by relation or column"
   }
 }

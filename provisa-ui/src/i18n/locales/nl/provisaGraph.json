@@ -28,6 +28,9 @@
       "tag": "Tag",
       "more": "Meer",
       "role": "Rol"
-    }
+    },
+    "overCap": "Deze weergave bevat {{count}} knooppunten, meer dan de {{cap}} die de graaf tekent. Selecteer minder domeinen of gebruik het filter.",
+    "overCapDomains": "Domeinen selecteren",
+    "overCapFilter": "Filteren"
   }
 }

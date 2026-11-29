@@ -113,6 +113,7 @@ import {
   ListTable,
   ListHead,
   ListGroupRow,
+  ListPager,
   ListRow,
   ListEmpty,
 } from "../components/list/ListTable";
@@ -337,8 +338,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const tabParam = searchParams.get("tab");
   const linkedColumnTab =
     tabParam && (COLUMN_TABS as string[]).includes(tabParam) ? (tabParam as ColumnTab) : undefined;
-  const [page, setPage] = useState(0);
-  const PAGE_SIZE = 50;
   // REQ-1940: sort and group are the shared list mechanism.
   const filteredTables = shownBy(listableTables, tableNarrowings);
   const listColumns = useMemo<ListColumn<RegisteredTable>[]>(
@@ -563,9 +562,10 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   }, []);
 
   // Reset pagination when filters change
+  const resetPage = sortGroup.setPage;
   useEffect(() => {
-    setPage(0);
-  }, [tableSearch, checkedDomains, groupBy]);
+    resetPage(0);
+  }, [tableSearch, checkedDomains, groupBy, resetPage]);
 
   // REQ-1592: send the page's domain filter along, so the workbook covers what the page shows. A
   // selection of every domain is no selection at all — omitting the parameter then leaves the
@@ -1443,10 +1443,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                 />
                 <Table.Tbody>
                   {(() => {
-                    const items =
-                      groupBy.length === 0
-                        ? sortGroup.items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-                        : sortGroup.items;
+                    const items = sortGroup.paged;
 
                     if (items.length === 0) {
                       return (
@@ -1701,51 +1698,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                 </Table.Tbody>
               </ListTable>
 
-              {(() => {
-                const filtered = regionTables;
-                if (groupBy.length > 0) return null;
-                const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-                if (totalPages === 1) return null;
-                return (
-                  <Group gap="sm" justify="flex-end" py="sm">
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={translate("tablesPage.firstPage")}
-                      onClick={() => setPage(0)}
-                      disabled={page === 0}
-                    >
-                      «
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={translate("tablesPage.prevPage")}
-                      onClick={() => setPage((p) => p - 1)}
-                      disabled={page === 0}
-                    >
-                      ‹
-                    </ActionIcon>
-                    <Text fz="sm">
-                      {translate("tablesPage.pageOf", { page: page + 1, totalPages })}
-                    </Text>
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={translate("tablesPage.nextPage")}
-                      onClick={() => setPage((p) => p + 1)}
-                      disabled={page >= totalPages - 1}
-                    >
-                      ›
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={translate("tablesPage.lastPage")}
-                      onClick={() => setPage(totalPages - 1)}
-                      disabled={page >= totalPages - 1}
-                    >
-                      »
-                    </ActionIcon>
-                  </Group>
-                );
-              })()}
+              <ListPager state={sortGroup} />
 
               {/* REQ-2153: what other domains list -- names only, nothing more about them. */}
               {!viewsOnly && <ListedNamesBlock listed={listedNames} />}

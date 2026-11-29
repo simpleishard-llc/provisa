@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Eén import, en het werkt",
-        "description": "Admin › Import las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolombeperkingen en schrijfrechten. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
+        "description": "Admin › Import las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolombeperkingen en schrijfacties. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
       },
       "hasuramigrationTables": {
         "title": "De tabellen, zoals de app ze kende",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "De dagelijkse trigger",
-        "description": "Elke ochtend voert een geplande trigger de beoordeling uit en schrijft de rijen van die dag naar de beoordelingsgeschiedenis. Hij schrijft via dezelfde gegovernde pipeline als elke opdracht, met de schrijfrechten van zijn rol."
+        "description": "Elke ochtend voert een geplande trigger de beoordeling uit en schrijft de rijen van die dag naar de beoordelingsgeschiedenis. Hij schrijft via dezelfde gegovernde pipeline als elke opdracht, met de schrijfbeperking van zijn rol."
       },
       "cloudpolicyTrend": {
         "title": "Veertien dagen geschiedenis",

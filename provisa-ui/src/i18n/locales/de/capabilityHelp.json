@@ -39,7 +39,7 @@
     "dq_read": "Datenqualitätsprüfungen und ihre Ergebnisse lesen.",
     "dq_rw": "Datenqualitätsprüfungen, Erwartungen und Zusagen verwalten.",
     "ignore_relationships": "Tabellen verknüpfen, für die keine genehmigte Beziehung besteht.",
-    "write": "Daten schreiben, wo die Rolle eine Schreibberechtigung hat.",
+    "write": "Daten schreiben, wo eine Schreibbeschränkung die Rolle nennt.",
     "command_execution": "Die dieser Rolle zugewiesenen Befehle in den von ihr aufgeführten Domänen ausführen.",
     "no_aggregations": "Dieser Rolle Aggregatabfragen entziehen.",
     "data_residency": "Für die aufgeführten Regionen festlegen, wo die Daten einer Tabelle, einer Quelle oder einer materialisierten View liegen.",

@@ -26,10 +26,11 @@ The SELECT answers what the statement does when the SPARQL front end reads it ba
 - An inline property map on a node is the equality it means in a read, which the Cypher parser has
   already written into its match's WHERE (provisa.cypher.parser.with_inline_conditions).
 - A whole node returned is its subject IRI; a relationship variable returned is its type's
-  predicate IRI, BOUND beside its triple. A relationship variable of several types, or one an
-  OPTIONAL MATCH binds, is one branch per type, each the statement's patterns with that type's
-  triple, joined by UNION; an OPTIONAL one adds the branch where no type matched (FILTER NOT
-  EXISTS of each). It is the statement's last step, and the only OPTIONAL one.
+  predicate IRI, BOUND beside its triple, inside the group that matches it (an OPTIONAL's own,
+  unbound where it matched nothing). A relationship variable of several types is one branch per
+  type, each the statement's patterns with that type's triple, joined by UNION; an OPTIONAL one
+  adds the branch where no type matched (FILTER NOT EXISTS of each). It is the statement's last
+  step; after an OPTIONAL MATCH, its nodes are new or bound by the required patterns.
 - A variable-length relationship with no variable, in a statement whose rows are DISTINCT, is a
   property path: its types an alternative, each walked as written (``^`` against its direction,
   both ways when undirected), repeated within its bounds -- ``min`` steps, then each step to
@@ -401,15 +402,15 @@ def _holds_map(e: object) -> bool:
 
 def _branched_rel(step: MatchStep) -> RelPattern | None:
     """The relationship variable of ``step`` the query branches on, if one is: one of several
-    types, or any in an OPTIONAL MATCH (a BIND inside an OPTIONAL group is no exact form here)."""
-    optional = bool(step.matches) and all(m.optional for m in step.matches)
+    types. One of one type is its predicate, BOUND inside the group that matches it -- an
+    OPTIONAL's own, where no match leaves it unbound, as Cypher's null (REQ-2136)."""
     found = [
         rel
         for m in step.matches
         if isinstance(m.pattern, PathPattern)
         for rel in m.pattern.rels
         if rel.variable is not None
-        and (len(rel.types) > 1 or optional)
+        and len(rel.types) > 1
         and rel.path is None
         and not rel.variable_length
     ]
@@ -496,14 +497,33 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
                 raise SparqlExportRefused(
                     "A relationship variable branched on before the statement's last step"
                 )
-            if seen_optional:
+            # After an OPTIONAL MATCH a branch repeats the groups before it, OPTIONALs and all:
+            # exact while it joins them by what the required patterns bind alone.
+            if seen_optional and any(
+                var in p.group and p.group[var] is not p.main
+                for m in step.matches
+                if isinstance(m.pattern, PathPattern)
+                for var in (n.variable for n in m.pattern.nodes)
+            ):
                 raise SparqlExportRefused(
-                    "A relationship variable branched on after an OPTIONAL MATCH"
+                    "A relationship variable branched on from a node an earlier OPTIONAL MATCH "
+                    "binds"
                 )
             branched = (step, several)
             break
         if optional:
             seen_optional = True
+            # An OPTIONAL group joins what is outside it only by variables bound there: a node
+            # another OPTIONAL binds, unbound where that one matched nothing, would join any.
+            if any(
+                var in p.group and p.group[var] is not p.main
+                for m in step.matches
+                if isinstance(m.pattern, PathPattern)
+                for var in (n.variable for n in m.pattern.nodes)
+            ):
+                raise SparqlExportRefused(
+                    "An OPTIONAL MATCH from a node an earlier OPTIONAL MATCH binds"
+                )
             group = _Group()
             for m in step.matches:
                 p.pattern(m.pattern, group)

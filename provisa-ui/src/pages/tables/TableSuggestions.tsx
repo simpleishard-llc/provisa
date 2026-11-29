@@ -17,7 +17,15 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Loader, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
-import { ListEmpty, ListHead, ListRow, ListTable } from "../../components/list/ListTable";
+import {
+  ListEmpty,
+  ListHead,
+  ListItems,
+  ListPager,
+  ListRow,
+  ListTable,
+} from "../../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { tableSuggestions, type Suggestion } from "../../api/productSuggestions";
 import { errorText, keyOf, type SuggestedTable } from "./suggestionCounts";
 
@@ -82,10 +90,15 @@ export function TableSuggestionsModal({
   );
 }
 
+const NO_ROWS: Suggestion[] = [];
+const NO_COLUMNS: ListColumn<Suggestion>[] = [];
+
 function SuggestionsList({ table }: { table: SuggestedTable }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<Suggestion[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // REQ-2367: a long list pages like every list.
+  const state = useListSortGroup(rows ?? NO_ROWS, NO_COLUMNS, "table-suggestions");
   useEffect(() => {
     let live = true;
     tableSuggestions(table.domainId, table.tableName).then(
@@ -109,33 +122,41 @@ function SuggestionsList({ table }: { table: SuggestedTable }) {
   }
   if (rows === null) return <Loader size="sm" data-testid="table-suggestions-loading" />;
   return (
-    <ListTable testId="table-suggestions-list" minWidth={560}>
-      <ListHead
-        columns={[
-          t("suggestProduct.colWhen"),
-          t("suggestProduct.colBy"),
-          t("suggestProduct.colTables"),
-          t("suggestProduct.colReason"),
-        ]}
-      />
-      <Table.Tbody>
-        {rows.length === 0 ? (
-          <ListEmpty colSpan={4} testId="table-suggestions-empty">
-            {t("suggestProduct.none")}
-          </ListEmpty>
-        ) : (
-          rows.map((s) => (
-            <ListRow key={s.id} itemKey={s.id} testId={`table-suggestion-${s.id}`}>
-              <Table.Td style={{ whiteSpace: "nowrap" }}>
-                {new Date(s.created_at).toLocaleString()}
-              </Table.Td>
-              <Table.Td>{s.suggested_by}</Table.Td>
-              <Table.Td style={{ fontFamily: "monospace" }}>{s.tables.join(", ")}</Table.Td>
-              <Table.Td style={{ whiteSpace: "pre-wrap" }}>{s.reason}</Table.Td>
-            </ListRow>
-          ))
-        )}
-      </Table.Tbody>
-    </ListTable>
+    <>
+      <ListTable testId="table-suggestions-list" minWidth={560}>
+        <ListHead
+          columns={[
+            t("suggestProduct.colWhen"),
+            t("suggestProduct.colBy"),
+            t("suggestProduct.colTables"),
+            t("suggestProduct.colReason"),
+          ]}
+        />
+        <Table.Tbody>
+          {rows.length === 0 ? (
+            <ListEmpty colSpan={4} testId="table-suggestions-empty">
+              {t("suggestProduct.none")}
+            </ListEmpty>
+          ) : (
+            <ListItems
+              state={state}
+              colSpan={4}
+              rowKey={(s) => s.id}
+              render={(s) => (
+                <ListRow key={s.id} itemKey={s.id} testId={`table-suggestion-${s.id}`}>
+                  <Table.Td style={{ whiteSpace: "nowrap" }}>
+                    {new Date(s.created_at).toLocaleString()}
+                  </Table.Td>
+                  <Table.Td>{s.suggested_by}</Table.Td>
+                  <Table.Td style={{ fontFamily: "monospace" }}>{s.tables.join(", ")}</Table.Td>
+                  <Table.Td style={{ whiteSpace: "pre-wrap" }}>{s.reason}</Table.Td>
+                </ListRow>
+              )}
+            />
+          )}
+        </Table.Tbody>
+      </ListTable>
+      <ListPager state={state} />
+    </>
   );
 }

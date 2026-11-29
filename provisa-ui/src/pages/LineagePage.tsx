@@ -37,6 +37,8 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
 import { EditorView } from "@codemirror/view";
 import { LineageDag } from "../components/lineage/LineageDag";
+import { filterLineage } from "../components/lineage/lineage-filter";
+import { useUrlFilter } from "../components/list/useUrlFilter";
 import { columnDescriber } from "../components/lineage/column-descriptions";
 import { lineageLinks } from "../components/lineage/lineage-links";
 import { meetsRequirement } from "../lib/capabilities";
@@ -184,6 +186,12 @@ export function LineagePage(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deep-link params are read once, at mount
   }, []);
 
+  // REQ-2368: the lineage filter, in the URL as a list page's is; it narrows what is drawn.
+  const [lineageFilter, setLineageFilter] = useUrlFilter("lineageFilter");
+  const filtered = useMemo(
+    () => (graph ? filterLineage(graph, lineageFilter) : null),
+    [graph, lineageFilter],
+  );
   const cycles = graph?.cycles ?? [];
   const { colorScheme } = useMantineColorScheme();
   // Registered column descriptions, shown at the cursor over a field.
@@ -371,7 +379,7 @@ export function LineagePage(): React.ReactElement {
         </Alert>
       )}
 
-      {graph && graph.nodes.length > 0 && (
+      {graph && filtered && graph.nodes.length > 0 && (
         <Paper
           withBorder
           p="xs"
@@ -380,7 +388,9 @@ export function LineagePage(): React.ReactElement {
         >
           <div style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
             <LineageDag
-              graph={graph}
+              graph={filtered}
+              filter={lineageFilter}
+              onFilter={setLineageFilter}
               height="100%"
               stats
               describeColumn={describeColumn}
@@ -408,10 +418,12 @@ export function LineagePage(): React.ReactElement {
         data-testid="lineage-modal"
         flush
       >
-        {graph && (
+        {graph && filtered && (
           <div style={{ padding: "var(--mantine-spacing-xs)" }}>
             <LineageDag
-              graph={graph}
+              graph={filtered}
+              filter={lineageFilter}
+              onFilter={setLineageFilter}
               height="calc(90vh - 120px)"
               stats
               describeColumn={describeColumn}

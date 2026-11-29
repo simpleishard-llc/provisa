@@ -16,6 +16,7 @@
     "expandAll": "Alle Datensätze aufklappen",
     "collapseAll": "Alle Datensätze zuklappen",
     "enlarge": "Vergrößern",
-    "stats": "{{columns}} Spalten · {{edges}} Kanten"
+    "stats": "{{columns}} Spalten · {{edges}} Kanten",
+    "filterPlaceholder": "Nach Relation oder Spalte filtern"
   }
 }

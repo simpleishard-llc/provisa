@@ -26,7 +26,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ActionIcon, Checkbox, Code, Group, Stack, Table, Text } from "@mantine/core";
+import { ActionIcon, Checkbox, Code, Group, Pagination, Stack, Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, ArrowUpDown, Layers } from "lucide-react";
 import type { ListItem, ListSortGroup } from "./useListSortGroup";
@@ -465,7 +465,7 @@ export function ListItems<T>({
   render,
 }: {
   state: ListSortGroup<T>;
-  /** Defaults to every item; pass `pageItems(...)` to page. */
+  /** Defaults to the state's current page (REQ-2367). */
   items?: ListItem<T>[];
   colSpan: number;
   rowKey: (row: T) => string | number;
@@ -473,7 +473,7 @@ export function ListItems<T>({
 }) {
   return (
     <>
-      {(items ?? state.items).map((item) =>
+      {(items ?? state.paged).map((item) =>
         item.type === "header" ? (
           <ListGroupRow
             key={`grp-${item.key}`}
@@ -493,6 +493,25 @@ export function ListItems<T>({
         ),
       )}
     </>
+  );
+}
+
+/**
+ * REQ-2367: the one pager of every list. Draws nothing while the list fits one page. Goes under
+ * the list, outside its scroller.
+ */
+export function ListPager<T>({ state }: { state: ListSortGroup<T> }) {
+  if (state.pageCount <= 1) return null;
+  return (
+    <Group justify="flex-end" py="xs" data-testid={`${state.testPrefix}-pager`}>
+      <Pagination
+        withEdges
+        total={state.pageCount}
+        value={state.page + 1}
+        onChange={(p) => state.setPage(p - 1)}
+        size="sm"
+      />
+    </Group>
   );
 }
 

@@ -16,6 +16,7 @@
     "expandAll": "Développer tous les jeux de données",
     "collapseAll": "Réduire tous les jeux de données",
     "enlarge": "Agrandir",
-    "stats": "{{columns}} colonnes · {{edges}} arêtes"
+    "stats": "{{columns}} colonnes · {{edges}} arêtes",
+    "filterPlaceholder": "Filtrer par relation ou colonne"
   }
 }

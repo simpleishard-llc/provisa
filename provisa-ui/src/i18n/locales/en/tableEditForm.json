@@ -268,7 +268,7 @@
       "naming": "Naming",
       "type": "Type and keys",
       "access": "Read access",
-      "writeGrants": "Write grants",
+      "writeGrants": "Writes",
       "testing": "Testing",
       "errors": "{{count}} to fix"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "This query drops columns that are in use: {{columns}}. Saving it removes them with what uses them.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "a mask",
-    "sparqlQueryUse_grant": "a write grant",
+    "sparqlQueryUse_grant": "a write restriction",
     "sparqlQueryUse_relationship": "a relationship",
     "sparqlQueryDropAgree": "Drop these columns"
   }

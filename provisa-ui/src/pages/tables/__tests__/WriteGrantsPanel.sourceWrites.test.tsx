@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// The Write grants tab refers to the writes the source accepts (the API tab): a source that
+// The Writes tab refers to the writes the source accepts (the API tab): a source that
 // accepts none gets a note in place of an editor, and one that accepts some offers only those.
 
 import { describe, expect, it, vi } from "vitest";
