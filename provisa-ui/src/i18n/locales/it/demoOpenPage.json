@@ -13,7 +13,7 @@
     "serverStarting": "Il server demo si sta avviando…",
     "connecting": "Connessione al server…",
     "elapsed": "{{time}} finora",
-    "coldStart": "Una demo inattiva impiega circa cinque minuti ad avviarsi.",
+    "coldStart": "Una demo inattiva impiega circa un minuto ad avviarsi.",
     "gaveUp": "La demo non si è aperta in {{minutes}} minuti. Riprova più tardi."
   }
 }

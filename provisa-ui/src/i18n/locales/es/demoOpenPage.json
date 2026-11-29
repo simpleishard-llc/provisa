@@ -13,7 +13,7 @@
     "serverStarting": "El servidor de demostración se está iniciando…",
     "connecting": "Conectando con el servidor…",
     "elapsed": "{{time}} hasta ahora",
-    "coldStart": "Una demostración inactiva tarda unos cinco minutos en iniciarse.",
+    "coldStart": "Una demostración inactiva tarda alrededor de un minuto en iniciarse.",
     "gaveUp": "La demostración no se abrió en {{minutes}} minutos. Inténtelo de nuevo más tarde."
   }
 }

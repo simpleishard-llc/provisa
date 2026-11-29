@@ -13,7 +13,7 @@
     "serverStarting": "De demoserver wordt gestart…",
     "connecting": "Verbinding maken met de server…",
     "elapsed": "{{time}} tot nu toe",
-    "coldStart": "Een inactieve demo heeft ongeveer vijf minuten nodig om te starten.",
+    "coldStart": "Een inactieve demo heeft ongeveer een minuut nodig om te starten.",
     "gaveUp": "De demo is niet binnen {{minutes}} minuten geopend. Probeer het later opnieuw."
   }
 }

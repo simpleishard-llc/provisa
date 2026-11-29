@@ -13,7 +13,7 @@
     "serverStarting": "示範伺服器正在啟動…",
     "connecting": "正在連接伺服器…",
     "elapsed": "已用時 {{time}}",
-    "coldStart": "閒置的示範大約需要五分鐘才能啟動。",
+    "coldStart": "閒置的示範大約需要一分鐘才能啟動。",
     "gaveUp": "示範未能在 {{minutes}} 分鐘內開啟。請稍後再試。"
   }
 }
