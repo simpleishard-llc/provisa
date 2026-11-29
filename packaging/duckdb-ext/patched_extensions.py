@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 4191f049-e169-4389-b5a6-0ea8725001d8
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
