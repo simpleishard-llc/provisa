@@ -62931,7 +62931,7 @@
     \ time — the same kind of indirection `catalog_name_for_source` already does for CATALOG names (this\
     \ REQ's original bug 1) — not attempted in this pass.) [END SUPERSEDED BLOCK]\n(Amended 2026-09-17,\
     \ SPLUNK FIXED: the schema-naming mismatch above is fixed for real, upstream: 30th->31st Trino-reachable type. Two commits in the `kenstott/calcite` fork (a SEPARATE repo this session's local checkout\
-    \ lives in at /Volumes/main/Users/kennethstott/IdeaProjects/calcite, not tracked by provisa's own\
+    \ lives in at ~/IdeaProjects/calcite, not tracked by provisa's own\
     \ git history): 1. `28db96ca1` (splunk module): `SplunkDriver` now registers its Calcite schema under\
     \ a\n   configurable `schema`/`currentSchema` connection property (defaulting to \"splunk\"), instead\n\
     \   of the hardcoded literal it always used before, regardless of what was configured.\n2. `4a042e872` (trino-splunk module): the FIRST fix alone was not enough: Trino's Airlift-based\n   config binding\
@@ -65232,7 +65232,7 @@
     had NO CI coverage at all before this. Requirements CI only ever ran tests/features/''s BDD scenarios,
     never tests/unit/. Running the full suite in CI for the first time surfaced three real defects the
     never-run-in-CI state had hidden: (1) test_core_registration.py''s REQ-414 tests had the maintainer''s
-    own local absolute path ("/Volumes/main/Users/kennethstott/PycharmProjects/provisa/...") hardcoded instead of a REPO_ROOT-relative one, fixed to match test_infra_requirements.py''s own convention.
+    own local absolute path ("~/PycharmProjects/provisa/...") hardcoded instead of a REPO_ROOT-relative one, fixed to match test_infra_requirements.py''s own convention.
     (2) test_infra_requirements.py''s REQ-071 test asserted .claude/agents/requirements-tracker.md exists
     unconditionally, but .claude/ is deliberately never committed to this repo (a separate private checkout, see claude-dir-separate-repo), so a CI clone can never have it. Changed to skip with an explanation
     instead of failing. (3) test_cassandra_fetch.py imports provisa.cassandra.fetch unconditionally (no
