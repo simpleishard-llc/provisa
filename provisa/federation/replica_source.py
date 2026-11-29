@@ -153,7 +153,7 @@ def _registered_batch(
     safe cast, a cast that would change a value refused naming the column
     (``runtime_support.cast_arrow_column``). A column the replica holds as text (an unsized
     numeric, a time, an interval, a uuid) is the text :func:`~provisa.core.ir_arrow.arrow_value`
-    writes of the driver's own value (``stream.to_rows`` of that column alone), as the row read
+    writes of the driver's own value (that column of ``stream.to_rows`` of the batch), as the row read
     writes it: Arrow has no cast to that text for some (an interval) and another text for others
     (a time's microseconds). A registered column the driver's result does not carry is an error
     naming it."""
@@ -167,6 +167,10 @@ def _registered_batch(
             f"columns; it returned {batch.schema.names!r}"
         )
     arrays = []
+    # The driver's rows of the whole fetched batch, built once and only when a column is held as
+    # text: ``to_rows`` takes a batch as the driver fetched it, and a driver may build each column
+    # by its position in the result (ClickHouse converts by the result's DESCRIBE types).
+    rows: list[tuple] | None = None
     for i, (name, ir) in enumerate(columns):
         column = batch.column(name)
         target = schema.field(i).type
@@ -177,8 +181,10 @@ def _registered_batch(
             or pa.types.is_large_string(column.type)
             or pa.types.is_string_view(column.type)
         ):
-            values = [row[0] for row in stream.to_rows(batch.select([name]))]
-            arrays.append(pa.array([arrow_value(v, ir) for v in values], type=target))
+            built = rows if rows is not None else stream.to_rows(batch)
+            rows = built
+            at = batch.schema.get_field_index(name)
+            arrays.append(pa.array([arrow_value(row[at], ir) for row in built], type=target))
         else:
             arrays.append(cast_arrow_column(column, target, name))
     return pa.RecordBatch.from_arrays(arrays, schema=schema)
