@@ -14,21 +14,25 @@
 
 import { Checkbox } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import type { DocsTarget } from "../../components/docsTarget";
 import { FormField } from "../../components/form/FormLayout";
 
 export function DiscoverColumnsField({
   checked,
   onChange,
   help,
+  docs,
 }: {
   checked: boolean;
   onChange: (discover: boolean) => void;
   /** What ticking it does where it is shown: at registration, or at the editor's next save. */
   help: string;
+  /** The docs section that explains it where it is shown. */
+  docs: DocsTarget;
 }) {
   const { t } = useTranslation();
   return (
-    <FormField size="short" help={help}>
+    <FormField size="short" help={help} docs={docs}>
       <Checkbox
         checked={checked}
         onChange={(e) => onChange(e.currentTarget.checked)}

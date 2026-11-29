@@ -150,7 +150,11 @@ export function RepoIntegrationPanel({
       <FormLayout>
         {/* The check acts on the address beside it: one row, the button level with the box. */}
         <FieldGroup row>
-          <FormField size="long" help={t("environmentsTab.remoteHelp")}>
+          <FormField
+            size="long"
+            docs="environments/#the-git-projection"
+            help={t("environmentsTab.remoteHelp")}
+          >
             <TextInput
               label={t("environmentsTab.remoteLabel")}
               placeholder="https://${env:GIT_TOKEN}@github.com/acme/model.git"
@@ -231,7 +235,11 @@ export function RepoIntegrationPanel({
             </Alert>
           </FormField>
         )}
-        <FormField size="long" help={t("environmentsTab.webhookHelp")}>
+        <FormField
+          size="long"
+          docs="environments/#the-git-projection"
+          help={t("environmentsTab.webhookHelp")}
+        >
           <TextInput
             label={t("environmentsTab.webhookLabel")}
             placeholder="https://ci.example.com/hooks/provisa"

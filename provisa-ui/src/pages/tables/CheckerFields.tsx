@@ -47,7 +47,11 @@ export function CheckerFields(props: CheckerFieldsProps) {
         </div>
       </FormField>
       {/* REQ-1443: each scan appends its results; the table scans every this many seconds. */}
-      <FormField help={t("registerTableForm.dqScanIntervalHint")} size="short">
+      <FormField
+        docs="sources/#data-quality-checkers"
+        help={t("registerTableForm.dqScanIntervalHint")}
+        size="short"
+      >
         <NumberInput
           data-testid="register-table-dq-scan-interval"
           label={t("registerTableForm.dqScanIntervalLabel")}

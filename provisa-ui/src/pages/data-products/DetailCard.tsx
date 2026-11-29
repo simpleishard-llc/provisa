@@ -12,9 +12,9 @@
 // when its row in the contracts list is open (REQ-2158).
 
 import React from "react";
-import { ActionIcon, Group, Text } from "@mantine/core";
-import { CircleHelp } from "lucide-react";
-import { Tip } from "../../components/Tip";
+import { Group, Text } from "@mantine/core";
+import type { DocsTarget } from "../../components/docsTarget";
+import { FieldHelp } from "../../components/form/FieldHelp";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 
 // A card in the masonry: kept whole within its column.
@@ -47,7 +47,8 @@ export function DetailCard({
 }: {
   section: string;
   label: string;
-  hint?: string;
+  /** What the card holds, behind (?), and the docs section that explains it. */
+  hint?: { text: string; docs: DocsTarget };
   testId: string;
   tourId?: string;
   wide?: boolean;
@@ -56,33 +57,11 @@ export function DetailCard({
   const heading = (
     <Group gap="xs" wrap="nowrap" component="span">
       <span>{label}</span>
-      {hint && (
-        <Tip text={hint}>
-          <ActionIcon
-            component="span"
-            variant="subtle"
-            color="gray"
-            size="xs"
-            role="button"
-            tabIndex={0}
-            aria-label={hint}
-            data-testid={`${testId}-hint`}
-            // The icon sits in the heading; using it must not also open or close the card.
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <CircleHelp size={14} aria-hidden />
-          </ActionIcon>
-        </Tip>
-      )}
+      {hint && <FieldHelp text={hint.text} docs={hint.docs} testId={`${testId}-hint`} />}
     </Group>
   );
   return (
-    <div
-      style={wide ? CARD_WIDE : CARD_IN_COLUMN}
-      data-tour={tourId}
-      data-testid={testId}
-    >
+    <div style={wide ? CARD_WIDE : CARD_IN_COLUMN} data-tour={tourId} data-testid={testId}>
       <Collapsibles id={`data-product.${section}`}>
         <CollapsibleItem value={section} title={heading} controlTestId={`${testId}-toggle`}>
           <div style={CARD_BODY}>{children}</div>

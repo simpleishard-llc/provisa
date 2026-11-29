@@ -27,7 +27,7 @@ export function QdrantFields({ form, setForm, fields, setFields }: Props) {
   return (
     <>
       <FieldGroup>
-        <FormField size="long" help={t("qdrantFields.urlHint")}>
+        <FormField size="long" docs="sources/#qdrant" help={t("qdrantFields.urlHint")}>
           <TextInput
             required
             label={t("qdrantFields.url")}
@@ -37,7 +37,7 @@ export function QdrantFields({ form, setForm, fields, setFields }: Props) {
             data-testid="qdrant-url"
           />
         </FormField>
-        <FormField size="medium" help={t("qdrantFields.apiKeyHint")}>
+        <FormField size="medium" docs="sources/#qdrant" help={t("qdrantFields.apiKeyHint")}>
           <PasswordInput
             label={t("qdrantFields.apiKey")}
             value={form.password}
@@ -46,7 +46,7 @@ export function QdrantFields({ form, setForm, fields, setFields }: Props) {
           />
         </FormField>
       </FieldGroup>
-      <FormField size="medium" help={t("qdrantFields.grpcHint")}>
+      <FormField size="medium" docs="sources/#qdrant" help={t("qdrantFields.grpcHint")}>
         <Checkbox
           label={t("qdrantFields.grpc")}
           checked={fields.qdrant_grpc === "true"}

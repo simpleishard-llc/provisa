@@ -99,7 +99,11 @@ export function EntryFields({
   );
 
   const secretField = (field: SyncSecretField, label: string, isSet: boolean) => (
-    <FormField help={t("syncingTab.secretHelp")} size="medium">
+    <FormField
+      docs="metadata-export/#configuration"
+      help={t("syncingTab.secretHelp")}
+      size="medium"
+    >
       <PasswordInput
         label={label}
         data-testid={`syncing-${field.replace(/_/g, "-")}`}
@@ -115,7 +119,11 @@ export function EntryFields({
     if (entry.provider === DATAZONE)
       return (
         <>
-          <FormField help={t("syncingTab.awsRegionHelp")} size="short">
+          <FormField
+            docs="metadata-export/#configuration"
+            help={t("syncingTab.awsRegionHelp")}
+            size="short"
+          >
             <TextInput
               label={t("syncingTab.awsRegion")}
               data-testid="syncing-aws-region"
@@ -123,7 +131,11 @@ export function EntryFields({
               onChange={(e) => onChange({ aws_region: e.currentTarget.value })}
             />
           </FormField>
-          <FormField help={t("syncingTab.datazoneDomainIdHelp")} size="medium">
+          <FormField
+            docs="metadata-export/#configuration"
+            help={t("syncingTab.datazoneDomainIdHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("syncingTab.datazoneDomainId")}
               data-testid="syncing-datazone-domain-id"
@@ -164,7 +176,11 @@ export function EntryFields({
         </FormField>
         {entry.provider === "dataplex" && (
           <>
-            <FormField help={t("syncingTab.gcpProjectHelp")} size="medium">
+            <FormField
+              docs="metadata-export/#configuration"
+              help={t("syncingTab.gcpProjectHelp")}
+              size="medium"
+            >
               <TextInput
                 label={t("syncingTab.gcpProject")}
                 data-testid="syncing-gcp-project"
@@ -172,7 +188,11 @@ export function EntryFields({
                 onChange={(e) => onChange({ gcp_project: e.currentTarget.value })}
               />
             </FormField>
-            <FormField help={t("syncingTab.gcpLocationHelp")} size="short">
+            <FormField
+              docs="metadata-export/#configuration"
+              help={t("syncingTab.gcpLocationHelp")}
+              size="short"
+            >
               <TextInput
                 label={t("syncingTab.gcpLocation")}
                 data-testid="syncing-gcp-location"
@@ -239,7 +259,11 @@ export function EntryFields({
     isCatalog && exportsTo(entry.direction) ? (
       <>
         {/* REQ-2152: a catalog is sent exactly what the role it is published as reads. */}
-        <FormField help={t("syncingTab.roleHelp")} size="medium">
+        <FormField
+          docs="metadata-export/#configuration"
+          help={t("syncingTab.roleHelp")}
+          size="medium"
+        >
           <Select
             label={t("syncingTab.role")}
             data-testid="syncing-role"
@@ -252,7 +276,11 @@ export function EntryFields({
           />
         </FormField>
         {entry.provider === DATAZONE && (
-          <FormField help={t("syncingTab.datazoneProjectIdHelp")} size="medium">
+          <FormField
+            docs="metadata-export/#configuration"
+            help={t("syncingTab.datazoneProjectIdHelp")}
+            size="medium"
+          >
             <TextInput
               label={t("syncingTab.datazoneProjectId")}
               data-testid="syncing-datazone-project-id"
@@ -263,7 +291,11 @@ export function EntryFields({
         )}
         {entry.provider === UNITY_CATALOG && (
           <FormChecks>
-            <FormField help={t("syncingTab.deltaShareHelp")} size="long">
+            <FormField
+              docs="metadata-export/#configuration"
+              help={t("syncingTab.deltaShareHelp")}
+              size="long"
+            >
               <Checkbox
                 label={t("syncingTab.deltaShare")}
                 data-testid="syncing-delta-share"
@@ -279,7 +311,11 @@ export function EntryFields({
   return (
     <>
       <FormIdentifiers>
-        <FormField help={t("syncingTab.nameHelp")} size="medium">
+        <FormField
+          docs="metadata-export/#configuration"
+          help={t("syncingTab.nameHelp")}
+          size="medium"
+        >
           <TextInput
             label={t("syncingTab.name")}
             data-testid="syncing-name"
@@ -290,7 +326,11 @@ export function EntryFields({
           />
         </FormField>
       </FormIdentifiers>
-      <FormField help={t("syncingTab.typeHelp")} size="medium">
+      <FormField
+        docs="metadata-export/#configuration"
+        help={t("syncingTab.typeHelp")}
+        size="medium"
+      >
         <Select
           label={t("syncingTab.type")}
           data-testid="syncing-type"
@@ -324,7 +364,11 @@ export function EntryFields({
           }}
         />
       </FormField>
-      <FormField help={t("syncingTab.directionHelp")} size="medium">
+      <FormField
+        docs="metadata-export/#configuration"
+        help={t("syncingTab.directionHelp")}
+        size="medium"
+      >
         <Select
           label={t("syncingTab.direction")}
           data-testid="syncing-direction"
@@ -352,7 +396,11 @@ export function EntryFields({
           />
         </FormField>
       )}
-      <FormField help={t("syncingTab.domainsHelp")} size="long">
+      <FormField
+        docs="metadata-export/#configuration"
+        help={t("syncingTab.domainsHelp")}
+        size="long"
+      >
         <MultiSelect
           label={t("syncingTab.domains")}
           data-testid="syncing-domains"
@@ -377,7 +425,11 @@ export function EntryFields({
         </>
       )}
       {isCatalog && importsFrom(entry.direction) && (
-        <FormField help={t("syncingTab.importCronHelp")} size="medium">
+        <FormField
+          docs="metadata-export/#configuration"
+          help={t("syncingTab.importCronHelp")}
+          size="medium"
+        >
           <TextInput
             label={t("syncingTab.importCron")}
             data-testid="syncing-import-cron"

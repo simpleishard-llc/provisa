@@ -285,6 +285,7 @@ export function WikidataRegisterForm(props: Props) {
           {props.identifiers}
           <FormField
             size="long"
+            docs="sources/#wikidata"
             help={t("wikidataRegister.startersHint")}
             data-testid="wikidata-starters-field"
           >

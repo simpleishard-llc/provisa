@@ -189,7 +189,11 @@ export function GoogleWorkspaceFields({ sourceId, fields, setFields }: Props) {
   const where = `${t("navBar.groupAdmin")} › ${t("navBar.itemEmail")}`;
   return (
     <>
-      <FormField help={t("googleWorkspaceFields.whoseHelp")} size="medium">
+      <FormField
+        docs="sources/#google-workspace-and-microsoft-365"
+        help={t("googleWorkspaceFields.whoseHelp")}
+        size="medium"
+      >
         <Select
           label={t("googleWorkspaceFields.whose")}
           data={[

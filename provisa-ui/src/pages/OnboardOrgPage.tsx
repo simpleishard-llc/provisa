@@ -552,7 +552,11 @@ export function OnboardOrgPage() {
           {mode === "create" ? (
             <FormLayout component="form" onSubmit={handleCreate}>
               <FormIdentifiers>
-                <FormField size="medium" help={t("onboardOrg.orgIdDesc")}>
+                <FormField
+                  size="medium"
+                  docs="features/#organizations"
+                  help={t("onboardOrg.orgIdDesc")}
+                >
                   <TextInput
                     id="onboard-org-id"
                     data-testid="onboard-org-id"
@@ -574,7 +578,11 @@ export function OnboardOrgPage() {
                   required
                 />
               </FormField>
-              <FormField size="long" help={t("onboardOrg.emailRuleDesc")}>
+              <FormField
+                size="long"
+                docs="features/#organizations"
+                help={t("onboardOrg.emailRuleDesc")}
+              >
                 <TextInput
                   id="onboard-org-email-rule"
                   data-testid="onboard-org-email-rule"
@@ -673,7 +681,11 @@ export function OnboardOrgPage() {
               )}
               {/* The ticks together, after the fields; the last decides the field that follows. */}
               <FormChecks>
-                <FormField size="long" help={t("onboardOrg.includeDemoDesc")}>
+                <FormField
+                  size="long"
+                  docs="features/#organizations"
+                  help={t("onboardOrg.includeDemoDesc")}
+                >
                   <Checkbox
                     data-testid="onboard-org-demo"
                     label={t("onboardOrg.includeDemoLabel")}
@@ -684,7 +696,11 @@ export function OnboardOrgPage() {
                 {/* REQ-1510: where plans are sold the plan carries the lane, so the checkbox would
                       be a second, contradictable answer to the same question. */}
                 {!billing && (
-                  <FormField size="long" help={t("onboardOrg.isolatedEngineDesc")}>
+                  <FormField
+                    size="long"
+                    docs="features/#organizations"
+                    help={t("onboardOrg.isolatedEngineDesc")}
+                  >
                     <Checkbox
                       data-testid="onboard-org-isolated-engine"
                       label={t("onboardOrg.isolatedEngineLabel")}
@@ -693,7 +709,11 @@ export function OnboardOrgPage() {
                     />
                   </FormField>
                 )}
-                <FormField size="long" help={t("onboardOrg.autoJoinDesc")}>
+                <FormField
+                  size="long"
+                  docs="features/#organizations"
+                  help={t("onboardOrg.autoJoinDesc")}
+                >
                   <Checkbox
                     data-testid="onboard-org-auto-join"
                     label={t("onboardOrg.autoJoinLabel")}

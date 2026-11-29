@@ -395,7 +395,11 @@ export function SecurityRolesPage() {
         </FormField>
       </FormIdentifiers>
       {/* REQ-2080: required. A role says what it is for, in words an access review reads. */}
-      <FormField size="full" help={t("securityPage.roleDescriptionHelp")}>
+      <FormField
+        size="full"
+        docs="security/#descriptions"
+        help={t("securityPage.roleDescriptionHelp")}
+      >
         <Textarea
           label={t("securityPage.roleDescription")}
           required
@@ -423,7 +427,11 @@ export function SecurityRolesPage() {
         </FormField>
       )}
       {/* REQ-2155: several parents; the role holds what it is given of what they hold. */}
-      <FormField help={t("securityPage.parentRoleHelp")} size="long">
+      <FormField
+        docs="security/#role-inheritance"
+        help={t("securityPage.parentRoleHelp")}
+        size="long"
+      >
         <div data-testid="role-parent-select">
           <MultiSelect
             label={t("securityPage.parentRole")}
@@ -518,7 +526,11 @@ export function SecurityRolesPage() {
         ) : (
           <FormLayout>
             {/* REQ-2080: required. A role says what it is for, in words an access review reads. */}
-            <FormField size="full" help={t("securityPage.roleDescriptionHelp")}>
+            <FormField
+              size="full"
+              docs="security/#descriptions"
+              help={t("securityPage.roleDescriptionHelp")}
+            >
               <Textarea
                 label={t("securityPage.roleDescription")}
                 required
@@ -596,7 +608,11 @@ export function SecurityRolesPage() {
                 }
               />
             </FormField>
-            <FormField help={t("securityPage.maxQueryComplexityHint")} size="short">
+            <FormField
+              docs="security/#query-complexity-limit"
+              help={t("securityPage.maxQueryComplexityHint")}
+              size="short"
+            >
               <NumberInput
                 label={t("securityPage.maxQueryComplexity")}
                 placeholder={t("securityPage.unlimited")}
@@ -621,7 +637,11 @@ export function SecurityRolesPage() {
               />
             </FormField>
             {/* REQ-2077: a grant of the role nobody uses this long is removed. Blank = never. */}
-            <FormField help={t("securityPage.inactivityDaysHint")} size="short">
+            <FormField
+              docs="security/#expiring-and-unused-grants"
+              help={t("securityPage.inactivityDaysHint")}
+              size="short"
+            >
               <NumberInput
                 label={t("securityPage.inactivityDays")}
                 placeholder={t("securityPage.inactivityNever")}

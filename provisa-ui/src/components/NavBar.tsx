@@ -43,6 +43,7 @@ import {
   writeLastSubnav,
 } from "./navGroups";
 import { Tip } from "./Tip";
+import { docsAnchorProps } from "./docsTarget";
 import { measureSingleRow, nextNavbarRows } from "./navbarRows";
 
 export function NavBar() {
@@ -393,14 +394,8 @@ export function NavBar() {
                 </Menu.Item>
               )}
               {/* A new tab, as every docs link (components/DocsLink.tsx): a menu item draws its own
-                  anchor, so it carries the same target and rel. */}
-              <Menu.Item
-                component="a"
-                href="/docs"
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="navbar-docs"
-              >
+                  anchor, so it takes DocsLink's address, target and rel. */}
+              <Menu.Item component="a" {...docsAnchorProps("/docs")} data-testid="navbar-docs">
                 {t("navBar.docs")}
               </Menu.Item>
               {authEnabled && (

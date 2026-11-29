@@ -62,7 +62,11 @@ export function SnapshotSchedulePanel({
         <div>
           <FormLayout style={{ paddingTop: "var(--mantine-spacing-xs)" }}>
             <FieldGroup style={{ alignItems: "flex-end" }}>
-              <FormField help={t("tableEditForm.calendarHelp")} size="medium">
+              <FormField
+                docs="configuration/#views-on-a-calendar"
+                help={t("tableEditForm.calendarHelp")}
+                size="medium"
+              >
                 <Select
                   label={t("tableEditForm.calendarLabel")}
                   data-testid="mv-calendar"
@@ -118,6 +122,7 @@ export function SnapshotSchedulePanel({
                 label={
                   <FieldLabel
                     text={t("tableEditForm.grainLabel")}
+                    docs="configuration/#views-on-a-calendar"
                     help={t("tableEditForm.grainHelp")}
                   />
                 }
@@ -128,7 +133,11 @@ export function SnapshotSchedulePanel({
               />
             )}
             {editingTable.mvCalendar && (
-              <FormField help={t("tableEditForm.allowedLatenessHelp")} size="short">
+              <FormField
+                docs="configuration/#views-on-a-calendar"
+                help={t("tableEditForm.allowedLatenessHelp")}
+                size="short"
+              >
                 <NumberInput
                   label={t("tableEditForm.allowedLatenessLabel")}
                   data-testid="mv-allowed-lateness"
@@ -161,7 +170,11 @@ export function SnapshotSchedulePanel({
                 </FormField>
               )}
               {editingTable.mvCalendar && (
-                <FormField help={t("tableEditForm.expectedAllHelp")} size="short">
+                <FormField
+                  docs="configuration/#views-on-a-calendar"
+                  help={t("tableEditForm.expectedAllHelp")}
+                  size="short"
+                >
                   <Checkbox
                     data-testid="mv-expected-all"
                     checked={editingTable.mvExpectedEvents === null}

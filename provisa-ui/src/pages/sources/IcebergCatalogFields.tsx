@@ -62,7 +62,11 @@ export function IcebergCatalogFields({ fields, setFields }: Props) {
   };
   return (
     <>
-      <FormField help={t("sourceFormFields.icebergCatalogTypeHelp")} size="medium">
+      <FormField
+        docs="configuration/#delta-lake-iceberg"
+        help={t("sourceFormFields.icebergCatalogTypeHelp")}
+        size="medium"
+      >
         <Select
           label={t("sourceFormFields.icebergCatalogType")}
           data={ICEBERG_CATALOG_TYPES.map((v) => ({ value: v, label: v }))}

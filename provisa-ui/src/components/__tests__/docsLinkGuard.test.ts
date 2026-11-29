@@ -10,8 +10,9 @@
 
 // Maintainer 2026-11-28: every link to the documentation opens in a new browser tab. DocsLink
 // (components/DocsLink.tsx) draws one; this guard reads every component and fails a JSX element
-// whose href or to names the docs (/docs, /docs-site/, the hosted site, a docsHref call) without
-// target="_blank" and rel="noopener noreferrer". The docs page's own navigation between docs pages
+// whose href or to names the docs (/docs, /docs-site/, the hosted site, a docsHref call) and is
+// not a DocsLink: every docs link is drawn by DocsLink, or (a menu item that draws its own anchor)
+// takes docsAnchorProps (docsTarget.ts), as DocsLink does, so its new tab is set in one place. The docs page's own navigation between docs pages
 // (pages/DocsPage.tsx) runs inside its frame's site, which no JSX here draws, and stays in its tab.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -33,7 +34,7 @@ const DOCS_VALUE = /\/docs\b|docsHref\(/;
 /** DocsLink sets target and rel itself. */
 const DRAWS_ITS_OWN = new Set(["DocsLink"]);
 
-/** Each docs link in a source text drawn without a new tab, as "line: tag". */
+/** Each docs link in a source text not drawn by DocsLink, as "line: tag". */
 function docsLinksInPlace(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(TAG)) {
@@ -41,7 +42,6 @@ function docsLinksInPlace(text: string): string[] {
     if (DRAWS_ITS_OWN.has(tag)) continue;
     const link = LINK_ATTR.exec(attrs);
     if (link === null || !DOCS_VALUE.test(link[1])) continue;
-    if (/\starget="_blank"/.test(attrs) && /\srel="noopener noreferrer"/.test(attrs)) continue;
     const line = text.slice(0, m.index).split("\n").length;
     out.push(`${line}: ${whole.replace(/\s+/g, " ").slice(0, 120)}`);
   }
@@ -75,6 +75,10 @@ describe("docs links open in a new tab", () => {
       docsLinksInPlace(`<Menu.Item component={NavLink} to="/docs" data-testid="x">`),
     ).toHaveLength(1);
     expect(docsLinksInPlace(`<a href="/docs-site/ontology/" target="_blank">`)).toHaveLength(1);
+    // A new tab set by hand is still not DocsLink.
+    expect(
+      docsLinksInPlace(`<a href="/docs" target="_blank" rel="noopener noreferrer">Docs</a>`),
+    ).toHaveLength(1);
     expect(
       docsLinksInPlace(`<a href="https://provisa.dev/docs/" rel="noopener noreferrer">`),
     ).toHaveLength(1);
@@ -85,9 +89,9 @@ describe("docs links open in a new tab", () => {
     ).toEqual([expect.stringMatching(/^2: <Anchor/)]);
   });
 
-  it("passes a docs link in a new tab, a DocsLink, and a link elsewhere", () => {
+  it("passes a DocsLink, an element given docsAnchorProps, and a link elsewhere", () => {
     expect(
-      docsLinksInPlace(`<a href="/docs" target="_blank" rel="noopener noreferrer">Docs</a>`),
+      docsLinksInPlace(`<Menu.Item component="a" {...docsAnchorProps("/docs")} data-testid="d">`),
     ).toEqual([]);
     expect(docsLinksInPlace(`<DocsLink target="sources/" testId="t" />`)).toEqual([]);
     expect(docsLinksInPlace(`<DocsLink href="/docs-site/x/" testId="t">x</DocsLink>`)).toEqual([]);
@@ -96,15 +100,13 @@ describe("docs links open in a new tab", () => {
 
   it("reads the components that draw a docs link", () => {
     const reads = FILES.filter(({ text }) =>
-      [...text.matchAll(TAG)].some(([, tag, attrs]) => {
-        const link = LINK_ATTR.exec(attrs);
-        return tag !== "DocsLink" && link !== null && DOCS_VALUE.test(link[1]);
-      }),
+      [...text.matchAll(TAG)].some(([whole]) => whole.startsWith("<DocsLink")),
     ).map(({ file }) => file);
-    expect(reads).toContain("components/NavBar.tsx");
+    expect(reads).toContain("components/PageHelp.tsx");
+    expect(reads).toContain("components/form/FieldHelp.tsx");
   });
 
-  it.each(FILES.map(({ file }) => [file]))("%s draws every docs link in a new tab", (file) => {
+  it.each(FILES.map(({ file }) => [file]))("%s draws every docs link with DocsLink", (file) => {
     const { text } = FILES.find((f) => f.file === file)!;
     expect(docsLinksInPlace(text)).toEqual([]);
   });

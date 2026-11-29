@@ -192,7 +192,11 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
             </FieldGroup>
             <FieldGroup row>
               {g.operation !== "insert" && (
-                <FormField size="long" help={t("writeGrants.rowsHelp")}>
+                <FormField
+                  size="long"
+                  docs="security/#write-grants"
+                  help={t("writeGrants.rowsHelp")}
+                >
                   <TextInput
                     label={t("writeGrants.rows")}
                     placeholder={t("writeGrants.readFilter")}
@@ -203,7 +207,11 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
                 </FormField>
               )}
               {g.operation !== "delete" && (
-                <FormField size="long" help={t("writeGrants.checkHelp")}>
+                <FormField
+                  size="long"
+                  docs="security/#write-grants"
+                  help={t("writeGrants.checkHelp")}
+                >
                   <TextInput
                     label={t("writeGrants.check")}
                     placeholder={t("writeGrants.readFilter")}

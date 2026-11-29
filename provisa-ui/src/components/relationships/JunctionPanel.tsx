@@ -45,7 +45,11 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
     <Stack gap="xs" data-testid={`${testIdPrefix}-junction-panel`}>
       <FormLayout>
         <FormChecks>
-          <FormField help={t("addRelationshipForm.junctionHelp")} size="short">
+          <FormField
+            docs="sources/#junction-backed-relationships"
+            help={t("addRelationshipForm.junctionHelp")}
+            size="short"
+          >
             <Checkbox
               label={t("addRelationshipForm.junctionTitle")}
               checked={checked}

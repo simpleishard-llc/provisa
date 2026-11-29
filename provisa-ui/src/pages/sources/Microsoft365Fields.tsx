@@ -164,7 +164,11 @@ export function Microsoft365Fields({ sourceId, fields, setFields }: Props) {
   const where = `${t("navBar.groupAdmin")} › ${t("navBar.itemEmail")}`;
   return (
     <>
-      <FormField help={t("microsoft365Fields.whoseHelp")} size="medium">
+      <FormField
+        docs="sources/#google-workspace-and-microsoft-365"
+        help={t("microsoft365Fields.whoseHelp")}
+        size="medium"
+      >
         <Select
           label={t("microsoft365Fields.whose")}
           data={[
@@ -251,7 +255,11 @@ export function Microsoft365Fields({ sourceId, fields, setFields }: Props) {
             )}
           </FieldGroup>
           {fields.m365_choice === M365_GROUP && (
-            <FormField help={t("microsoft365Fields.groupHelp")} size="medium">
+            <FormField
+              docs="sources/#google-workspace-and-microsoft-365"
+              help={t("microsoft365Fields.groupHelp")}
+              size="medium"
+            >
               <TextInput
                 label={t("microsoft365Fields.group")}
                 placeholder="sales@example.com"
