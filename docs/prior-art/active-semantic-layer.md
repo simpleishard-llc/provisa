@@ -1,6 +1,6 @@
 # Defensive Publication — Active Semantic Layer Query Compilation and Delivery
 
-**Author:** Kenneth Stott
+**Author:** SimpleIsHard LLC
 **First published:** 2026-08-17
 **Status:** Public technical disclosure. Published to establish prior art.
 **Scope:** Design disclosure. A reference implementation exists, but nothing here depends on it —

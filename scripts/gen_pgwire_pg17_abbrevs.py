@@ -27,7 +27,7 @@ _ABBREVS_SQL = (
     "from pg_timezone_abbrevs"
 )
 
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 0d6a83f2-71c5-4e9b-b2a0-5f38c1e94d76
 #
 # This source code is licensed under the Business Source License 1.1

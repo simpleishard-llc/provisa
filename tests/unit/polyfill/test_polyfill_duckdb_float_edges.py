@@ -221,3 +221,57 @@ def test_width_bucket_checks_the_count_before_nan(con):
 def test_interval_div_of_a_number_answers(con):
     rows = _run(con, "pg_catalog.\"interval_div\"('1 day'::interval, 2::double precision) AS v")
     assert [str(v) for (v,) in rows] == ["12:00:00"]
+
+
+#: The regressions and correlation of two doubles at the measure's special values (run
+#: 46225372387): two equal pairs, one variable a special value and the other 0.5. PostgreSQL's
+#: answer is NULL where a variable it divides by is level (its sum of squares 0) and NaN where a
+#: variable holds NaN or an infinity (float8_regr_accum makes its sums NaN).
+_LEVEL_OR_NAN = [
+    *(
+        ("corr", y, x, None)
+        for y, x in (
+            ("'NaN'", "0.5"),
+            ("0.5", "'NaN'"),
+            ("'-Infinity'", "0.5"),
+            ("0.5", "'-Infinity'"),
+            ("'-0'", "0.5"),
+            ("0.5", "'-0'"),
+        )
+    ),
+    *(
+        (name, y, x, None)
+        for name in ("regr_slope", "regr_intercept")
+        for y, x in (("'NaN'", "0.5"), ("'-Infinity'", "0.5"), ("'-0'", "0.5"), ("0.5", "'-0'"))
+    ),
+    *(
+        (name, "0.5", x, math.nan)
+        for name in ("regr_slope", "regr_intercept")
+        for x in ("'NaN'", "'-Infinity'")
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("function", "y", "x", "want"),
+    _LEVEL_OR_NAN,
+    ids=[f"{f}({y},{x})" for f, y, x, _ in _LEVEL_OR_NAN],
+)
+def test_a_regression_of_a_level_or_non_finite_variable(con, function, y, x, want):
+    pair = f"({y}::double precision, {x}::double precision)"
+    [(got,)] = _run(
+        con, f'pg_catalog."{function}"(c1, c2) AS v FROM (VALUES {pair}, {pair}) AS t(c1, c2)'
+    )
+    assert (got is None and want is None) or (
+        got is not None and want is not None and math.isnan(got) and math.isnan(want)
+    ), got
+
+
+@pytest.mark.parametrize(
+    ("function", "want"),
+    [("corr", 0.9754172691319666), ("regr_slope", 0.575), ("regr_intercept", 0.425)],
+)
+def test_a_regression_of_finite_pairs_answers(con, function, want):
+    rows = "(1.0::double precision, 1.0::double precision), (2.0, 3.0), (2.3, 3.0), (NULL, 9.0)"
+    [(got,)] = _run(con, f'pg_catalog."{function}"(c1, c2) AS v FROM (VALUES {rows}) AS t(c1, c2)')
+    assert math.isclose(got, want, rel_tol=1e-12)

@@ -514,11 +514,13 @@ def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     deploy = (scripts / "cloud-node-lib.sh").read_text() + (scripts / "deploy-cloud.sh").read_text()
     body = deploy[deploy.index("deploy_sandbox_vm() {") :]
     body = body[: body.index("\n}\n")]
-    assert 'wake_instance "$SANDBOX_NODE" "$status"' in body
-    wake = deploy[deploy.index("wake_instance() {") :]
+    # Woken before the arm's first ssh and held until exit (test_deploy_cloud_wake_hold.py).
+    assert 'then wake_and_hold "$NODE" "$SANDBOX_NODE"' in deploy
+    wake = deploy[deploy.index("wake_vm() {") :]
     wake = wake[: wake.index("\n}\n")]
-    assert 'SUSPENDED) gcloud compute instances resume "$name"' in wake
-    assert 'TERMINATED|STOPPED) gcloud compute instances start "$name"' in wake
+    assert "SUSPENDED | TERMINATED | STOPPED)" in wake
+    assert '[ "$status" = SUSPENDED ] && verb=resume' in wake
+    assert 'gcloud compute instances "$verb" "$name"' in wake
     assert 'NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1' in body
     for step in ("push_demo_stores", "push_overlay", "push_api", "push_cfg", "restart"):
         assert step in body, step

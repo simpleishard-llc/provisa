@@ -46,7 +46,7 @@ data_products:
   limitations: A batch that fails any check is held out whole, so a day it covers shows no sales until
     a corrected batch lands
   sla: Refreshed each time a batch lands; a batch reaches silver only once its checks pass
-  support_contact: kennethstott@gmail.com
+  support_contact: support@provisa.dev
 domains:
 - id: sales
   description: A chain of five shops' daily sales feed, landed into bronze and refined through

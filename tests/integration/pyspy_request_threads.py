@@ -19,6 +19,7 @@ flight, for reading alongside ``test_request_thread_exclusivity_e2e``'s trace as
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -33,12 +34,19 @@ from tests.integration.test_request_thread_exclusivity_e2e import (  # noqa: F40
 
 pytestmark = [pytest.mark.integration]
 
-_PY_SPY = "/Users/kennethstott/homebrew/bin/py-spy"
+
+def _py_spy() -> str:
+    """py-spy's path on PATH; the sample cannot run without it, so its absence fails by name."""
+    path = shutil.which("py-spy")
+    if path is None:
+        pytest.fail("py-spy not found on PATH: install it (pip install py-spy) to take the sample")
+    return path
 
 
 @pytest.mark.parametrize("name", list(_TRANSPORTS))
 def test_py_spy_dump_under_concurrent_load(server, name):  # noqa: F811  (the fixture)
     call, base, _entry = _TRANSPORTS[name]
+    py_spy = _py_spy()
     out = Path(os.environ["PROVISA_PYSPY_DUMP_DIR"])
     out.mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
@@ -59,7 +67,7 @@ def test_py_spy_dump_under_concurrent_load(server, name):  # noqa: F811  (the fi
         for i in range(3):
             time.sleep(1.5)
             dump = subprocess.run(
-                ["sudo", "-n", _PY_SPY, "dump", "--pid", str(pid)],
+                ["sudo", "-n", py_spy, "dump", "--pid", str(pid)],
                 capture_output=True,
                 text=True,
                 timeout=120,

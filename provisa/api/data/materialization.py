@@ -1969,7 +1969,9 @@ async def _materialize_api_to_engine_cache(
       values_cte_entries: {physical_table_name: rows} — inlined as VALUES CTEs
 
     ``table_ids`` are the registered tables the statement reads, as the pipeline resolved them:
-    the hot rows substituted are theirs, and rows fetched here are held under them.
+    the hot rows substituted are theirs, and rows fetched here are held under them. A view read
+    through its expansion is among them (``view_read.expanded_views``), though the statement no
+    longer names it: a relationship whose source it is feeds the code table it joins (REQ-2099).
 
     ``role_id``: the role the statement is governed for, as which a relationship that feeds a
     code table's parameters reads its source (REQ-2099).

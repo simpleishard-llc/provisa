@@ -7,12 +7,17 @@
 # Compile local source and push it straight into the running cloud.provisa.dev
 # containers, skipping the image rebuild + terraform re-provision cycle.
 #
-# TOPOLOGY (REQ-1447..1451): the node is the control plane ONLY. It runs the app, the UI proxy,
-# the observability tier and the demo mock backends; it runs no Trino of its own. Every query is
-# dispatched to a Trino shard the control plane provisions on GKE (provisa-saas-engine,
-# namespace provisa-engines) and scales to zero when idle, and the control plane's registry lives
-# on Cloud SQL, not in a container on this node. That is why this script no longer installs the
-# Docker-socket isolated-engine overlay and no longer expects a postgres container.
+# TOPOLOGY (REQ-1447..1451): the coordinator VM is the control plane. It runs the app, the UI
+# proxy, the control-plane database (the control-db service, terraform/gcp-saas/main.tf
+# control_db_setup), the observability tier and the demo mock backends; it runs no Trino of its
+# own. Every query is dispatched to a Trino shard the control plane provisions on GKE
+# (provisa-saas-engine, namespace provisa-engines) and scales to zero when idle. The sandbox tier
+# runs on a VM of its own when the deployment has one (terraform/gcp-saas/sandbox.tf).
+#
+# Both VMs suspend when idle (REQ-2006): the front door suspends the coordinator, the sandbox VM's
+# own idle job suspends it. Every arm first wakes the VMs it reaches and holds them awake until
+# the script exits, failure included (cloud-node-lib.sh wake_and_hold, release_awake): the
+# coordinator always, the sandbox VM when the arm deploys to it.
 #
 # Both compose-provisa-1 (API) and compose-provisa-ui-1 (UI proxy) run the full application image,
 # so both need the same /app/static, /app/provisa and /app/config. They get it from ONE host
@@ -51,11 +56,12 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
-# The node, its ssh, the engine and commerce gates, the reset and the verifies: shared with
-# scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the same node.
+# The node, its ssh, the engine and commerce gates, the reset, the verifies and the wake and hold:
+# shared with scripts/deploy-cloud-release.sh, which installs a release's own artifacts on the
+# same node.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
+trap 'release_awake; rm -rf "$STAGE"' EXIT
 
 TARGET="${1:-}"
 case "$TARGET" in
@@ -165,6 +171,7 @@ DEMO_DATA="demo/files/pet_store.sqlite demo/files/inquiries.sqlite"
 
 build_cfg() {
   echo "== packaging configs"
+  # shellcheck disable=SC2086  # CONFIG_FILES and DEMO_DATA are lists of paths, one argument each
   tar czf "$STAGE/cfg.tgz" -C "$REPO/config" $CONFIG_FILES pgbouncer -C "$REPO" $DEMO_DATA
 }
 
@@ -571,6 +578,7 @@ preflight_sandbox_ai() {
   if ! ssh_node "sudo grep -q '^OPENROUTER_API_KEY=.' $ENV_FILE"; then
     echo "$NODE's $ENV_FILE has no OPENROUTER_API_KEY: Polly in its sandboxes would have no key." >&2
     echo "Add it from the repo .env (the value goes over stdin, never on a command line):" >&2
+    # shellcheck disable=SC2028  # the \\n is printed for the operator's printf, not expanded here
     echo "  printf 'OPENROUTER_API_KEY=%s\\n' \"\$(sed -n 's/^OPENROUTER_API_KEY=//p' .env | tail -1)\" | gcloud compute ssh $NODE --zone $ZONE --project $PROJECT --command \"sudo sed -i '/^OPENROUTER_API_KEY=/d' $ENV_FILE && sudo tee -a $ENV_FILE >/dev/null\"" >&2
     echo "then re-run." >&2
     exit 1
@@ -626,6 +634,7 @@ render_control_plane_compose() {
   # In a subshell: ROLE, PROVISA_HOME and CERT_DIR are first-launch's globals, not this script's.
   # PROVISA_HOME is a staging directory (the function writes the file under it) and is put back to
   # the node's in the output.
+  # shellcheck disable=SC2317  # ok is called by the eval'd first-launch function
   (
     ok() { :; }
     ROLE=control-plane PROVISA_HOME="$home" CERT_DIR="$CP_HOME/certs"
@@ -642,6 +651,7 @@ render_control_plane_compose() {
 # What the installed file requires is already satisfied however the launcher satisfies it (the
 # stack resolves it at every start), so only what the shipped file adds is asked of the node.
 missing_compose_vars() {
+  # shellcheck disable=SC2016  # the pattern matches a literal ${NAME:? in the compose file
   required() { grep -o '\${[A-Za-z_][A-Za-z0-9_]*:?' "$1" | sed 's/^\${//; s/:?$//' | sort -u; }
   comm -23 <(required "$1") <({ required "$2"; cat "$3"; } | sort -u)
 }
@@ -668,6 +678,7 @@ push_cp_compose() {
     "$STAGE/compose-control-plane.installed.yml" "$STAGE/node-env-keys")"
   if [ -n "$missing" ]; then
     echo "the shipped control-plane compose requires what $NODE's $ENV_FILE does not set:" >&2
+    # shellcheck disable=SC2001  # indents every line of a multi-line list
     sed 's/^/  /' <<<"$missing" >&2
     echo "Set each there and re-run; $CP_YML is unchanged." >&2
     exit 1
@@ -709,6 +720,7 @@ push_store_env() {
     changed=1
   fi
   for pair in "PROVISA_OTEL_S3_ACCESS_KEY MINIO_ROOT_USER" "PROVISA_OTEL_S3_SECRET_KEY MINIO_ROOT_PASSWORD"; do
+    # shellcheck disable=SC2086  # the pair is split into its two names on purpose
     set -- $pair
     grep -qx "$1" <<<"$have" && continue
     value="$(ssh_node "sudo docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $MINIO_CONTAINER" \
@@ -822,6 +834,7 @@ SANDBOX_PUBLISH="127.0.0.1:18000"
 CONTROL_PLANE_YML="/root/.provisa/compose-control-plane.yml"
 
 push_compose() {
+  # shellcheck disable=SC2034,SC2317  # these globals and ok are read by the eval'd first-launch function
   (
     ROLE=control-plane PROVISA_HOME=/root/.provisa CERT_DIR=/root/.provisa/certs
     ok() { :; }
@@ -870,7 +883,8 @@ reset_sandbox_state() {
   echo "== sandbox VM: resetting the sandbox tier's orgs (stopping $containers)"
   # A step that fails below ends the script (set -e); the tier is started again on the way out,
   # so a failed reset never leaves it down. Replaced by the stage cleanup alone once it is done.
-  trap "echo 'sandbox reset failed: starting $containers again' >&2; ssh_node 'sudo docker start $containers >/dev/null'; rm -rf \"\$STAGE\"" EXIT
+  # shellcheck disable=SC2064  # the containers are named now, as they are at the stop
+  trap "echo 'sandbox reset failed: starting $containers again' >&2; ssh_node 'sudo docker start $containers >/dev/null'; release_awake; rm -rf \"\$STAGE\"" EXIT
   ssh_node "sudo docker stop $containers >/dev/null"
   local tier image ddl kept keep
   tier="${containers%% *}"
@@ -931,7 +945,7 @@ SQL
   # the demo stores sync's. Expanded as root: the login user cannot list /root, where its own shell
   # would expand nothing.
   ssh_node "sudo sh -c 'for d in /root/.provisa/sandbox-data/orgs/sbx* /root/.provisa/sandbox-regions-data/orgs/sbx* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbx*; do case \" $kept \" in *\" \${d##*/} \"*) ;; *) rm -rf \"\$d\" ;; esac; done'"
-  trap 'rm -rf "$STAGE"' EXIT
+  trap 'release_awake; rm -rf "$STAGE"' EXIT
   CONTAINERS="$containers"
 }
 
@@ -939,7 +953,7 @@ SQL
 # sandbox tier serves after a deploy (a template rebuilt from its bundle can take minutes).
 verify_sandbox_demo() {
   local demo deadline body code token org
-  demo="$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles" | cut -d, -f1)"
+  demo="$(sandbox_demo)"
   echo "== verifying a sandbox opens ($demo)"
   deadline=$(( $(date +%s) + 1800 ))
   while :; do
@@ -960,31 +974,12 @@ verify_sandbox_demo() {
     -H "x-org-provisa: $org" "$SITE/sandboxes/closing"
 }
 
-# Bring back an instance found in state $2 (REQ-2006): a suspended one (the idle coordinator and
-# sandbox VM are suspended, not stopped) is resumed -- GCE refuses to start it -- and a stopped
-# one started. One up or coming up is left alone.
-wake_instance() {
-  local name="$1" status="$2"
-  case "$status" in
-    SUSPENDED) gcloud compute instances resume "$name" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
-    TERMINATED|STOPPED) gcloud compute instances start "$name" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
-  esac
-}
-
-# The coordinator, which holds the control plane the sandbox reset changes, up and answering. Its
-# front door suspends it when idle (and resumes it on a visitor's hit); a reset that reached for
-# its database then timed out. Woken as deploy_sandbox_vm wakes the sandbox VM, then awaited on
-# /health, which the API answers only once its lifespan, database included, is up.
+# The coordinator's API up and answering before the sandbox reset changes its control plane: the
+# api arm has just restarted it, and the VM itself is woken and held from the start
+# (wake_and_hold). Awaited on /health, which the API answers only once its lifespan, database
+# included, is up.
 ensure_coordinator() {
-  local status
-  status="$(gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(status)')"
-  if [ "$status" != "RUNNING" ]; then
-    echo "== coordinator $NODE: $status; waking it for the sandbox reset"
-    wake_instance "$NODE" "$status"
-  fi
-  # A cold coordinator boots the VM, its database and the API's lifespan (~115s in engine-wake
-  # alone): longer than verify_api's budget after a plain restart.
+  # A restarted API spends ~115s in engine-wake alone: longer than verify_api's budget.
   local i code
   for i in $(seq 1 300); do
     code=$(curl -s -o /dev/null -w '%{http_code}' "$SITE/health") || code="unreachable"
@@ -996,20 +991,14 @@ ensure_coordinator() {
 }
 
 deploy_sandbox_vm() {
-  local status
-  status="$(gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(status)' 2>/dev/null)" || status=""
-  if [ -z "$status" ]; then
+  if ! sandbox_on_own_vm; then
     echo "== sandbox VM: none ($SANDBOX_NODE); the tier runs on $NODE"
     return
   fi
-  # Asked of the coordinator before NODE names the sandbox VM below.
+  # Asked of the coordinator before NODE names the sandbox VM below. The VM is up and held since
+  # the arm began (wake_and_hold).
   if [ -f "$STAGE/api.tgz" ] || [ "$TARGET" = sandbox-reset ]; then
     ensure_coordinator
-  fi
-  if [ "$status" != "RUNNING" ]; then
-    echo "== sandbox VM: $status; waking it for the push"
-    wake_instance "$SANDBOX_NODE" "$status"
   fi
   NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1 CONTAINERS=compose-provisa-sandbox-1
   SANDBOX_PUBLISH="$(gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \
@@ -1055,6 +1044,15 @@ deploy_sandbox_vm() {
   verify_sandbox_demo
 }
 
+# Before any arm's first ssh: the coordinator always, and the sandbox VM for the arms that deploy
+# to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox-reset), woken and held until exit.
+case "$TARGET" in
+  ui | reset) wake_and_hold "$NODE" ;;
+  api | cfg | all | patch | sandbox-reset)
+    if sandbox_on_own_vm; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi ;;
+esac
+
+# shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
   ui)
     { sandbox_on_own_vm || preflight_sandbox_ai; }; push_overlay; build_ui; push_ui; verify; verify_org_base ;;

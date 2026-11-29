@@ -93,9 +93,12 @@ COPY uv.lock .
 # runtime stage would not have).
 COPY provisa-notebook/ ./provisa-notebook/
 COPY provisa-client/ ./provisa-client/
-COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
+# The build-tool uv stays out of /usr/local/bin: the uv wheel (a provisa dependency) installs its
+# executable there, where code sources find it (REQ-1993, find_uv_bin); 515's cleanup of a build
+# uv at that path deleted it and every code source failed with UvNotFound.
+COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /opt/uv-build/uv
 RUN --mount=type=bind,from=pyodide-downloads,target=/pyodide-downloads,rw \
-    uv export --frozen --no-dev --no-emit-project --no-hashes --no-annotate --no-header \
+    /opt/uv-build/uv export --frozen --no-dev --no-emit-project --no-hashes --no-annotate --no-header \
       $(echo "${PROVISA_EXTRAS}" | tr ',' '\n' | sed 's/^/--extra /') -o /tmp/locked.txt \
  && grep -vE '^(torch|triton|nvidia-|cuda-|-e )' /tmp/locked.txt > /tmp/requirements.txt \
  && pip install --no-cache-dir "$(grep -E '^torch==[^ ]+\+cpu ' /tmp/locked.txt | cut -d' ' -f1)" \
@@ -104,7 +107,7 @@ RUN --mount=type=bind,from=pyodide-downloads,target=/pyodide-downloads,rw \
  && PROVISA_NOTEBOOK_DOWNLOADS=/pyodide-downloads PYTHONPATH=provisa-notebook \
       python -m provisa_notebook.build > /dev/null \
  && pip install --no-cache-dir --no-deps ./provisa-notebook \
- && rm -rf /usr/local/bin/uv /tmp/locked.txt /tmp/requirements.txt provisa-notebook provisa-client
+ && rm -rf /opt/uv-build /tmp/locked.txt /tmp/requirements.txt provisa-notebook provisa-client
 # REQ-2194: provisa itself, from stage 1's wheel: buenavista, provisa's metadata and its compiled
 # encoders. The runtime runs the source tree it copies to /app/provisa, so the wheel's provisa
 # package is set aside here, its compiled module kept for that tree (and imported first, so an
@@ -192,6 +195,8 @@ COPY provisa/ ./provisa/
 # REQ-2194: provisa's compiled encoders and their notices, from provisa's wheel (stage 2).
 COPY --from=installer /encoders/ ./provisa/
 RUN python -c "import provisa._encoders.pgwire"
+# REQ-1993: code sources build with the uv wheel's executable; no image is built without it.
+RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # REQ-294: the image is built with its assets inside it: every DuckDB extension and connector bundle
 # for this image's DuckDB and architecture, from the build's package index and Maven repository. The
 # runtime only LOADs and refuses by name what is missing; the build stops if anything is. The image

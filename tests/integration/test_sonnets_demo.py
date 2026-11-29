@@ -194,8 +194,8 @@ def test_the_echo_network_is_walked_in_cypher(set_up):
         set_up,
         "/data/cypher",
         {
-            "query": "MATCH (s:S__Sonnet)<-[:IN]-(a:S__Line)-[e:ECHOES]->(b:S__Line)-[:IN]->"
-            "(t:S__Sonnet) WHERE e.score > 0.8 RETURN s.number AS sonnet, t.number AS echoes, "
+            "query": "MATCH (s:Sonnets:Sonnet)<-[:IN]-(a:Sonnets:Line)-[e:ECHOES]->(b:Sonnets:Line)-[:IN]->"
+            "(t:Sonnets:Sonnet) WHERE e.score > 0.8 RETURN s.number AS sonnet, t.number AS echoes, "
             "count(e) AS lines ORDER BY lines DESC, sonnet"
         },
     )
@@ -208,7 +208,7 @@ def test_a_theme_is_walked_in_cypher(set_up):
         set_up,
         "/data/cypher",
         {
-            "query": "MATCH (l:S__Line)-[:EVOKES]->(t:S__Theme) "
+            "query": "MATCH (l:Sonnets:Line)-[:EVOKES]->(t:Sonnets:Theme) "
             "RETURN t.name AS theme, count(l) AS lines ORDER BY theme"
         },
     )

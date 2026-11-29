@@ -129,17 +129,24 @@ class OpenedSandbox:
     token: str | None
 
 
-async def _sandbox_runtime(org_id: str, *, cloned: bool = False) -> Any:
+async def _sandbox_runtime(
+    org_id: str, *, cloned: bool = False, carried: list[dict] | None = None
+) -> Any:
     """Build a sandbox's runtime: on the regions sandbox tier, in its region's store (REQ-2068),
     where its replicas and views were copied (demo_region_seed.copy_to_sandbox); elsewhere in the
     store of its own folder. ``cloned``: its first build, its schema provisioned and its model
-    cloned from its template a moment ago (app.build_org_runtime's ``model_cloned``)."""
+    cloned from its template a moment ago (app.build_org_runtime's ``model_cloned``). ``carried``:
+    the template's view builds carried with their rows, registered fresh by the build itself
+    (app.build_org_runtime's ``carried_views``, REQ-2006)."""
     from provisa.api.app import _region_lane_of, build_org_runtime
     from provisa.core.environments import PROD
 
     bound = await _region_lane_of(org_id, PROD)
     return await build_org_runtime(
-        org_id, storage_url=None if bound is None else bound.materialize_url, model_cloned=cloned
+        org_id,
+        storage_url=None if bound is None else bound.materialize_url,
+        model_cloned=cloned,
+        carried_views=carried,
     )
 
 
@@ -462,7 +469,12 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY
 
     (org_files.folder(org_id) / SANDBOX_DEMO_DIRECTORY).write_text(str(demo.directory))
-    from provisa.api.demo_replicas import bitemporal_view_tables, copy_views_to_sandbox
+    from provisa.api.demo_replicas import (
+        bitemporal_view_tables,
+        built_view_tables,
+        copy_built_views_to_sandbox,
+        copy_views_to_sandbox,
+    )
     from provisa.api.demo_templates import template_seed
 
     seed = template_seed(demo.template_org)
@@ -471,9 +483,17 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     if views := bitemporal_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's views"):
             await copy_views_to_sandbox(demo.template_org, org_id, views, demo.directory)
+    # REQ-2006: and its other views' built rows with their records, as its replicas are carried.
+    built: list[dict] = []
+    if views := built_view_tables(seed):
+        async with _stage(org_id, demo.name, "the template's built views"):
+            built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
 
     async with _stage(org_id, demo.name, "its runtime"):
-        rt = await state.org_registry.rebuild(org_id, partial(_sandbox_runtime, cloned=True))
+        # Those carried are registered fresh by its build, read from their rows from the first.
+        rt = await state.org_registry.rebuild(
+            org_id, partial(_sandbox_runtime, cloned=True, carried=built)
+        )
     assert rt.model_db is not None
     async with _stage(org_id, demo.name, "its person's membership and roles"):
         # Each plane written once, in one checkout and one transaction: every statement is a round

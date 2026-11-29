@@ -61,7 +61,7 @@ cat > "${CONTENTS}/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key>      <string>NSApplication</string>
     <key>NSHumanReadableCopyright</key>
-        <string>Copyright © 2026 Kenneth Stott. All rights reserved.</string>
+        <string>Copyright © 2026 SimpleIsHard LLC. All rights reserved.</string>
     <!-- Permissions -->
     <key>NSAppleEventsUsageDescription</key>
         <string>Provisa uses AppleScript to install the CLI tool.</string>

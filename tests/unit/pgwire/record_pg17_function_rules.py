@@ -34,7 +34,7 @@ from psycopg import pq
 from provisa.transpiler.pg_forms_types import ARRAY_OPERATORS, OPERATORS
 
 _ANSWERS = Path(__file__).with_name("pg17_function_rule_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 8a1d3f60-27c4-4f19-b5e8-3c7e90d2a614
 #
 # This source code is licensed under the Business Source License 1.1

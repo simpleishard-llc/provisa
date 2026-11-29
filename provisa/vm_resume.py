@@ -88,11 +88,19 @@ def resumed_at() -> datetime | None:
 
 class Reconnect:
     """One process's response to a resume: each control-plane engine's pool dropped once per
-    resume seen. ``engines`` names them at the time of the look (the process's engines are built by
-    its boot, after this is made)."""
+    resume seen, then each session the process keeps open outside a pool let go. ``engines`` names
+    the engines at the time of the look (the process's engines are built by its boot, after this
+    is made); ``sessions`` names how to let go of each kept session (a push listener's delta
+    claim, a scheduler holder's claim, a LISTEN connection), each opening a new one on its next
+    use."""
 
-    def __init__(self, engines: Callable[[], Iterable[Any]]) -> None:
+    def __init__(
+        self,
+        engines: Callable[[], Iterable[Any]],
+        sessions: Callable[[], Iterable[Callable[[], None]]] = lambda: (),
+    ) -> None:
         self._engines = engines
+        self._sessions = sessions
         self._done_for: datetime | None = None
 
     def after_resume(self) -> bool:
@@ -108,12 +116,19 @@ class Reconnect:
                 continue
             seen.add(id(engine))
             engine.dispose()
-        # Only once every pool is dropped: a drop that raised is tried again at the next look.
+        dropped = 0
+        for drop in self._sessions():
+            drop()
+            dropped += 1
+        # Only once every pool and session is dropped: a drop that raised is tried again at the
+        # next look.
         self._done_for = resumed
         _log.warning(
-            "this VM resumed from a suspend at %s; %d control-plane pool(s) reconnected",
+            "this VM resumed from a suspend at %s; %d control-plane pool(s) and %d kept "
+            "session(s) reconnected",
             resumed.isoformat(),
             len(seen),
+            dropped,
         )
         return True
 

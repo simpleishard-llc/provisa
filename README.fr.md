@@ -445,4 +445,4 @@ l'année précédente) exige une licence commerciale. Voir [LICENSE](LICENSE).
 
 Le concédant ne consent pas à l'usage de cette œuvre pour l'entraînement d'IA ou
 de ML. Voir [NOTICE](NOTICE), [ai.txt](ai.txt) et [robots.txt](robots.txt). Pour
-les licences commerciales ou d'entraînement d'IA : <kennethstott@gmail.com>
+les licences commerciales ou d'entraînement d'IA : <support@provisa.dev>

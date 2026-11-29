@@ -14,6 +14,10 @@
 // failure as ``layoutfail`` (``LAYOUT_FAIL``), with the error; an answer places the nodes as
 // cytoscape-elk does (the same graph sent, the same places read back) and ends in ``layoutstop``.
 // No time limit: a slow layout of a large graph is not a failure.
+// REQ-2368 (the aim is 5000 nodes): a layout given a ``workerFactory`` (the flow preset's: elkWorker)
+// runs ELK in that Web Worker, so the page never freezes while a large graph is laid out, and ends
+// the worker when ELK answers. A layout given none runs ELK in the page's thread, by design: the
+// MCP server's render_graph draws in Node, which has no Web Worker and no page to freeze.
 
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk.bundled.js";
@@ -44,6 +48,8 @@ interface LayoutOptions {
   cy: { width(): number; height(): number };
   eles: Els;
   elk?: Record<string, unknown>;
+  /** The Web Worker ELK runs in; ELK runs in the page's thread without one. */
+  workerFactory?: () => Worker;
   [k: string]: unknown;
 }
 
@@ -136,8 +142,13 @@ ProvisaElkLayout.prototype.run = function (this: ProvisaElkLayout) {
   const { options } = this;
   const nodes = options.eles.nodes();
   const graph = elkGraph(options.eles, options);
-  new ELK().layout(graph).then(
+  const make = options.workerFactory;
+  let worker: Worker | undefined;
+  const elk = make ? new ELK({ workerFactory: () => (worker = make()) }) : new ELK();
+  const ended = () => worker?.terminate();
+  elk.layout(graph).then(
     (answered) => {
+      ended();
       const at = placesOf(answered);
       nodes
         .filter((n) => !n.isParent())
@@ -147,7 +158,10 @@ ProvisaElkLayout.prototype.run = function (this: ProvisaElkLayout) {
           return { x: p.x + d.w / 2, y: p.y + d.h / 2 };
         });
     },
-    (error: unknown) => this.emit(LAYOUT_FAIL, [asError(error)]),
+    (error: unknown) => {
+      ended();
+      this.emit(LAYOUT_FAIL, [asError(error)]);
+    },
   );
   return this;
 };

@@ -66,7 +66,7 @@ _POM = """<?xml version="1.0" encoding="UTF-8"?>
     </license>
   </licenses>
   <developers>
-    <developer><name>Kenneth Stott</name></developer>
+    <developer><name>SimpleIsHard LLC</name></developer>
   </developers>
   <scm>
     <url>https://github.com/kenstott/provisa</url>

@@ -21,8 +21,9 @@
 #             thrown away: nothing is applied, so the instance's metadata is not changed. Then every
 #             asset the rendered script downloads is checked against the release's assets, and one
 #             the release lacks is refused by name.
-#   wake      the node is started by a hit on the site (the front door wakes it), then awaited
-#             until GCE reports RUNNING and ssh answers
+#   wake      the node resumed (suspended when idle, REQ-2006) or started, awaited until GCE
+#             reports RUNNING and ssh answers, and held awake until the script exits, failure
+#             included (cloud-node-lib.sh wake_and_hold, release_awake)
 #   wait      the node's own startup script has finished and the current stack is up
 #             (compose-provisa-1 running, /health 200), then apt is idle: a fresh boot's own apt
 #             run held the package lists' lock and the 515 install failed on it (wait_for_apt).
@@ -43,8 +44,8 @@
 #   sandbox   the sandbox tier's VM installs its release from its own startup script, which only a
 #             boot runs (a resume does not): the release is pinned in $CLOUD_TF_DIR/terraform.tfvars
 #             (provisa_version, engine_image, zaychik_image), the sandbox instance alone applied,
-#             the hot-patch overlay removed from the VM, the VM stopped and started, and the
-#             release proven to serve there
+#             the VM woken and held as the node is, the hot-patch overlay removed from it, the VM
+#             stopped and started, and the release proven to serve there
 #
 # Env overrides: those of scripts/cloud-node-lib.sh, GITHUB_REPO, and CLOUD_TF_DIR: the directory
 # holding the deployment's terraform.tfvars, *.auto.tfvars, terraform.tfstate and initialised
@@ -55,14 +56,13 @@ set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$(mktemp -d)"
-KEEPALIVE_PID=""
-trap '[ -z "$KEEPALIVE_PID" ] || kill "$KEEPALIVE_PID" 2>/dev/null; rm -rf "$STAGE"' EXIT
 # Every step refuses by name, and this names whatever `set -e` stops on that a step did not: the
 # 513 deploy ended with status 1 right after "== commerce env" and nothing said why (a read of a
 # missing .env under pipefail). -E carries the trap into functions and command substitutions.
 trap 'echo "deploy: stopped at line $LINENO, exit $?: $BASH_COMMAND" >&2' ERR
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
+trap 'release_awake; rm -rf "$STAGE"' EXIT
 
 CHECK_ONLY=""
 if [ "${1:-}" = --check-only ]; then
@@ -149,6 +149,7 @@ render_startup() {
     update | no-op) ;;
     *) echo "render: the plan would ${actions:-not touch} google_compute_instance.coordinator, not update it in place" >&2; exit 1 ;;
   esac
+  # shellcheck disable=SC2015  # the refusal runs when either the render or its check fails
   jq -e -r '.resource_changes[] | select(.address == "google_compute_instance.coordinator") | .change.after.metadata["startup-script"] // empty' \
     "$STAGE/plan.json" > "$STARTUP" && [ -s "$STARTUP" ] \
     || { echo "render: the plan renders no startup-script for google_compute_instance.coordinator" >&2; exit 1; }
@@ -224,46 +225,6 @@ check_startup_assets() {
   [ "$fetched" -gt 0 ] || { echo "check: the startup-script downloads nothing from release $tag" >&2; return 1; }
   [ "$bad" = 0 ] || return 1
   echo "   $fetched downloads, all assets of release $tag"
-}
-
-node_status() {
-  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" --format='value(status)'
-}
-
-# The front door starts a stopped coordinator on a hit from an address it counts as use, and
-# stops it again after its idle window. A hit every 10s until GCE reports RUNNING also covers a
-# node caught mid-stop (STOPPING), which a single hit would not restart.
-wake_node() {
-  echo "== wake: $NODE"
-  local status i
-  for i in $(seq 1 60); do
-    status="$(node_status)" || { echo "wake: cannot describe $NODE" >&2; exit 1; }
-    if [ "$status" = RUNNING ]; then
-      echo "   $NODE RUNNING after $((i * 10 - 10))s"
-      break
-    fi
-    # The hit is what wakes it; its answer (a waking page, a held or refused connection) is not
-    # the result, so it is not checked. RUNNING is.
-    curl -s -o /dev/null --max-time 10 "$SITE/health" || true
-    [ "$i" = 60 ] && { echo "wake: $NODE still $status after 600s of hits on $SITE" >&2; exit 1; }
-    sleep 10
-  done
-  for i in $(seq 1 60); do
-    if ssh_node true >/dev/null 2>&1; then
-      echo "   ssh answers after $((i * 5 - 5))s"
-      return 0
-    fi
-    sleep 5
-  done
-  echo "wake: $NODE is RUNNING but ssh did not answer in 300s" >&2
-  exit 1
-}
-
-# Keeps the front door from idle-stopping the node while the deploy runs: the install alone
-# outlasts a short idle window, and nothing else the deploy does goes through the front door.
-keep_awake() {
-  ( while :; do curl -s -o /dev/null --max-time 20 "$SITE/health" || true; sleep 60; done ) &
-  KEEPALIVE_PID=$!
 }
 
 # The stack up: the node's own startup script finished (it recreates the stack itself when it
@@ -368,10 +329,6 @@ check_sandbox_tfvars() {
 
 ssh_sandbox() { NODE="$SANDBOX_NODE" ssh_node "$1"; }
 
-sandbox_status() {
-  gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" --format='value(status)'
-}
-
 # The release written into the deployment's terraform.tfvars and the sandbox instance alone
 # applied, so its startup-script metadata installs the tag at its next boot. The 515 deploy left
 # provisa_version at alpha.509 and the sandboxes served a 509 API to the 515 UI. Only an in-place
@@ -400,6 +357,7 @@ pin_sandbox_release() {
   esac
   # The startup-script the VM will run, as its metadata holds it (no trailing newline): its run is
   # complete when it records this sha256 (reinstall_sandbox).
+  # shellcheck disable=SC2015  # the refusal runs when either the render or its check fails
   jq -e -j '.resource_changes[] | select(.address == "google_compute_instance.sandbox[0]") | .change.after.metadata["startup-script"] // empty' \
     "$STAGE/sandbox-plan.json" > "$STAGE/sandbox-startup.sh" && [ -s "$STAGE/sandbox-startup.sh" ] \
     || { echo "sandbox: the plan renders no startup-script for google_compute_instance.sandbox[0]" >&2; exit 1; }
@@ -408,24 +366,6 @@ pin_sandbox_release() {
     > "$STAGE/tf-sandbox-apply.log" 2>&1 \
     || { echo "sandbox: terraform apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-sandbox-apply.log" >&2; exit 1; }
   echo "   google_compute_instance.sandbox[0]: $actions"
-}
-
-# The sandbox VM up and answering ssh: resumed when suspended (GCE refuses to start it), started
-# when stopped.
-wake_sandbox() {
-  echo "== sandbox: wake $SANDBOX_NODE"
-  local status i
-  status="$(sandbox_status)" || { echo "sandbox: cannot describe $SANDBOX_NODE" >&2; exit 1; }
-  case "$status" in
-    SUSPENDED) gcloud compute instances resume "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
-    TERMINATED | STOPPED) gcloud compute instances start "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
-  esac
-  for i in $(seq 1 60); do
-    ssh_sandbox true >/dev/null 2>&1 && { echo "   ssh answers after $((i * 5 - 5))s (was $status)"; return 0; }
-    sleep 5
-  done
-  echo "sandbox: $SANDBOX_NODE did not answer ssh in 300s (was $status)" >&2
-  exit 1
 }
 
 # The source hot-patch's compose extension, which mounts its tree over the image's /app, gone
@@ -445,10 +385,14 @@ remove_sandbox_overlay() {
 # the script the apply wrote.
 reinstall_sandbox() {
   echo "== sandbox: stop and start $SANDBOX_NODE so its startup-script installs $TAG"
+  # The sandbox hold asks the tier, and the UI server starts a VM it finds down: held through the
+  # stop, it would race this start. The coordinator alone is held until the VM is started.
+  hold_awake "$(hold_url "$NODE")"
   gcloud compute instances stop "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" -q >/dev/null \
     || { echo "sandbox: cannot stop $SANDBOX_NODE" >&2; exit 1; }
   gcloud compute instances start "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" -q >/dev/null \
     || { echo "sandbox: cannot start $SANDBOX_NODE" >&2; exit 1; }
+  hold_awake "$(hold_url "$SANDBOX_NODE")"
   local i state unit started want have
   want="$(cat "$SANDBOX_STARTUP_SHA")"
   for i in $(seq 1 240); do
@@ -484,6 +428,7 @@ verify_sandbox() {
   [ "$staged" = "$TAG" ] || { echo "sandbox: $IMAGES_MARKER reads '$staged', expected $TAG" >&2; exit 1; }
   running="$(ssh_sandbox "sudo docker inspect -f '{{.Image}}' $SANDBOX_CONTAINER" | tr -d '\r')"
   loaded="$(ssh_sandbox "sudo docker image inspect -f '{{.Id}}' $APP_IMAGE" | tr -d '\r')"
+  # shellcheck disable=SC2015  # the refusal runs when either check fails
   [ -n "$loaded" ] && [ "$running" = "$loaded" ] \
     || { echo "sandbox: $SANDBOX_CONTAINER runs ${running:-nothing}, not $APP_IMAGE ($loaded) from release $TAG" >&2; exit 1; }
   mounts="$(ssh_sandbox "sudo docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $SANDBOX_CONTAINER" | tr -d '\r')"
@@ -588,6 +533,7 @@ recreate_stack() {
   local running loaded mounts
   running="$(ssh_node "sudo docker inspect -f '{{.Image}}' $API_CONTAINER" | tr -d '\r')"
   loaded="$(ssh_node "sudo docker image inspect -f '{{.Id}}' $APP_IMAGE" | tr -d '\r')"
+  # shellcheck disable=SC2015  # the refusal runs when either check fails
   [ -n "$loaded" ] && [ "$running" = "$loaded" ] \
     || { echo "recreate: $API_CONTAINER runs ${running:-nothing}, not $APP_IMAGE ($loaded) from release $TAG" >&2; exit 1; }
   mounts="$(ssh_node "sudo docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $API_CONTAINER" | tr -d '\r')"
@@ -613,8 +559,7 @@ if [ -n "$CHECK_ONLY" ]; then
   echo "== check-only: release $TAG renders an installer whose every download is published"
   exit 0
 fi
-wake_node
-keep_awake
+wake_and_hold "$NODE"
 wait_for_stack "the current stack on $NODE" before-install
 wait_for_apt
 record_running_images
@@ -637,7 +582,7 @@ verify_org_base
 verify_commerce
 prune_old_images
 pin_sandbox_release
-wake_sandbox
+wake_and_hold "$SANDBOX_NODE"
 remove_sandbox_overlay
 reinstall_sandbox
 verify_sandbox

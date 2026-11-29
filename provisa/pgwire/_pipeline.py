@@ -405,6 +405,7 @@ async def _optimize_and_route(
     state,
     *,
     table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
     nf_args=None,
     has_json_extract=False,
     is_mutation=False,
@@ -423,7 +424,10 @@ async def _optimize_and_route(
 
     ``table_ids`` are the registered tables the statement reads, as the pipeline resolved them
     (``audit.pipeline.resolve_table_ids``): the operator's floor is judged by those tables
-    (REQ-826), so a statement that reads no replica-served table keeps its direct route."""
+    (REQ-826), so a statement that reads no replica-served table keeps its direct route.
+    ``views_read`` are the registered views it reads through their expansion
+    (``view_read.expanded_views``): a relationship whose source is one feeds the code table the
+    statement joins (REQ-2099)."""
     from provisa.api.data.materialization import _materialize_api_to_engine_cache
     from provisa.api_source.engine_cache import rewrite_all_from_cache
     from provisa.cache.values_cte import build_values_ctes_sql
@@ -454,7 +458,8 @@ async def _optimize_and_route(
         state,
         extra_selections,
         nf_args=nf_args,
-        table_ids=table_ids,
+        # REQ-2099: a feed's source is read inside an expanded view body too.
+        table_ids=(*table_ids, *views_read),
         ctx=ctx,
         read_args=read_args,
         role_id=gov_ctx.role_id,
@@ -938,6 +943,7 @@ async def _optimize_and_route_cached(
     role_id: str,
     *,
     table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
     nf_args=None,
     has_json_extract=False,
     is_mutation=False,
@@ -971,7 +977,7 @@ async def _optimize_and_route_cached(
     if (
         steward_hint is not None
         or current_catalog_request.get() is not None
-        or would_materialize_optimize(exec_sql, state, table_ids=table_ids)
+        or would_materialize_optimize(exec_sql, state, table_ids=(*table_ids, *views_read))
         or _view_answering(exec_sql, ctx, state, is_mutation=is_mutation, building=building)
         is not None
     ):
@@ -982,6 +988,7 @@ async def _optimize_and_route_cached(
             ctx,
             state,
             table_ids=table_ids,
+            views_read=views_read,
             nf_args=nf_args,
             has_json_extract=has_json_extract,
             is_mutation=is_mutation,
@@ -1019,6 +1026,7 @@ async def _optimize_and_route_cached(
         ctx,
         state,
         table_ids=table_ids,
+        views_read=views_read,
         nf_args=nf_args,
         has_json_extract=has_json_extract,
         is_mutation=is_mutation,
@@ -1822,6 +1830,8 @@ class _Governed:
     parsed: Any
     metric_semantic_sql: str | None
     table_ids: tuple[int, ...]
+    # REQ-2099: the registered views it reads through their expansion (view_read.expanded_views).
+    views_read: tuple[int, ...]
     governed_semantic: str
     # The schema generation it was governed under; a rebuild since then makes it stale.
     schema_generation: tuple[Any, Any]
@@ -2080,14 +2090,18 @@ async def govern_statement(
     # governance, so governance judges it whole for this reader (provisa.mv.view_read).
     _validated_sql = normalized_sql
     _marked_sql = normalized_sql
+    # REQ-2099: the views read through their expansion, whose references the statement no longer
+    # holds (a relationship whose source is one feeds the code table it joins). None without views.
+    _views_read: tuple[int, ...] = ()
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map:
-        from provisa.mv.view_read import semantic_statement
+        from provisa.mv.view_read import expanded_views, semantic_statement
 
         from provisa.compiler.stage2 import unmark_views
 
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _marked_sql, _validated_sql = semantic_statement(normalized_sql, _view_map, state, gov_ctx)
+        _views_read = expanded_views(_marked_sql, gov_ctx.table_map)
         normalized_sql = unmark_views(_marked_sql)
         _parsed_input = await _off_loop(lambda: sqlglot.parse_one(normalized_sql, read="postgres"))
     await _guard_complexity(sql, role_id, _parsed_input, gov_ctx, ctx, state)
@@ -2304,6 +2318,7 @@ async def govern_statement(
         parsed=_parsed_input,
         metric_semantic_sql=_metric_semantic_sql,
         table_ids=_table_ids,
+        views_read=_views_read,
         governed_semantic=governed_semantic,
         schema_generation=(state.schema_boot_id, state.schema_version),
         stamp=_mint_stamp(),
@@ -2992,6 +3007,7 @@ async def route_governed(
     _parsed_input = governed.parsed
     _metric_semantic_sql = governed.metric_semantic_sql
     _table_ids = governed.table_ids
+    _views_read = governed.views_read
     governed_semantic = governed.governed_semantic
     # REQ-1163: when each relation that keeps versions is read -- its reference's own time, else
     # the request's.
@@ -3246,7 +3262,8 @@ async def route_governed(
         embedded_params,
         state,
         ctx,
-        _table_ids,
+        # REQ-2099: a feed's source is read inside an expanded view body too.
+        (*_table_ids, *_views_read),
         role_id,
         context_parameters(ctx) - _code_parameters(state, _table_ids, _physical_sql),
     )
@@ -3268,6 +3285,7 @@ async def route_governed(
         state,
         role_id,
         table_ids=_table_ids,
+        views_read=_views_read,
         has_json_extract="->>" in governed_semantic,
         is_mutation=_is_mutation,
         nf_args=_nf_args,
@@ -5915,6 +5933,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 _slot.keep(_governed)
     sql, _compiled_tree, gov_ctx = _governed.sql, _governed.parsed, _governed.gov_ctx
     _table_ids, governed_sql = _governed.table_ids, _governed.governed_sql
+    _views_read = _governed.views_read
     _travel = _governed.travel
     # REQ-203: the approval hook is asked per call, after governance, on every compiled surface.
     approved_sql = await _approval_stage(
@@ -6009,6 +6028,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             governed_sql=governed_sql,
             compiled_tree=_compiled_tree,
             table_ids=_table_ids,
+            views_read=_views_read,
             audit=_audit,
             cache_hint=cache_hint,
             exec_params=exec_params,
@@ -6144,6 +6164,8 @@ class _GovernedCompiled:
     parsed: Any
     gov_ctx: Any
     table_ids: tuple[int, ...]
+    # REQ-2099: the registered views it reads through their expansion (as _Governed.views_read).
+    views_read: tuple[int, ...]
     governed_sql: str
     # When it reads each relation that keeps versions (as _Governed.travel).
     travel: Any
@@ -6251,9 +6273,11 @@ async def _govern_compiled(
     _validated_sql = sql
     _marked_sql = sql
     _views: dict[str, str] = {}
+    # REQ-2099: as on the raw path -- the views read through their expansion; none without views.
+    _views_read: tuple[int, ...] = ()
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map:
-        from provisa.mv.view_read import semantic_statement, views_read
+        from provisa.mv.view_read import expanded_views, semantic_statement, views_read
 
         from provisa.compiler.stage2 import unmark_views
 
@@ -6262,6 +6286,7 @@ async def _govern_compiled(
         _views = views_read(sql, _view_map, view_names(_view_map, gov_ctx.table_map))
         # REQ-039: governance reads each view body as marked; every other use reads it unmarked.
         _marked_sql, _validated_sql = semantic_statement(sql, _view_map, state, gov_ctx)
+        _views_read = expanded_views(_marked_sql, gov_ctx.table_map)
         sql = unmark_views(_marked_sql)
         _compiled_tree = await _off_loop(lambda: _sg.parse_one(sql, read="postgres"))
     await _guard_complexity(sql, role_id, _compiled_tree, gov_ctx, ctx, state)
@@ -6334,7 +6359,9 @@ async def _govern_compiled(
     # REQ-1682: session-variable predicates resolve to the request's literals on every route (see
     # the raw path above for why the direct Postgres route cannot keep native current_setting).
     governed_sql = _resolve_session_settings(governed_sql, session_vars, "postgres")
-    return _GovernedCompiled(sql, _compiled_tree, gov_ctx, _table_ids, governed_sql, travel=_travel)
+    return _GovernedCompiled(
+        sql, _compiled_tree, gov_ctx, _table_ids, _views_read, governed_sql, travel=_travel
+    )
 
 
 def _engine_session_hints(
@@ -6376,6 +6403,7 @@ async def _route_compiled(
     governed_sql: str,
     compiled_tree: Any,
     table_ids: tuple[int, ...],
+    views_read: tuple[int, ...],
     audit: Any,
     cache_hint: CacheHint,
     exec_params: list | None,
@@ -6484,6 +6512,7 @@ async def _route_compiled(
                 governed_sql=governed_step,
                 compiled_tree=statement,
                 table_ids=table_ids,
+                views_read=views_read,
                 audit=None,  # the statement's one record is the write's
                 cache_hint=NO_CACHE_HINT,
                 exec_params=values,
@@ -6571,7 +6600,8 @@ async def _route_compiled(
         exec_params,
         state,
         ctx,
-        _table_ids,
+        # REQ-2099: a feed's source is read inside an expanded view body too.
+        (*_table_ids, *views_read),
         role_id,
         context_parameters(ctx) - _code_parameters(state, _table_ids, _exec_sql),
     )
@@ -6601,6 +6631,7 @@ async def _route_compiled(
         state,
         role_id,
         table_ids=_table_ids,
+        views_read=views_read,
         nf_args=_nf_args,
         # REQ-031: a write goes to its source's own driver. The engine reaches an attached source
         # (sqlite, a DuckDB file) through a view, which takes no write.
