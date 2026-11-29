@@ -24,15 +24,24 @@ import {
   type CSSProperties,
   type FormEventHandler,
   type HTMLAttributes,
+  type ReactElement,
   type ReactNode,
 } from "react";
-import { Divider, Text } from "@mantine/core";
+import { Button, Divider, Text } from "@mantine/core";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { PanelHeadStyle } from "../list/PanelHeadStyle";
 import { ModalFooterContext } from "../modal/modalFooter";
+import {
+  CANCEL_KEY_LABEL,
+  PRIMARY_ATTR,
+  SUBMIT_KEY_LABEL,
+  useModalSubmitShortcut,
+} from "../modal/modalKeys";
+import { KeyHint } from "../modal/KeyHint";
+import { DestructiveConfirmButton } from "./DestructiveConfirmButton";
 import { useHelpNaming } from "./useHelpNaming";
 import { CancelButton } from "./CancelButton";
 import { SaveButton } from "./SaveButton";
@@ -548,6 +557,25 @@ export function FormIdentifiers({ children, ...rest }: HTMLAttributes<HTMLElemen
   );
 }
 
+/** A dialog's own action as its primary button (REQ-2369): a Button takes the key hint and the
+ *  mark; another element is wrapped, with the hint after it. */
+function primaryAction(action: ReactNode, hint: string): ReactNode {
+  if (!isValidElement(action)) return action;
+  const props = action.props as { rightSection?: ReactNode };
+  if (action.type === Button && props.rightSection === undefined) {
+    return cloneElement(action as ReactElement<Record<string, unknown>>, {
+      rightSection: <KeyHint keys={hint} />,
+      [PRIMARY_ATTR]: true,
+    });
+  }
+  return (
+    <span {...{ [PRIMARY_ATTR]: true }} style={{ display: "contents" }}>
+      {action}
+      <KeyHint keys={hint} />
+    </span>
+  );
+}
+
 type ButtonExtras = { "data-testid"?: string; disabled?: boolean };
 
 /**
@@ -587,6 +615,7 @@ export function FormFooter({
   panel = false,
   problem,
   form,
+  destructive = false,
   children,
   ...rest
 }: HTMLAttributes<HTMLDivElement> & {
@@ -600,15 +629,32 @@ export function FormFooter({
   panel?: boolean;
   problem?: ReactNode;
   form?: string;
+  /** In a dialog (REQ-2369): the primary action destroys something, so the submit shortcut goes to
+   *  Cancel. A dialog whose `action` is a `DestructiveConfirmButton` is destructive without it. */
+  destructive?: boolean;
 }) {
   const { busy: pending, press: save } = usePendingPress(onSave);
   const head = useContext(PanelActionsContext);
   const notice = useContext(PanelNoticeContext);
   const bar = useContext(ModalFooterContext);
+  useModalSubmitShortcut(bar, destructive);
   // A form read is not saved: it offers no Save or Cancel.
   if (useFormRead()) return null;
   const inHead = panel && head !== undefined;
   const busy = saving || pending;
+  // REQ-2369: in a dialog the buttons show their keys. A destructive dialog's submit key is
+  // Cancel's, so the primary shows none.
+  const inDialog = !inHead && bar !== undefined;
+  const isDestructive =
+    destructive || (isValidElement(action) && action.type === DestructiveConfirmButton);
+  const submitHint = inDialog && !isDestructive ? SUBMIT_KEY_LABEL : undefined;
+  const cancelHint = inDialog
+    ? isDestructive
+      ? `${CANCEL_KEY_LABEL} ${SUBMIT_KEY_LABEL}`
+      : CANCEL_KEY_LABEL
+    : undefined;
+  const hasSave = onSave !== undefined || submit;
+  const primary = hasSave || submitHint === undefined ? action : primaryAction(action, submitHint);
   // Save is the one Save (SaveButton) and Cancel the one Cancel (CancelButton): the filled Save and
   // the bordered Cancel at a foot and in a dialog; in a panel's head each takes the head's style.
   const said = problem ? (
@@ -627,15 +673,17 @@ export function FormFooter({
           disabled={saveProps?.disabled === true}
           head={inHead}
           testId={saveProps?.["data-testid"]}
+          hint={submitHint}
         />
       )}
-      {action}
+      {primary}
       {onCancel !== undefined && (
         <CancelButton
           onClick={onCancel}
           disabled={busy || cancelProps?.disabled === true}
           head={inHead}
           testId={cancelProps?.["data-testid"]}
+          hint={cancelHint}
         />
       )}
       {children}

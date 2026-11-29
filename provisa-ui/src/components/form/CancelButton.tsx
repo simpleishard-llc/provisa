@@ -16,18 +16,22 @@
 import { Button } from "@mantine/core";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { KeyHint, CANCEL_ATTR } from "../modal/modalKeys";
 
 export function CancelButton({
   onClick,
   disabled = false,
   head = false,
   testId,
+  hint,
 }: {
   onClick: () => void;
   disabled?: boolean;
   /** Drawn in a detail panel's head: the head's style (no border, no fill), not the foot's. */
   head?: boolean;
   testId?: string;
+  /** Drawn in a dialog: the keys that press it, shown on the button (REQ-2369). */
+  hint?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -42,6 +46,8 @@ export function CancelButton({
       // REQ-2115: leaving a form changes nothing; Polly presses it without asking.
       data-changes="false"
       leftSection={<X size={14} />}
+      rightSection={hint ? <KeyHint keys={hint} /> : undefined}
+      {...(hint ? { [CANCEL_ATTR]: true } : {})}
     >
       {t("common.cancel")}
     </Button>

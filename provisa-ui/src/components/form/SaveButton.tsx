@@ -18,6 +18,7 @@ import type { MouseEventHandler } from "react";
 import { Button, Loader } from "@mantine/core";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { KeyHint, PRIMARY_ATTR } from "../modal/modalKeys";
 
 export function SaveButton({
   onClick,
@@ -27,6 +28,7 @@ export function SaveButton({
   disabled = false,
   head = false,
   testId,
+  hint,
 }: {
   onClick?: MouseEventHandler<HTMLButtonElement>;
   submit?: boolean;
@@ -37,6 +39,8 @@ export function SaveButton({
   /** Drawn in a detail panel's head: the head's style, not the foot's. */
   head?: boolean;
   testId?: string;
+  /** Drawn in a dialog: the submit shortcut, shown on the button (REQ-2369). */
+  hint?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -49,6 +53,8 @@ export function SaveButton({
       onClick={submit ? undefined : onClick}
       leftSection={busy ? <Loader size={14} color="currentColor" /> : <Check size={14} />}
       disabled={busy || disabled}
+      rightSection={hint ? <KeyHint keys={hint} /> : undefined}
+      {...(hint ? { [PRIMARY_ATTR]: true } : {})}
       data-saving={busy || undefined}
       data-testid={testId}
       // REQ-2115: what Polly presses here changes something; she asks the user first.
