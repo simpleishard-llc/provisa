@@ -1,0 +1,12 @@
+{
+  "extension": "postgres_scanner",
+  "repository": "https://github.com/duckdb/duckdb-postgres",
+  "commit": "c0f5a3c0c4b68b02afbf669d36d7f0e503985c88",
+  "duckdb_version": "v2.0.0",
+  "duckdb_commit": "d54cbbe3df17e8e5ce68312f483b4155836112aa",
+  "vcpkg_commit": "cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3",
+  "release_repository": "simpleishard-llc/provisa",
+  "patches": [
+    "0001-serialize-transaction-connection.patch"
+  ]
+}
