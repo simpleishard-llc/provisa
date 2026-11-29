@@ -1040,12 +1040,18 @@ def _then_v2_auth_converted(shared_data: dict) -> None:
         f"CLAIMS_MAP must produce a non-empty role_mapping; got {jwt_auth.role_mapping!r}"
     )
 
-    # ── Admin secret -> superuser ───────────────────────────────────────────────
-    admin_auth = shared_data["admin_config"].auth
-    assert admin_auth.superuser is not None, (
-        f"HASURA_GRAPHQL_ADMIN_SECRET must produce a superuser entry; got {admin_auth!r}"
-    )
-    assert admin_auth.superuser.get("secret") == "super-secret-admin-key"
+    # ── Admin secret -> an org_admin user, no config account ───────────────────
+    # REQ-1264 (amended 2026-11-27) retired the REQ-125 config superuser, superseding the
+    # "admin secret becomes superuser" clause of this scenario: the secret is written nowhere,
+    # and the report names what replaces it (an org_admin user and their personal access token).
+    admin_config = shared_data["admin_config"]
+    assert admin_config.auth.superuser is None, admin_config.auth
+    assert "super-secret-admin-key" not in admin_config.model_dump_json()
+    mapped = [
+        i for i in shared_data["admin_collector"].mapped if i.item == "HASURA_GRAPHQL_ADMIN_SECRET"
+    ]
+    assert len(mapped) == 1, shared_data["admin_collector"].mapped
+    assert "org_admin" in mapped[0].detail and "personal access token" in mapped[0].detail
 
     # ── Webhook auth -> warning emitted ────────────────────────────────────────
     webhook_warnings = shared_data["webhook_collector"].warnings
