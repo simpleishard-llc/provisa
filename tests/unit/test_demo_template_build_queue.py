@@ -29,8 +29,8 @@ from provisa.api.demo_templates import TemplateBuilds
 pytestmark = pytest.mark.unit
 
 
-def _demo(name: str) -> SimpleNamespace:
-    return SimpleNamespace(name=name)
+def _demo(name: str, order: int | None = None) -> SimpleNamespace:
+    return SimpleNamespace(name=name, order=order)
 
 
 async def test_no_more_than_the_setting_are_built_at_once_and_an_opened_demo_goes_next():
@@ -51,7 +51,7 @@ async def test_no_more_than_the_setting_are_built_at_once_and_an_opened_demo_goe
         most = max(most, len(running))
         if len(started) == 2:
             first_two.set()
-        await go_on.wait() if len(started) <= 2 else asyncio.sleep(0.01)
+        await (go_on.wait() if len(started) <= 2 else asyncio.sleep(0.01))
         running.discard(demo.name)
 
     builds = asyncio.ensure_future(queue.run(2, _prepare))
@@ -131,3 +131,96 @@ async def test_a_template_queued_after_the_workers_stopped_is_built_by_new_ones(
     await asyncio.wait_for(queue.run(2, _prepare), 5)
     assert built == ["a", "b"]
     assert queue.state_of("b") == "ready"
+
+
+async def _order_built(queue: TemplateBuilds) -> list[str]:
+    built: list[str] = []
+
+    async def _prepare(demo, _build):
+        built.append(demo.name)
+        return True
+
+    await asyncio.wait_for(queue.run(1, _prepare), 5)
+    return built
+
+
+async def test_the_default_demo_is_prepared_first_though_queued_last():
+    """cloud-dev 2026-11-29: Start here (order: 1) was queued behind about 30 other demos whose
+    stores came up first, and waited over 30 minutes."""
+    queue = TemplateBuilds()
+    for name in ("churn", "cloudpolicy", "files"):
+        queue.add(_demo(name), build=True)
+    queue.add(_demo("starthere", order=1), build=True)
+    queue.add(_demo("weblogs"), build=True)
+    assert await _order_built(queue) == ["starthere", "churn", "cloudpolicy", "files", "weblogs"]
+
+
+async def test_a_requested_demo_goes_ahead_of_the_unrequested_behind_the_default():
+    queue = TemplateBuilds()
+    for name in ("a", "b", "c"):
+        queue.add(_demo(name), build=True)
+    queue.add(_demo("starthere", order=1), build=True)
+    assert queue.prefer("c") is True
+    assert queue.prefer("b") is True
+    assert queue.prefer("c") is True  # asked again: keeps its place among the asked
+    # Asked for before its stores were up: queued later, it goes where it was asked.
+    assert queue.prefer("d") is False
+    queue.add(_demo("d"), build=True)
+    queue.add(_demo("e"), build=True)
+    assert await _order_built(queue) == ["starthere", "c", "b", "d", "a", "e"]
+
+
+async def test_a_failing_template_goes_to_the_back_with_its_failure_kept():
+    """A template that failed and is queued again (an open asks for it) does not go ahead of
+    the others, asked for or not, and says it failed until it is taken again."""
+    queue = TemplateBuilds()
+    queue.add(_demo("cloudpolicy"), build=True)
+    queue.add(_demo("a"), build=True)
+    attempts: list[str] = []
+
+    async def _prepare(demo, _build):
+        attempts.append(demo.name)
+        return demo.name != "cloudpolicy"
+
+    await asyncio.wait_for(queue.run(1, _prepare), 5)
+    assert queue.state_of("cloudpolicy") == "failed"
+    queue.add(_demo("b"), build=True)
+    queue.add(_demo("cloudpolicy"), build=True)  # an open asks for it again
+    queue.add(_demo("c"), build=True)
+    assert queue.prefer("cloudpolicy") is True  # asked for: stays at the back
+    assert queue.state_of("cloudpolicy") == "failed"
+    queue.add(_demo("cloudpolicy"), build=True)  # asked again: not queued twice
+    assert queue.waits("cloudpolicy") is True
+    attempts.clear()
+    await asyncio.wait_for(queue.run(1, _prepare), 5)
+    assert attempts == ["b", "c", "cloudpolicy"]
+    assert queue.state_of("cloudpolicy") == "failed"
+    assert queue.waits("cloudpolicy") is False
+
+
+def test_start_here_is_the_published_demo_with_the_lowest_order(monkeypatch):
+    """The default demo is told by its demo.yaml's order, as the live demos page lists it first."""
+    from pathlib import Path
+
+    from provisa.api import demo_templates
+
+    named = Path(__file__).resolve().parents[2] / "demo" / "named"
+    monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ())
+    monkeypatch.setattr(demo_templates, "named_demos_dir", lambda: named)
+    ordered = sorted(
+        (demo for demo in demo_templates.published_demos().values() if demo.order is not None),
+        key=lambda demo: demo.order,
+    )
+    assert ordered[0].name == "starthere"
+    assert ordered[0].order == 1
+
+
+def test_an_order_that_is_not_a_positive_integer_is_refused(monkeypatch, tmp_path):
+    from provisa.api import demo_templates
+
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "demo.yaml").write_text("title: X\npublished: true\norder: first\n")
+    monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ())
+    monkeypatch.setattr(demo_templates, "named_demos_dir", lambda: tmp_path)
+    with pytest.raises(ValueError, match="order must be a positive integer"):
+        demo_templates.published_demos()
