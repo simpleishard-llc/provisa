@@ -314,6 +314,75 @@ async def converge_boot_shard() -> str:
     return shard
 
 
+#: The boot's wake of its own shard (REQ-1619, amended 2026-11-28): started by the boot and never
+#: awaited by it (start_boot_wake), then the shared terminal restored on it (finish_boot_wake).
+_boot_converge: concurrent.futures.Future[None] | None = None
+_boot_restore: concurrent.futures.Future[None] | None = None
+
+
+def start_boot_wake() -> None:
+    """Start converging this control plane's shard (:func:`converge_boot_shard`) in the background.
+
+    Maintainer 2026-11-28: the boot does not wait for the engine ("wake trino async"). A cold
+    shard is an Autopilot node plus Trino's start, 140 s of one measured boot, and the boot held
+    every surface behind it -- sign-in, administration, and the demos, which never use this engine.
+    The boot goes on with the engine deferred, as REQ-1619 defers it when a shard cannot be
+    allocated, and :func:`finish_boot_wake` restores the shared terminal once this completes. A
+    second build in the same boot (the identity provider's auto-configuration rebuilds) joins the
+    converge still under way rather than starting another."""
+    global _boot_converge
+    if _boot_converge is not None and not _boot_converge.done():
+        return
+    from provisa.core.connection_loop import spawn_background
+
+    _boot_converge = spawn_background(converge_boot_shard(), name="engine-boot-converge")
+
+
+def finish_boot_wake(state: Any, *, record_endpoint: bool) -> None:
+    """Once the boot's converge has completed, restore the shared terminal on the shard: the query
+    path's own wake (:func:`ensure_engine_awake`) for the deployment's org, whose unstamped
+    generation it reads as a restart. Called by the boot when its own phases are done, before it
+    serves. ``record_endpoint``: the launch's once-per-launch worker also writes the coordinator's
+    address into provisa-otel's row (startup_seed.record_engine_endpoint), which the seed could not.
+
+    A query that needs the engine meanwhile waits on this same work (:func:`ensure_engine_awake`),
+    so there is one wake, never two. A converge that failed (the cluster could not allocate the
+    shard) is logged by the background runner with its traceback; the restore is then left to the
+    first query, which wakes the shard itself (REQ-1619)."""
+    global _boot_restore
+    converge = _boot_converge
+    if converge is None:
+        return
+
+    async def _run() -> None:
+        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.otel_compat import detached_trace_context
+
+        await asyncio.wrap_future(converge)
+        shard = boot_shard()
+        if _ready_seen.get(shard) is None:
+            log.error(
+                "the boot's wake of engine shard %s did not complete; the first query wakes it "
+                "and restores the shared terminal (REQ-1619)",
+                shard,
+            )
+            return
+        token = set_current_org(state.org_id)
+        try:
+            with detached_trace_context():
+                if record_endpoint:
+                    from provisa.api.startup_seed import record_engine_endpoint
+
+                    await record_engine_endpoint()
+                await _ensure_engine_awake(state)
+        finally:
+            reset_current_org(token)
+
+    from provisa.core.connection_loop import spawn_background
+
+    _boot_restore = spawn_background(_run(), name="engine-boot-restore")
+
+
 async def converge_shard(shard: str, *, lane: str = "shared", size: Any = None) -> None:
     """Apply ``shard``'s manifests and wait for it to serve, warm or cold.
 
@@ -696,7 +765,18 @@ async def ensure_engine_awake(state: Any) -> None:
     the top of the GraphQL endpoint's dispatch, which compiles and executes on its own path and
     therefore never passes through ``_execute_plan``. Any surface that executes without calling this
     dispatches at a coordinator that may not be there.
+
+    While the boot's background wake is under way (:func:`finish_boot_wake`) this waits for it
+    first: one wake and one restore of the shared terminal, never a second beside it.
     """
+    pending = _boot_restore
+    if pending is not None and not pending.done():
+        await asyncio.wrap_future(pending)
+    await _ensure_engine_awake(state)
+
+
+async def _ensure_engine_awake(state: Any) -> None:
+    """:func:`ensure_engine_awake` without waiting on the boot's wake, which runs this itself."""
     if not k8s.provisioning_available():
         await reissue_after_coordinator_restart(state)
         return

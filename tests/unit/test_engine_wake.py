@@ -41,7 +41,11 @@ def _clean_module_state():
         k8s._coordinator_epoch,
     ):
         d.clear()
+    engine_wake._boot_converge = None
+    engine_wake._boot_restore = None
     yield
+    engine_wake._boot_converge = None
+    engine_wake._boot_restore = None
     for d in (
         engine_wake._locks,
         engine_wake._ready_seen,
@@ -771,12 +775,17 @@ def test_boot_wakes_the_shard_before_anything_asks_for_its_address():
     from provisa.api import app as app_module
 
     src = inspect.getsource(app_module._load_and_build)
-    wake = src.index("converge_boot_shard()")
+    # Maintainer 2026-11-28: the wake is started, not awaited, so neither reader may ask for the
+    # address on a provisioning deployment: both are told the engine is deferred.
+    wake = src.index("start_boot_wake()")
+    assert wake < src.index("engine_deferred = True")
     for reader in (
         "_seed_built_in_sources(",
         "_apply_server_and_engine_config(\n        raw_config",
     ):
         assert wake < src.index(reader), f"{reader} runs before the wake"
+    assert "engine_addressable=not engine_deferred" in src
+    assert "connect_engine=not engine_deferred" in src
 
 
 def test_org_build_wakes_the_shard_before_anything_asks_for_its_address():
@@ -813,6 +822,114 @@ def test_org_build_restores_the_shared_terminal_before_issuing_its_catalogs():
     # The default org OWNS the terminal and is stamped by boot: restoring from inside its own
     # rebuild would re-enter the build it is already in.
     assert "org_id != state.org_id" in src
+
+
+# ── the boot's background wake (maintainer 2026-11-28) ──────────────────────────
+
+
+async def test_the_boot_wake_converges_and_restores_behind_the_boot(fake_k8s, monkeypatch):
+    """The boot starts the converge and does not wait; the lifespan then hands the restore to the
+    background, and the shard ends up serving with the shared terminal on it."""
+    from provisa.api import startup_seed
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    recorded: list[str] = []
+
+    async def _record() -> None:
+        recorded.append("provisa-otel")
+
+    monkeypatch.setattr(startup_seed, "record_engine_endpoint", _record)
+    release = threading.Event()
+    real_wake = fake_k8s.ensure_shared_shard
+
+    async def _held_wake(shard: str) -> None:
+        await asyncio.to_thread(release.wait, 10)
+        await real_wake(shard)
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _held_wake)
+
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=True)
+    assert fake_k8s.wakes == []  # neither call waited for the engine
+
+    release.set()
+    assert engine_wake._boot_restore is not None
+    await asyncio.wrap_future(engine_wake._boot_restore)
+    assert fake_k8s.wakes == ["shared_1"]
+    assert state.federation_engine.provisions == 1
+    assert default.engine_generation == engine_wake.generation("shared_1")
+    # The coordinator's address, which the seed ran too early to write.
+    assert recorded == ["provisa-otel"]
+
+
+async def test_a_query_during_the_boot_wake_waits_on_it_and_does_not_wake_again(
+    fake_k8s, monkeypatch
+):
+    """One wake and one restore: a query arriving while the boot's wake is under way waits for it,
+    then finds the shard serving and the terminal current."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    release = threading.Event()
+    real_wake = fake_k8s.ensure_shared_shard
+
+    async def _held_wake(shard: str) -> None:
+        await asyncio.to_thread(release.wait, 10)
+        await real_wake(shard)
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _held_wake)
+    monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _noop_rebuild, raising=False)
+
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    with _as_deployment_org():
+        query = asyncio.ensure_future(engine_wake.ensure_engine_awake(state))
+    await asyncio.sleep(0.2)
+    assert not query.done()
+
+    release.set()
+    await query
+    assert fake_k8s.wakes == ["shared_1"]
+    assert state.federation_engine.provisions == 1
+
+
+async def test_a_boot_wake_that_failed_leaves_the_restore_to_the_first_query(fake_k8s, monkeypatch):
+    """REQ-1619: a cluster that cannot allocate the shard fails the background wake, not the boot;
+    nothing is restored onto a shard that is not serving, and the first query wakes it."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    default = OrgRuntime(org_id="default", shard="shared_1", engine_generation=None)
+    state = _state_with(None, [], default=default)
+    real_wake = fake_k8s.ensure_shared_shard
+    attempts: list[str] = []
+
+    async def _first_fails(shard: str) -> None:
+        attempts.append(shard)
+        if len(attempts) == 1:
+            raise k8s.K8sProvisioningError("no capacity")
+        await real_wake(shard)
+
+    monkeypatch.setattr(engine_wake.k8s, "ensure_shared_shard", _first_fails)
+    monkeypatch.setattr("provisa.api.app.ensure_org_runtime", _noop_rebuild, raising=False)
+
+    engine_wake.start_boot_wake()
+    engine_wake.finish_boot_wake(state, record_endpoint=False)
+    assert engine_wake._boot_restore is not None
+    await asyncio.wrap_future(engine_wake._boot_restore)
+    assert state.federation_engine.provisions == 0
+
+    with _as_deployment_org():
+        await engine_wake.ensure_engine_awake(state)
+    assert fake_k8s.wakes == ["shared_1"]
+    assert state.federation_engine.provisions == 1
+
+
+def test_where_engines_are_not_provisioned_there_is_no_boot_wake_to_finish():
+    engine_wake.finish_boot_wake(SimpleNamespace(org_id="default"), record_endpoint=True)
+    assert engine_wake._boot_restore is None
 
 
 # ── prewarm (sign-in) ───────────────────────────────────────────────────────────

@@ -30,4 +30,4 @@ def test_the_fake_key_is_loaded_once_after_the_control_planes_and_before_the_wak
     assert source.count(load) == 1
     at = source.index(load)
     assert source.index("await _init_control_planes(") < at  # the settings it reads are bound
-    assert at < source.index("shard = await converge_boot_shard()")  # the wake hands it on
+    assert at < source.index("start_boot_wake()")  # the wake hands it on

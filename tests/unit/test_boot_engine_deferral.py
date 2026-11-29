@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-1619: the control plane starts whether or not a shard can be allocated.
+"""REQ-1619: the control plane starts whether or not a shard can be allocated, and (maintainer
+2026-11-28) without waiting for one at all.
 
 The shared engine scales to zero, so every cold start asks the cluster for a brand-new node. When it
 cannot supply one — quota, capacity — the wake raises, and boot used to carry that failure all the
@@ -27,12 +28,29 @@ from provisa.api import app as app_module
 from provisa.api import app_loaders, startup_seed
 
 
-def test_the_wake_failure_does_not_leave_the_lifespan():
-    """The one failure that is caught, and only where engines are provisioned."""
+def test_the_boot_starts_the_wake_and_does_not_wait_for_it():
+    """Maintainer 2026-11-28 ("wake trino async"): the boot starts the shard's converge in the
+    background and goes on deferred, wherever engines are provisioned. A wake that cannot be
+    allocated is therefore no longer the boot's failure at all; it is logged by the background
+    runner and the first query wakes the shard (REQ-1619)."""
     src = inspect.getsource(app_module._load_and_build)
-    guard = src.index("converge_boot_shard()")
-    assert "except K8sProvisioningError:" in src[guard : guard + 400]
-    assert src.index("if provisioning_available():") < guard
+    assert "converge_boot_shard()" not in src
+    assert "K8sProvisioningError" not in src
+    guard = src.index("if provisioning_available():")
+    branch = src[guard : src.index('_mark("engine-wake")')]
+    assert "start_boot_wake()" in branch
+    assert "engine_deferred = True" in branch
+    assert "await" not in branch
+
+
+def test_the_lifespan_finishes_the_wake_in_the_background_before_serving():
+    """The converge's restore of the shared terminal is started by the lifespan once its own
+    phases are done, before any server starts: a query arriving after that waits on the same wake
+    (engine_wake.ensure_engine_awake)."""
+    src = inspect.getsource(app_module.lifespan)
+    finish = src.index("finish_boot_wake(state, record_endpoint=not _applied_elsewhere)")
+    assert src.index("await _start_servers(_log)") > finish
+    assert "await finish_boot_wake" not in src
 
 
 def test_every_engine_step_of_the_boot_is_behind_the_flag():
@@ -52,14 +70,20 @@ def test_every_engine_step_of_the_boot_is_behind_the_flag():
     assert "None if engine_deferred else state.federation_engine" in src
     assert "if apply and not engine_deferred:" in src
     assert src.index("attach_store_sources(") > src.index("if apply and not engine_deferred:")
+    # The landed tables' DDL is issued on the coordinator; restore_shared_terminal reconciles them.
+    reconcile = src.index("reconcile_landed_tables()")
+    assert src.rindex("if not engine_deferred:", 0, reconcile) > src.index(
+        "_bind_region_stores(state.org_id"
+    )
 
 
-def test_the_generation_is_left_unstamped_so_the_first_query_restores():
-    """The stamp is in the else branch. Stamping it after a failed wake would tell the query path
-    the terminal is current on a coordinator that was never connected, and the restore would never
-    run."""
+def test_the_generation_is_left_unstamped_so_the_restore_runs():
+    """The boot never stamps the default runtime's generation: stamping it before the shard served
+    would tell the query path the terminal is current on a coordinator that was never connected,
+    and the restore would never run. The restore stamps it (engine_wake.restore_shared_terminal)."""
     src = inspect.getsource(app_module._load_and_build)
-    assert src.index("except K8sProvisioningError:") < src.index("default_rt.engine_generation")
+    assert "engine_generation = _boot_generation" not in src
+    assert "state._default_runtime().shard = boot_shard()" in src
 
 
 def test_the_settings_are_applied_without_connecting_the_terminal(monkeypatch):
