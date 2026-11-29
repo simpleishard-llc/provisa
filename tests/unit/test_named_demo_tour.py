@@ -12,6 +12,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import sqlglot
@@ -21,6 +22,9 @@ from provisa.core.models import config_table_name
 
 from provisa.core import demo
 from tests.integration.polly_bakeoff_questions import QUESTIONS
+
+if TYPE_CHECKING:
+    from provisa.gql.label_map import CypherLabelMap
 
 _REPO = Path(__file__).resolve().parents[2]
 _NAMED = _REPO / "demo" / "named"
@@ -165,10 +169,11 @@ def _relations(config: dict) -> set[str]:
     )
 
 
-def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], set[str]]:
+def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], "CypherLabelMap"]:
     """What the demo's API surfaces name, as the schema build makes them for a role reaching every
-    domain: the (domain, table) of each REST and JSON:API path, each gRPC method and each Cypher
-    node label. Built from the config's tables and columns, with no server."""
+    domain: the (domain, table) of each REST and JSON:API path, each gRPC method, and the Cypher
+    label map a statement is compiled against (its served labels, Domain:Table, and its
+    relationships). Built from the config's tables, columns and relationships, with no server."""
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput, build_table_path_map
@@ -196,7 +201,7 @@ def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], set[str]]:
     ]
     si = SchemaInput(
         tables=rows,
-        relationships=[],
+        relationships=_schema_relationships(config, tables),
         column_types={
             row["id"]: [
                 ColumnMetadata(column_name=c["name"], data_type=c["data_type"], is_nullable=True)
@@ -211,8 +216,50 @@ def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], set[str]]:
     )
     paths = {(m["domain_id"], m["table_name"]) for m in build_table_path_map(si).values()}
     methods = set(re.findall(r"^\s*rpc (\w+)\(", generate_proto(si), re.MULTILINE))
-    labels = set(CypherLabelMap.from_schema(build_context(si), domain_access=["*"]).nodes)
-    return paths, methods, labels
+    label_map = CypherLabelMap.from_schema(build_context(si), domain_access=["*"])
+    return paths, methods, label_map
+
+
+def _schema_relationships(config: dict, tables: list[dict]) -> list[dict]:
+    """The config's relationships as the schema build reads them: each table it names (by its name
+    or its alias) as the id ``_surface`` gave that table, a junction's ``via_table`` as its id."""
+    ids: dict[str, int] = {}
+    for i, t in enumerate(tables, start=1):
+        ids[config_table_name(t)] = i
+        if t.get("alias"):
+            ids[t["alias"]] = i
+    rels = []
+    for r in config.get("relationships") or []:
+        rel = {k: v for k, v in r.items() if k != "via_table"}
+        rel["source_table_id"] = ids[r["source_table_id"]]
+        rel["target_table_id"] = ids[r["target_table_id"]]
+        if r.get("via_table"):
+            rel["via_table_id"] = ids[r["via_table"]]
+        rels.append(rel)
+    return rels
+
+
+#: A label as the GraphQL schema prefixes a table's type (``S__Products``): no label Cypher
+#: serves. A domain's table is labelled ``Domain:Table`` (label_map.NodeMapping.label).
+_PREFIXED_LABEL = re.compile(r"[:|]\s*`?([A-Za-z0-9]+__\w+)")
+
+
+def _node_labels(cypher: str) -> set[str]:
+    """Each node pattern's labels as written, joined by ``:`` (``(t:Store:Products)`` gives
+    ``Store:Products``)."""
+    return {
+        ":".join(part.strip() for part in m.group(1).split(":") if part.strip())
+        for m in re.finditer(r"\(\s*\w*\s*((?::\s*\w+\s*)+)", cypher)
+    }
+
+
+def _compile_cypher(cypher: str, label_map: "CypherLabelMap") -> None:
+    """The statement parsed and translated to SQL against the demo's label map, as the Graph page's
+    run does before any engine is asked: a label or relationship the demo does not serve fails."""
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.translator import cypher_to_sql
+
+    cypher_to_sql(parse_cypher(cypher, label_map), label_map, {})
 
 
 def _path_names(path: str, prefix: str) -> tuple[str, str]:
@@ -241,6 +288,29 @@ def test_there_is_a_demo_tour_to_check():
 @pytest.mark.parametrize("path", TOURS, ids=[p.parent.name for p in TOURS])
 def test_every_step_names_what_the_demo_has(path):
     _check_steps(path.parent, yaml.safe_load(path.read_text())["steps"])
+
+
+def _demo_cypher() -> list[tuple[str, str]]:
+    """Every Cypher statement a demo ships, with where it is: each tour step's ``cypher`` and each
+    ``queries/*.cypher`` file."""
+    found = []
+    for tour in TOURS:
+        for step in yaml.safe_load(tour.read_text())["steps"]:
+            if "cypher" in step:
+                found.append((f"{tour.parent.name}/tour.yaml:{step['key']}", step["cypher"]))
+    for query in sorted(_NAMED.glob("*/queries/*.cypher")):
+        found.append((str(query.relative_to(_NAMED)), query.read_text()))
+    return found
+
+
+def test_no_demo_cypher_names_a_prefixed_label():
+    """Cypher labels a domain's table ``Domain:Table`` (``Store:BoughtTogether``); the GraphQL
+    type's prefixed name (``S__BoughtTogether``) is no label, and a tour step that runs one errors
+    and leaves the tour waiting (maintainer 2026-11-29)."""
+    statements = _demo_cypher()
+    assert statements, "no demo Cypher found"
+    prefixed = {where: _PREFIXED_LABEL.findall(q) for where, q in statements}
+    assert not {k: v for k, v in prefixed.items() if v}
 
 
 def _check_steps(home: Path, steps: list[dict]) -> None:
@@ -272,7 +342,8 @@ def _check_steps(home: Path, steps: list[dict]) -> None:
     }
     relations = _relations(config)
     gates = _route_capabilities()
-    paths, methods, labels = _surface(config)
+    paths, methods, label_map = _surface(config)
+    labels = {nm.label for nm in label_map.nodes.values()}
     keys = [s["key"] for s in steps]
     assert len(keys) == len(set(keys)), keys
     assert "route" in steps[0], "the first step names the page the tour opens on"
@@ -314,10 +385,13 @@ def _check_steps(home: Path, steps: list[dict]) -> None:
         if "grpc" in step:
             assert step["grpc"].split("(", 1)[0] in methods, step
         if "cypher" in step:
-            named = set(re.findall(r"\(\s*\w*\s*:\s*(\w+)", step["cypher"]))
+            prefixed = _PREFIXED_LABEL.findall(step["cypher"])
+            assert not prefixed, f"{step['key']}: {prefixed} is no served label (Domain:Table)"
+            named = _node_labels(step["cypher"])
             assert named and named <= labels, f"{step['key']}: labels {named - labels}"
             types = set(re.findall(r"\[\s*\w*\s*:\s*(\w+)", step["cypher"]))
             assert types <= aliases, f"{step['key']}: relationships {types - aliases}"
+            _compile_cypher(step["cypher"], label_map)
         if "table" in step:
             assert step["table"] in tables, step
         if "open" in step:
@@ -779,7 +853,14 @@ _ON = {"route": "/openapi", "capability": "query_development"}
             "key": "x",
             "route": "/graph",
             "capability": "query_development",
-            "cypher": "MATCH (p:S__ViewSlowestPages)-[:NO_SUCH]->(r) RETURN p",
+            "cypher": "MATCH (p:Shop:ViewSlowestPages)-[:NO_SUCH]->(r) RETURN p",
+        },
+        # The GraphQL type's prefixed name, which Cypher does not serve as a label.
+        {
+            "key": "x",
+            "route": "/graph",
+            "capability": "query_development",
+            "cypher": "MATCH (p:S__ViewSlowestPages)-[:RAN]->(r:S__ViewRequestSql) RETURN p, r",
         },
         # A surface's call on another surface's page.
         {
@@ -789,7 +870,17 @@ _ON = {"route": "/openapi", "capability": "query_development"}
             "api": "GET /data/rest/shop/view_slowest_pages",
         },
     ],
-    ids=["path", "method", "parameter", "jsonapi", "grpc", "label", "relationship", "page"],
+    ids=[
+        "path",
+        "method",
+        "parameter",
+        "jsonapi",
+        "grpc",
+        "label",
+        "relationship",
+        "prefixed-label",
+        "page",
+    ],
 )
 def test_a_call_the_demo_does_not_serve_is_refused(step):
     with pytest.raises(AssertionError):
@@ -800,7 +891,7 @@ _GRAPHED = {
     "key": "c",
     "route": "/graph",
     "capability": "query_development",
-    "cypher": "MATCH (p:S__ViewSlowestPages)-[:RAN]->(r:S__ViewRequestSql) RETURN p, r",
+    "cypher": "MATCH (p:Shop:ViewSlowestPages)-[:RAN]->(r:Shop:ViewRequestSql) RETURN p, r",
 }
 
 
@@ -857,7 +948,7 @@ def test_each_surface_s_call_on_the_demo_is_accepted():
                 "key": "d",
                 "route": "/graph",
                 "capability": "query_development",
-                "cypher": "MATCH (p:S__ViewSlowestPages)-[:RAN]->(r:S__ViewRequestSql) RETURN p, r",
+                "cypher": "MATCH (p:Shop:ViewSlowestPages)-[:RAN]->(r:Shop:ViewRequestSql) RETURN p, r",
             },
         ],
     )

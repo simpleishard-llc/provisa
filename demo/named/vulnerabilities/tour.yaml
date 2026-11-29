@@ -67,7 +67,7 @@ steps:
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (r:S__Repositories)<-[i:RAISED_IN]-(a:S__DependabotAlerts)-[b:ABOUT]->(c:S__Cves)-[e:EXPLOITED_AS]->(k:S__Kev)
+    MATCH (r:Security:Repositories)<-[i:RAISED_IN]-(a:Security:DependabotAlerts)-[b:ABOUT]->(c:Security:Cves)-[e:EXPLOITED_AS]->(k:Security:Kev)
     WHERE a.state = 'open' RETURN r, i, a, b, c, e, k
 - key: vulnerabilitiesRest
   route: /openapi

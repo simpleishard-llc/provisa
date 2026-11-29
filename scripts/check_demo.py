@@ -19,6 +19,10 @@ Each check is the one the repo already has, run for this demo alone:
               and tests/unit/test_named_demo_columns.py's
   examples    each queries/*.graphql valid against the demo's tables and views, as
               tests/unit/test_named_demo_example_queries.py builds their schema
+  cypher      each Cypher statement the demo ships (a tour step's cypher, a queries/*.cypher file)
+              in the labels Cypher serves (Domain:Table, never the GraphQL type's S__Table) and
+              compiled to SQL against the demo's model, as tests/unit/test_named_demo_tour.py
+              builds its label map
   card        demo.yaml as scripts/gen-site-demos.mjs reads it (published, title, description, a
               screenshot beside it), and the site page in step with it; and its video's tagline
   images      each image step's picture a PNG beside tour.yaml, as the tour serves it
@@ -110,6 +114,39 @@ def check_examples(home: Path) -> list[str]:
     for query in queries:
         errors = validate(schema, parse(query.read_text()))
         problems += [f"queries/{query.name}: {e.message}" for e in errors]
+    return problems
+
+
+def check_cypher(home: Path) -> list[str]:
+    from tests.unit.test_named_demo_tour import _PREFIXED_LABEL, _compile_cypher, _surface
+
+    statements = [
+        (f"tour.yaml: step {step['key']}", step["cypher"])
+        for step in (
+            yaml.safe_load((home / "tour.yaml").read_text())["steps"]
+            if (home / "tour.yaml").is_file()
+            else []
+        )
+        if "cypher" in step
+    ]
+    statements += [
+        (f"queries/{q.name}", q.read_text()) for q in sorted((home / "queries").glob("*.cypher"))
+    ]
+    if not statements:
+        return []
+    _paths, _methods, label_map = _surface(yaml.safe_load((home / "config.yaml").read_text()))
+    problems = []
+    for where, cypher in statements:
+        prefixed = _PREFIXED_LABEL.findall(cypher)
+        if prefixed:
+            problems.append(
+                f"{where}: {', '.join(prefixed)} is no label Cypher serves (Domain:Table)"
+            )
+            continue
+        try:
+            _compile_cypher(cypher, label_map)
+        except Exception as refused:  # the statement's own error, reported against its step
+            problems.append(f"{where}: {type(refused).__name__}: {refused}")
     return problems
 
 
@@ -354,6 +391,7 @@ def checks(name: str, home: Path) -> dict[str, Callable[[], list[str]]]:
     return {
         "tests": lambda: check_tests(name),
         "examples": lambda: check_examples(home),
+        "cypher": lambda: check_cypher(home),
         "card": lambda: check_card(home),
         "images": lambda: check_images(home),
         "bundle": lambda: check_bundle(home),
