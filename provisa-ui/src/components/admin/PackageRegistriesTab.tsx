@@ -265,7 +265,11 @@ export function PackageRegistriesTab({ title }: { title: string }) {
     const labels = LABELS[d.kind];
     return (
       <>
-        <FormField size="medium" help={t(`packageRegistries.${d.kind}Help`)}>
+        <FormField
+          size="medium"
+          docs="package-registries/"
+          help={t(`packageRegistries.${d.kind}Help`)}
+        >
           <Select
             label={t("packageRegistries.kind")}
             data={KINDS.map((k) => ({ value: k, label: kindLabel(k) }))}
@@ -277,7 +281,11 @@ export function PackageRegistriesTab({ title }: { title: string }) {
             data-testid="package-registry-kind"
           />
         </FormField>
-        <FormField size="long" help={labels.addressHelp ? t(labels.addressHelp) : undefined}>
+        <FormField
+          size="long"
+          docs="package-registries/"
+          help={labels.addressHelp ? t(labels.addressHelp) : undefined}
+        >
           <TextInput
             label={t(labels.address)}
             placeholder={labels.placeholder}
@@ -289,7 +297,11 @@ export function PackageRegistriesTab({ title }: { title: string }) {
           />
         </FormField>
         {d.kind === "npm" && (
-          <FormField size="short" help={t("packageRegistries.scopeHelp")}>
+          <FormField
+            size="short"
+            docs="package-registries/"
+            help={t("packageRegistries.scopeHelp")}
+          >
             <TextInput
               label={t("packageRegistries.scope")}
               placeholder="@example"
@@ -300,7 +312,7 @@ export function PackageRegistriesTab({ title }: { title: string }) {
             />
           </FormField>
         )}
-        <FormField size="long" help={t(labels.credentialHelp)}>
+        <FormField size="long" docs="package-registries/" help={t(labels.credentialHelp)}>
           <PasswordInput
             label={t(labels.credential)}
             value={d.credential}
@@ -310,7 +322,11 @@ export function PackageRegistriesTab({ title }: { title: string }) {
             {...(editable ? required.field("credential") : {})}
           />
         </FormField>
-        <FormField size="long" help={t("packageRegistries.caBundleHelp")}>
+        <FormField
+          size="long"
+          docs="package-registries/#a-private-certificate-authority"
+          help={t("packageRegistries.caBundleHelp")}
+        >
           <Textarea
             label={t("packageRegistries.caBundle")}
             placeholder={"-----BEGIN CERTIFICATE-----"}
@@ -325,7 +341,7 @@ export function PackageRegistriesTab({ title }: { title: string }) {
         </FormField>
         {labels.mirror !== null && (
           <FormChecks>
-            <FormField size="short" help={t(`${labels.mirror}Help`)}>
+            <FormField size="short" docs="package-registries/" help={t(`${labels.mirror}Help`)}>
               <Checkbox
                 label={t(labels.mirror)}
                 checked={d.mirror}

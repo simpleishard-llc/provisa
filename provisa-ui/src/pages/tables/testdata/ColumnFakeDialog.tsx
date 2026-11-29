@@ -119,7 +119,11 @@ export function ColumnFakeDialog({
       <FormLayout data-testid="testdata-dialog">
         {holdsJson(column.dataType) ? (
           <FormLayout data-testid="testdata-dialog-fake-section">
-            <FormField size="full" help={t("testData.templateHint")}>
+            <FormField
+              size="full"
+              docs="test-data/#declare-a-fake-on-a-column"
+              help={t("testData.templateHint")}
+            >
               <CodeEditorField
                 label={t("testData.template")}
                 value={fake}

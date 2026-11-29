@@ -27,6 +27,11 @@
     "addSecret": "存储一个配置按名称引用的密钥。",
     "addTag": "添加标签，用于标记表、列和术语。",
     "addEnvironment": "创建环境：模型的副本，可在合并前修改和测试。",
-    "addSyncTarget": "添加发布模型的目录。"
+    "addSyncTarget": "添加发布模型的目录。",
+    "addTerm": "手动添加术语，用于任何单独的列都不承载的概念。",
+    "termStewardship": "关闭已打开的术语并显示管理摘要：代理能看到的内容以及等待批准的内容。",
+    "ontologyView": "以图的形式绘制术语及其关系，取代列表。",
+    "ontologyImports": "导入本体文件，并审核其带来的术语和对齐。",
+    "ontologyGenerate": "使用 AI 从文档起草术语，或为您的术语起草关系和定义。"
   }
 }

@@ -57,6 +57,7 @@ export function RegionSelect({
       label={
         <FieldLabel
           text={t("regionSelect.label")}
+          docs="regions/#region-homing-a-table-names-its-home"
           help={t(`regionSelect.${helpKey}`)}
           textId={textId}
         />

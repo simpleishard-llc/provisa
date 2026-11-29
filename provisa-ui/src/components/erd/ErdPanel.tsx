@@ -51,6 +51,7 @@ export function ErdPanel({
   layoutMenu,
   overlay,
   withdrawn,
+  overCap,
 }: ErdPanelProps) {
   const { t } = useTranslation();
   const [options, changeOptions] = useErdOptions();
@@ -195,6 +196,7 @@ export function ErdPanel({
         onArrange={arrange}
         overlay={overlay}
         hint={t("provisaGraph.hint")}
+        overCap={overCap}
         header={
           <GraphOptionsBar
             testId="erd"

@@ -527,7 +527,11 @@ export function SecurityRlsPage() {
           </FormField>
           {/* REQ-2188: the rights this one filter narrows. An action has no row to update. */}
           {!ruleForm.applyToAction && (
-            <FormField size="medium" help={t("securityPage.ruleRightHelp")}>
+            <FormField
+              size="medium"
+              docs="security/#a-rules-rights"
+              help={t("securityPage.ruleRightHelp")}
+            >
               <Checkbox.Group
                 label={t("securityPage.ruleRight")}
                 value={ruleForm.rights}
@@ -566,7 +570,11 @@ export function SecurityRlsPage() {
           />
         </FormField>
         {/* REQ-2081: required; an access review reads it beside the filter. */}
-        <FormField size="full" help={t("securityPage.ruleDescriptionHelp")}>
+        <FormField
+          size="full"
+          docs="security/#row-level-security-rls"
+          help={t("securityPage.ruleDescriptionHelp")}
+        >
           <Textarea
             label={t("securityPage.ruleDescription")}
             placeholder={t("securityPage.ruleDescriptionPlaceholder")}

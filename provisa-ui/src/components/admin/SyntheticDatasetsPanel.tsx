@@ -335,7 +335,11 @@ export function SyntheticDatasetsPanel({
             data-testid="synthetic-name"
           />
         </FormField>
-        <FormField size="short" help={t("syntheticDatasets.scaleHelp")}>
+        <FormField
+          size="short"
+          docs="test-data/#generate-a-synthetic-dataset"
+          help={t("syntheticDatasets.scaleHelp")}
+        >
           <NumberInput
             label={t("syntheticDatasets.scale")}
             value={scale}
@@ -442,7 +446,11 @@ export function SyntheticDatasetsPanel({
         </FormField>
         {/* The two ticks together; the fields each one opens follow them. */}
         <FormChecks>
-          <FormField size="short" help={t("syntheticDatasets.privateHelp")}>
+          <FormField
+            size="short"
+            docs="test-data/#differential-privacy"
+            help={t("syntheticDatasets.privateHelp")}
+          >
             <Checkbox
               label={t("syntheticDatasets.private")}
               checked={epsilon !== null}
@@ -450,7 +458,11 @@ export function SyntheticDatasetsPanel({
               data-testid="synthetic-private"
             />
           </FormField>
-          <FormField size="short" help={t("syntheticDatasets.closenessHelp")}>
+          <FormField
+            size="short"
+            docs="test-data/#not-too-close-to-a-real-row"
+            help={t("syntheticDatasets.closenessHelp")}
+          >
             <Checkbox
               label={t("syntheticDatasets.closeness")}
               checked={closeness !== null}

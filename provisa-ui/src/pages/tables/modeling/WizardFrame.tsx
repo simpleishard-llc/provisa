@@ -22,6 +22,7 @@ import { PanelBody, PanelSection, PanelStrip } from "../../../components/list/Pa
 import { useLeaveGuard } from "../../../components/list/panelLeave";
 import { useScreenInputs } from "../../../mcp/screenState";
 import { StepStrip, type Step } from "../../../components/StepStrip";
+import type { DocsTarget } from "../../../components/docsTarget";
 import { FieldLabel } from "../FieldLabel";
 
 /**
@@ -74,11 +75,11 @@ export function WizardStep({
 }
 
 /** A list's heading inside a step, in the label slot so it reads as the form's other labels. */
-export function ListHead({ text, help }: { text: string; help: string }) {
+export function ListHead({ text, help, docs }: { text: string; help: string; docs: DocsTarget }) {
   return (
     <FormField size="full">
       <Input.Label component="div">
-        <FieldLabel text={text} help={help} />
+        <FieldLabel text={text} help={help} docs={docs} />
       </Input.Label>
     </FormField>
   );

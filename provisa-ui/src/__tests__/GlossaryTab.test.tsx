@@ -476,18 +476,18 @@ describe("GlossaryTab", () => {
     expect(badge).toHaveAccessibleName(t("glossaryTab.role_concept"));
   });
 
-  it("explains what the glossary is for next to the add button", async () => {
-    render(<GlossaryTab />);
-
-    // HoverCard renders its dropdown on hover, so the assertion is on the trigger opening it —
-    // the copy itself lands in the portal once the pointer arrives.
-    const help = await screen.findByTestId("glossary-purpose-help");
-    expect(help).toHaveAttribute("aria-label", t("glossaryTab.purposeAria"));
-
-    fireEvent.mouseEnter(help);
-    expect(await screen.findByText(t("glossaryTab.purposeTitle"))).toBeInTheDocument();
-    expect(screen.getByText(t("glossaryTab.purposeBody"))).toBeInTheDocument();
-    expect(screen.getByText(t("glossaryTab.purposeAdd"))).toBeInTheDocument();
+  // REQ-2277 rule 8: the page's one (?) help is its title's, read from the registry for
+  // /context/ontology; it says what the glossary is for and when adding a term by hand is warranted.
+  it("explains what the glossary is for in the page title's (?) help", async () => {
+    render(<GlossaryTab />, { initialEntries: ["/context/ontology"] });
+    await screen.findByTestId("glossary-item-1");
+    const help = screen.getByRole("button", { name: "About this page" });
+    expect(screen.getByTestId("page-title")).toContainElement(help);
+    expect(screen.getAllByRole("button", { name: "About this page" })).toHaveLength(1);
+    fireEvent.click(help);
+    const card = await screen.findByTestId("page-help-card");
+    expect(card).toHaveTextContent(t("glossaryTab.purposeBody"));
+    expect(card).toHaveTextContent(t("glossaryTab.purposeAdd"));
   });
 
   it("retypes a relationship in the form, in both directions, on Save", async () => {
@@ -729,19 +729,16 @@ describe("GlossaryTab", () => {
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith(1, { export_excluded: true }));
   });
 
-  it("orders its toolbar: + Term, then the icons (Ontology view, the AI menu), then help", async () => {
+  it("orders its header commands: + Term, then the icons (Ontology view, the AI menu)", async () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
     const ontology = screen.getByTestId("glossary-ontology-toggle");
     expect(ontology).toHaveAccessibleName("Ontology view");
     expect(ontology).toHaveAttribute("aria-pressed", "false");
     expect(ontology).not.toHaveTextContent("Ontology view");
-    const order = [
-      "glossary-new-btn",
-      "glossary-ontology-toggle",
-      "glossary-generate-menu",
-      "glossary-purpose-help",
-    ].map((id) => screen.getByTestId(id));
+    const order = ["glossary-new-btn", "glossary-ontology-toggle", "glossary-generate-menu"].map(
+      (id) => screen.getByTestId(id),
+    );
     for (let i = 1; i < order.length; i++)
       expect(
         order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,

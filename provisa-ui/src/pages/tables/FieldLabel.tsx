@@ -4,6 +4,7 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
+import type { DocsTarget } from "../../components/docsTarget";
 import { LabelWithHelp } from "../../components/form/FormLayout";
 
 // A form-field label with an inline ⓘ help tooltip, shared across the table-edit form and its
@@ -12,18 +13,21 @@ import { LabelWithHelp } from "../../components/form/FormLayout";
 export function FieldLabel({
   text,
   help,
+  docs,
   required = false,
   textId,
 }: {
   text: string;
   help: string;
+  /** The docs section that explains the field. */
+  docs: DocsTarget;
   required?: boolean;
   /** From useHelpNaming, when the control is to be named by the text alone. */
   textId?: string;
 }) {
   return (
     <span className="form-label-standalone">
-      <LabelWithHelp label={text} help={help} required={required} textId={textId} />
+      <LabelWithHelp label={text} help={help} docs={docs} required={required} textId={textId} />
     </span>
   );
 }

@@ -27,6 +27,11 @@
     "addSecret": "Enregistrez un secret que la configuration désigne par son nom.",
     "addTag": "Ajoutez une étiquette pour marquer des tables, des colonnes et des termes.",
     "addEnvironment": "Créez un environnement : une copie du modèle à modifier et tester avant de la fusionner.",
-    "addSyncTarget": "Ajoutez un catalogue dans lequel le modèle est publié."
+    "addSyncTarget": "Ajoutez un catalogue dans lequel le modèle est publié.",
+    "addTerm": "Ajoutez un terme à la main, pour un concept qu’aucune colonne ne porte à elle seule.",
+    "termStewardship": "Fermez le terme ouvert et affichez le résumé de gestion : ce que voient les agents et ce qui attend une approbation.",
+    "ontologyView": "Dessinez les termes et leurs relations sous forme de graphe à la place de la liste.",
+    "ontologyImports": "Importez un fichier d’ontologie et examinez les termes et les alignements qu’il apporte.",
+    "ontologyGenerate": "Rédigez avec l’IA des termes à partir d’un document, ou des relations et des définitions pour vos termes."
   }
 }

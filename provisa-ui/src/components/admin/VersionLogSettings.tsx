@@ -88,7 +88,11 @@ export function VersionLogSettings({
                 data-testid={`mv-log-interval-${log.id}`}
               />
             </FormField>
-            <FormField size="short" help={t("cacheManager.materialized.logLatenessHelp")}>
+            <FormField
+              size="short"
+              docs="bitemporal-views/#a-table-updated-in-place"
+              help={t("cacheManager.materialized.logLatenessHelp")}
+            >
               <NumberInput
                 label={t("cacheManager.materialized.logLateness")}
                 min={0}

@@ -100658,3 +100658,23 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Maintainer 2026-11-28. A detail panel whose content runs to more than one screen at 1280x800 (the source detail panel first) groups its sections into tabs instead of one long scroll: Overview (identity, type, connection, status) first, then one tab per group of settings (for example the kind''s own settings, such as a profiler''s drift and dependence settings; governance: domains, naming, tags). The open tab is in the address (a deep link) and survives reload. Panels short enough to fit stay untabbed. Edit mode keeps the same tabs.'
   scenario: 'Given the demo-profiler source; When its detail panel opens; Then it shows tabs with Overview selected; And choosing the profiler settings tab shows Drift and Dependence between columns without scrolling past the connection fields; And reloading keeps that tab open.'
+- id: REQ-2367
+  status: accepted
+  target: "2026-Q4"
+  group: 10. UI & Admin Surfaces
+  category: UI Standards
+  feature: engineering-standards-principles
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off.'
+  scenario: 'Given a column picker over a model with 50,000 columns; When it opens; Then it shows at most the limit of options and says more match; And typing part of a name shows the first matching columns; And a guard test fails a dropdown drawn without the limit.'
+- id: REQ-2368
+  status: accepted
+  target: "2026-Q4"
+  group: 10. UI & Admin Surfaces
+  category: UI Standards
+  feature: engineering-standards-principles
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-11-28: the ERD draws at most 300 nodes. When the selected domains hold more tables than that, nothing is drawn: the canvas says the selection holds N tables, over the 300 the diagram draws, and asks the person to select fewer domains, with the domain filter at hand. Collapsing domains into single nodes is not done now. The cap is one shared value in the graph component, so other graphs can adopt it. (Amended 2026-11-28, maintainer.) The ERD also has a filter, the same search-style filter the list pages use, over table name, domain, tag and the like. It narrows which tables are drawn, and the 300-node cap counts what remains after it. The over-cap message offers both ways down, selecting fewer domains or filtering. (Amended 2026-11-28, maintainer.) The same rule holds for the lineage graphs and the ontology graphs, 2D and 3D. Each draws at most the shared cap of nodes. Over it, nothing is drawn, and the canvas says how many nodes the view holds and points to the graph''s filter and to the domain selection. Each of those graphs has a filter that narrows what is drawn, and the cap counts what remains after it. (Amended 2026-11-28, maintainer. Supersedes the fixed 300.) The cap is per graph type (ERD, lineage, ontology 2D, ontology 3D) and is set from measurement, as the largest node count at which that graph still lays out, first draws and pans and zooms smoothly on a typical laptop. The aim is 5000 nodes. A graph that cannot reach it gets the work to get there, and until then its measured cap. 300 is only the starting value until each type is measured.'
+  scenario: 'Given domains holding 420 tables are selected; When the ERD opens; Then no diagram is drawn and the canvas says 420 tables are selected, over the 300 the diagram draws, and to select fewer domains; And selecting domains holding 120 tables draws the diagram.'

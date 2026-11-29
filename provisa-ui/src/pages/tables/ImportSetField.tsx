@@ -52,7 +52,11 @@ export function ImportSetField({
   }, [answered, maps, value, onChange]);
   if (maps.length === 0) return null;
   return (
-    <FormField help={t("registerTableForm.importSetHint")} size="medium">
+    <FormField
+      docs="configuration/#tables"
+      help={t("registerTableForm.importSetHint")}
+      size="medium"
+    >
       <Select
         label={t("registerTableForm.importSetLabel")}
         value={value ?? ""}

@@ -141,7 +141,7 @@ export function ResponseCacheSettingsPanel() {
   return (
     <SettingsPanel testId="cache-ttl-settings">
       <FormLayout>
-        <FormField help={t("adminPage.defaultTtlHint")} size="short">
+        <FormField docs="configuration/#cache" help={t("adminPage.defaultTtlHint")} size="short">
           <NumberInput
             label={t("adminPage.defaultTtl")}
             value={settings.cache.default_ttl}
@@ -310,7 +310,11 @@ export function MaterializedSettingsPanel() {
       title={t("cacheManager.materialized.materializedViews")}
     >
       <FormLayout>
-        <FormField help={t("cacheStorageTab.mvDefaultTtlHint")} size="short">
+        <FormField
+          docs="configuration/#materialized-views"
+          help={t("cacheStorageTab.mvDefaultTtlHint")}
+          size="short"
+        >
           <NumberInput
             label={t("cacheStorageTab.mvDefaultTtlLabel")}
             value={s.materialized_views.default_ttl ?? ""}

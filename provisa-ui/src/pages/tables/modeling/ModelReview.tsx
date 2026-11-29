@@ -266,6 +266,7 @@ export function ModelReview({
               label={t("modelingWizard.review.nameOf", {
                 role: t(`modelingWizard.role.${table.role}`),
               })}
+              docs="modeling/#review-and-create"
               help={t("modelingWizard.review.nameHelp")}
               required
               testId={`wizard-review-name-${table.id}`}

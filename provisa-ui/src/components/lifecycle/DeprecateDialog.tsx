@@ -80,7 +80,7 @@ export function DeprecateDialog({
             data-testid={`${testId}-deprecate-reason`}
           />
         </FormField>
-        <FormField size="short" help={text.retireOnHint}>
+        <FormField size="short" docs="ontology/#deprecating-a-term" help={text.retireOnHint}>
           <DateInput
             label={text.retireOn}
             valueFormat="YYYY-MM-DD"

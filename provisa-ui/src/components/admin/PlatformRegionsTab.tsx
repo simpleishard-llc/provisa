@@ -714,7 +714,11 @@ function PlatformRegionForm({
   return (
     <FormLayout data-testid="platform-region-form">
       <FormIdentifiers>
-        <FormField size="medium" help={t("platformRegions.idHelp")}>
+        <FormField
+          size="medium"
+          docs="regions/#declaring-and-assigning-regions"
+          help={t("platformRegions.idHelp")}
+        >
           <TextInput
             label={t("platformRegions.colRegion")}
             required
@@ -727,7 +731,11 @@ function PlatformRegionForm({
           />
         </FormField>
       </FormIdentifiers>
-      <FormField size="long" help={t("platformRegions.descriptionHelp")}>
+      <FormField
+        size="long"
+        docs="regions/#declaring-and-assigning-regions"
+        help={t("platformRegions.descriptionHelp")}
+      >
         <Textarea
           label={t("platformRegions.colDescription")}
           required
@@ -739,7 +747,11 @@ function PlatformRegionForm({
           data-testid="platform-region-description"
         />
       </FormField>
-      <FormField size="long" help={t("platformRegions.purposesHelp")}>
+      <FormField
+        size="long"
+        docs="regions/#declaring-and-assigning-regions"
+        help={t("platformRegions.purposesHelp")}
+      >
         <Checkbox.Group
           label={t("platformRegions.colPurposes")}
           withAsterisk
@@ -764,7 +776,11 @@ function PlatformRegionForm({
           </Stack>
         </Checkbox.Group>
       </FormField>
-      <FormField size="long" help={t("platformRegions.dataAddressesHelp")}>
+      <FormField
+        size="long"
+        docs="regions/#declaring-and-assigning-regions"
+        help={t("platformRegions.dataAddressesHelp")}
+      >
         <TagsInput
           label={t("platformRegions.dataAddresses")}
           value={dataAddresses}

@@ -61,7 +61,12 @@ export function ExcelHintsFields({ fields, setFields }: Props) {
     onChange: (value: number | undefined) => void,
     testId: string,
   ) => (
-    <FormField size="short" key={key} help={t(`excelHints.help.${key}`)}>
+    <FormField
+      size="short"
+      key={key}
+      docs="sources/#excel-workbooks"
+      help={t(`excelHints.help.${key}`)}
+    >
       <NumberInput
         label={t(`excelHints.hint.${key}`)}
         placeholder={
@@ -154,6 +159,7 @@ export function ExcelHintsFields({ fields, setFields }: Props) {
                         </FormField>
                         <FormField
                           size="medium"
+                          docs="sources/#excel-workbooks"
                           help={
                             entry.scope === "table"
                               ? t("excelHints.tableNameHelp")
@@ -199,7 +205,11 @@ export function ExcelHintsFields({ fields, setFields }: Props) {
                         ),
                       )}
                       {entry.scope === "table" && (
-                        <FormField size="medium" help={t("excelHints.help.range")}>
+                        <FormField
+                          size="medium"
+                          docs="sources/#excel-workbooks"
+                          help={t("excelHints.help.range")}
+                        >
                           <TextInput
                             label={t("excelHints.hint.range")}
                             placeholder={t("excelHints.rangePlaceholder")}

@@ -150,6 +150,12 @@ neighbour never touches the box.
   started (ELK's answer rejected: `elkLayout.ts` says it as `layoutfail`), or whose placement
   throws once it answers, ends the laying out and is thrown to the page's error boundary. There
   is no time limit: a slow layout is not a failed one.
+- The node cap (REQ-2368): a view that passes `overCap` caps its graph at `GRAPH_NODE_CAP` (300, `cap.ts`)
+  nodes, one value for every graph that adopts it (the ERD first). A graph holding more is not
+  drawn and the library is not started: the header stays, and the canvas shows, in its middle, the
+  view's `overCap(count, cap)`: how many it holds against the cap and the view's ways down (the
+  ERD: select fewer domains, which opens the navbar's domain filter, or filter, which focuses the
+  ERD's filter). A graph without `overCap` is not capped.
 - The hint (top-left) of a view whose wheel scrolls says so: `provisaGraph.hint`.
 - Controls bottom-left, one vertical bar, always the same order: zoom in, zoom out, fit, full
   screen, download (SVG, PNG, JPEG, and JSON where the view gives it), then copy as text where

@@ -165,7 +165,7 @@ describe("SourceLoadManagementPanel", () => {
 
   it("renders an accessible (i) icon whose explanation shows on keyboard focus", async () => {
     renderInForm(<Harness />);
-    const icon = screen.getByRole("button", { name: "About load management and timeliness" });
+    const icon = screen.getByRole("img", { name: "About load management and timeliness" });
     expect(icon).toHaveAttribute("tabindex", "0");
     // The hint opens at once for a focus the keyboard made (a click focuses too, and shows none).
     // jsdom does not know which focus that was, so it is told: the focus Tab gives is visible.

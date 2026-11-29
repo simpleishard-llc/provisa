@@ -590,6 +590,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
       </FormField>
       <FormField
         size="medium"
+        docs="test-data/#how-an-environment-gets-its-data"
         help={t("environmentsTab.dataModeHelp")}
         hint={t(DATA_MODE_HINTS[mode])}
       >
@@ -893,7 +894,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
           <FormLayout>
             {/* REQ-1549: the target arrives already chosen — this picker is how the work is sent
               somewhere other than where the branch came from. */}
-            <FormField size="medium" help={t("environmentsTab.mergeIntoHelp")}>
+            <FormField
+              size="medium"
+              docs="environments/#merge"
+              help={t("environmentsTab.mergeIntoHelp")}
+            >
               <Select
                 label={t("environmentsTab.mergeIntoLabel")}
                 data={names.filter((n) => n !== mergeSource?.name)}
@@ -912,7 +917,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
             )}
             {/* REQ-1550: required, and required of every merge rather than only of a proposed one —
               the merge lands as one squashed commit, so this sentence is the whole account of it. */}
-            <FormField size="full" help={t("environmentsTab.mergeMessageHelp")}>
+            <FormField
+              size="full"
+              docs="environments/#merge"
+              help={t("environmentsTab.mergeMessageHelp")}
+            >
               <Textarea
                 label={t("environmentsTab.mergeMessage")}
                 value={message}
@@ -923,7 +932,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
             </FormField>
             {/* What each tick does is behind its (?), where a keyboard reaches it. */}
             <FormChecks>
-              <FormField size="short" help={t("environmentsTab.removalsHelp")}>
+              <FormField
+                size="short"
+                docs="environments/#merge"
+                help={t("environmentsTab.removalsHelp")}
+              >
                 <Checkbox
                   label={t("environmentsTab.removals")}
                   checked={removals}
@@ -931,7 +944,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
                   data-testid="env-merge-removals"
                 />
               </FormField>
-              <FormField size="short" help={t("environmentsTab.retireSourceHelp")}>
+              <FormField
+                size="short"
+                docs="environments/"
+                help={t("environmentsTab.retireSourceHelp")}
+              >
                 <Checkbox
                   label={t("environmentsTab.retireSource", { env: mergeSource?.name })}
                   checked={retireSource}
@@ -945,7 +962,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
                 />
               </FormField>
               {retireSource && (
-                <FormField size="short" help={t("environmentsTab.retireRemoteHelp")}>
+                <FormField
+                  size="short"
+                  docs="environments/#the-git-projection"
+                  help={t("environmentsTab.retireRemoteHelp")}
+                >
                   <Checkbox
                     label={t("environmentsTab.retireRemote")}
                     checked={retireRemote}
@@ -1081,7 +1102,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
               <Text size="sm">{t("environmentsTab.deleteHelp")}</Text>
             </FormField>
             <FormChecks>
-              <FormField size="short" help={t("environmentsTab.deleteBranchHelp")}>
+              <FormField
+                size="short"
+                docs="environments/#the-git-projection"
+                help={t("environmentsTab.deleteBranchHelp")}
+              >
                 <Checkbox
                   label={t("environmentsTab.deleteBranch")}
                   checked={deleteBranch}
@@ -1095,7 +1120,11 @@ export function EnvironmentsTab({ title }: { title: string }) {
                 />
               </FormField>
               {deleteBranch && (
-                <FormField size="short" help={t("environmentsTab.deleteRemoteBranchHelp")}>
+                <FormField
+                  size="short"
+                  docs="environments/#the-git-projection"
+                  help={t("environmentsTab.deleteRemoteBranchHelp")}
+                >
                   <Checkbox
                     label={t("environmentsTab.deleteRemoteBranch")}
                     checked={deleteRemote}
