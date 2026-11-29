@@ -531,7 +531,7 @@ export function TeamPage() {
             testId="team-members-filter"
           />
           <PageActions>
-            <PageCommand description={t("pageCommands.invite")} docs="access-model/#grants">
+            <PageCommand description={t("pageCommands.invite")} docs="access-model/#read-constraints-and-grants">
               <Button
                 variant={inviting ? "outline" : "filled"}
                 onClick={() => {

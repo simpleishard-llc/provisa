@@ -70,7 +70,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     docs: "data-products/",
     placement: "title",
   },
-  "/team": { purpose: p("team"), docs: "access-model/#grants", placement: "title" },
+  "/team": { purpose: p("team"), docs: "access-model/#read-constraints-and-grants", placement: "title" },
   "/security/roles": {
     purpose: p("roles"),
     more: ["securityPage.rolePurposeBody", "securityPage.rolePurposeAdd"],

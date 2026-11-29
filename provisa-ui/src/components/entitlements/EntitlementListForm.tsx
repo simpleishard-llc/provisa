@@ -155,7 +155,7 @@ export function EntitlementListForm({
       {info !== undefined && (
         <FormField
           size="long"
-          docs="access-model/#grants"
+          docs="access-model/#read-constraints-and-grants"
           help={t("entitlements.form.entriesHelp")}
         >
           <EntitlementPicker

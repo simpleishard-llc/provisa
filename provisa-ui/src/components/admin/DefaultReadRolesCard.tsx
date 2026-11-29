@@ -41,7 +41,11 @@ export function DefaultReadRolesCard() {
         {t("adminPage.defaultReadRolesTitle")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.defaultReadRolesHint")} size="long">
+        <FormField
+          help={t("adminPage.defaultReadRolesHint")}
+          docs="access-model/#read-constraints-and-grants"
+          size="long"
+        >
           <MultiSelect
             label={t("adminPage.defaultReadRoles")}
             options={roles.map((r) => ({ id: r.id, label: r.id }))}
