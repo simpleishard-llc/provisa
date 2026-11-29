@@ -1,0 +1,82 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: a43a6eb8-8dbb-4053-a84d-8b973180ddd4
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A demo table that never expires (``cache_ttl: -1``) is always read from its replica
+(REQ-2031), so a demo's template waits for it, its seed carries it and every sandbox is given
+the template's copy of it (REQ-2049, REQ-2089). The insider demo's Microsoft 365 mail declares
+its rows and never expires, with no ``replicate: 0``: counted as a table read live, it was in no
+seed and copied to no sandbox, and the sandbox's convergence asked for a build that read the
+source -- "This organisation has not connected microsoft_365 yet" (demo-bundles run 46287962805,
+query 1-review-queue)."""
+
+# Requirements: REQ-2031, REQ-2049, REQ-2089
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+_INSIDER = Path(__file__).resolve().parents[2] / "demo" / "named" / "insider" / "config.yaml"
+
+
+def _insider_config(monkeypatch):
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+    from provisa.core.demo_bundles import store_namespaces
+
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(_INSIDER.parent))
+    for name, value in store_namespaces(_INSIDER.parent).items():
+        monkeypatch.setenv(name, value)
+    return parse_config_dict(read_config_with_includes(_INSIDER))
+
+
+def test_a_table_that_never_expires_is_one_a_template_serves_from_its_replica(monkeypatch):
+    from provisa.api.demo_templates import replicated_tables
+
+    tables = replicated_tables(_insider_config(monkeypatch))
+    assert sorted((t.source_id, t.schema_name, t.table_name) for t in tables) == [
+        ("mail", "default", "message_recipients"),
+        ("mail", "default", "messages"),
+    ]
+
+
+def test_a_never_expiring_table_on_a_source_that_does_not_is_served_from_its_replica():
+    """The table's own cache_ttl decides, over its source's."""
+    from provisa.api.demo_templates import replicated_tables
+
+    source = SimpleNamespace(id="crm", cache_ttl=300, replicate=None, load_protected=None)
+    kept = SimpleNamespace(
+        source_id="crm", table_name="accounts", cache_ttl=-1, replicate=None, load_protected=None
+    )
+    live = SimpleNamespace(
+        source_id="crm", table_name="leads", cache_ttl=None, replicate=None, load_protected=None
+    )
+    config = SimpleNamespace(sources=[source], tables=[kept, live])
+    assert replicated_tables(config) == [kept]
+
+
+async def test_a_sandbox_is_given_its_templates_never_expiring_replicas(monkeypatch):
+    """The sandbox's copy of the template's replicas is recorded as built for its own store, so
+    its convergence finds the mail built and never asks Microsoft 365 for it."""
+    from provisa.api import demo_replicas, demo_sandbox
+
+    copied: list[tuple[str, str]] = []
+
+    async def copy_to_sandbox(template_org, org_id):
+        copied.append((template_org, org_id))
+
+    monkeypatch.setattr(demo_replicas, "copy_to_sandbox", copy_to_sandbox)
+    monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    config = _insider_config(monkeypatch)
+    await demo_sandbox.carry_landed_data("sbxtplinsider", "sbx1234", config, "insider")
+    assert copied == [("sbxtplinsider", "sbx1234")]

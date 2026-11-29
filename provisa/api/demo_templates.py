@@ -54,7 +54,6 @@ import yaml
 
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import TEMPLATE_PREFIX, is_template_org, template_org_id
-from provisa.core.replicate import ALWAYS
 from provisa.core.connection_loop import CrossLoopLock
 
 # reference-convention: REQ-1858 -- a demo config's path to its own directory, not a secret
@@ -592,21 +591,19 @@ def demo_roles(template_org: str) -> list[str]:
 
 def replicated_tables(config: Any) -> list[Any]:
     """The tables of a demo's configuration that are always read from a replica -- replicated
-    always (``replicate: 0``) or load-protected, on the table or its source: a template is landed
-    when each of these is. A demo's own sources are read live and land nothing; its views have
-    no replica either."""
+    always (``replicate: 0``), load-protected, or never expiring (``cache_ttl: -1``, REQ-2031),
+    on the table or its source (replica_routing.table_floor, unpromoted): a template is landed
+    when each of these is, its seed carries them and each sandbox is given its copy. A demo's own
+    sources are read live and land nothing; its views have no replica either."""
     from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.core.replicate import resolved_load_protected, resolved_replicate
+    from provisa.federation.replica_routing import table_floor
 
     sources = {source.id: source for source in config.sources}
     return [
         table
         for table in config.tables
         if table.source_id != DERIVED_SOURCE_ID
-        and (
-            resolved_replicate(sources[table.source_id], table) == ALWAYS
-            or resolved_load_protected(sources[table.source_id], table)
-        )
+        and table_floor(sources[table.source_id], table, promoted=False) is not None
     ]
 
 
