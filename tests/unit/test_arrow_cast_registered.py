@@ -311,6 +311,54 @@ def test_a_replica_column_the_driver_does_not_return_is_refused_by_name(driver):
         asyncio.run(_replica(driver, _SQL, [("i", "integer"), ("missing_col", "text")]))
 
 
+def test_a_replica_column_held_as_text_reads_from_a_driver_with_positional_row_types():
+    """A driver whose ``to_rows`` builds each column by its position in the result (ClickHouse
+    converts by the result's ``DESCRIBE`` types) is handed whole fetched batches: a column the
+    replica holds as text (a LowCardinality string arrives as an Arrow dictionary) is the text
+    of that column's row values, never a zip of one column against every column's type."""
+    from clickhouse_connect.datatypes.registry import get_from_name
+
+    from provisa.executor.drivers.clickhouse_arrow import row_builder
+    from provisa.federation.replica_source import DirectTableSource
+
+    batch = pa.RecordBatch.from_arrays(
+        [
+            pa.array([1, 2, 3], pa.uint64()),
+            pa.array(["view", "click", "view"]).dictionary_encode(),
+        ],
+        names=["event_id", "event_type"],
+    )
+    to_rows = row_builder([get_from_name("UInt64"), get_from_name("LowCardinality(String)")])
+
+    class _Positional(DirectArrowStream):
+        def __init__(self) -> None:
+            super().__init__()
+            self.schema = batch.schema
+            self.column_names = batch.schema.names
+            self.column_types = ["UInt64", "LowCardinality(String)"]
+            self._left = [batch]
+
+        async def fetch_arrow(self) -> pa.RecordBatch | None:
+            return self._left.pop() if self._left else None
+
+        def to_rows(self, data: pa.RecordBatch) -> list[tuple]:
+            return to_rows(data)
+
+        async def close(self) -> None:
+            return None
+
+    async def _open() -> DirectArrowStream:
+        return _Positional()
+
+    async def _read():
+        columns = [("event_id", "integer"), ("event_type", "varchar")]
+        return [b async for b in DirectTableSource(_open, columns).batches(10)]
+
+    table = pa.Table.from_batches(asyncio.run(_read()))
+    assert table.column("event_type").to_pylist() == ["view", "click", "view"]
+    assert table.column("event_id").to_pylist() == [1, 2, 3]
+
+
 # -- BigQuery's stream ----------------------------------------------------------------------------
 
 
