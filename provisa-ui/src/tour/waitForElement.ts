@@ -67,7 +67,7 @@ export function waitForElement(
  * profiled). Once it appears, `said` is told its text and `abort` stops the step's waits, so the
  * step is stuck at once, naming why, instead of waiting out an anchor nothing will draw.
  */
-export function watchAbsent(
+function watchAbsent(
   selector: string,
   timeoutMs: number | undefined,
   abort: AbortController,
@@ -79,6 +79,40 @@ export function watchAbsent(
       abort.abort();
     },
     // Its wait ends with the step (left, or past its window): the object was there.
+    () => {},
+  );
+}
+
+/**
+ * What a page marks a read that failed with, the read's error shown in it: a page whose read failed
+ * may never draw the anchor a step waits for, and waiting it out reads as a tour that hangs.
+ */
+export const PAGE_READ_ERROR = "[data-page-read-error]";
+
+/**
+ * Watch, while a step waits on its page, for what stops it before its anchor's window: the page
+ * saying the step's object does not exist (`step.absent`, REQ-2052), or a read of the page that
+ * failed ({@link PAGE_READ_ERROR}). Either tells `said` the text shown and aborts the step's waits,
+ * so the step is stuck at once, naming why. A read error found once the step has `settled`, or
+ * while its anchor is drawn, stops nothing: the step goes on.
+ */
+export function watchStepStops(
+  step: { absent?: string; waitMs?: number; readySelector?: string; element: string },
+  abort: AbortController,
+  settled: () => boolean,
+  said: (reason: string) => void,
+): void {
+  if (step.absent) watchAbsent(step.absent, step.waitMs, abort, said);
+  const drawn = () =>
+    (!step.readySelector || document.querySelector(step.readySelector) !== null) &&
+    document.querySelector(step.element) !== null;
+  waitForElement(PAGE_READ_ERROR, undefined, abort.signal).then(
+    (shown) => {
+      if (settled() || drawn()) return;
+      said(shown.textContent ?? "");
+      abort.abort();
+    },
+    // Its wait ends with the step (left, or past its window): no read failed meanwhile.
     () => {},
   );
 }

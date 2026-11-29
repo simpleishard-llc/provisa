@@ -15,17 +15,19 @@ Each declared attribute is a rightless parent role, and each value a member's at
 value role ``<attribute>__<value>``. The org's own list (org_settings ``derived_roles``) replaces
 the deployment config's: its first change copies the deployment's list and changes the copy. Each
 entry carries a required description (REQ-2080). Read with the values each attribute has been seen
-with and what names it; gated by ``user_management``, as roles are.
+with and what names it. Derived roles are rows of the Roles list (REQ-2078), and the Roles page
+opens with ``access_config`` or ``user_management`` (REQ-1327), so either reads them; declaring or
+stopping one is a role definition and asks ``user_management``.
 """
 
-# Requirements: REQ-2057, REQ-2078, REQ-2079, REQ-2080
+# Requirements: REQ-1327, REQ-2057, REQ-2078, REQ-2079, REQ-2080
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 
-from provisa.api.admin.capabilities import require_capability_request
+from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.errors import ApiError
 from provisa.security.rights import Capability
 
@@ -45,11 +47,19 @@ def _db(state):
     return state.model_db
 
 
+def _require_roles_read(request: Request) -> None:  # REQ-1327, REQ-2078
+    """Reading the Roles list's derived rows asks what opening the Roles page asks: user_management
+    or access_config. Refused naming access_config, the reading right."""
+    if has_capability_request(request, Capability.USER_MANAGEMENT.value):
+        return
+    require_capability_request(request, Capability.ACCESS_CONFIG.value)
+
+
 @router.get("")
 async def list_derived_roles(request: Request) -> dict:
     """Each declared derived role: its attribute, description, the values seen and what names it;
     and whether the list is the org's own or the deployment's."""
-    require_capability_request(request, Capability.USER_MANAGEMENT.value)
+    _require_roles_read(request)
     from provisa.api.app import state
     from provisa.auth.derived_roles import declared_derived_role_entries
     from provisa.core.repositories import derived_role as repo

@@ -48,6 +48,14 @@ export interface TourStep {
    */
   capability?: Capability;
   /**
+   * A right the step's anchor needs beyond its page's gate: the page opens to the viewer, but what
+   * the step shows is drawn only for a holder of this right (the Roles page opens with
+   * access_config, its role form asks user_management, REQ-1327). {@link tourItinerary} drops the
+   * step for a viewer without it, as it drops a step whose page is closed to them, so the runner
+   * never waits out an anchor the page will not draw for this viewer.
+   */
+  requires?: Capability;
+  /**
    * Named side-effect run *before* navigating — resolved by the runner's prep
    * registry. Used to seed demo state (e.g. a canned NL result) so the tour can
    * show a feature that would otherwise need external credentials.
@@ -512,12 +520,17 @@ export const TOUR_STEPS: TourStep[] = [
     route: "/security/roles",
     capability: "access_config",
     element: '.subnav a[href="/security/roles"]',
-    readySelector: '[data-testid="toggle-role-form"]',
+    // The roles list, drawn for every reader of the page (REQ-1327): "+ Role" is drawn only for a
+    // holder of user_management, so a demo sandbox's visitor (access_config, never user_management)
+    // waited on it forever.
+    readySelector: '[data-testid="roles-list"]',
     key: "step18",
   },
   {
     route: "/security/roles",
     capability: "access_config",
+    // REQ-1327: defining a role asks user_management; without it the page draws no "+ Role".
+    requires: "user_management",
     // "+ Role" opens a menu (a granted role, or one derived from an attribute): its granted-role
     // item opens the plain role form, whose parent select this step shows. No readySelector: the
     // runner checks it after clickBefore, and the open form hides "+ Role"; ensureOpen's wait for
@@ -996,16 +1009,26 @@ export function tourItinerary(
   // Whether the route currently in force is one this viewer may open. Steps before the first
   // routed step (there are none today) would inherit `true` — no gate to fail.
   let ownerAllowed = true;
+  let ownerRoute: string | undefined;
   steps.forEach((step, i) => {
     if (step.route) {
       if (step.capability === undefined) {
         throw new Error(`Tour: step ${i} declares a route with no capability`);
       }
       ownerAllowed = meets(step.capability, step.route);
+      ownerRoute = step.route;
+    }
+    // A step whose anchor asks a right beyond its page's gate is kept only for a holder of it.
+    let drawn = true;
+    if (step.requires !== undefined) {
+      if (ownerRoute === undefined) {
+        throw new Error(`Tour: step ${i} requires a right but no step before it owns a route`);
+      }
+      drawn = meets(step.requires, ownerRoute);
     }
     // The owner walk covers every step, so a scoped run whose first step is routeless still
     // resolves its owner's rights; the scope only filters what is kept.
-    if (ownerAllowed && inScope(step, i)) out.push(i);
+    if (ownerAllowed && drawn && inScope(step, i)) out.push(i);
   });
   return out;
 }
