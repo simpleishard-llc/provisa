@@ -11,8 +11,9 @@
 // REQ-2143: what a focus draws, and how much a graph draws at all, stated once. The Ontology View's
 // focus (its page's search, or a node picked) is the matches and what lies within `depth` hops of
 // them; reach() draws that, and the query the view reads and exports (ontologyData) asks the
-// server for exactly that. A graph that would draw more than NODE_BUDGET nodes is not drawn: its
-// count is said instead, and with no search the domains are drawn with their counts.
+// server for exactly that. A graph that would draw more than its cap of nodes (REQ-2368's
+// GRAPH_NODE_CAPS, read to by useOntology's readBudget) is not drawn: its count is said instead,
+// and with no search the domains are drawn with their counts.
 // REQ-2174 (amended 2026-11-12, A HOP IS A STEP BETWEEN TERMS): a hop is a step along a term link;
 // each term drawn brings its grounding (its columns, their tables, the tables it grounds and the
 // products holding them) at no hop, and a focus's own (a product's tables, columns and terms) come
@@ -37,6 +38,3 @@ export const NEIGHBOURHOOD: Neighbourhood = {
   stopAt: ["product", "domain"],
   tableEnteredBy: "member",
 };
-
-/** The most nodes a graph draws; past it the count is said instead. */
-export const NODE_BUDGET = 500;
