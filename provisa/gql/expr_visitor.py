@@ -1266,7 +1266,12 @@ class ExprLowering:
         if op == "^":
             return exp.Pow(this=left, expression=right)
         if op == "AND":
-            return exp.And(this=left, expression=right)
+            # An OR operand is bracketed: SQL binds AND tighter, and an IR built with no Paren
+            # (the SPARQL front end's) would otherwise read ``a AND b OR c``.
+            def bound(side: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                return exp.Paren(this=side) if isinstance(side, exp.Or) else side
+
+            return exp.And(this=bound(left), expression=bound(right))
         if op == "OR":
             return exp.Or(this=left, expression=right)
         if op == "XOR":

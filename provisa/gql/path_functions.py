@@ -1229,11 +1229,15 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         A walk bounded by the depth limit goes one hop further than the limit and keeps only the
         rows within it: a row past it means the walk was cut there (REQ-2135).
         """
-        cte_name = f"_traverse_{src_var or src_type.lower()}"
         # Each walk of the statement is joined under its own alias: a statement of two walks
         # (an OPTIONAL MATCH walking on from the first walk's end) reads each one's rows apart.
         walks = sum(1 for name, _ in self._recursive_ctes if name.startswith("_traverse_"))
         walk = "_t" if walks == 0 else f"_t{walks + 1}"
+        # Each walk under a name of its own: two walks from one start (a second pattern walking
+        # from a node the first walked from) are two CTEs.
+        cte_name = f"_traverse_{src_var or src_type.lower()}"
+        if any(name == cte_name for name, _ in self._recursive_ctes):
+            cte_name = f"{cte_name}{walk}"
         textual = free_end is not None or self._textual_keys(src_nm, tgt_nm, allowed_rels)
         trail: Trail | None = None
         if clause.variable is not None:

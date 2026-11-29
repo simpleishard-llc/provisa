@@ -81,6 +81,7 @@ _META = {
 _TYPES = {
     (_TERM, "id"): "INTEGER",
     (_TERM, "name"): "VARCHAR",
+    (_TERM, "term_domains"): "VARCHAR",
     **{
         (type_name, prop): sql
         for type_name, _t, _k, props in _META.values()
@@ -118,7 +119,9 @@ def _model() -> CypherLabelMap:
         catalog_name="pg",
         schema_name="ontology",
         table_name="_terms",
-        properties={"id": "id", "name": "name"},
+        # The term's domains as |a|b| (ontology._terms' term_domains), which a view's domain filter
+        # reads.
+        properties={"id": "id", "name": "name", "term_domains": "term_domains"},
         domain_id="ontology",
     )
     links: dict[str, RelationshipMapping] = {
@@ -208,6 +211,13 @@ def _model() -> CypherLabelMap:
     )
 
 
+def _term_domains(term: int) -> str | None:
+    """A term's domains as ontology._terms' term_domains spells them, |a|b|; none when it is in
+    no domain."""
+    domains = sorted(d for t, d in _DATA["termDomains"] if t == term)
+    return f"|{'|'.join(domains)}|" if domains else None
+
+
 @pytest.fixture
 def con() -> duckdb.DuckDBPyConnection:
     """The fixture's rows (ontologyWalks.json's data): 1 is a kind of 2 and related to it, and 2
@@ -219,8 +229,11 @@ def con() -> duckdb.DuckDBPyConnection:
     c.execute("ATTACH ':memory:' AS pg")
     c.execute("CREATE SCHEMA pg.ontology")
     c.execute("CREATE SCHEMA pg.meta")
-    c.execute("CREATE TABLE pg.ontology._terms (id INTEGER, name VARCHAR)")
-    c.executemany("INSERT INTO pg.ontology._terms VALUES (?, ?)", _DATA["terms"])
+    c.execute("CREATE TABLE pg.ontology._terms (id INTEGER, name VARCHAR, term_domains VARCHAR)")
+    c.executemany(
+        "INSERT INTO pg.ontology._terms VALUES (?, ?, ?)",
+        [[*t, _term_domains(t[0])] for t in _DATA["terms"]],
+    )
     c.execute(
         "CREATE TABLE pg.ontology._term_edges (id INTEGER, from_term_id INTEGER, "
         "to_term_id INTEGER, rel_type VARCHAR)"
