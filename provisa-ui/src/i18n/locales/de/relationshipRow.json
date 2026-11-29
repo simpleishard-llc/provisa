@@ -58,6 +58,7 @@
       "rest": "{{name}} in REST lesen",
       "grpc": "{{name}} in gRPC lesen",
       "jsonapi": "{{name}} in JSON:API lesen",
+      "odata": "{{name}} in OData lesen",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -65,7 +66,8 @@
         "graphql": "GraphQL",
         "rest": "REST",
         "grpc": "gRPC",
-        "jsonapi": "JSON:API"
+        "jsonapi": "JSON:API",
+        "odata": "OData"
       },
       "aggregate": {
         "cypher": "{{name}} in Cypher zählen",

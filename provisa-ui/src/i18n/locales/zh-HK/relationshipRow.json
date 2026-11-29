@@ -58,6 +58,7 @@
       "rest": "用 REST 讀取 {{name}}",
       "grpc": "用 gRPC 讀取 {{name}}",
       "jsonapi": "用 JSON:API 讀取 {{name}}",
+      "odata": "用 OData 讀取 {{name}}",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -65,7 +66,8 @@
         "graphql": "GraphQL",
         "rest": "REST",
         "grpc": "gRPC",
-        "jsonapi": "JSON:API"
+        "jsonapi": "JSON:API",
+        "odata": "OData"
       },
       "aggregate": {
         "cypher": "用 Cypher 統計 {{name}}",

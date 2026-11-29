@@ -11624,5 +11624,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
+  "pt/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData"
 }

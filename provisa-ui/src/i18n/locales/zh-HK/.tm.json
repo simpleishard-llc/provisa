@@ -11624,5 +11624,7 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.odata": "Read {{name}} in OData",
+  "zh-HK/relationshipRow.json::relationshipRow.queryLinks.surfaces.odata": "OData"
 }

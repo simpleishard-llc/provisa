@@ -11,9 +11,9 @@
 // REQ-2252 (Amended 2026-11-18): a table's query on every surface it is exposed on, as an Explore
 // hand-off run at once: Cypher matches its node label, SQL selects from it, SPARQL reads the
 // triples of its class's subjects, GraphQL reads its columns from its root field, REST reads its
-// root, gRPC calls its Query method, and JSON:API reads its resources. Each by the names the acting
-// role is served and with a row limit; a surface that does not serve the table to the role has no
-// query.
+// root, gRPC calls its Query method, JSON:API reads its resources, and OData reads its entity set
+// (amended 2026-11-29). Each by the names the acting role is served and with a row limit; a surface
+// that does not serve the table to the role has no query.
 //
 // A parameterized table's query carries each of its parameters (REQ-1986), in the syntax its
 // surface takes them: a ``_nf_`` condition in Cypher and SQL, a root-field argument in GraphQL,
@@ -26,6 +26,9 @@ import { parameterName } from "../nativeParams";
 import { explorerHandoff, type ExplorerHold } from "../../lib/explorerHandoff";
 import { allPrefixes, compactIri, withUsedPrefixes, type SparqlVocabulary } from "../graph/sparql";
 import { grpcExample, grpcMethod } from "../../pages/data-products/tableExamples";
+import { SERVICE_ROOT } from "../../api/odata";
+import type { ODataEntitySet } from "../../pages/odata/metadata";
+import { buildQueryUrl, EMPTY_QUERY } from "../../pages/odata/queryUrl";
 import {
   RELATIONSHIP_QUERY_LIMIT,
   RELATIONSHIP_SURFACES,
@@ -78,6 +81,28 @@ const labelOf = (tb: RelationshipQueryTable, graph: GraphSchemaDoc): string | nu
 const rootOf = (tb: RelationshipQueryTable, reader: MetaReader): string | null =>
   reader.roots.get(rootKey(tb.domainId, tb.tableName)) ?? null;
 
+/** The table's node key in the role's label map, which the SPARQL vocabulary names its classes'
+ * labels and its predicates' labels by (provisa/sparql_query/vocabulary.py build_vocabulary): the
+ * type its root field answers with, since the label map keys each node by its table's GraphQL type
+ * name (provisa/gql/label_map.py, provisa/compiler/schema_gen.py); null when the role is not
+ * served the table. */
+function nodeKeyOf(tb: RelationshipQueryTable, reader: MetaReader): string | null {
+  const root = rootOf(tb, reader);
+  return root === null ? null : reader.schema.rootType(root);
+}
+
+/** The vocabulary's own class of the table; null when it serves none to the role. */
+function tableClassOf(
+  tb: RelationshipQueryTable,
+  reader: MetaReader,
+  vocabulary: SparqlVocabulary,
+): { key: string; iri: string } | null {
+  const key = nodeKeyOf(tb, reader);
+  if (key === null) return null;
+  const cls = vocabulary.classes.find((c) => c.kind === "table" && c.labels.includes(key));
+  return cls ? { key, iri: cls.iri } : null;
+}
+
 export function tableCypher(tb: RelationshipQueryTable, graph: GraphSchemaDoc): string | null {
   const node = graph.node_labels.find((n) => Number(n.table_id) === tb.id);
   if (!node) return null;
@@ -90,13 +115,11 @@ export function tableCypher(tb: RelationshipQueryTable, graph: GraphSchemaDoc): 
 
 export function tableSparql(
   tb: RelationshipQueryTable,
-  graph: GraphSchemaDoc,
+  reader: MetaReader,
   vocabulary: SparqlVocabulary,
 ): string | null {
-  const label = labelOf(tb, graph);
-  if (label === null) return null;
-  const cls = vocabulary.classes.find((c) => c.kind === "table" && c.labels.includes(label));
-  if (!cls) return null;
+  const cls = tableClassOf(tb, reader, vocabulary);
+  if (cls === null) return null;
   const namespaces = allPrefixes(vocabulary);
   const body = `SELECT * WHERE {\n  ?s a ${compactIri(cls.iri, namespaces)} . ?s ?p ?o .\n}\nLIMIT ${LIMIT}`;
   return withUsedPrefixes(body, namespaces);
@@ -157,6 +180,19 @@ export function tableJsonApi(tb: TableQueryRef, reader: MetaReader): string | nu
   return `/data/jsonapi/${tb.domainId}/${tb.tableName}?${readQuery(tb, "page[size]")}`;
 }
 
+/** OData: the table's entity set, named by its root field as the role's $metadata serves it
+ * (provisa/api/odata/model.py); null when the role is not served the set, a table read only with
+ * parameters it must be given among them. */
+export function tableOData(
+  tb: RelationshipQueryTable,
+  reader: MetaReader,
+  odata: ODataEntitySet[],
+): string | null {
+  const root = rootOf(tb, reader);
+  const set = root === null ? undefined : odata.find((s) => s.name === root);
+  return set ? buildQueryUrl(SERVICE_ROOT, set.name, { ...EMPTY_QUERY, top: LIMIT }) : null;
+}
+
 export function tableGrpc(tb: TableQueryRef, reader: MetaReader): QueryLink | null {
   const call = grpcExample(reader, tb);
   if (call === null) return null;
@@ -175,7 +211,7 @@ export function tableQueryLinks(
   tb: TableQueryRef,
   surfaces: RelationshipSurfaces,
 ): { surface: RelationshipSurface; link: QueryLink }[] {
-  const { reader, graph, vocabulary } = surfaces;
+  const { reader, graph, vocabulary, odata } = surfaces;
   // A query carrying the table's parameter placeholders opens unrun for the user to fill them
   // (REQ-1159, REQ-2252).
   const params = parametersOf(tb).length > 0 ? "parameters" : null;
@@ -191,13 +227,16 @@ export function tableQueryLinks(
     sql: reader ? run("/sql", "sql", tableSql(tb, reader)) : null,
     // tableSparql writes no parameter placeholders, so nothing holds it.
     sparql:
-      graph && vocabulary
-        ? run("/sparql", "query", tableSparql(tb, graph, vocabulary), null)
+      reader && vocabulary
+        ? run("/sparql", "query", tableSparql(tb, reader, vocabulary), null)
         : null,
     graphql: reader ? run("/query", "query", tableGraphql(tb, reader)) : null,
     rest: reader ? run("/openapi", "openApiUrl", tableRest(tb, reader)) : null,
     grpc: reader ? tableGrpc(tb, reader) : null,
     jsonapi: reader ? run("/jsonapi", "jsonapiUrl", tableJsonApi(tb, reader)) : null,
+    // An entity set is served only where it is read without arguments, so its read carries no
+    // parameter placeholders and nothing holds it.
+    odata: reader && odata ? run("/odata", "odataUrl", tableOData(tb, reader, odata), null) : null,
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];
@@ -296,18 +335,17 @@ export function tableAggregateCypher(
 export function tableAggregateSparql(
   tb: AggregateQueryTable,
   graph: GraphSchemaDoc,
+  reader: MetaReader,
   vocabulary: SparqlVocabulary,
 ): string | null {
-  const label = labelOf(tb, graph);
-  if (label === null) return null;
-  const cls = vocabulary.classes.find((c) => c.kind === "table" && c.labels.includes(label));
-  if (!cls) return null;
+  const cls = tableClassOf(tb, reader, vocabulary);
+  if (cls === null) return null;
   const namespaces = allPrefixes(vocabulary);
   const col = groupColumn(tb);
   const prop = col ? cypherProperty(tb, graph, col) : null;
   const pred = prop
     ? vocabulary.predicates.find(
-        (p) => p.kind === "column" && p.label === label && p.property === prop,
+        (p) => p.kind === "column" && p.label === cls.key && p.property === prop,
       )
     : undefined;
   const typed = `?s a ${compactIri(cls.iri, namespaces)} .`;
@@ -368,13 +406,16 @@ export function tableAggregateLinks(
     cypher: graph ? run("/graph", "query", tableAggregateCypher(tb, graph)) : null,
     sql: reader ? run("/sql", "sql", tableAggregateSql(tb, reader)) : null,
     sparql:
-      graph && vocabulary
-        ? run("/sparql", "query", tableAggregateSparql(tb, graph, vocabulary))
+      graph && reader && vocabulary
+        ? run("/sparql", "query", tableAggregateSparql(tb, graph, reader, vocabulary))
         : null,
     graphql: reader ? run("/query", "query", tableAggregateGraphql(tb, reader)) : null,
     rest: reader ? run("/openapi", "openApiUrl", tableAggregateRest(tb, reader)) : null,
     grpc: reader ? tableAggregateGrpc(tb, reader) : null,
     jsonapi: reader ? run("/jsonapi", "jsonapiUrl", tableAggregateJsonApi(tb, reader)) : null,
+    // The OData service serves no aggregate read ($apply is refused: provisa/api/odata/query.py
+    // NOT_IMPLEMENTED), so no surface serves the role its aggregates over OData.
+    odata: null,
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];

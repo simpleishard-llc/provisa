@@ -15,6 +15,7 @@ import { RoleSchema, type GraphqlType, type MetaReader } from "../../../api/meta
 import type { SparqlVocabulary } from "../../graph/sparql";
 import type { GraphSchemaDoc, RelationshipQueryTable } from "../relationshipQueries";
 import type { Relationship } from "../../../types/admin";
+import type { ODataEntitySet } from "../../../pages/odata/metadata";
 
 const scalar = (name: string): GraphqlType => ({ kind: "SCALAR", name });
 const object = (name: string): GraphqlType => ({ kind: "OBJECT", name });
@@ -206,6 +207,9 @@ export const GRAPH: GraphSchemaDoc = {
   commands: [],
 };
 
+/** The role's vocabulary as /data/sparql/vocabulary serves it: its classes type, and its edges
+ * join, the label map's node keys (each table's GraphQL type name), not the Cypher labels the
+ * graph schema names; each edge carries the graph schema's join (provisa/sparql_query/vocabulary.py). */
 export const VOCABULARY: SparqlVocabulary = {
   base: "https://provisa.example/",
   prefixes: {
@@ -214,17 +218,16 @@ export const VOCABULARY: SparqlVocabulary = {
     rel: "https://provisa.example/rel/",
   },
   classes: [
-    ...["orders", "clients", "tags"].map((name) => ({
-      iri: `https://provisa.example/sales/${name}`,
-      label: name[0].toUpperCase() + name.slice(1),
-    })),
+    { iri: "https://provisa.example/sales/orders", label: "SalesOrders" },
+    { iri: "https://provisa.example/sales/clients", label: "SalesClients" },
+    { iri: "https://provisa.example/sales/tags", label: "SalesTags" },
     {
       iri: "https://provisa.example/shelter/building_permits",
-      label: "Shelter:BuildingPermits",
+      label: "ShelterBuildingPermits",
     },
     {
       iri: "https://provisa.example/shelter/permit_neighborhood",
-      label: "Shelter:PermitNeighborhood",
+      label: "ShelterPermitNeighborhood",
     },
   ].map(({ iri, label }) => ({
     iri,
@@ -234,32 +237,64 @@ export const VOCABULARY: SparqlVocabulary = {
     parameterized_labels: [],
     superclasses: [],
   })),
-  predicates: [],
-  edges: [
+  predicates: [
     {
-      iri: "https://provisa.example/rel/PLACED_BY",
-      type: "PLACED_BY",
-      source: "Orders",
-      target: "Clients",
-      join: "customer_id=id",
-    },
-    {
-      iri: "https://provisa.example/rel/TAGGED",
-      type: "TAGGED",
-      source: "Orders",
-      target: "Tags",
-      join: "id=id",
-    },
-    {
-      iri: "https://provisa.example/rel/IS_PERMIT_NEIGHBORHOOD_DIMENSION",
-      type: "IS_PERMIT_NEIGHBORHOOD_DIMENSION",
-      source: "Shelter:BuildingPermits",
-      target: "Shelter:PermitNeighborhood",
-      join: "neighborhood=permit_neighborhood",
+      iri: "https://provisa.example/sales/orders#customerId",
+      kind: "column" as const,
+      label: "SalesOrders",
+      property: "customerId",
+      datatype: "http://www.w3.org/2001/XMLSchema#integer",
     },
   ],
+  edges: [
+    ["SalesOrders", "SalesClients"],
+    ["SalesOrders", "SalesTags"],
+    ["ShelterBuildingPermits", "ShelterPermitNeighborhood"],
+  ].map(([source, target], i) => {
+    const served = GRAPH.relationship_types[i];
+    return {
+      iri: `https://provisa.example/rel/${served.type}`,
+      type: served.type,
+      source,
+      target,
+      join: served.join,
+    };
+  }),
   concepts: [],
 };
+
+/** The role's OData $metadata as parseMetadata reads it (provisa/api/odata/model.py): an entity
+ * set per root field the role reads without arguments, a navigation property per relationship
+ * field. */
+export const ODATA: ODataEntitySet[] = [
+  {
+    name: "sales__orders",
+    typeName: "SalesOrders",
+    key: ["id"],
+    properties: [
+      { name: "id", type: "Edm.Int32", nullable: false, precision: null, scale: null },
+      { name: "customerId", type: "Edm.Int32", nullable: true, precision: null, scale: null },
+    ],
+    navigations: [
+      {
+        name: "client",
+        targetType: "SalesClients",
+        targetSet: "sales__clients",
+        collection: false,
+        constraints: [{ property: "customerId", referenced: "id" }],
+      },
+    ],
+    domain: "sales",
+  },
+  {
+    name: "sales__clients",
+    typeName: "SalesClients",
+    key: ["id"],
+    properties: [{ name: "id", type: "Edm.Int32", nullable: false, precision: null, scale: null }],
+    navigations: [],
+    domain: "sales",
+  },
+];
 
 /** orders -> customers as the admin list serves it. */
 export function placedBy(more: Partial<Relationship> = {}): Relationship {

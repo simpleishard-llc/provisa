@@ -19,6 +19,7 @@ import {
   relationshipCypher,
   relationshipGraphql,
   relationshipJsonApi,
+  relationshipOData,
   relationshipQueryLinks,
   protoRelationFieldName,
   relationshipGrpc,
@@ -26,12 +27,16 @@ import {
   relationshipRest,
   relationshipSparql,
   relationshipSql,
+  type GraphSchemaDoc,
   type RelationshipQueryRef,
 } from "../relationshipQueries";
+import type { SparqlVocabulary } from "../../graph/sparql";
 import {
   GRAPH,
+  ODATA,
   TABLES,
   VOCABULARY,
+  joinOf,
   placedBy,
   reader,
   tagged,
@@ -212,6 +217,86 @@ describe("SPARQL", () => {
   it("is none when the vocabulary has no predicate for the edge", () => {
     expect(relationshipSparql(ref(), GRAPH, { ...VOCABULARY, edges: [] })).toBeNull();
   });
+
+  // Maintainer screenshot 2026-11-29 (inquiries-to-users, role All): Cypher was offered and
+  // SPARQL was not. /data/graph-schema names an edge's ends by their Cypher labels (PS:Inquiries)
+  // while /data/sparql/vocabulary names them, and the labels its classes type, by the label map's
+  // node keys (PS__Inquiries); both serve the edge's type and its join.
+  it("is offered for an edge the vocabulary names by node keys, not Cypher labels", () => {
+    const inquiries = { id: 10, domainId: "ps", tableName: "inquiries", alias: null };
+    const users = { id: 11, domainId: "ps", tableName: "users", alias: null };
+    const join = joinOf(["PS__Inquiries", "user_id", null], ["PS__Users", "id", null]);
+    const graph: GraphSchemaDoc = {
+      node_labels: [
+        {
+          label: "PS:Inquiries",
+          table_id: 10,
+          pk_columns: ["id"],
+          properties: ["id", "userId"],
+          native_filter_columns: [],
+        },
+        {
+          label: "PS:Users",
+          table_id: 11,
+          pk_columns: ["id"],
+          properties: ["id"],
+          native_filter_columns: [],
+        },
+      ],
+      relationship_types: [
+        {
+          type: "SUBMITTED_BY",
+          source: "PS:Inquiries",
+          target: "PS:Users",
+          junction_table_name: null,
+          join,
+        },
+      ],
+      commands: [],
+    };
+    const base = "https://provisa.example";
+    const cls = (table: string, label: string) => ({
+      iri: `${base}/vocab/ps/${table}`,
+      kind: "table" as const,
+      labels: [label],
+      parameterized: false,
+      parameterized_labels: [],
+      superclasses: [],
+    });
+    const vocabulary: SparqlVocabulary = {
+      base,
+      prefixes: { ps: `${base}/vocab/ps/`, rel: `${base}/vocab/rel/` },
+      classes: [cls("inquiries", "PS__Inquiries"), cls("users", "PS__Users")],
+      predicates: [],
+      edges: [
+        {
+          iri: `${base}/vocab/rel/SUBMITTED_BY`,
+          type: "SUBMITTED_BY",
+          source: "PS__Inquiries",
+          target: "PS__Users",
+          join,
+        },
+      ],
+      concepts: [],
+    };
+    const rel: RelationshipQueryRef = {
+      source: inquiries,
+      target: users,
+      sourceColumn: "user_id",
+      targetColumn: "id",
+      via: null,
+      cypherType: "SUBMITTED_BY",
+      disableCypher: false,
+      graphqlField: "user",
+      physicalName: "user",
+    };
+    expect(relationshipCypher(rel, graph)).not.toBeNull();
+    expect(relationshipSparql(rel, graph, vocabulary)).toContain(
+      "?s a ps:inquiries . ?s rel:SUBMITTED_BY ?o . ?o a ps:users .",
+    );
+    const links = relationshipQueryLinks(rel, { reader: null, graph, vocabulary, odata: null });
+    expect(links.map((l) => l.surface)).toEqual(["cypher", "sparql"]);
+  });
 });
 
 describe("GraphQL", () => {
@@ -232,7 +317,9 @@ describe("GraphQL", () => {
   });
 
   it("is none for a junction-backed edge whose field the role's schema does not serve", () => {
-    expect(relationshipGraphql(ref({ ...tagged(), graphqlAlias: "labelled" }), reader())).toBeNull();
+    expect(
+      relationshipGraphql(ref({ ...tagged(), graphqlAlias: "labelled" }), reader()),
+    ).toBeNull();
   });
 });
 
@@ -327,8 +414,25 @@ describe("JSON:API", () => {
   });
 });
 
+describe("OData", () => {
+  it("reads the source entity set with the navigation property expanded", () => {
+    expect(relationshipOData(ref(), reader(), ODATA)).toBe(
+      "/data/odata/sales__orders?$expand=client&$top=25",
+    );
+  });
+
+  it("is none when the role's $metadata has no such navigation property", () => {
+    const noNavigation = ODATA.map((s) => ({ ...s, navigations: [] }));
+    expect(relationshipOData(ref(), reader(), noNavigation)).toBeNull();
+  });
+
+  it("is none when the role is served no entity set of the source", () => {
+    expect(relationshipOData(ref(), reader(), ODATA.slice(1))).toBeNull();
+  });
+});
+
 describe("relationshipQueryLinks", () => {
-  const all = { reader: reader(), graph: GRAPH, vocabulary: VOCABULARY };
+  const all = { reader: reader(), graph: GRAPH, vocabulary: VOCABULARY, odata: ODATA };
 
   it("links every surface that serves it, in order, each run at once", () => {
     const links = relationshipQueryLinks(ref(), all);
@@ -340,6 +444,7 @@ describe("relationshipQueryLinks", () => {
       "rest",
       "grpc",
       "jsonapi",
+      "odata",
     ]);
     expect(links.map((l) => l.link.to)).toEqual([
       "/graph",
@@ -349,6 +454,7 @@ describe("relationshipQueryLinks", () => {
       "/openapi",
       "/grpc",
       "/jsonapi",
+      "/odata",
     ]);
     // The Graph page (Cypher, SPARQL) runs every query it is handed; the others are asked to.
     const graph = (to: string) => to === "/graph" || to === "/sparql";
@@ -362,6 +468,10 @@ describe("relationshipQueryLinks", () => {
       autoRun: true,
     });
     expect(links[6].link.state.jsonapiUrl).toContain("include=client");
+    expect(links[7].link.state).toEqual({
+      odataUrl: "/data/odata/sales__orders?$expand=client&$top=25",
+      autoRun: true,
+    });
   });
 
   it("links a shared dimension on every surface, Cypher and SPARQL included", () => {
@@ -379,12 +489,26 @@ describe("relationshipQueryLinks", () => {
 
   it("leaves out Cypher and SPARQL for a relationship excluded from Cypher", () => {
     const links = relationshipQueryLinks(ref(placedBy({ disableCypher: true })), all);
-    expect(links.map((l) => l.surface)).toEqual(["sql", "graphql", "rest", "grpc", "jsonapi"]);
+    expect(links.map((l) => l.surface)).toEqual([
+      "sql",
+      "graphql",
+      "rest",
+      "grpc",
+      "jsonapi",
+      "odata",
+    ]);
   });
 
   it("links a junction-backed edge in every surface that serves it, GraphQL included", () => {
     const links = relationshipQueryLinks(ref(tagged()), all);
-    expect(links.map((l) => l.surface)).toEqual(["cypher", "sql", "sparql", "graphql", "rest", "grpc"]);
+    expect(links.map((l) => l.surface)).toEqual([
+      "cypher",
+      "sql",
+      "sparql",
+      "graphql",
+      "rest",
+      "grpc",
+    ]);
   });
 
   it("leaves out SQL when the role reads neither table", () => {
@@ -397,8 +521,8 @@ describe("relationshipQueryLinks", () => {
   });
 
   it("links nothing while nothing is read", () => {
-    expect(relationshipQueryLinks(ref(), { reader: null, graph: null, vocabulary: null })).toEqual(
-      [],
-    );
+    expect(
+      relationshipQueryLinks(ref(), { reader: null, graph: null, vocabulary: null, odata: null }),
+    ).toEqual([]);
   });
 });

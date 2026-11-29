@@ -18,6 +18,7 @@ import {
   FileJson,
   Globe,
   Share2,
+  Sheet,
   Table as TableIcon,
   Waypoints,
 } from "lucide-react";
@@ -31,4 +32,6 @@ export const GLYPH: Record<RelationshipSurface, ReactNode> = {
   rest: <Globe size={14} />,
   grpc: <Cable size={14} />,
   jsonapi: <FileJson size={14} />,
+  // The OData explorer's own icon (pages/ODataPage.tsx).
+  odata: <Sheet size={14} />,
 };
