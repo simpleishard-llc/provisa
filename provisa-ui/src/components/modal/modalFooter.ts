@@ -15,3 +15,7 @@
 import { createContext } from "react";
 
 export const ModalFooterContext = createContext<HTMLElement | null | undefined>(undefined);
+
+/** REQ-2369: whether Esc closes the dialog the footer is in, so its Cancel shows Esc only then.
+ *  Read only inside a ModalLayout, which always provides it; the default is never read. */
+export const ModalEscapeContext = createContext<boolean>(false);

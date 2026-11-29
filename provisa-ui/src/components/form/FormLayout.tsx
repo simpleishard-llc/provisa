@@ -33,7 +33,7 @@ import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { PanelHeadStyle } from "../list/PanelHeadStyle";
-import { ModalFooterContext } from "../modal/modalFooter";
+import { ModalEscapeContext, ModalFooterContext } from "../modal/modalFooter";
 import {
   CANCEL_KEY_LABEL,
   PRIMARY_ATTR,
@@ -637,22 +637,23 @@ export function FormFooter({
   const head = useContext(PanelActionsContext);
   const notice = useContext(PanelNoticeContext);
   const bar = useContext(ModalFooterContext);
+  const escCloses = useContext(ModalEscapeContext);
   useModalSubmitShortcut(bar, destructive);
   // A form read is not saved: it offers no Save or Cancel.
   if (useFormRead()) return null;
   const inHead = panel && head !== undefined;
   const busy = saving || pending;
   // REQ-2369: in a dialog the buttons show their keys. A destructive dialog's submit key is
-  // Cancel's, so the primary shows none.
+  // Cancel's, so the primary shows none. Cancel shows Esc only while Esc closes the dialog.
   const inDialog = !inHead && bar !== undefined;
   const isDestructive =
     destructive || (isValidElement(action) && action.type === DestructiveConfirmButton);
   const submitHint = inDialog && !isDestructive ? SUBMIT_KEY_LABEL : undefined;
-  const cancelHint = inDialog
-    ? isDestructive
-      ? `${CANCEL_KEY_LABEL} ${SUBMIT_KEY_LABEL}`
-      : CANCEL_KEY_LABEL
-    : undefined;
+  const cancelKeys = [
+    ...(escCloses ? [CANCEL_KEY_LABEL] : []),
+    ...(isDestructive ? [SUBMIT_KEY_LABEL] : []),
+  ];
+  const cancelHint = inDialog && cancelKeys.length > 0 ? cancelKeys.join(" ") : undefined;
   const hasSave = onSave !== undefined || submit;
   const primary = hasSave || submitHint === undefined ? action : primaryAction(action, submitHint);
   // Save is the one Save (SaveButton) and Cancel the one Cancel (CancelButton): the filled Save and

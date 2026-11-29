@@ -17,7 +17,7 @@
 import { useState, type ReactNode } from "react";
 import { Modal, type ModalProps } from "@mantine/core";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
-import { ModalFooterContext } from "./modalFooter";
+import { ModalEscapeContext, ModalFooterContext } from "./modalFooter";
 
 export interface ModalLayoutProps extends ModalProps {
   /** The dialog's content. A `FormFooter` anywhere inside it (in this file or a component it
@@ -53,6 +53,9 @@ export function ModalLayout({
   fill = false,
   flush = false,
   classNames,
+  // Mantine Modal's own default for the prop, stated here so the footer knows whether Cancel's
+  // Esc hint is true (REQ-2369); it is passed on unchanged.
+  closeOnEscape = true,
   ...rest
 }: ModalLayoutProps) {
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -60,6 +63,7 @@ export function ModalLayout({
   return (
     <Modal
       {...rest}
+      closeOnEscape={closeOnEscape}
       classNames={{
         ...own,
         content: join("modal-layout__content", own.content),
@@ -71,16 +75,18 @@ export function ModalLayout({
       <PanelActionsContext.Provider value={undefined}>
         <PanelNoticeContext.Provider value={undefined}>
           <ModalFooterContext.Provider value={bar}>
-            <div
-              className={join(
-                "modal-layout__scroll",
-                fill && "modal-layout__scroll--fill",
-                flush && "modal-layout__scroll--flush",
-              )}
-              data-modal-scroll
-            >
-              {children}
-            </div>
+            <ModalEscapeContext.Provider value={closeOnEscape}>
+              <div
+                className={join(
+                  "modal-layout__scroll",
+                  fill && "modal-layout__scroll--fill",
+                  flush && "modal-layout__scroll--flush",
+                )}
+                data-modal-scroll
+              >
+                {children}
+              </div>
+            </ModalEscapeContext.Provider>
           </ModalFooterContext.Provider>
         </PanelNoticeContext.Provider>
       </PanelActionsContext.Provider>
