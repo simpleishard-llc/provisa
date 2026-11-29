@@ -1031,6 +1031,16 @@ services:
       # otherwise, and nothing is stopped.
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
+    # Healthy once the API serves (/live answers only after the app's startup has run). The
+    # regions tier's nodes wait on it (service_healthy below), so on a boot this tier, which
+    # serves most demos, has the VM to itself instead of sharing it with their startups. The
+    # certificate names the deployment's domain, not localhost, so it is not verified here.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://localhost:8000/live', context=ssl._create_unverified_context(), timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
     # On a sandbox node redis and minio are the control plane's, not services of this file.
     depends_on:
       redis:
@@ -1083,6 +1093,10 @@ services:
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
     depends_on:
+      # Started once provisa-sandbox serves (its healthcheck): the tier with most of the demos
+      # boots first, and these two after it. Of the same profile, so always in the file with it.
+      provisa-sandbox:
+        condition: service_healthy
       region-pg-eu:
         condition: service_healthy
       region-pg-us:

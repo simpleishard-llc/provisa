@@ -176,3 +176,19 @@ def test_banking_is_served_by_a_node_running_as_its_visitor_region(tmp_path):
     ]
     assert f"{tmp_path}/sandbox-regions-warehouse-data:/var/lib/provisa" in warehouse["volumes"]
     assert f"{tmp_path}/sandbox-regions-data:/var/lib/provisa" not in warehouse["volumes"]
+
+
+def test_the_regions_nodes_start_once_the_sandbox_tier_serves(tmp_path):
+    """On a boot the sandbox tier, which serves most demos, comes up first: both regions nodes wait
+    for its healthcheck (/live, answered once the app's startup has run) rather than starting
+    beside it. Both are of its profile, so the dependency is always in the file with them."""
+    services = _compose(tmp_path)["services"]
+    sandbox = services["provisa-sandbox"]
+    check = " ".join(sandbox["healthcheck"]["test"])
+    assert "https://localhost:8000/live" in check
+    assert sandbox["healthcheck"]["start_period"]
+    for node in ("provisa-sandbox-regions", "provisa-sandbox-regions-warehouse"):
+        dep = services[node]["depends_on"]["provisa-sandbox"]
+        assert dep["condition"] == "service_healthy", node
+        assert dep.get("required", True) is True, node
+        assert services[node]["profiles"] == sandbox["profiles"], node
