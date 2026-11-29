@@ -246,17 +246,31 @@ locals {
     Acquire::https::Timeout "30";
     Acquire::Retries "3";
     Acquire::http::Pipeline-Depth "0";
+    DPkg::Lock::Timeout "900";
     APTCONF
-    apt-get update -qq
-    apt-get install -y -qq apt-transport-https ca-certificates gnupg curl fuse unzip
+    # A fresh boot's own apt run (apt-daily, unattended-upgrades) holds the package lists' lock,
+    # which DPkg::Lock::Timeout does not wait on: the 515 release install failed on "Could not get
+    # lock /var/lib/apt/lists/lock". Every apt-get here waits for apt to be idle first.
+    apt_idle() {
+      command -v fuser >/dev/null || { echo "startup: fuser (psmisc) is missing; cannot wait for apt" >&2; return 1; }
+      local waited=0
+      while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do
+        [ "$waited" -ge 900 ] && { echo "startup: apt still busy after 900s" >&2; return 1; }
+        sleep 5
+        waited=$((waited + 5))
+      done
+    }
+    apt_get() { apt_idle && apt-get "$@"; }
+    apt_get update -qq
+    apt_get install -y -qq apt-transport-https ca-certificates gnupg curl fuse unzip
     curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --batch --yes --dearmor -o /usr/share/keyrings/cloud.google.gpg
     echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list
-    apt-get update -qq
-    apt-get install -y -qq google-cloud-cli
+    apt_get update -qq
+    apt_get install -y -qq google-cloud-cli
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --batch --yes --dearmor -o /usr/share/keyrings/docker.gpg
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
-    apt-get update -qq
-    apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin
+    apt_get update -qq
+    apt_get install -y -qq docker-ce docker-ce-cli containerd.io docker-compose-plugin
     systemctl enable --now docker
     gh_base="https://github.com/${var.github_repo}/releases/download/${var.provisa_version}"
     curl -fSL --retry 5 --retry-all-errors "$gh_base/Provisa-${var.provisa_version}-linux-x86_64.AppImage" -o /opt/Provisa.AppImage

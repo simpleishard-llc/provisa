@@ -24,7 +24,9 @@
 #   wake      the node is started by a hit on the site (the front door wakes it), then awaited
 #             until GCE reports RUNNING and ssh answers
 #   wait      the node's own startup script has finished and the current stack is up
-#             (compose-provisa-1 running, /health 200)
+#             (compose-provisa-1 running, /health 200), then apt is idle: a fresh boot's own apt
+#             run held the package lists' lock and the 515 install failed on it (wait_for_apt).
+#             The images the running stack uses are recorded (record_running_images).
 #   install   the rendered startup-script, run detached on the node. It downloads the tag's
 #             assets, checks them against the release's sha256 manifest, loads the images and
 #             writes the tag's compose and config. provisa.env keeps every key the installer does
@@ -36,13 +38,18 @@
 #   verify    as deploy-cloud.sh reset verifies: site, API, demo data set (orgs=, accounts=,
 #             sources=, tables=, org_registry view, zero accounts), engine path, org base domain,
 #             commercial seam
-#
-# The sandbox tier's VM is not touched: it installs its release from its own startup script.
+#   prune     the coordinator's images that neither the stack replaced nor the new one uses, the
+#             images of every older release (they filled the 97G disk before 515)
+#   sandbox   the sandbox tier's VM installs its release from its own startup script, which only a
+#             boot runs (a resume does not): the release is pinned in $CLOUD_TF_DIR/terraform.tfvars
+#             (provisa_version, engine_image, zaychik_image), the sandbox instance alone applied,
+#             the hot-patch overlay removed from the VM, the VM stopped and started, and the
+#             release proven to serve there
 #
 # Env overrides: those of scripts/cloud-node-lib.sh, GITHUB_REPO, and CLOUD_TF_DIR: the directory
 # holding the deployment's terraform.tfvars, *.auto.tfvars, terraform.tfstate and initialised
 # providers (.terraform/providers), by default terraform/gcp-saas in this repository's primary
-# checkout, where the deployment is applied from. A variable the tag's module requires that those
+# checkout, where the deployment is applied from (the sandbox step applies there). A variable the tag's module requires that those
 # files do not set is given as TF_VAR_<name>, or the render fails naming it.
 set -Eeuo pipefail
 
@@ -80,6 +87,13 @@ INSTALL_UNIT="provisa-release-install"
 SENTINEL="/root/.provisa/.first-launch-complete"
 IMAGES_MARKER="/root/.provisa/images/.version"
 APP_IMAGE="provisa/provisa:local"
+# The deployment's variables the release pins for the sandbox VM's apply (pin_sandbox_release).
+TFVARS="$CLOUD_TF_DIR/terraform.tfvars"
+SANDBOX_CONTAINER="compose-provisa-sandbox-1"
+# The image ids the stack ran before the install (record_running_images); prune_old_images keeps them.
+PRIOR_IMAGES="$STAGE/prior-images"
+# The sha256 of the startup-script the sandbox apply wrote (pin_sandbox_release).
+SANDBOX_STARTUP_SHA="$STAGE/sandbox-startup.sha256"
 
 # The release published, and the engine pods' images on the registry, which GKE pulls by the tag
 # push_engine_env pins. What the installer downloads is checked against $ASSETS after the render.
@@ -283,6 +297,211 @@ wait_for_stack() {
   verify_api
 }
 
+# The node's apt idle: no process holds the dpkg or package lists' locks. Right after a wake the
+# node's own apt run (apt-daily, unattended-upgrades) holds them, and the installer's apt-get
+# failed on 515 with "Could not get lock /var/lib/apt/lists/lock". fuser exits 0 while a lock is
+# held, 1 when none is; anything else is the probe's own failure (255 an ssh that failed, asked
+# again; 127 no fuser on the node, refused by name).
+APT_LOCKS="/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock"
+wait_for_apt() {
+  echo "== wait: apt idle on $NODE"
+  local i rc
+  for i in $(seq 1 120); do
+    rc=0
+    ssh_node "command -v fuser >/dev/null || exit 127; sudo fuser $APT_LOCKS >/dev/null 2>&1" || rc=$?
+    case "$rc" in
+      1) echo "   apt idle after $((i * 15 - 15))s"; return 0 ;;
+      127) echo "wait: no fuser on $NODE; cannot tell whether apt holds its locks" >&2; exit 1 ;;
+    esac
+    [ "$i" = 120 ] && { echo "wait: apt still holds its locks on $NODE after 1800s (last probe exit $rc)" >&2; exit 1; }
+    sleep 15
+  done
+}
+
+# The image ids of every container on the node, one per line, before the install replaces the
+# stack: the release that was running, which prune_old_images keeps beside the new one.
+container_images() {
+  ssh_node "sudo docker ps -aq | xargs -r sudo docker inspect -f '{{.Image}}'" | tr -d '\r' | sort -u
+}
+
+record_running_images() {
+  echo "== record: the images the running stack uses"
+  container_images > "$PRIOR_IMAGES"
+  [ -s "$PRIOR_IMAGES" ] || { echo "record: no container images listed on $NODE" >&2; exit 1; }
+  echo "   $(wc -l < "$PRIOR_IMAGES" | tr -d ' ') images"
+}
+
+# After the new release is up and verified: every image on the node that no container uses and
+# the replaced stack did not use goes, the images of every release older than those two. The
+# 515 deploy found the 97G disk full with 57.7G of them. The new stack's own image must be in what
+# is kept, or the listing is not trusted.
+prune_old_images() {
+  echo "== prune: images of releases older than the replaced and the new one"
+  local current loaded all remove
+  current="$(container_images)"
+  loaded="$(ssh_node "sudo docker image inspect -f '{{.Id}}' $APP_IMAGE" | tr -d '\r')"
+  grep -qxF "$loaded" <<<"$current" \
+    || { echo "prune: $APP_IMAGE ($loaded) is not among the images $NODE's containers use" >&2; exit 1; }
+  all="$(ssh_node "sudo docker images -q --no-trunc" | tr -d '\r' | sort -u)"
+  remove="$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$current" | cat - "$PRIOR_IMAGES" | sort -u) | grep . || true)"
+  if [ -z "$remove" ]; then
+    echo "   nothing older on $NODE"
+    return 0
+  fi
+  echo "   removing $(wc -l <<<"$remove" | tr -d ' ') images"
+  ssh_node "sudo docker image rm -f $(tr '\n' ' ' <<<"$remove") >/dev/null" \
+    || { echo "prune: docker image rm failed on $NODE" >&2; exit 1; }
+  ssh_node "df -h / | tail -1"
+}
+
+# The deployment's terraform.tfvars sets each variable the sandbox pin rewrites exactly once, so
+# the rewrite cannot miss one or leave a second. Checked before the node is touched.
+check_sandbox_tfvars() {
+  echo "== check: $TFVARS pins the sandbox's release"
+  [ -f "$TFVARS" ] || { echo "check: no $TFVARS (CLOUD_TF_DIR)" >&2; exit 1; }
+  local key n
+  for key in provisa_version engine_image zaychik_image; do
+    n="$(grep -cE "^[[:space:]]*${key}[[:space:]]*=" "$TFVARS" || true)"
+    [ "$n" = 1 ] || { echo "check: $TFVARS sets $key $n times, not once" >&2; exit 1; }
+  done
+}
+
+ssh_sandbox() { NODE="$SANDBOX_NODE" ssh_node "$1"; }
+
+sandbox_status() {
+  gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" --format='value(status)'
+}
+
+# The release written into the deployment's terraform.tfvars and the sandbox instance alone
+# applied, so its startup-script metadata installs the tag at its next boot. The 515 deploy left
+# provisa_version at alpha.509 and the sandboxes served a 509 API to the 515 UI. Only an in-place
+# update of the instance is applied; a replace or a create is refused.
+pin_sandbox_release() {
+  echo "== sandbox: pin release $TAG in $TFVARS and apply $SANDBOX_NODE"
+  local actions
+  awk -v tag="$TAG" -v engine="$IMAGE_REGISTRY/provisa-trino-engine:$TAG" \
+      -v zaychik="$IMAGE_REGISTRY/provisa-zaychik:$TAG" '
+    /^[[:space:]]*provisa_version[[:space:]]*=/ { print "provisa_version = \"" tag "\""; next }
+    /^[[:space:]]*engine_image[[:space:]]*=/ { print "engine_image = \"" engine "\""; next }
+    /^[[:space:]]*zaychik_image[[:space:]]*=/ { print "zaychik_image = \"" zaychik "\""; next }
+    { print }' "$TFVARS" > "$STAGE/terraform.tfvars"
+  # cat over it keeps the file's own mode and owner.
+  cat "$STAGE/terraform.tfvars" > "$TFVARS"
+  ( cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color \
+      -target='google_compute_instance.sandbox[0]' -out="$STAGE/sandbox.tfplan" ) \
+    > "$STAGE/tf-sandbox-plan.log" 2>&1 \
+    || { echo "sandbox: terraform plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-sandbox-plan.log" >&2; exit 1; }
+  (cd "$CLOUD_TF_DIR" && terraform show -json "$STAGE/sandbox.tfplan") > "$STAGE/sandbox-plan.json" \
+    || { echo "sandbox: cannot read the plan" >&2; exit 1; }
+  actions="$(jq -r '.resource_changes[] | select(.address == "google_compute_instance.sandbox[0]") | .change.actions | join(",")' "$STAGE/sandbox-plan.json")"
+  case "$actions" in
+    update | no-op) ;;
+    *) echo "sandbox: the plan would ${actions:-not touch} google_compute_instance.sandbox[0], not update it in place" >&2; exit 1 ;;
+  esac
+  # The startup-script the VM will run, as its metadata holds it (no trailing newline): its run is
+  # complete when it records this sha256 (reinstall_sandbox).
+  jq -e -j '.resource_changes[] | select(.address == "google_compute_instance.sandbox[0]") | .change.after.metadata["startup-script"] // empty' \
+    "$STAGE/sandbox-plan.json" > "$STAGE/sandbox-startup.sh" && [ -s "$STAGE/sandbox-startup.sh" ] \
+    || { echo "sandbox: the plan renders no startup-script for google_compute_instance.sandbox[0]" >&2; exit 1; }
+  openssl dgst -sha256 -r "$STAGE/sandbox-startup.sh" | cut -d' ' -f1 > "$SANDBOX_STARTUP_SHA"
+  ( cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$STAGE/sandbox.tfplan" ) \
+    > "$STAGE/tf-sandbox-apply.log" 2>&1 \
+    || { echo "sandbox: terraform apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-sandbox-apply.log" >&2; exit 1; }
+  echo "   google_compute_instance.sandbox[0]: $actions"
+}
+
+# The sandbox VM up and answering ssh: resumed when suspended (GCE refuses to start it), started
+# when stopped.
+wake_sandbox() {
+  echo "== sandbox: wake $SANDBOX_NODE"
+  local status i
+  status="$(sandbox_status)" || { echo "sandbox: cannot describe $SANDBOX_NODE" >&2; exit 1; }
+  case "$status" in
+    SUSPENDED) gcloud compute instances resume "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
+    TERMINATED | STOPPED) gcloud compute instances start "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
+  esac
+  for i in $(seq 1 60); do
+    ssh_sandbox true >/dev/null 2>&1 && { echo "   ssh answers after $((i * 5 - 5))s (was $status)"; return 0; }
+    sleep 5
+  done
+  echo "sandbox: $SANDBOX_NODE did not answer ssh in 300s (was $status)" >&2
+  exit 1
+}
+
+# The source hot-patch's compose extension, which mounts its tree over the image's /app, gone
+# from the sandbox VM as install_release removes it from the coordinator: on 515 one from 11-25
+# masked the release image there.
+remove_sandbox_overlay() {
+  echo "== sandbox: remove $OVERLAY_EXT on $SANDBOX_NODE"
+  ssh_sandbox "sudo rm -f $OVERLAY_EXT" || { echo "sandbox: cannot remove $OVERLAY_EXT on $SANDBOX_NODE" >&2; exit 1; }
+  if ssh_sandbox "sudo test -e $OVERLAY_EXT"; then
+    echo "sandbox: $OVERLAY_EXT is still on $SANDBOX_NODE" >&2
+    exit 1
+  fi
+}
+
+# A boot runs the startup-script the apply just wrote; a resume would not. The run is complete
+# when it records its own script's sha256 as its last line (main.tf base_startup): the sha256 of
+# the script the apply wrote.
+reinstall_sandbox() {
+  echo "== sandbox: stop and start $SANDBOX_NODE so its startup-script installs $TAG"
+  gcloud compute instances stop "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" -q >/dev/null \
+    || { echo "sandbox: cannot stop $SANDBOX_NODE" >&2; exit 1; }
+  gcloud compute instances start "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" -q >/dev/null \
+    || { echo "sandbox: cannot start $SANDBOX_NODE" >&2; exit 1; }
+  local i state unit started want have
+  want="$(cat "$SANDBOX_STARTUP_SHA")"
+  for i in $(seq 1 240); do
+    sleep 15
+    # A failed poll (the VM still booting, an ssh hiccup) is asked again. The unit's start time is
+    # monotonic, 0 until it has started in this boot: inactive with a start time is a run ended.
+    state="$(ssh_sandbox "systemctl show -p ActiveState --value google-startup-scripts.service; \
+      systemctl show -p ExecMainStartTimestampMonotonic --value google-startup-scripts.service; \
+      sudo cat /var/lib/provisa-startup.sha256 2>/dev/null; echo" 2>/dev/null | tr -d '\r' | tr '\n' ' ')" || state=""
+    read -r unit started have _ <<<"$state"
+    if [ "$have" = "$want" ]; then
+      echo "   startup-script complete after $((i * 15))s"
+      return 0
+    fi
+    if [ -n "$started" ] && [ "$started" != 0 ] && [ "$unit" != activating ]; then
+      echo "sandbox: the startup-script ended ($unit) without recording its run; its journal:" >&2
+      ssh_sandbox "sudo journalctl -u google-startup-scripts.service -b -n 60 --no-pager | sed '/BREAK-GLASS ACCOUNT/,+4d'" >&2 || true
+      exit 1
+    fi
+    [ "$i" = 240 ] && { echo "sandbox: the startup-script still ${unit:-unknown} after 3600s on $SANDBOX_NODE" >&2; exit 1; }
+  done
+}
+
+# The sandbox VM serves the release: its first launch and staged images are the tag's, the tier's
+# container runs the image that install loaded with no overlay mounted, and /health answers on the
+# address the coordinator's UI server reaches it at.
+verify_sandbox() {
+  echo "== sandbox: verify $SANDBOX_NODE serves $TAG"
+  local sentinel staged running loaded mounts ip i code
+  sentinel="$(ssh_sandbox "sudo cat $SENTINEL" | tr -d '\r')"
+  staged="$(ssh_sandbox "sudo cat $IMAGES_MARKER" | tr -d '\r')"
+  [ "$sentinel" = "$TAG" ] || { echo "sandbox: $SENTINEL reads '$sentinel', expected $TAG" >&2; exit 1; }
+  [ "$staged" = "$TAG" ] || { echo "sandbox: $IMAGES_MARKER reads '$staged', expected $TAG" >&2; exit 1; }
+  running="$(ssh_sandbox "sudo docker inspect -f '{{.Image}}' $SANDBOX_CONTAINER" | tr -d '\r')"
+  loaded="$(ssh_sandbox "sudo docker image inspect -f '{{.Id}}' $APP_IMAGE" | tr -d '\r')"
+  [ -n "$loaded" ] && [ "$running" = "$loaded" ] \
+    || { echo "sandbox: $SANDBOX_CONTAINER runs ${running:-nothing}, not $APP_IMAGE ($loaded) from release $TAG" >&2; exit 1; }
+  mounts="$(ssh_sandbox "sudo docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' $SANDBOX_CONTAINER" | tr -d '\r')"
+  if grep -qF "$OVERLAY_DIR" <<<"$mounts"; then
+    echo "sandbox: $SANDBOX_CONTAINER still mounts $OVERLAY_DIR over the release's code" >&2
+    exit 1
+  fi
+  ip="$(gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(networkInterfaces[0].networkIP)')"
+  for i in $(seq 1 90); do
+    code="$(ssh_sandbox "curl -s -o /dev/null -w '%{http_code}' http://$ip:8000/health" 2>/dev/null | tr -d '\r')" || code=""
+    [ "$code" = 200 ] && { echo "   $SANDBOX_NODE on $TAG, $APP_IMAGE ${loaded:7:12}, /health 200 after $((i * 2))s"; return 0; }
+    sleep 2
+  done
+  echo "sandbox: http://$ip:8000/health on $SANDBOX_NODE -> ${code:-no answer} (never 200)" >&2
+  exit 1
+}
+
 # The release replaces the node's code, so the sandbox tier's settings that only deploy-cloud.sh's
 # overlay carries (its AI key, demos, published port) would go with it from a coordinator that runs
 # the tier. With the tier on its own VM the coordinator runs the control plane alone.
@@ -377,8 +596,6 @@ recreate_stack() {
     exit 1
   fi
   echo "   $API_CONTAINER on $APP_IMAGE ${loaded:7:12}, no overlay mounted"
-  # The previous release's images, untagged by the load, are what fills the disk on the next one.
-  ssh_node "sudo docker image prune -f" | tail -1
 }
 
 # docker restart keeps each container and its filesystem, so the plugin pushed into them survives
@@ -391,6 +608,7 @@ restart_app() {
 check_release
 render_startup
 check_startup_assets "$STARTUP" "$ASSETS" "$GITHUB_REPO" "$TAG" || exit 1
+check_sandbox_tfvars
 if [ -n "$CHECK_ONLY" ]; then
   echo "== check-only: release $TAG renders an installer whose every download is published"
   exit 0
@@ -398,6 +616,8 @@ fi
 wake_node
 keep_awake
 wait_for_stack "the current stack on $NODE" before-install
+wait_for_apt
+record_running_images
 preflight_engine
 check_sandbox_tier
 install_release
@@ -415,4 +635,10 @@ verify_demo
 verify_engine
 verify_org_base
 verify_commerce
+prune_old_images
+pin_sandbox_release
+wake_sandbox
+remove_sandbox_overlay
+reinstall_sandbox
+verify_sandbox
 echo "== deployed release $TAG to $SITE"
