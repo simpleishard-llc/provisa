@@ -26,13 +26,13 @@ import {
   Button,
   Group,
   Pagination,
-  Select,
   Stack,
   Table,
   Tabs,
   Text,
   VisuallyHidden,
 } from "@mantine/core";
+import { Select } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { FilterInput } from "../components/admin/FilterInput";
 import { serverMessage, requestFailed, type ServerMessageShape } from "../i18n/serverMessage";

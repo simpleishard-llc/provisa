@@ -13,7 +13,7 @@
 // are best effort, which the (i) tooltip says.
 
 import { useTranslation } from "react-i18next";
-import { Select } from "@mantine/core";
+import { Select } from "../Select";
 import { FieldLabel } from "../../pages/tables/FieldLabel";
 import { useHelpNaming } from "../form/useHelpNaming";
 import { ReadRow } from "../form/FormLayout";

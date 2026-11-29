@@ -12,13 +12,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
-  Autocomplete,
   Badge,
   Button,
   Code,
   FileButton,
   Group,
-  Select,
   SimpleGrid,
   Stack,
   Table,
@@ -27,6 +25,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { Autocomplete, Select } from "../Select";
 import { Check, TriangleAlert, Upload } from "lucide-react";
 import {
   applyImport,

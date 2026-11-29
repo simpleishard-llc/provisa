@@ -25,15 +25,14 @@ import {
   Button,
   FileInput,
   Group,
-  MultiSelect,
   SegmentedControl,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { RotateCw, ScanSearch } from "lucide-react";
 import {

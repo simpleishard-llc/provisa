@@ -16,7 +16,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trash2 } from "lucide-react";
-import { TextInput, Select, MultiSelect, NumberInput, Button, Alert } from "@mantine/core";
+import { TextInput, NumberInput, Button, Alert } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { DateInput, DatePickerInput, TimeInput } from "@mantine/dates";
 import { useCreateCalendar, useDeleteCalendar } from "../../hooks/useAdminQueries";

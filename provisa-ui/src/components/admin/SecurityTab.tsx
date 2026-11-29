@@ -10,7 +10,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Select, Stack, Text } from "@mantine/core";
+import { Alert, Stack, Text } from "@mantine/core";
+import { Select } from "../Select";
 import { fetchSecurity, setSecurity, type SecurityState } from "../../api/security";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 

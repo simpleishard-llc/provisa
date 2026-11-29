@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { NumberInput, Select } from "@mantine/core";
+import { NumberInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FormField } from "../../components/form/FormLayout";
 

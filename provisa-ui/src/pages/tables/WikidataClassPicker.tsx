@@ -15,16 +15,8 @@
 // it is too large to read whole, and "Use this class" closes the picker under its columns.
 
 import { useEffect, useState } from "react";
-import {
-  Button,
-  Group,
-  Loader,
-  MultiSelect,
-  Select,
-  Table,
-  Text,
-  UnstyledButton,
-} from "@mantine/core";
+import { Button, Group, Loader, Table, Text, UnstyledButton } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import {

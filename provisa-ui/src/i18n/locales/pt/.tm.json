@@ -18,6 +18,8 @@
   "pt.json::common.stop": "Stop",
   "pt.json::common.stopQuery": "Stop the query",
   "pt.json::common.stopped": "Stopped",
+  "pt.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "pt.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "pt.json::grantPicker.add": "Add",
   "pt.json::grantPicker.and": "and",
   "pt.json::grantPicker.combine": "Combine roles into one grant",

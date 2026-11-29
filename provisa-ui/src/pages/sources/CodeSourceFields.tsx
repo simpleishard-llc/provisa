@@ -18,16 +18,8 @@
 // REQ-2106: its non-secret settings, which its code reads through Provisa's services.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Button,
-  FileInput,
-  MultiSelect,
-  NumberInput,
-  Select,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { Button, FileInput, NumberInput, Text, Textarea, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { uploadCodeArchive, uploadLockfile } from "../../api/codeUploads";
 import { fetchSecrets } from "../../api/secrets";

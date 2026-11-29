@@ -26,13 +26,13 @@ import {
   Badge,
   Button,
   Group,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { Pencil } from "lucide-react";
 import {
   problemOf,

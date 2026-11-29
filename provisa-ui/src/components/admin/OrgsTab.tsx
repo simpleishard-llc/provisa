@@ -16,13 +16,13 @@ import {
   Button,
   Group,
   Pagination,
-  Select,
   Stack,
   Table,
   Tabs,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { notifications } from "@mantine/notifications";
 import { Building2, Pencil, Trash2, X } from "lucide-react";
 import {

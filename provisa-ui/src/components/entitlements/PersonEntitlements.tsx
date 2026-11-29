@@ -24,12 +24,12 @@ import {
   Badge,
   Button,
   Group,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { Pencil, Plus, X } from "lucide-react";
 import {
   endList,

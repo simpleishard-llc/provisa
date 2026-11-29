@@ -14,7 +14,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Group, NumberInput, Select, Text } from "@mantine/core";
+import { Group, NumberInput, Text } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { FormField } from "../../components/form/FormLayout";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { fetchRoleLlmUsage, type LlmWindowUse } from "../../api/roleRights";

@@ -16,7 +16,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Badge, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "./Select";
 import type { LibraryCitation, MutationResult, Tag, TagAssignment } from "../types/admin";
 import { tagParam } from "../types/admin";
 import { citationKey, type CitationPlace } from "../hooks/useTagQueries";

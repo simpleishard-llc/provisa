@@ -17,11 +17,11 @@ import {
   Divider,
   Group,
   NumberInput,
-  Select,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField, FormFold, FormFolds } from "../../components/form/FormLayout";

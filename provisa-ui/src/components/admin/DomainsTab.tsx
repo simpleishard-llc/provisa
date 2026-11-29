@@ -17,13 +17,13 @@ import {
   Button,
   Group,
   Pagination,
-  Select,
   SimpleGrid,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { FolderTree, X } from "lucide-react";
 import { PeopleMultiPicker } from "../entitlements/PeoplePicker";
 import {

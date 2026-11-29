@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Button, Group, Loader, MultiSelect as MantineMultiSelect } from "@mantine/core";
+import { Button, Group, Loader } from "@mantine/core";
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
+import { DataMultiSelect } from "./Select";
 import { Tip } from "./Tip";
 
 /** A button beside an option in the open list. */
@@ -117,7 +118,7 @@ export function MultiSelect({
     );
   };
   return (
-    <MantineMultiSelect
+    <DataMultiSelect
       className={className}
       style={style}
       data={mantineData(options)}

@@ -29,15 +29,14 @@ import {
   Button,
   Checkbox,
   Group,
-  Select,
   Stack,
   Table,
-  TagsInput,
   Tabs,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
+import { Select, TagsInput } from "../Select";
 import { Globe, Info, Pencil, TriangleAlert, X } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { FilterInput } from "./FilterInput";

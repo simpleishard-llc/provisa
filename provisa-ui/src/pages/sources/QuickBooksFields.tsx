@@ -15,7 +15,8 @@
 // company the person chose at Intuit becomes the source's realm id.
 
 import { useState } from "react";
-import { Alert, Button, PasswordInput, Select, TextInput } from "@mantine/core";
+import { Alert, Button, PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import {
   QUICKBOOKS,

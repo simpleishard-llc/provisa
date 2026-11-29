@@ -21,12 +21,12 @@ import {
   Checkbox,
   Code,
   Group,
-  MultiSelect,
   NumberInput,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { Play } from "lucide-react";
 import { CopyButton } from "../../components/CopyButton";
 import { DetailFields } from "../../components/detail/DetailFields";

@@ -24,7 +24,6 @@ import {
   Group,
   List as MantineList,
   Pagination,
-  Select,
   Stack,
   Switch,
   Table,
@@ -32,6 +31,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { notifications } from "@mantine/notifications";
 import { Lock, Pencil, Tag as TagIcon, X } from "lucide-react";
 import {

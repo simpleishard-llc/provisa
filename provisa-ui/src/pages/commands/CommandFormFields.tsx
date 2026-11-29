@@ -10,17 +10,8 @@
 
 import React from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Autocomplete,
-  Button,
-  NumberInput,
-  Select,
-  Switch,
-  Textarea,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { ActionIcon, Button, NumberInput, Switch, Textarea, TextInput, Title } from "@mantine/core";
+import { Autocomplete, Select } from "../../components/Select";
 import { X } from "lucide-react";
 import type { Source, ListedTable } from "../../types/admin";
 import type { TableMetadata } from "../../api/admin";

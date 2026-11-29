@@ -19,14 +19,8 @@
 // empty field means "leave the stored one alone" rather than "no secret".
 
 import { useTranslation } from "react-i18next";
-import {
-  Checkbox,
-  MultiSelect,
-  NumberInput,
-  PasswordInput,
-  Select,
-  TextInput,
-} from "@mantine/core";
+import { Checkbox, NumberInput, PasswordInput, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../Select";
 import {
   exportsTo,
   importsFrom,

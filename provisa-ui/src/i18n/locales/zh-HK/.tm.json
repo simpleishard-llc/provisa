@@ -18,6 +18,8 @@
   "zh-HK.json::common.stop": "Stop",
   "zh-HK.json::common.stopQuery": "Stop the query",
   "zh-HK.json::common.stopped": "Stopped",
+  "zh-HK.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "zh-HK.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "zh-HK.json::grantPicker.add": "Add",
   "zh-HK.json::grantPicker.and": "and",
   "zh-HK.json::grantPicker.combine": "Combine roles into one grant",

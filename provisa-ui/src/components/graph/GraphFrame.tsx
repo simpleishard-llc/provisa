@@ -14,7 +14,8 @@
    ref reads/writes during render are intentional throughout this module. */
 
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
-import { ActionIcon, Menu, Select, useComputedColorScheme } from "@mantine/core";
+import { ActionIcon, Menu, useComputedColorScheme } from "@mantine/core";
+import { Select } from "../Select";
 import { useTranslation } from "react-i18next";
 import type { Relationship } from "../../types/admin";
 import { injectExclusion } from "./graph-model";

@@ -18,12 +18,12 @@ import {
   Card,
   Checkbox,
   Group,
-  Select,
   Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select } from "./Select";
 import { Trash2 } from "lucide-react";
 import { discoverSourceSchema, fetchIrTypes } from "../api/admin";
 import type { DiscoveredColumn } from "../api/admin";

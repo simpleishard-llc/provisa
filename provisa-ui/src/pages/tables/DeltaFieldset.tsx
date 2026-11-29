@@ -13,16 +13,8 @@
 // the whole table. The cursor field IS the table's watermark column (set in Live Delivery); a delta
 // is defined only for a SQL source (the server refuses it by name otherwise).
 
-import {
-  Alert,
-  Checkbox,
-  Fieldset,
-  NumberInput,
-  Select,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Checkbox, Fieldset, NumberInput, Text, Textarea, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { DeltaConfig, RegisteredTable } from "../../types/admin";

@@ -31,6 +31,10 @@
     "defaultLabel": "Sélectionner des options",
     "all": "tout"
   },
+  "dropdown": {
+    "moreMatch_one": "1 autre option correspond. Saisissez du texte pour affiner la liste.",
+    "moreMatch_other": "{{count}} autres options correspondent. Saisissez du texte pour affiner la liste."
+  },
   "roleSelector": {
     "none": "Aucun rôle configuré",
     "all": "Tous",

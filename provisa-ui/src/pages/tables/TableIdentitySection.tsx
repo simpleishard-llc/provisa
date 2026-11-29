@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 import { useCallback, useState } from "react";
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import type { RegisteredTable, Relationship, Source } from "../../types/admin";
 import { FormField, FormIdentifiers, FormLayout } from "../../components/form/FormLayout";

@@ -11,17 +11,8 @@
 // The query a query table runs, on Register Table: Cypher (REQ-1670), SPARQL (REQ-1683) or a
 // MongoDB native query with its arguments (REQ-1980). Preview runs it and seeds the columns.
 
-import {
-  ActionIcon,
-  Button,
-  Group,
-  Select,
-  Switch,
-  Table,
-  Text,
-  TextInput,
-  Textarea,
-} from "@mantine/core";
+import { ActionIcon, Button, Group, Switch, Table, Text, TextInput, Textarea } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FormField } from "../../components/form/FormLayout";

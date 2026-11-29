@@ -11,16 +11,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { missingRequired, secretPlaceholder } from "./secretFields";
-import {
-  Alert,
-  Checkbox,
-  PasswordInput,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { Alert, Checkbox, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
+import { Select } from "../Select";
 import { fetchAuthConfig, setAuthConfig, type AuthConfigState } from "../../api/admin";
 import { PlatformRequired } from "./PlatformRequired";
 import { isForbidden } from "./isForbidden";

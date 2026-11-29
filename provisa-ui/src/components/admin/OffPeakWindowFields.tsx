@@ -15,7 +15,8 @@
 // the Cache TTL or the change probe.
 
 import { useTranslation } from "react-i18next";
-import { Group, Input, Select } from "@mantine/core";
+import { Group, Input } from "@mantine/core";
+import { Select } from "../Select";
 import { TimeInput } from "@mantine/dates";
 import { FormField } from "../form/FormLayout";
 import { IANA_TIME_ZONES } from "../../pages/tables/constants";

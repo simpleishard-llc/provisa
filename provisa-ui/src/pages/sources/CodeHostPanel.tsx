@@ -23,11 +23,11 @@ import {
   CopyButton,
   Group,
   PasswordInput,
-  Select,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import {
   archiveUrl,

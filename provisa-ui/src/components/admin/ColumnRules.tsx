@@ -14,17 +14,8 @@
 // result holds. ``readOnly`` lists the rules with no control that writes (the Context pages).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Select,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { ActionIcon, Alert, Button, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Select } from "../Select";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -259,11 +250,7 @@ export function ColumnRules({
           )}
           <FormFooter
             action={
-              <Button
-                disabled={saving}
-                onClick={() => void add()}
-                data-testid={`${testId}-add`}
-              >
+              <Button disabled={saving} onClick={() => void add()} data-testid={`${testId}-add`}>
                 {t("columnRules.add")}
               </Button>
             }

@@ -12,7 +12,7 @@
 // model. Off, or Bitemporal: Bitemporal maps the business key, valid time and recorded time to
 // the object's columns, and Provisa decides how the versions are kept (no mode is asked).
 
-import { Select } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import type { RegisteredTable } from "../../types/admin";
 import { FormField } from "../../components/form/FormLayout";

@@ -13,7 +13,8 @@
 // and rows that hold triples as RDF too.
 
 import { useState } from "react";
-import { Alert, Button, Input, SegmentedControl, Select, Text } from "@mantine/core";
+import { Alert, Button, Input, SegmentedControl, Text } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useTranslation } from "react-i18next";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";

@@ -23,13 +23,13 @@ import {
   Button,
   Group,
   Pagination,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
   Textarea,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { Pencil, Power, PowerOff, Timer, X } from "lucide-react";
 import { PageTitle } from "../PageTitle";
 import { FilterInput } from "./FilterInput";

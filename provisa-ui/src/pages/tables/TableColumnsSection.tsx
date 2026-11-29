@@ -10,7 +10,8 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Checkbox, Select, Table, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Table, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Tip } from "../../components/Tip";
 import { GrantPicker } from "../../components/GrantPicker";
 import { MaskListEditor } from "../../components/MaskListEditor";

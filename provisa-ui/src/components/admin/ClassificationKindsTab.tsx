@@ -25,13 +25,13 @@ import {
   Group,
   Loader,
   NumberInput,
-  Select,
   Stack,
   Switch,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { Pencil, ScanSearch, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {

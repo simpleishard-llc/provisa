@@ -22,12 +22,12 @@ import {
   Badge,
   FileButton,
   Group,
-  MultiSelect,
   Stack,
   Table,
   Tabs,
   Text,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { Check, DatabaseZap, RefreshCw, RotateCw, TriangleAlert, Upload, X } from "lucide-react";
 import {
   fetchCitedBy,

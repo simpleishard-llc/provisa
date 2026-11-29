@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Checkbox, NumberInput, Select, TagsInput, TextInput } from "@mantine/core";
+import { Checkbox, NumberInput, TextInput } from "@mantine/core";
+import { Select, TagsInput } from "../Select";
 import { useTranslation } from "react-i18next";
 import { FormField } from "../form/FormLayout";
 import { EMPTY_SEED, type SyntheticSeed } from "./syntheticSeed";

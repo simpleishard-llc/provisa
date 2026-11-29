@@ -18,6 +18,8 @@
   "nl.json::common.stop": "Stop",
   "nl.json::common.stopQuery": "Stop the query",
   "nl.json::common.stopped": "Stopped",
+  "nl.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "nl.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "nl.json::grantPicker.add": "Add",
   "nl.json::grantPicker.and": "and",
   "nl.json::grantPicker.combine": "Combine roles into one grant",

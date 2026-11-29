@@ -33,13 +33,13 @@ import {
   Checkbox,
   Group,
   PasswordInput,
-  Select,
   Stack,
   Table,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { Package, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {

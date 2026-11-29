@@ -10,7 +10,8 @@
 // folder from where it is (a file mount path, https:// or s3://; on a server of many
 // organizations https:// or s3:// only); a new one may set up its table at once, as a draft.
 
-import { Checkbox, Select, TextInput } from "@mantine/core";
+import { Checkbox, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";

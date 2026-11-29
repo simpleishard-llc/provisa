@@ -22,13 +22,13 @@ import {
   Badge,
   Group,
   Loader,
-  MultiSelect,
   Stack,
   Tabs,
   Text,
   Title,
   UnstyledButton,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { BookA } from "lucide-react";
 import { ENTERPRISE_DOMAIN, fetchGlossaryEntries } from "../../api/glossary";
 import { PageTitle } from "../../components/PageTitle";

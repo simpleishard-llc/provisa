@@ -18,12 +18,12 @@ import {
   Group,
   Menu,
   NumberInput,
-  Select,
   Switch,
   Text,
   TextInput,
   useComputedColorScheme,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { DateTimePicker } from "@mantine/dates";
 import { Play, Copy, Check, X, Sparkles, GitBranch } from "lucide-react";
 import { format as formatSql } from "sql-formatter";

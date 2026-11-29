@@ -17,12 +17,12 @@ import {
   Group,
   Loader,
   ScrollArea,
-  Select,
   Table,
   Text,
   Textarea,
   Title,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import {
   decideConstraint,

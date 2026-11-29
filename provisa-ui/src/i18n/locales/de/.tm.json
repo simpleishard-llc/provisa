@@ -18,6 +18,8 @@
   "de.json::common.stop": "Stop",
   "de.json::common.stopQuery": "Stop the query",
   "de.json::common.stopped": "Stopped",
+  "de.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "de.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "de.json::grantPicker.add": "Add",
   "de.json::grantPicker.and": "and",
   "de.json::grantPicker.combine": "Combine roles into one grant",

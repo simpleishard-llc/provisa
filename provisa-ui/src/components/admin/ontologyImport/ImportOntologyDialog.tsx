@@ -15,7 +15,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, FileInput, Select } from "@mantine/core";
+import { Alert, Button, FileInput } from "@mantine/core";
+import { Select } from "../../Select";
 import { ModalLayout } from "../../modal/ModalLayout";
 import { FileUp } from "lucide-react";
 import {

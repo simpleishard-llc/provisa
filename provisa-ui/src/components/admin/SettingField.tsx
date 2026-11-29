@@ -27,12 +27,12 @@ import {
   Checkbox,
   Loader,
   PasswordInput,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Plus, X } from "lucide-react";
 import { fetchSettingsCatalog, updateSettingsCatalog } from "../../api/admin";

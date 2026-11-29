@@ -9,18 +9,8 @@
 // permission from the copyright holder.
 
 import { useEffect, useState } from "react";
-import {
-  Code,
-  Grid,
-  Group,
-  NavLink,
-  ScrollArea,
-  Select,
-  Stack,
-  Switch,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Code, Grid, Group, NavLink, ScrollArea, Stack, Switch, Text, Title } from "@mantine/core";
+import { Select } from "../Select";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
 import {

@@ -13,7 +13,8 @@
 // still holds, since the same toggle also gates whether the heading shows the pencil.
 
 import { useState } from "react";
-import { ActionIcon, Anchor, Button, Group, Select, Table, Text } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Group, Table, Text } from "@mantine/core";
+import { Select } from "../Select";
 import type { TFunction } from "i18next";
 import { ArrowLeftRight, Trash2 } from "lucide-react";
 import {

@@ -15,7 +15,8 @@
 // Admin › Email. A source keeps only its owner's approval, or only which mailboxes.
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Anchor, Button, Checkbox, Select, Text, TextInput, Textarea } from "@mantine/core";
+import { Alert, Anchor, Button, Checkbox, Text, TextInput, Textarea } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { serverMessage } from "../../i18n/serverMessage";

@@ -18,6 +18,8 @@
   "ru.json::common.stop": "Stop",
   "ru.json::common.stopQuery": "Stop the query",
   "ru.json::common.stopped": "Stopped",
+  "ru.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "ru.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "ru.json::grantPicker.add": "Add",
   "ru.json::grantPicker.and": "and",
   "ru.json::grantPicker.combine": "Combine roles into one grant",

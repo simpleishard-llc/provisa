@@ -14,7 +14,8 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Checkbox, Group, Select, Switch } from "@mantine/core";
+import { Button, Checkbox, Group, Switch } from "@mantine/core";
+import { Select } from "../Select";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { DocsTarget } from "../docsTarget";
 import { HelpBubble } from "../HelpBubble";

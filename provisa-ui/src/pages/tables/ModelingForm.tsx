@@ -18,13 +18,12 @@ import {
   Button,
   Group,
   Input,
-  MultiSelect,
   SegmentedControl,
-  Select,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { Trash2 } from "lucide-react";
 import { useRegisterEntity, useRegisterFact, useTables } from "../../hooks/useAdminQueries";
 import type { Domain } from "../../types/admin";

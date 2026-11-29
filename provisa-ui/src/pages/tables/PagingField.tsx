@@ -14,7 +14,8 @@
 // may lower the operator's graphql_remote.max_rows, never raise it.
 
 import { useTranslation } from "react-i18next";
-import { NumberInput, Select, Text, TextInput } from "@mantine/core";
+import { NumberInput, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import type { Paging, PagingKind, PagingType } from "../../types/admin";
 import { FieldLabel } from "./FieldLabel";
 import { PAGING_READS as READS, NO_PAGING, pagingProblem } from "./paging";

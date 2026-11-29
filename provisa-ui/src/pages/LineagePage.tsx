@@ -24,12 +24,12 @@ import {
   Button,
   Group,
   Input,
-  MultiSelect,
   Paper,
   Stack,
   Text,
   useMantineColorScheme,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { Copy, Check, GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";

@@ -10,7 +10,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Group, Select } from "@mantine/core";
+import { Alert, Button, Group } from "@mantine/core";
+import { Select } from "../../components/Select";
 import {
   createDriftCheck,
   createExpectationCheck,

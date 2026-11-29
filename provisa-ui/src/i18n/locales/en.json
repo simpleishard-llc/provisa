@@ -31,6 +31,10 @@
     "defaultLabel": "Select options",
     "all": "all"
   },
+  "dropdown": {
+    "moreMatch_one": "1 more option matches. Type to narrow the list.",
+    "moreMatch_other": "{{count}} more options match. Type to narrow the list."
+  },
   "roleSelector": {
     "none": "No roles configured",
     "all": "All",

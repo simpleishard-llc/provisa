@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@apollo/client/react";
-import { Select } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { AvailableImportSets } from "../../hooks/admin.graphql";
 import { FormField } from "../../components/form/FormLayout";

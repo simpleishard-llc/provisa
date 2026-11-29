@@ -12,7 +12,8 @@
 // it needs; the CA bundle path is optional with every method.
 
 import { useTranslation } from "react-i18next";
-import { PasswordInput, Select, TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import type { CdcState } from "./SourceFormFields";
 import {
   REGISTRY_AUTH_METHODS,

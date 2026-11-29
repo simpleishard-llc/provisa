@@ -18,6 +18,8 @@
   "fr.json::common.stop": "Stop",
   "fr.json::common.stopQuery": "Stop the query",
   "fr.json::common.stopped": "Stopped",
+  "fr.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "fr.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list.",
   "fr.json::grantPicker.add": "Add",
   "fr.json::grantPicker.and": "and",
   "fr.json::grantPicker.combine": "Combine roles into one grant",

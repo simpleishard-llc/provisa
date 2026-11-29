@@ -17,7 +17,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Badge, Button, Group, Input, Select, Stack, Text } from "@mantine/core";
+import { ActionIcon, Badge, Button, Group, Input, Stack, Text } from "@mantine/core";
+import { Select } from "./Select";
 import { notifications } from "@mantine/notifications";
 import { Check, Plus, X } from "lucide-react";
 import { fetchLibrary, fetchLibraryDocument, type LibraryDocument } from "../api/referenceLibrary";

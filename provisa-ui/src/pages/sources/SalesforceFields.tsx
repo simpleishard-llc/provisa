@@ -11,7 +11,8 @@
 // REQ-1946: a Salesforce source — the org's login URL, one credential set, and an optional API
 // version. Each secret may be a ${secret:…} reference.
 
-import { PasswordInput, Select, TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import {
   SALESFORCE_AUTH_TYPES,

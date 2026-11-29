@@ -15,7 +15,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Code, Select, Stack, Tabs, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Code, Stack, Tabs, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { Info, Pencil } from "lucide-react";
 import {
   problemOf,

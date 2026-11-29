@@ -21,12 +21,12 @@ import {
   Button,
   Group,
   PasswordInput,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { notifications } from "@mantine/notifications";
 import { Download, Play } from "lucide-react";
 import {

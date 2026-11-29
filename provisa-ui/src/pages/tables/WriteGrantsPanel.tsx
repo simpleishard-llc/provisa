@@ -15,17 +15,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Group,
-  MultiSelect,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { ActionIcon, Alert, Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { Plus, X } from "lucide-react";
 import type { MutationResult, WriteGrant, WriteOperation, WritePreset } from "../../types/admin";
 import { FieldGroup, FormField, FormLayout } from "../../components/form/FormLayout";

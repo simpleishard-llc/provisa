@@ -17,13 +17,13 @@ import {
   Checkbox,
   Group,
   List,
-  Select,
   Stack,
   Tabs,
   Text,
   TextInput,
   Textarea,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
 import { GitBranch, X } from "lucide-react";

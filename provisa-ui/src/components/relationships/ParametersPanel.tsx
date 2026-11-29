@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Select, Stack, Text } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
+import { Select } from "../Select";
 import type { ListedTable } from "../../types/admin";
 import { tableRef, type RelForm } from "./relationship-types";
 import { FormField, FormLayout } from "../form/FormLayout";

@@ -15,7 +15,8 @@
 // Requirements: REQ-2221, REQ-2225
 
 import { useEffect, useState } from "react";
-import { PasswordInput, Select, Text, Textarea, TextInput } from "@mantine/core";
+import { PasswordInput, Text, Textarea, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { fetchSecrets } from "../../api/secrets";
 import type { Connector, ConnectorRequirement } from "../../api/connectors";
