@@ -31,6 +31,10 @@
     "defaultLabel": "選取選項",
     "all": "全部"
   },
+  "dropdown": {
+    "moreMatch_one": "尚有 1 項相符。輸入以收窄清單範圍。",
+    "moreMatch_other": "尚有 {{count}} 項相符。輸入以收窄清單範圍。"
+  },
   "roleSelector": {
     "none": "未設定角色",
     "all": "全部",

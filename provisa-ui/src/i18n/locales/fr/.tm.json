@@ -11605,5 +11605,7 @@
   "fr/pageCommands.json::pageCommands.termStewardship": "Close the open term and show the stewardship summary: what agents see and what waits on an approval.",
   "fr/pageCommands.json::pageCommands.ontologyView": "Draw the terms and their relationships as a graph in place of the list.",
   "fr/pageCommands.json::pageCommands.ontologyImports": "Import an ontology file and review the terms and alignments it brings in.",
-  "fr/pageCommands.json::pageCommands.ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI."
+  "fr/pageCommands.json::pageCommands.ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI.",
+  "fr.json::dropdown.moreMatch_one": "1 more option matches. Type to narrow the list.",
+  "fr.json::dropdown.moreMatch_other": "{{count}} more options match. Type to narrow the list."
 }

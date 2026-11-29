@@ -31,6 +31,10 @@
     "defaultLabel": "オプションを選択",
     "all": "すべて"
   },
+  "dropdown": {
+    "moreMatch_one": "ほかに 1 件が一致します。入力して絞り込んでください。",
+    "moreMatch_other": "ほかに {{count}} 件が一致します。入力して絞り込んでください。"
+  },
   "roleSelector": {
     "none": "ロールが設定されていません",
     "all": "すべて",

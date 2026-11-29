@@ -35,12 +35,12 @@ describe("a dropdown of 5,000 options", () => {
     expect(DROPDOWN_LIMIT).toBe(100);
     expect(first).toHaveLength(DROPDOWN_LIMIT + 1);
     expect(first.slice(0, DROPDOWN_LIMIT)).toEqual(names.slice(0, DROPDOWN_LIMIT));
-    expect(first[DROPDOWN_LIMIT]).toBe("4900 more match. Type to narrow the list.");
+    expect(first[DROPDOWN_LIMIT]).toBe("4900 more options match. Type to narrow the list.");
 
     await userEvent.type(input, "opt-1");
     const narrowed = await listed();
     expect(narrowed.slice(0, 3)).toEqual(["opt-1000", "opt-1001", "opt-1002"]);
-    expect(narrowed[DROPDOWN_LIMIT]).toBe("900 more match. Type to narrow the list.");
+    expect(narrowed[DROPDOWN_LIMIT]).toBe("900 more options match. Type to narrow the list.");
 
     await userEvent.type(input, "23");
     expect(await listed()).toEqual(names.filter((n) => n.includes("opt-123")));
@@ -50,7 +50,7 @@ describe("a dropdown of 5,000 options", () => {
     const onChange = vi.fn();
     render(<Select label="Pick" data={names} searchable onChange={onChange} />);
     await userEvent.click(screen.getByRole("textbox", { name: "Pick" }));
-    await userEvent.click(await screen.findByText("4900 more match. Type to narrow the list."));
+    await userEvent.click(await screen.findByText("4900 more options match. Type to narrow the list."));
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -68,7 +68,7 @@ describe("a dropdown of 5,000 options", () => {
       />,
     );
     await userEvent.click(screen.getByRole("textbox", { name: "Pick" }));
-    await screen.findByText("4900 more match. Type to narrow the list.");
+    await screen.findByText("4900 more options match. Type to narrow the list.");
     expect(seen.every((v) => names.includes(v))).toBe(true);
   });
 
@@ -82,7 +82,7 @@ describe("a dropdown of 5,000 options", () => {
     const shown = await listed();
     expect(shown).toHaveLength(DROPDOWN_LIMIT + 1);
     expect(shown[DROPDOWN_LIMIT - 1]).toBe("opt-0099");
-    expect(shown[DROPDOWN_LIMIT]).toBe("100 more match. Type to narrow the list.");
+    expect(shown[DROPDOWN_LIMIT]).toBe("100 more options match. Type to narrow the list.");
   });
 
   it("the multi-select, autocomplete and tag input take the same limit", async () => {
@@ -116,6 +116,6 @@ describe("a dropdown of 5,000 options", () => {
     await userEvent.click(screen.getByRole("textbox", { name: "Tables" }));
     const shown = await listed();
     expect(shown).toHaveLength(DROPDOWN_LIMIT + 1);
-    expect(shown[DROPDOWN_LIMIT]).toBe("4900 more match. Type to narrow the list.");
+    expect(shown[DROPDOWN_LIMIT]).toBe("4900 more options match. Type to narrow the list.");
   });
 });
