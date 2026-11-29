@@ -79,10 +79,15 @@ type RelType = {
   source: string;
   target: string;
   junction_table_name: string | null;
+  /** REQ-2135: a link from a constant (HAS_TABLE: every row of a table to its one registration),
+   * read only as a hop of its own -- no meta element the view draws. */
+  constant_source: boolean;
 };
 
 /** The one relationship type served from ``source`` to ``target`` through ``junction`` (none:
- * a key), as a hop to ``target``; null when either end is not served or no type joins them. */
+ * a key), as a hop to ``target``; null when either end is not served or no type joins them. A
+ * link from a constant is no such hop: a term's HAS_TABLE reaches the terms table's own
+ * registration, not a class term's tables. */
 function hopOf(
   rels: RelType[],
   source: string | undefined,
@@ -95,7 +100,11 @@ function hopOf(
     ...new Set(
       rels
         .filter(
-          (r) => r.source === source && r.target === target && r.junction_table_name === junction,
+          (r) =>
+            r.source === source &&
+            r.target === target &&
+            r.junction_table_name === junction &&
+            !r.constant_source,
         )
         .map((r) => r.type),
     ),
