@@ -30,7 +30,11 @@ describe("a field's (?)", () => {
       </FormLayout>,
     );
     await userEvent.click(screen.getByRole("img", { name: "How long an answer is kept." }));
-    const link = await screen.findByRole("link", { name: "Read the documentation" });
+    // jsdom lays nothing out: every box is 0x0 at the origin, so once the library has placed the
+    // card it takes the icon for one scrolled out of view and hides the card (display: none). The
+    // card is drawn only while open, so the link being there is the card being open; it is read
+    // with hidden elements included, or the test races the placement.
+    const link = await screen.findByRole("link", { name: "Read the documentation", hidden: true });
     expect(link).toHaveAttribute("href", "/docs?page=configuration/#cache");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -71,10 +75,10 @@ describe("a field's (?)", () => {
     const box = screen.getByRole("checkbox", { name: "Fresh only" });
     await userEvent.click(screen.getByRole("img", { name: "Serve only what is fresh." }));
     expect(box).not.toBeChecked();
-    expect(await screen.findByRole("link", { name: "Read the documentation" })).toHaveAttribute(
-      "target",
-      "_blank",
-    );
+    // Hidden elements included: see the first test.
+    expect(
+      await screen.findByRole("link", { name: "Read the documentation", hidden: true }),
+    ).toHaveAttribute("target", "_blank");
   });
 
   it("in a section's heading, opens its card without folding the section", async () => {
