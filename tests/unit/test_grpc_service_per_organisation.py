@@ -188,6 +188,35 @@ def test_reflection_is_served_under_v1_and_v1alpha(deployment, package):
     ]
 
 
+def test_reflection_follows_the_deployment_as_it_stands_at_the_call(monkeypatch):
+    """REQ-1904, REQ-1264: whether reflection is served is decided by each call, not frozen when
+    the server starts. A test instance or demo starts unsecured and is secured afterwards by
+    first-run setup; its reflection must be served from then on, without a restart."""
+    allowed = {"now": False}
+    monkeypatch.setattr("provisa.grpc.auth.auth_active", lambda _state: False)
+    monkeypatch.setattr(grpc_server, "_allow_unsecured_reflection", lambda: allowed["now"])
+    state = _Deployment(
+        {"acme": _proto("Orders", "id")}, {"acme": {"analyst": _proto("Orders", "id")}}
+    )
+    monkeypatch.setattr("provisa.api.app.ensure_serving_runtime", lambda _org: _none())
+    port = lease_port()
+    server = grpc_server.start_grpc_server(port, state)
+    channel = grpc.insecure_channel(f"127.0.0.1:{port}")
+    try:
+        with pytest.raises(grpc.RpcError) as refused:
+            _described(channel, "acme")
+        assert refused.value.code() == grpc.StatusCode.UNIMPLEMENTED  # pyright: ignore[reportAttributeAccessIssue]
+        allowed["now"] = True
+        assert [m.name for m in _described(channel, "acme").service[0].method] == ["QueryOrders"]
+    finally:
+        channel.close()
+        server.stop(grace=0).wait()
+
+
+async def _none() -> None:
+    return None
+
+
 def test_a_call_is_decoded_and_answered_with_its_organisations_own_messages(deployment):
     state, channel = deployment
     (row,) = _query(channel, "acme", "Orders", 7)

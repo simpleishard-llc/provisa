@@ -6372,7 +6372,7 @@ DDN converter resolves GraphQL field names to physical column names through `Obj
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
-v2 auth conversion via optional `--auth-env-file` flag. JWT with `jwk_url` -> Provisa `provider: oauth`. JWT `claims_map` -> Provisa `role_mapping[]`. Admin secret -> Provisa `superuser`. Webhook auth emits warning (no Provisa equivalent).
+v2 auth conversion via optional `--auth-env-file` flag. JWT with `jwk_url` -> Provisa `provider: oauth`. JWT `claims_map` -> Provisa `role_mapping[]`. Admin secret -> Provisa `superuser`. Webhook auth emits warning (no Provisa equivalent). (Amended 2026-11-29, following [REQ-1264](#REQ-1264), which retired the config superuser; ADMIN SECRET -> SUPERUSER SUPERSEDED:) The admin secret is not written anywhere; the migration report gets one entry telling the operator to give that access to an org_admin with a personal access token.
 
 **Use case:** Hasura v2 parity: auth config is migrated automatically so JWT and role mappings carry over.
 

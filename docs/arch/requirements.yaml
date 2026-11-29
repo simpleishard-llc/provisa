@@ -20231,7 +20231,7 @@
   type: behavioral
   description: 'v2 auth conversion via optional `--auth-env-file` flag. JWT with `jwk_url` -> Provisa
     `provider: oauth`. JWT `claims_map` -> Provisa `role_mapping[]`. Admin secret -> Provisa `superuser`.
-    Webhook auth emits warning (no Provisa equivalent).'
+    Webhook auth emits warning (no Provisa equivalent). (Amended 2026-11-29, following REQ-1264, which retired the config superuser; ADMIN SECRET -> SUPERUSER SUPERSEDED:) The admin secret is not written anywhere; the migration report gets one entry telling the operator to give that access to an org_admin with a personal access token.'
   use_case: 'Hasura v2 parity: auth config is migrated automatically so JWT and role mappings carry over.'
   code:
   - provisa/hasura_v2/
@@ -20247,8 +20247,8 @@
 
     When the v2 converter runs with --auth-env-file
 
-    Then JWT becomes provider: oauth with role_mapping[], admin secret becomes superuser, and webhook
-    auth emits a warning
+    Then JWT becomes provider: oauth with role_mapping[], the admin secret is written nowhere and the
+    report names org_admin and a personal access token for it, and webhook auth emits a warning
 
     '
   integration_test: not_required

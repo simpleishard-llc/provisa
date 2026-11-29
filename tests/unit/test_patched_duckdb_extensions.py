@@ -188,3 +188,97 @@ def test_the_published_postgres_scanner_release_tag_is_unchanged():
 def test_patches_are_checked_out_byte_exact():
     attributes = (REPO / ".gitattributes").read_text().split("\n")
     assert "packaging/duckdb-ext/** -text" in attributes
+
+
+# --- every start stages the patched extension before the backend ------------------------------
+
+
+def _function_body(script: Path, name: str) -> str:
+    text = script.read_text()
+    start = text.index(f"{name}() {{\n")
+    return text[start : text.index("\n}\n", start)]
+
+
+def test_every_native_start_stages_the_patched_extensions_before_the_backend():
+    # A checkout's DuckDB loads postgres FROM provisa when it attaches the control plane; a start
+    # that never staged the repository failed at boot ("'provisa' is not a known repository name").
+    for script, function, boot in (
+        (REPO / "start-ui-install.sh", "start_backend", "serve_backend.py"),
+        (REPO / "start-ui.sh", "_start_backend", "serve_backend.py"),
+    ):
+        body = _function_body(script, function)
+        stage = body.index('scripts/stage_duckdb_extensions.py" --patched')
+        assert stage < body.index(boot), script.name
+        # A staging that fails ends the start: no backend runs on the unpatched extension.
+        assert (
+            "|| {" in body[stage : body.index(boot)] and "exit 1" in body[stage : body.index(boot)]
+        )
+
+
+def test_the_stage_command_with_patched_stages_only_the_patched_extensions(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "stage_duckdb_extensions_test", REPO / "scripts" / "stage_duckdb_extensions.py"
+    )
+    assert spec is not None and spec.loader is not None
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    calls = []
+    monkeypatch.setattr(stage, "install_patched", lambda: calls.append("patched"))
+    monkeypatch.setattr(stage, "install", lambda: calls.append("all") or {})
+    assert stage.main(["--patched"]) == 0
+    assert calls == ["patched"]
+    assert stage.main(["--bogus"]) == 2
+
+
+def _installed(patched, pin, tmp_path, release):
+    ext_dir, repositories = tmp_path / "extensions", tmp_path / "repositories"
+    installed = patched.installed_path(pin.extension, ext_dir, "v2.0.0", "osx_arm64")
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes(b"X")
+    installed.with_name(f"{installed.name}.info").write_bytes(b"I")
+    installed.with_name(installed.name + patched.RELEASE_MARKER).write_text(release + "\n")
+    repositories.mkdir()
+    (repositories / patched.ANCHOR).write_text("{}")
+    return ext_dir, repositories
+
+
+def test_a_patched_extension_installed_from_its_pins_release_is_not_staged_again(tmp_path):
+    patched = _patched()
+    pin = patched.load_pin("postgres_scanner")
+    ext_dir, repositories = _installed(patched, pin, tmp_path, pin.release_tag())
+    assert patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    # Another DuckDB or platform has nothing installed.
+    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.1", "osx_arm64")
+
+
+def test_a_moved_pin_or_a_missing_anchor_stages_the_patched_extension_again(tmp_path):
+    patched = _patched()
+    pin = patched.load_pin("postgres_scanner")
+    ext_dir, repositories = _installed(patched, pin, tmp_path, "duckdb-ext-postgres_scanner-old")
+    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    marker = patched.installed_path(pin.extension, ext_dir, "v2.0.0", "osx_arm64")
+    marker.with_name(marker.name + patched.RELEASE_MARKER).write_text(pin.release_tag())
+    assert patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+    (repositories / patched.ANCHOR).unlink()
+    assert not patched.is_installed(pin, ext_dir, repositories, "v2.0.0", "osx_arm64")
+
+
+def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stage_command(
+    tmp_path,
+):
+    import duckdb
+    import pytest
+
+    from provisa.core.engine_memory import ExtensionNotStaged
+    from provisa.federation.duckdb_extensions import PATCHED_STAGE_FIX, load_extension
+
+    # A connection whose extension repository directory holds no anchor: a machine never staged.
+    con = duckdb.connect(config={"extension_repository_directory": str(tmp_path)})
+    try:
+        with pytest.raises(ExtensionNotStaged) as refused:
+            load_extension(con, "postgres")
+    finally:
+        con.close()
+    message = str(refused.value)
+    assert "'provisa' repository" in message and PATCHED_STAGE_FIX in message
+    assert PATCHED_STAGE_FIX == "python scripts/stage_duckdb_extensions.py --patched"

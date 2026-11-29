@@ -368,8 +368,14 @@ describe("SplitPane — leaving a form that has unsaved changes", () => {
     // Discard first, then the shared Cancel, at the start of the row.
     const buttons = within(dialog)
       .getAllByRole("button")
-      .map((b) => b.textContent);
+      .map((b) => {
+        // REQ-2369: a dialog's buttons show their keys; the label is the text around the hint.
+        const label = b.cloneNode(true) as HTMLElement;
+        label.querySelectorAll(".modal-key-hint").forEach((h) => h.remove());
+        return label.textContent;
+      });
     expect(buttons).toEqual(["Discard", "Cancel"]);
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveTextContent("Esc");
     // Nothing has moved yet.
     expect(title()).toHaveTextContent("orders");
   });

@@ -258,8 +258,46 @@ def sign_release(pin: Pin, builds: Path, out: Path) -> list[Path]:
     return files
 
 
+def installed_path(name: str, extension_directory: Path, raw_version: str, platform: str) -> Path:
+    """Where DuckDB's INSTALL from the ``provisa`` repository puts ``name`` in ``extension_directory``."""
+    return (
+        extension_directory
+        / raw_version
+        / platform
+        / "repositories"
+        / REPOSITORY
+        / f"{name}.duckdb_extension"
+    )
+
+
+#: Beside an installed extension: the release tag it was installed from (:func:`install`), so a
+#: start stages it again only when the pin names another release (:func:`is_installed`).
+RELEASE_MARKER = ".release"
+
+
+def is_installed(
+    pin: Pin, extension_directory: Path, repositories: Path, raw_version: str, platform: str
+) -> bool:
+    """Whether ``pin``'s release is the one installed in ``extension_directory``, with its ``.info``
+    and the repository's trust anchor in ``repositories``."""
+    installed = installed_path(pin.extension, extension_directory, raw_version, platform)
+    marker = installed.with_name(installed.name + RELEASE_MARKER)
+    return (
+        installed.is_file()
+        and installed.with_name(f"{installed.name}.info").is_file()
+        and (repositories / ANCHOR).is_file()
+        and marker.is_file()
+        and marker.read_text().strip() == pin.release_tag()
+    )
+
+
 def install(
-    name: str, extension: Path, anchor: Path, extension_directory: Path, repositories: Path
+    name: str,
+    extension: Path,
+    anchor: Path,
+    extension_directory: Path,
+    repositories: Path,
+    release: str | None = None,
 ) -> tuple[Path, Path]:
     """INSTALL ``extension`` from a staged ``provisa`` repository into ``extension_directory`` with
     the running DuckDB, whose INSTALL writes the ``.info`` a LOAD trusts it by, and LOAD it, so a
@@ -294,15 +332,15 @@ def install(
         con.close()
         shutil.rmtree(staged, ignore_errors=True)
     restore_anchor(anchor, repositories)
-    installed = (
-        extension_directory / raw_version / platform / "repositories" / REPOSITORY / extension.name
-    )
+    installed = installed_path(name, extension_directory, raw_version, platform)
     info = installed.with_name(f"{installed.name}.info")
     for path in (installed, info):
         if not path.is_file():
             raise FileNotFoundError(
                 f"{path} (DuckDB's INSTALL from {REPOSITORY} wrote no such file)"
             )
+    if release is not None:
+        installed.with_name(installed.name + RELEASE_MARKER).write_text(release + "\n")
     return installed, info
 
 

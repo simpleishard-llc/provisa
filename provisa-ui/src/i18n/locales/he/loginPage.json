@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "הסיסמאות אינן תואמות",
     "registrationFailed": "ההרשמה נכשלה",
     "firebaseSignInFailed": "הכניסה עם Firebase נכשלה",
+    "inviteNoLongerValid": "קישור ההזמנה הזה כבר אינו בתוקף, ולכן לא נעשה בו שימוש. יש להתחבר שוב כדי להמשיך בלעדיו.",
     "operatorSignIn": "כניסת מפעיל",
     "operatorSignInTitle": "כניסת מפעיל",
     "backToSignIn": "חזרה לכניסה",

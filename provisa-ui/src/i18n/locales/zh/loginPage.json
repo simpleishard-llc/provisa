@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "两次输入的密码不一致",
     "registrationFailed": "注册失败",
     "firebaseSignInFailed": "Firebase 登录失败",
+    "inviteNoLongerValid": "该邀请链接已失效，因此未被使用。请重新登录，在没有邀请的情况下继续。",
     "operatorSignIn": "运维人员登录",
     "operatorSignInTitle": "运维人员登录",
     "backToSignIn": "返回登录",

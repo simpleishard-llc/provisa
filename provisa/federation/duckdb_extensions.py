@@ -160,7 +160,7 @@ def extension_repository(extension: str) -> str | None:
 #: platform under PyPI's per-file limit. packaging/duckdb-ext/collect.py's PARTS is the assignment;
 #: tests/unit/test_duckdb_ext_collect.py holds the two equal.
 EXT_PACKAGE = "provisa-duckdb-ext"
-EXT_PACKAGE_RELEASE = "0.3.0"
+EXT_PACKAGE_RELEASE = "0.4.0"
 EXT_PACKAGE_PARTS = 2
 
 #: The extensions a staged directory must hold on every platform: the core wheels', the two
@@ -439,12 +439,43 @@ def load_statement(extension: str) -> str:
     return f"LOAD {extension}"
 
 
+#: How a source checkout stages the extensions Provisa builds patched (scripts/stage_duckdb_extensions.py
+#: --patched): every start script runs it before the backend (start-ui-install.sh, start-ui.sh).
+PATCHED_STAGE_FIX = "python scripts/stage_duckdb_extensions.py --patched"
+
+
+def repository_known(con: duckdb.DuckDBPyConnection, repository: str) -> bool:
+    """Whether ``con`` knows the named ``repository``: DuckDB 2.0 reads a user-provided repository's
+    trust anchor from its extension_repository_directory when the connection is opened, and a
+    ``LOAD <name> FROM <repository>`` it does not know is a Binder error."""
+    (count,) = con.execute(
+        "SELECT count(*) FROM duckdb_extension_repositories() WHERE repository_name = ?",
+        [repository],
+    ).fetchall()[0]
+    return bool(count)
+
+
+def unknown_repository_message(extension: str, repository: str) -> str:
+    """The refusal of an extension whose named repository the connection does not know: the
+    repository was never staged on this machine."""
+    fix = PATCHED_STAGE_FIX if repository == PROVISA_REPOSITORY else engine_memory.STAGE_FIX
+    return (
+        f"DuckDB extension '{extension}' loads from the '{repository}' repository, which this "
+        f"DuckDB does not know: its trust anchor was never staged into the extension repository "
+        f"directory, and Provisa never downloads one at runtime. To fix it on a source checkout run "
+        f"`{fix}`; on an install run `python -m provisa.runtime_deps.stage_assets`."
+    )
+
+
 def load_extension(con: duckdb.DuckDBPyConnection, extension: str) -> None:
     """LOAD ``extension`` on ``con``, or refuse naming it and the fix — the one place that spells an
     extension's bring-up, with the environment (``_EXTENSION_ENV``) and settings
     (``_EXTENSION_SETTINGS``) it is always loaded with. It is never installed here (REQ-294)."""
     if extension in _EXTENSION_ENV:
         os.environ.update(_EXTENSION_ENV[extension]())
+    repository = extension_repository(extension)
+    if repository is not None and not repository_known(con, repository):
+        raise engine_memory.ExtensionNotStaged(unknown_repository_message(extension, repository))
     engine_memory.load(con, extension, load_statement(extension))
     for statement in _EXTENSION_SETTINGS.get(extension, ()):
         con.execute(statement)
@@ -464,11 +495,7 @@ def load_staged(con: duckdb.DuckDBPyConnection, extension: str) -> bool:
     statement = f"LOAD {extension}"
     repository = extension_repository(extension)
     if repository is not None:
-        known = con.execute(
-            "SELECT count(*) FROM duckdb_extension_repositories() WHERE repository_name = ?",
-            [repository],
-        ).fetchall()[0][0]
-        if not known:
+        if not repository_known(con, repository):
             return False
         statement += f" FROM {repository}"
     try:
