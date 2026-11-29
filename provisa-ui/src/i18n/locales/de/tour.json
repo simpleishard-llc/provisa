@@ -2067,6 +2067,7 @@
       "resuming": "Wird fortgesetzt. Bitte warten…",
       "waiting": "Warten, bis diese Seite fertig geladen ist…",
       "stuck": "Dieser Schritt dauert länger als erwartet. Die Seite wird möglicherweise noch geladen.",
+      "startFailed": "Die Tour konnte nicht starten: {{error}}",
       "retry": "Erneut versuchen",
       "skip": "Diesen Schritt überspringen",
       "exit": "Tour beenden",

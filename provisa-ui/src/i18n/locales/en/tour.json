@@ -2067,6 +2067,7 @@
       "resuming": "Working on resuming. Please wait…",
       "waiting": "Waiting for this page to finish loading…",
       "stuck": "This step is taking longer than expected. The page may still be loading.",
+      "startFailed": "The tour could not start: {{error}}",
       "retry": "Retry",
       "skip": "Skip this step",
       "exit": "Exit tour",

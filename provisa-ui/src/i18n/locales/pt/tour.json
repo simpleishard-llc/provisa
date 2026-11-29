@@ -2067,6 +2067,7 @@
       "resuming": "Retomando. Aguarde…",
       "waiting": "Aguardando esta página terminar de carregar…",
       "stuck": "Esta etapa está demorando mais do que o esperado. A página pode ainda estar carregando.",
+      "startFailed": "Não foi possível iniciar o tour: {{error}}",
       "retry": "Tentar de novo",
       "skip": "Pular esta etapa",
       "exit": "Sair do tour",
