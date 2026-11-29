@@ -1197,12 +1197,12 @@
         "description": "Die vier Tabellen kamen mit den Namen an, die die App verwendet. <strong>customers</strong> behält Hasuras benutzerdefinierte Namen <strong>givenName</strong> und <strong>familyName</strong>, die Produkttabelle behält ihren Root-Namen <strong>catalog</strong>, und jede Spalte trägt die Rollen, die sie lesen dürfen, aus den Select-Berechtigungen."
       },
       "hasuramigrationMyOrders": {
-        "title": "Der Bestellverlauf, umgeformt",
-        "description": "Ana ist Kundin. Ihr Token trug <strong>x-hasura-user-id: 1</strong>, und Provisa liest diesen Claim als Sitzungswert <strong>hasura_user_id</strong>, mit dem die importierten Zeilenregeln vergleichen. Die Rollenauswahl steht jetzt auf <strong>ana</strong>. Die Bestellverlauf-Abfrage des Shops, einmal für Provisa umgeformt: Das Root-Feld trägt seine Domäne, die Spaltennamen folgen der Konvention von Provisa, und order_by ist eine Liste. Die Beziehungen <strong>items</strong> und <strong>product</strong> behielten ihre Hasura-Namen. Als Ana ausgeführt, liefert sie ihre vier Bestellungen und die von niemand sonst."
+        "title": "Der Bestellverlauf, unverändert",
+        "description": "Ana ist Kundin. Ihr Token trug <strong>x-hasura-user-id: 1</strong>, und Provisa liest diesen Claim als Sitzungswert <strong>hasura_user_id</strong>, mit dem die importierten Zeilenregeln vergleichen. Die Rollenauswahl steht jetzt auf <strong>ana</strong>. Die Bestellverlauf-Abfrage des Shops läuft genau so, wie die App sie an Hasura geschickt hat: das Root-Feld <strong>orders</strong>, Hasuras Spaltennamen, ihr order_by und die Beziehungen <strong>items</strong> und <strong>product</strong>. Als Ana ausgeführt, liefert sie ihre vier Bestellungen und die von niemand sonst."
       },
       "hasuramigrationProfile": {
         "title": "Ein Lesezugriff per Schlüssel",
-        "description": "Hasuras <strong>customers_by_pk</strong> wird zu einem Filter auf der Tabelle. Das berechnete Feld <strong>full_name</strong> sind die beiden Namen, die der Bildschirm zusammensetzt, und der Import hat es als von Hand nachzubauen aufgeführt. Die Zeilenregel beschränkt Ana weiterhin auf ihre eigene Zeile."
+        "description": "Hasuras <strong>customers_by_pk</strong> läuft wie zuvor, mit den eigenen Namen <strong>givenName</strong> und <strong>familyName</strong>. Nur das berechnete Feld <strong>full_name</strong> fehlt: Es sind die beiden Namen, die der Bildschirm zusammensetzt, und der Import hat es als von Hand nachzubauen aufgeführt. Die Zeilenregel beschränkt Ana weiterhin auf ihre eigene Zeile."
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce verknüpfen",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "Bestellungen mit ihren Konten",
-        "description": "Support-Mitarbeiter können jede Bestellung und jeden Kunden lesen, wie es ihre Hasura-Berechtigungen erlaubten. Die Rollenauswahl steht jetzt auf <strong>support</strong>. Der Bestellbildschirm des Support-Desks, umgeformt, mit etwas Neuem: neben dem Kunden jeder Bestellung das Konto aus Salesforce, seine Branche und Stadt, in derselben Anfrage. Kunden ohne Konto zeigen keines."
+        "description": "Support-Mitarbeiter können jede Bestellung und jeden Kunden lesen, wie es ihre Hasura-Berechtigungen erlaubten. Die Rollenauswahl steht jetzt auf <strong>support</strong>. Die Bestellabfrage des Support-Desks behält die Hasura-Namen der App und fügt ein Feld hinzu: neben dem Kunden jeder Bestellung das Konto aus Salesforce, seine Branche und Stadt, in derselben Anfrage. Kunden ohne Konto zeigen keines."
       },
       "hasuramigrationByIndustry": {
         "title": "Umsatz nach Branche",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "Was Sie gesehen haben",
-        "description": "Die Hasura-App wurde in einem Schritt importiert und funktionierte sofort, mit ihren Tabellen, Namen, Beziehungen, Rollen, Zeilenregeln, Schreibberechtigungen, der Aktion und den Triggern. Die Abfragen änderten einmal ihre Form, die Regeln gar nicht. Eine Beziehung später liest die App ihre Salesforce-Konten neben ihren Bestellungen, ohne etwas synchron halten zu müssen."
+        "description": "Die Hasura-App wurde in einem Schritt importiert und funktionierte sofort, mit ihren Tabellen, Namen, Beziehungen, Rollen, Zeilenregeln, Schreibberechtigungen, der Aktion und den Triggern. Ihre Abfragen liefen unverändert, ihre Regeln ebenso. Eine Beziehung später liest die App ihre Salesforce-Konten neben ihren Bestellungen, ohne etwas synchron halten zu müssen."
       },
       "reproduceScenario": {
         "title": "Worum es in dieser Demo geht",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Eine Hasura-App umziehen",
-        "summary": "Ein Hasura-v2-Shop in einem Schritt importiert, seine Abfragen einmal umgeformt, dann unter denselben Regeln mit den Salesforce-Konten des Vertriebsteams verbunden."
+        "summary": "Ein Hasura-v2-Shop in einem Schritt importiert, seine Abfragen laufen unverändert, dann unter denselben Regeln mit den Salesforce-Konten des Vertriebsteams verbunden."
       },
       "reproduce": {
         "title": "Einen Bericht reproduzieren",

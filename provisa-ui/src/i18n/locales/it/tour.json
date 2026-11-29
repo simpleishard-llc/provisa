@@ -1197,12 +1197,12 @@
         "description": "Le quattro tabelle sono arrivate con i nomi che l'app usa. <strong>customers</strong> mantiene i nomi personalizzati di Hasura <strong>givenName</strong> e <strong>familyName</strong>, la tabella dei prodotti mantiene il suo nome radice <strong>catalog</strong>, e ogni colonna riporta i ruoli che possono leggerla, dai permessi select."
       },
       "hasuramigrationMyOrders": {
-        "title": "La cronologia ordini, rimodellata",
-        "description": "Ana è una cliente. Il suo token portava <strong>x-hasura-user-id: 1</strong>, e Provisa legge quel claim come valore di sessione <strong>hasura_user_id</strong>, con cui si confrontano le regole di riga importate. Il selettore dei ruoli è ora su <strong>ana</strong>. La query della cronologia ordini del negozio, rimodellata una volta per Provisa: il campo radice porta il suo dominio, i nomi delle colonne seguono la convenzione di Provisa e order_by è un elenco. Le relazioni <strong>items</strong> e <strong>product</strong> hanno mantenuto i nomi Hasura. Eseguita come Ana, risponde con i suoi quattro ordini e quelli di nessun altro."
+        "title": "La cronologia ordini, invariata",
+        "description": "Ana è una cliente. Il suo token portava <strong>x-hasura-user-id: 1</strong>, e Provisa legge quel claim come valore di sessione <strong>hasura_user_id</strong>, con cui si confrontano le regole di riga importate. Il selettore dei ruoli è ora su <strong>ana</strong>. La query della cronologia ordini del negozio viene eseguita esattamente come l'app la inviava a Hasura: il campo radice <strong>orders</strong>, i nomi delle colonne di Hasura, il suo order_by e le relazioni <strong>items</strong> e <strong>product</strong>. Eseguita come Ana, risponde con i suoi quattro ordini e quelli di nessun altro."
       },
       "hasuramigrationProfile": {
         "title": "Una lettura per chiave",
-        "description": "<strong>customers_by_pk</strong> di Hasura diventa un filtro sulla tabella. Il campo calcolato <strong>full_name</strong> sono i due nomi che lo schermo mette insieme, e l'importazione lo ha elencato tra quelli da rifare a mano. La regola di riga limita ancora Ana alla propria riga."
+        "description": "<strong>customers_by_pk</strong> di Hasura viene eseguito come prima, con i nomi personalizzati <strong>givenName</strong> e <strong>familyName</strong>. Manca solo il campo calcolato <strong>full_name</strong>: sono i due nomi che lo schermo mette insieme, e l'importazione lo ha elencato tra quelli da rifare a mano. La regola di riga limita ancora Ana alla propria riga."
       },
       "hasuramigrationSalesforce": {
         "title": "Unire Salesforce",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "Ordini con i loro account",
-        "description": "Il personale di supporto può leggere ogni ordine e ogni cliente, come consentivano i suoi permessi Hasura. Il selettore dei ruoli è ora su <strong>support</strong>. La schermata ordini dell'assistenza, rimodellata, con una novità: accanto al cliente di ogni ordine, l'account di Salesforce, il suo settore e la sua città, nella stessa richiesta. I clienti senza account non ne mostrano alcuno."
+        "description": "Il personale di supporto può leggere ogni ordine e ogni cliente, come consentivano i suoi permessi Hasura. Il selettore dei ruoli è ora su <strong>support</strong>. La query degli ordini dell'assistenza mantiene i nomi Hasura dell'app e aggiunge un campo: accanto al cliente di ogni ordine, l'account di Salesforce, il suo settore e la sua città, nella stessa richiesta. I clienti senza account non ne mostrano alcuno."
       },
       "hasuramigrationByIndustry": {
         "title": "Ricavi per settore",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "Cosa hai visto",
-        "description": "L'app Hasura è stata importata in un passaggio e ha funzionato subito, con tabelle, nomi, relazioni, ruoli, regole di riga, autorizzazioni di scrittura, l'azione e i trigger. Le query hanno cambiato forma una volta e le regole per niente. Una relazione dopo, l'app legge i suoi account Salesforce accanto ai suoi ordini, senza nulla da mantenere sincronizzato."
+        "description": "L'app Hasura è stata importata in un passaggio e ha funzionato subito, con tabelle, nomi, relazioni, ruoli, regole di riga, autorizzazioni di scrittura, l'azione e i trigger. Le sue query sono state eseguite invariate, e così le sue regole. Una relazione dopo, l'app legge i suoi account Salesforce accanto ai suoi ordini, senza nulla da mantenere sincronizzato."
       },
       "reproduceScenario": {
         "title": "Di cosa tratta questa demo",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Spostare un'app Hasura",
-        "summary": "Un negozio Hasura v2 importato in un passaggio, le sue query rimodellate una volta, poi collegato agli account Salesforce del team vendite con le stesse regole."
+        "summary": "Un negozio Hasura v2 importato in un passaggio, le sue query eseguite invariate, poi collegato agli account Salesforce del team vendite con le stesse regole."
       },
       "reproduce": {
         "title": "Riprodurre un report",

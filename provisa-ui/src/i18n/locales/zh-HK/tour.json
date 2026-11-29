@@ -1197,12 +1197,12 @@
         "description": "四張表帶著應用程式使用的名稱過來了。<strong>customers</strong> 保留了 Hasura 的自訂名稱 <strong>givenName</strong> 和 <strong>familyName</strong>，商品表保留其根名稱 <strong>catalog</strong>，每一欄都帶有可讀取它的角色，來自 select 權限。"
       },
       "hasuramigrationMyOrders": {
-        "title": "重塑後的訂單紀錄",
-        "description": "Ana 是一位客戶。她的權杖帶有 <strong>x-hasura-user-id: 1</strong>，Provisa 把這個聲明讀作工作階段值 <strong>hasura_user_id</strong>，匯入的列規則就以它來比較。角色選擇器現在是 <strong>ana</strong>。商店的訂單紀錄查詢為 Provisa 重塑了一次：根欄位帶有其網域，欄位名稱遵循 Provisa 的慣例，order_by 是一個清單。關係 <strong>items</strong> 和 <strong>product</strong> 保留了它們的 Hasura 名稱。以 Ana 身分執行，它回傳她的四張訂單，不包含任何其他人的訂單。"
+        "title": "未經改動的訂單紀錄",
+        "description": "Ana 是一位客戶。她的權杖帶有 <strong>x-hasura-user-id: 1</strong>，Provisa 把這個聲明讀作工作階段值 <strong>hasura_user_id</strong>，匯入的列規則就以它來比較。角色選擇器現在是 <strong>ana</strong>。商店的訂單紀錄查詢完全按照應用程式發給 Hasura 的樣子執行：根欄位 <strong>orders</strong>、Hasura 的欄位名稱、它的 order_by，以及關係 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身分執行，它回傳她的四張訂單，不包含任何其他人的訂單。"
       },
       "hasuramigrationProfile": {
         "title": "按鍵讀取",
-        "description": "Hasura 的 <strong>customers_by_pk</strong> 變成資料表上的一個篩選條件。計算欄位 <strong>full_name</strong> 是畫面組合起來的兩個名字，匯入時被列為需要手動重建的項目。行規則仍將 Ana 限制在她自己的一行。"
+        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原樣執行，帶著自訂名稱 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了計算欄位 <strong>full_name</strong>：它是畫面組合起來的兩個名字，匯入時被列為需要手動重建的項目。行規則仍將 Ana 限制在她自己的一行。"
       },
       "hasuramigrationSalesforce": {
         "title": "聯結 Salesforce",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "訂單及其帳戶",
-        "description": "支援人員可以讀取所有訂單及所有客戶，與他們原來的 Hasura 權限一致。角色選擇器現在是 <strong>support</strong>。支援台的訂單畫面經過重塑，並加入了新內容：在每張訂單的顧客旁邊，在同一個請求中顯示來自 Salesforce 的帳戶及其行業和城市。沒有帳戶的顧客則不顯示。"
+        "description": "支援人員可以讀取所有訂單及所有客戶，與他們原來的 Hasura 權限一致。角色選擇器現在是 <strong>support</strong>。支援台的訂單查詢保留應用程式的 Hasura 名稱，只加了一個欄位：在每張訂單的顧客旁邊，在同一個請求中顯示來自 Salesforce 的帳戶及其行業和城市。沒有帳戶的顧客則不顯示。"
       },
       "hasuramigrationByIndustry": {
         "title": "按行業統計的收入",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "你所看到的",
-        "description": "Hasura 應用程式一步完成匯入並即時可用，包括其資料表、名稱、關係、角色、行規則、寫入權限、動作和觸發程序。查詢的形式改變了一次，規則則完全沒有改變。再加一個關係，應用程式即可將 Salesforce 帳戶與訂單並列讀取，毋須保持任何同步。"
+        "description": "Hasura 應用程式一步完成匯入並即時可用，包括其資料表、名稱、關係、角色、行規則、寫入權限、動作和觸發程序。它的查詢未經改動即可執行，規則也一樣。再加一個關係，應用程式即可將 Salesforce 帳戶與訂單並列讀取，毋須保持任何同步。"
       },
       "reproduceScenario": {
         "title": "這個示範講甚麼",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "遷移 Hasura 應用程式",
-        "summary": "一個 Hasura v2 商店一步匯入，查詢重塑一次，然後在同樣的規則下與銷售團隊的 Salesforce 帳戶連接起來。"
+        "summary": "一個 Hasura v2 商店一步匯入，查詢未經改動即可執行，然後在同樣的規則下與銷售團隊的 Salesforce 帳戶連接起來。"
       },
       "reproduce": {
         "title": "重現一份報告",

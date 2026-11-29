@@ -1197,12 +1197,12 @@
         "description": "四张表带着应用使用的名称过来了。<strong>customers</strong> 保留了 Hasura 的自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>，商品表保留其根名称 <strong>catalog</strong>，每一列都带有可读取它的角色，来自 select 权限。"
       },
       "hasuramigrationMyOrders": {
-        "title": "重塑后的订单历史",
-        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，导入的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询为 Provisa 重塑了一次：根字段带有其域，列名遵循 Provisa 的约定，order_by 是一个列表。关系 <strong>items</strong> 和 <strong>product</strong> 保留了它们的 Hasura 名称。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
+        "title": "未经改动的订单历史",
+        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，导入的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询完全按照应用发给 Hasura 的样子运行：根字段 <strong>orders</strong>、Hasura 的列名、它的 order_by，以及关系 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
       },
       "hasuramigrationProfile": {
         "title": "按键读取",
-        "description": "Hasura 的 <strong>customers_by_pk</strong> 变成了表上的一个筛选条件。计算字段 <strong>full_name</strong> 是界面拼接起来的两个名字，导入时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
+        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原样运行，带着自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了计算字段 <strong>full_name</strong>：它是界面拼接起来的两个名字，导入时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
       },
       "hasuramigrationSalesforce": {
         "title": "连接 Salesforce",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "订单及其账户",
-        "description": "支持人员可以读取所有订单和所有客户，与他们原来的 Hasura 权限一致。角色选择器现在是 <strong>support</strong>。客服台的订单界面经过重塑，并加入了新内容：在每个订单的客户旁边，在同一个请求中显示来自 Salesforce 的账户及其行业和城市。没有账户的客户则不显示。"
+        "description": "支持人员可以读取所有订单和所有客户，与他们原来的 Hasura 权限一致。角色选择器现在是 <strong>support</strong>。客服台的订单查询保留应用的 Hasura 名称，只加了一个字段：在每个订单的客户旁边，在同一个请求中显示来自 Salesforce 的账户及其行业和城市。没有账户的客户则不显示。"
       },
       "hasuramigrationByIndustry": {
         "title": "按行业统计的收入",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "你所看到的",
-        "description": "Hasura 应用一步即完成导入并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。查询的形式改变了一次，规则则完全没有变化。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
+        "description": "Hasura 应用一步即完成导入并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。它的查询未经改动即可运行，规则也一样。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
       },
       "reproduceScenario": {
         "title": "这个演示讲什么",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "迁移 Hasura 应用",
-        "summary": "一个 Hasura v2 商店一步导入，查询重塑一次，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
+        "summary": "一个 Hasura v2 商店一步导入，查询未经改动即可运行，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
       },
       "reproduce": {
         "title": "复现一份报告",
