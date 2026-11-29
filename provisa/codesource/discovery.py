@@ -63,6 +63,7 @@ def _parameter_columns(export: Export) -> list[dict]:
             "path": None,
             "native_filter_type": QUERY_ARG,
             "native_filter_required": p.required,
+            "is_primary_key": False,
             # REQ-2100: an input's own documentation (its field's), as its column's.
             "comment": p.description or None,
         }
@@ -71,8 +72,8 @@ def _parameter_columns(export: Export) -> list[dict]:
 
 
 def declared_columns(manifest: Manifest, export: Export) -> list[dict]:
-    """The columns ``export``'s row type declares, each described as its field is documented,
-    its parameters after them."""
+    """The columns ``export``'s row type declares, each described as its field is documented and
+    marked when it is of the key the code declares, its parameters after them."""
     data = [
         {
             "name": f.name,
@@ -81,6 +82,8 @@ def declared_columns(manifest: Manifest, export: Export) -> list[dict]:
             "native_filter_type": None,
             "native_filter_required": None,
             "comment": f.description or None,
+            # REQ-2192: the primary key the code declares (``@key``).
+            "is_primary_key": f.name in export.key,
         }
         for f in _row_fields(manifest, export)
     ]

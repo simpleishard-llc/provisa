@@ -354,6 +354,9 @@ class _Discovery:
                     )
                 elif table.loader:
                     entry["tags"].append("loader")
+                if table.key:
+                    # REQ-2192: its primary key, as a hand-written table's @key tag line states it.
+                    entry["tag_arguments"].append({"tag": "key", "text": ",".join(table.key)})
                 inputs_type = {"kind": "object", "fields": inputs}
                 entry["signatures"] = [
                     {

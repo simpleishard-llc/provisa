@@ -622,7 +622,8 @@ class DiscoveredTable:
     """A generated table: its ``row`` type, whose fields are its columns, and its ``inputs``
     type, whose fields are its inputs (None: it takes none). ``loader`` (REQ-2100): its handler
     is given a join's keys in its read context and answers each key's rows; ``loader_batch`` the
-    largest batch it takes (it implies ``loader``)."""
+    largest batch it takes (it implies ``loader``). ``key`` (REQ-2192): the columns that identify
+    a row, its primary key, in order (empty: it declares none)."""
 
     name: str
     row: type
@@ -630,6 +631,7 @@ class DiscoveredTable:
     description: str = ""
     loader: bool = False
     loader_batch: int | None = None
+    key: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

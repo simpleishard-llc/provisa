@@ -219,6 +219,8 @@ class Export:
     #: REQ-2267: the handler function that serves an item ``@discover`` generated, called with
     #: the item's name; None for a hand-written function.
     handler: str | None = None
+    #: REQ-2192: a table's primary key, its columns in order (``@key a,b``); empty, none declared.
+    key: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,8 @@ CHANGE_PARTS = ("table", "key", "removed", "cursor")
 
 #: REQ-2100: the tag a table declares it takes a join's keys with (``@loader``, ``@loader N``).
 LOADER = "loader"
+#: REQ-2192: the tag a table declares its primary key with (``@key a,b``).
+KEY = "key"
 #: What a @table or @stream function's two parameters are (Export.takes).
 INPUTS, CONTEXT = "inputs", "context"
 #: The read context's type, as Provisa's services give it (provisa_services, @provisa/services).
@@ -392,6 +396,7 @@ def manifest_json(manifest: Manifest) -> dict:
                 "binds": [list(b) for b in e.binds],
                 "change": None if e.change is None else _change_json(e.change),
                 "handler": e.handler,
+                "key": list(e.key),
             }
             for e in manifest.exports
         ],
@@ -463,6 +468,7 @@ def manifest_from_json(raw: dict) -> Manifest:
                 tuple((op, table) for op, table in e["binds"]),
                 _change(e["change"]),
                 e["handler"],
+                tuple(e["key"]),
             )
         )
     types = {
@@ -707,6 +713,32 @@ def _loader(
     return True, int(sizes[0])
 
 
+def _key(mapper: _Mapper, name: str, keyed: list[str], row: Shape) -> tuple[str, ...]:
+    """REQ-2192: the table's ``@key`` columns, each a column of its row, once; a key declared
+    twice, empty or naming another column is a problem by name."""
+    if not keyed:
+        return ()
+    if len(keyed) > 1:
+        mapper.problems.append(f"{name}: two keys declared, {keyed[0]} and {keyed[1]}")
+        return ()
+    key = tuple(c.strip() for c in keyed[0].split(","))
+    if not all(key) or len(set(key)) != len(key):
+        mapper.problems.append(f"{name}: @key {keyed[0]}: name the key's columns once each")
+        return ()
+    fields = (
+        mapper.types[row.name].fields
+        if isinstance(row, Named) and row.name in mapper.types
+        else row.fields
+        if isinstance(row, Anonymous)
+        else ()
+    )
+    unknown = [c for c in key if c not in {f.name for f in fields}]
+    if unknown:
+        mapper.problems.append(f"{name}: @key names {', '.join(unknown)}, no column of its rows")
+        return ()
+    return key
+
+
 def _is_context(parameter: dict) -> bool:
     kind = parameter["type"]
     return kind.get("kind") == "ref" and kind.get("name") == READ_CONTEXT
@@ -948,11 +980,12 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
             if tag not in PROVISA_TAGS and tag not in rules.standard_tags | {
                 LOADER,
                 REQUIRES,
+                KEY,
                 *WRITE_TAGS,
             }:
                 problems.append(f"{name}: unknown tag @{tag}")
         for argued in entry.get("tag_arguments", []):
-            known = PROVISA_TAGS | rules.standard_tags | {LOADER, REQUIRES, *WRITE_TAGS}
+            known = PROVISA_TAGS | rules.standard_tags | {LOADER, REQUIRES, KEY, *WRITE_TAGS}
             if argued["text"] and argued["tag"] not in known:
                 problems.append(f"{name}: unknown tag @{argued['tag']}")
         # REQ-2249: a @change carries its arguments on its tag lines, which Python's, Go's and
@@ -981,6 +1014,9 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
             problems.append(
                 f"{name}: @{binds[0][0]} binds a command to a table, and this is a @{kind}"
             )
+        keyed = [t["text"] for t in entry.get("tag_arguments", []) if t["tag"] == KEY]
+        if kind != TABLE and keyed:
+            problems.append(f"{name}: @key names a table's primary key, and this is a @{kind}")
         if kind != TABLE and loading:
             # REQ-2100: a loader batches a table's keys; any other kind declaring one would have
             # it ignored, so it is refused by name.
@@ -1054,6 +1090,7 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                     loader_batch=batch,
                     takes=takes,
                     handler=handler,
+                    key=_key(mapper, name, keyed, row),
                 )
             )
         elif kind == COLUMNS:
