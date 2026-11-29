@@ -178,6 +178,29 @@ async def test_a_deleted_view_leaves_no_build_registered(rebuilt, model):
     assert "views.e2e_mv_a" not in state.view_sql_map and "views.e2e_mv_b" not in state.view_sql_map
 
 
+async def test_a_retired_view_leaves_no_build_registered(rebuilt, model):
+    """REQ-2248, REQ-1918: deleting a view retires its row, it is not removed; the retired view's
+    build goes with it, as a removed one's does. A code resolver's retired bridge left registered
+    was built again by the event loop, reading the tables it was retired with."""
+    from sqlalchemy import update
+
+    from provisa.core.schema_org import registered_tables
+
+    state = await rebuilt("kept_set", withdrawn=False)
+    assert state.mv_registry.get("view-kept_set") is not None
+    async with model.acquire() as conn:
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.table_name == "kept_set")
+            .values(retired=True)
+        )
+        from provisa.api import app_rebuild
+
+        await app_rebuild._register_user_views_in_state(conn, None, [], [])
+    assert state.mv_registry.get("view-kept_set") is None
+    assert "views.kept_set" not in state.view_sql_map
+
+
 async def test_a_materialized_view_not_built_from_a_view_survives_whatever_its_id(rebuilt):
     """What is unregistered is decided by what a build was made from, never by its name: a
     materialized view declared in the config is no view's build, so a rebuild keeps it, even one
