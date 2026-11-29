@@ -80,3 +80,27 @@ def test_an_open_the_tier_dropped_is_told_the_tier_is_starting(monkeypatch, tmp_
 def test_with_no_vm_to_start_a_dropped_request_is_a_502(monkeypatch, tmp_path, dropped):
     response = _ui(monkeypatch, tmp_path, None, dropped).post("/public/demos/groupexposure")
     assert response.status_code == 502, response.text
+
+
+def test_a_powered_off_vm_is_told_starting_within_the_connect_bound(monkeypatch, tmp_path):
+    """A powered-off sandbox VM answers no SYN: the connect times out, and the visitor is told the
+    tier is starting (its VM started), not held for the kernel's SYN retries (139 s on cloud,
+    2026-11-28) and then answered a 504."""
+    import provisa.ui_server as ui_server
+
+    seen: list[object] = []
+    client = _ui(monkeypatch, tmp_path, INSTANCE, httpx.ConnectTimeout)
+    wrapped = httpx.AsyncClient
+
+    def _recording(*args, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return wrapped(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _recording)
+    response = client.post("/public/demos/starthere")
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "sandbox.starting"
+    proxy_timeouts = [t for t in seen if isinstance(t, httpx.Timeout)]
+    assert proxy_timeouts, seen
+    assert proxy_timeouts[0].connect == ui_server.UPSTREAM_CONNECT_TIMEOUT_S
+    assert proxy_timeouts[0].read == 5.0

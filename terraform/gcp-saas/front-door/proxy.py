@@ -150,6 +150,16 @@ def coordinator_uptime_seconds() -> float:
     return delta.total_seconds()
 
 
+def wake_verb(status: str) -> str | None:
+    """The Compute API call that brings back an instance in ``status``: a stopped one is started, a
+    suspended one resumed (a start is refused for it), one up or coming up is left alone (None)."""
+    if status in ("TERMINATED", "STOPPED"):
+        return "start"
+    if status == "SUSPENDED":
+        return "resume"
+    return None
+
+
 def trigger_wake() -> None:
     global _last_start_call, _last_woke
     with _state_lock:
@@ -158,9 +168,10 @@ def trigger_wake() -> None:
         _last_start_call = time.monotonic()
     try:
         status = coordinator_status(fresh=True)
-        if status in ("TERMINATED", "STOPPED", "SUSPENDED"):
+        verb = wake_verb(status)
+        if verb is not None:
             log.info("waking %s (status=%s)", INSTANCE, status)
-            _compute_api("POST", f"instances/{INSTANCE}/start")
+            _compute_api("POST", f"instances/{INSTANCE}/{verb}")
             _last_woke = time.monotonic()
         else:
             log.info("wake requested but %s is %s; not starting", INSTANCE, status)
@@ -169,13 +180,15 @@ def trigger_wake() -> None:
 
 
 def start_sandbox() -> None:
-    """Start the sandbox VM if it is down. Failures are the log's: the UI server starts it too, as
+    """Start the sandbox VM if it is down (resume it if suspended). Failures are the log's: the UI server starts it too, as
     the first request for the tier finds it down (provisa/sandbox_wake.py)."""
     try:
         status = _compute_api("GET", f"instances/{SANDBOX_INSTANCE}")["status"]
-        if status in ("TERMINATED", "STOPPED", "SUSPENDED"):
+        # The sandbox VM suspends itself when idle (provisa.scheduler.jobs.stop_idle_sandbox_vm).
+        verb = wake_verb(status)
+        if verb is not None:
             log.info("waking %s (status=%s)", SANDBOX_INSTANCE, status)
-            _compute_api("POST", f"instances/{SANDBOX_INSTANCE}/start")
+            _compute_api("POST", f"instances/{SANDBOX_INSTANCE}/{verb}")
     except urllib.error.URLError as exc:
         log.error("sandbox wake failed: %s", exc)
 

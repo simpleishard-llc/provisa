@@ -200,6 +200,8 @@ _UI_SETTINGS_PATH = "/internal/ui-server-settings"
 SETTINGS_TTL_SECONDS = 5.0
 # How long the UI server waits for the API to answer the settings question itself.
 _SETTINGS_ASK_TIMEOUT_S = 10.0
+#: How long the proxy waits for an upstream to accept the connection (see handler).
+UPSTREAM_CONNECT_TIMEOUT_S = 5.0
 # (when it was read, the proxy timeout in seconds).
 _settings_held: tuple[float, float] | None = None
 
@@ -494,7 +496,13 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
     verify = not base.startswith("https://")
     # The upstream response is read as it arrives: a subscription's event stream never ends on
     # its own, so a proxy that waited for the whole body sent the browser none of its frames.
-    client = httpx.AsyncClient(timeout=proxy_timeout, verify=verify)
+    # The connect is bounded apart from the read: every upstream is on this host or this VPC,
+    # where a listening server accepts in milliseconds. A powered-off sandbox VM answers nothing
+    # at all, and with the read budget as the connect budget the kernel's SYN retries held the
+    # demo's open for 139 s before the VM was even started (cloud, 2026-11-28).
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(proxy_timeout, connect=UPSTREAM_CONNECT_TIMEOUT_S), verify=verify
+    )
     handed_on = False  # the client now belongs to the streamed response, which closes it
     try:
         try:
@@ -510,11 +518,17 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
             sandbox_wake.answered(base)
             if not upstream.headers.get("content-type", "").startswith("text/event-stream"):
                 await upstream.aread()
-        except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError) as exc:
-            # Refused, or accepted and dropped unanswered: a deploy recreating the API's container
-            # drops the requests under way there, and left unhandled that escaped as a bare ASGI
-            # 500. Both sandbox tiers run on the sandbox VM (REQ-2068).
-            if not isinstance(exc, httpx.ConnectError):
+        except (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.RemoteProtocolError,
+            httpx.ReadError,
+        ) as exc:
+            # Refused, unanswered (a powered-off VM), or accepted and dropped unanswered: a deploy
+            # recreating the API's container drops the requests under way there, and left
+            # unhandled that escaped as a bare ASGI 500. Both sandbox tiers run on the sandbox VM
+            # (REQ-2068).
+            if not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
                 _log.error(
                     "upstream dropped the request (%s): %s %s",
                     type(exc).__name__,
