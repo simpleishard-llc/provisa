@@ -318,7 +318,7 @@ describe("a demo's steps, as the runner walks them", () => {
         { key: "a", route: "/openapi", api: "GET /data/rest/shop/pages?groupBy=path" },
         { key: "j", route: "/jsonapi", jsonapi: "/data/jsonapi/shop/pages" },
         { key: "g", route: "/grpc", grpc: "QuerySPagesGroupBy(by=[path])" },
-        { key: "c", route: "/graph", cypher: "MATCH (p:S__Pages) RETURN p" },
+        { key: "c", route: "/graph", cypher: "MATCH (p:Pages) RETURN p" },
       ],
       EXAMPLES,
     );
@@ -335,7 +335,7 @@ describe("a demo's steps, as the runner walks them", () => {
       text: "QuerySPagesGroupBy(by=[path])",
     });
     expect(grpc.readySelector).toBe(".grpc-panel-right[data-answered]");
-    expect(cypher.openQuery).toEqual({ stateKey: "query", text: "MATCH (p:S__Pages) RETURN p" });
+    expect(cypher.openQuery).toEqual({ stateKey: "query", text: "MATCH (p:Pages) RETURN p" });
     expect(cypher.readySelector).toBe('.graph-stream[data-handoff-status="done"]');
     for (const step of [api, jsonapi, grpc, cypher]) expect(step.waitMs).toBe(60000);
   });

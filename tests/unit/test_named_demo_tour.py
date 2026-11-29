@@ -211,7 +211,10 @@ def _surface(config: dict) -> tuple[set[tuple[str, str]], set[str], set[str]]:
     )
     paths = {(m["domain_id"], m["table_name"]) for m in build_table_path_map(si).values()}
     methods = set(re.findall(r"^\s*rpc (\w+)\(", generate_proto(si), re.MULTILINE))
-    labels = set(CypherLabelMap.from_schema(build_context(si), domain_access=["*"]).nodes)
+    # The served labels (each table's and each domain's), never a table's internal type name,
+    # which Cypher refuses (CypherLabelMap.type_name_label).
+    label_map = CypherLabelMap.from_schema(build_context(si), domain_access=["*"])
+    labels = set(label_map.nodes_by_table) | set(label_map.domains)
     return paths, methods, labels
 
 
@@ -779,7 +782,7 @@ _ON = {"route": "/openapi", "capability": "query_development"}
             "key": "x",
             "route": "/graph",
             "capability": "query_development",
-            "cypher": "MATCH (p:S__ViewSlowestPages)-[:NO_SUCH]->(r) RETURN p",
+            "cypher": "MATCH (p:ViewSlowestPages)-[:NO_SUCH]->(r) RETURN p",
         },
         # A surface's call on another surface's page.
         {
@@ -800,7 +803,7 @@ _GRAPHED = {
     "key": "c",
     "route": "/graph",
     "capability": "query_development",
-    "cypher": "MATCH (p:S__ViewSlowestPages)-[:RAN]->(r:S__ViewRequestSql) RETURN p, r",
+    "cypher": "MATCH (p:ViewSlowestPages)-[:RAN]->(r:ViewRequestSql) RETURN p, r",
 }
 
 
@@ -857,7 +860,7 @@ def test_each_surface_s_call_on_the_demo_is_accepted():
                 "key": "d",
                 "route": "/graph",
                 "capability": "query_development",
-                "cypher": "MATCH (p:S__ViewSlowestPages)-[:RAN]->(r:S__ViewRequestSql) RETURN p, r",
+                "cypher": "MATCH (p:ViewSlowestPages)-[:RAN]->(r:ViewRequestSql) RETURN p, r",
             },
         ],
     )

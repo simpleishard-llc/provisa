@@ -38,7 +38,7 @@ _DEMO = _REPO / "demo" / "named" / "worldcup"
 _HEADERS = {"X-Provisa-Role": "org_admin"}
 #: The tour's answer and the card's: each confederation's titles, every team under its member.
 TITLES_CYPHER = (
-    "MATCH (c:W__ViewCountries)-[:WON]->(f:W__Finals) "
+    "MATCH (c:ViewCountries)-[:WON]->(f:Finals) "
     "RETURN c.confederation AS confederation, c.country AS country, count(f) AS titles "
     "ORDER BY titles DESC, country"
 )
@@ -146,7 +146,7 @@ def test_the_names_disagree(server):
 def test_germany_won_four_finals_through_country_alias(server):
     rows = _cypher(
         server,
-        "MATCH (c:W__ViewCountries)-[:WON]->(f:W__Finals) WHERE c.code = 'GER' "
+        "MATCH (c:ViewCountries)-[:WON]->(f:Finals) WHERE c.code = 'GER' "
         "RETURN f.year AS year, f.winners AS listed_as ORDER BY year",
     )
     assert [(r["year"], r["listed_as"]) for r in rows] == [
@@ -171,7 +171,7 @@ def test_titles_by_confederation(server):
 def test_germany_played_under_every_name(server):
     rows = _cypher(
         server,
-        "MATCH (c:W__ViewCountries)-[:PLAYED_HOME]->(m:W__Matches) WHERE c.code = 'GER' "
+        "MATCH (c:ViewCountries)-[:PLAYED_HOME]->(m:Matches) WHERE c.code = 'GER' "
         "RETURN DISTINCT m.homeTeamName AS listed_as ORDER BY listed_as",
     )
     assert [r["listed_as"] for r in rows] == ["Germany", "Germany FR"]
@@ -180,7 +180,7 @@ def test_germany_played_under_every_name(server):
 def test_the_1954_final_s_scorers_scored_in_it(server):
     rows = _cypher(
         server,
-        "MATCH (g:W__ViewGoals)-[:SCORED_IN]->(m:W__Matches) "
+        "MATCH (g:ViewGoals)-[:SCORED_IN]->(m:Matches) "
         "WHERE m.year = 1954 AND m.stage = 'Final' RETURN g.playerName AS scorer ORDER BY scorer",
     )
     assert [r["scorer"] for r in rows] == [
