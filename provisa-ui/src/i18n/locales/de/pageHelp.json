@@ -63,7 +63,7 @@
       "orgSecrets": "Speichern Sie die Secrets der Organisation unter einem Namen. Ein Wert geht hinein und kommt nie wieder heraus.",
       "mySecrets": "Speichern Sie Ihre eigenen Secrets unter einem Namen, für die Quellen und Schlüssel, die Sie verbinden.",
       "import": "Importieren Sie eine Hasura-v2- oder Hasura-DDN-Konfiguration in das Modell.",
-      "tags": "Definieren Sie die Tags und Tag-Kategorien, die Tabellen, Spalten und andere Objekte kennzeichnen."
+      "tags": "Definieren Sie die Tags, die kennzeichnen, was ein Objekt ist, was es regelt und wo es in seinem Workflow und Lebenszyklus steht."
     }
   }
 }
