@@ -56,9 +56,19 @@ describe("the welcome's continue action", () => {
     expect(screen.getByTestId("where").textContent).toBe(first);
   });
 
-  it("opens Explore, the query pages' group, for a query-capable role", async () => {
+  // REQ-1327 (amended 2026-11-29): Sources, not Explore, for a querying role that can see Sources.
+  it("opens Sources for a query-capable role that can see Sources", async () => {
+    const caps = ["query_development", "source_registration"];
+    mockAuth.capabilities = caps;
+    const first = landingPath(caps, false);
+    expect(first).toBe("/sources");
+    await continueFromWelcome();
+    expect(screen.getByTestId("where").textContent).toBe(first);
+  });
+
+  it("opens the first page in bar order for a query-capable role that cannot see Sources", async () => {
     mockAuth.capabilities = ["query_development"];
-    // Explore is the query role's first group, and its first entry is the schema page.
+    // Explore is the only bar entry this role is shown, and its first entry is the schema page.
     const first = landingPath(["query_development"], false);
     expect(first).toBe("/schema");
     await continueFromWelcome();
