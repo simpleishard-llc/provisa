@@ -436,19 +436,20 @@ def _assign_names(  # REQ-154, REQ-155, REQ-194, REQ-195, REQ-411, REQ-412, REQ-
             else:
                 t.type_name = to_type_name(t.field_name)
     _refuse_system_schema_names(tables)
-    _refuse_hasura_name_clashes(tables)
+    _refuse_served_name_clashes(tables)
 
 
-def _refuse_hasura_name_clashes(tables: list[_TableInfo]) -> None:
-    """REQ-194 (amended 2026-11-29): a Hasura-preset table takes no domain prefix, so its served
-    names can meet another table's; a clash is refused at the build naming both tables, as any
-    clash is, rather than one table's field shadowing the other's."""
+def _refuse_served_name_clashes(tables: list[_TableInfo]) -> None:
+    """REQ-194: two tables served under one GraphQL name are refused at the build naming both,
+    rather than one table's field shadowing the other's in the schema and the compilation
+    context. A Hasura-preset table takes no domain prefix (amended 2026-11-29), and with
+    domain_prefix off no table does, so tables of one name in two domains meet here."""
     holders: dict[str, _TableInfo] = {}
     for t in tables:
         names = {t.field_name, t.type_name, *(t.root_fields.values() if t.hasura else ())}
         for name in sorted(names):
             held = holders.setdefault(name, t)
-            if held is not t and (held.hasura or t.hasura):
+            if held is not t:
                 raise ValueError(
                     f"the tables {held.domain_id}.{held.table_name} and "
                     f"{t.domain_id}.{t.table_name} are both served in GraphQL as {name!r}; "
@@ -655,17 +656,6 @@ def _add_time_travel_args(t: _TableInfo, args: dict[str, GraphQLArgument]) -> No
         args["as_recorded"] = GraphQLArgument(
             GraphQLString, description="Read what had been recorded by this time"
         )
-
-
-def _dedup_tables(tables: list[_TableInfo]) -> list[_TableInfo]:
-    """Remove tables sharing a type_name, keeping the first occurrence (lowest id)."""
-    seen: set[str] = set()
-    result: list[_TableInfo] = []
-    for t in tables:
-        if t.type_name not in seen:
-            seen.add(t.type_name)
-            result.append(t)
-    return result
 
 
 def _build_domain_alias_map(domains: list[dict]) -> dict[str, str]:
@@ -1470,7 +1460,6 @@ def generate_schema(
             domain_prefix=si.domain_prefix,
             domain_alias_map=domain_alias_map,
         )
-    tables = _dedup_tables(tables)
 
     # Build base column fields — share object_type_registry so same-named object types are reused
     _object_type_registry: dict[str, GraphQLObjectType] = {}

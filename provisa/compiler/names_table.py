@@ -494,9 +494,11 @@ def _table_rows(
     # REQ-194, REQ-627: a Hasura-preset table's custom root fields, as Hasura set them.
     root_fields: Mapping[str, str] = dict(tm.root_fields) if hasura is not None else {}
     for variant in ("aggregate", "group_by", "connection"):
-        name = naming.root_field_variant(tm.field_name, variant, convention)
-        if variant == "aggregate" and hasura is not None:
-            name = naming.custom_root_field(root_fields, "select_aggregate", name)
+        name = (
+            naming.served_aggregate_field(tm.field_name, convention, root_fields)
+            if variant == "aggregate"
+            else naming.root_field_variant(tm.field_name, variant, convention)
+        )
         out.append(row(f"graphql_{variant}", name, ("graphql_query",)))
     if hasura is not None and ctx.pk_columns.get(tm.table_id):
         # REQ-194: a Hasura-preset table's read of one row by its primary key.

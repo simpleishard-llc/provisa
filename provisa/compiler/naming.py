@@ -1573,6 +1573,18 @@ def custom_root_field(root_fields: Mapping[str, str], kind: str, derived: str) -
     return root_fields.get(kind) or derived
 
 
+def served_aggregate_field(  # REQ-196, REQ-627
+    field_name: str, convention: str, root_fields: Mapping[str, str]
+) -> str:
+    """The aggregate root field a table is served under: Hasura's custom select_aggregate for a
+    table in a Hasura preset that set one, else the ``aggregate`` variant of its root field, as
+    schema_gen's ``_build_aggregate_query_field`` names it."""
+    derived = root_field_variant(field_name, "aggregate", convention)
+    if hasura_convention_of(convention) is None:
+        return derived
+    return custom_root_field(root_fields, "select_aggregate", derived)
+
+
 def _hasura_phrase(convention: str, phrase: str, *, first: bool) -> str:
     words = _words(phrase)
     if convention == HASURA_DEFAULT:
