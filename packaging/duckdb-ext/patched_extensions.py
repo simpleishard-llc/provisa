@@ -73,12 +73,15 @@ class Pin:
 
     def patch_digest(self) -> str:
         """The digest of what the build is made from: the upstream commit, the DuckDB version and
-        commit, and every patch's name and bytes in order."""
+        commit, and every patch's name and bytes in order. Line endings are read as git stores them
+        (LF): a Windows checkout with CRLF names the same release as every other platform."""
         digest = hashlib.sha256()
         for part in (self.commit, self.duckdb_version, self.duckdb_commit):
             digest.update(part.encode() + b"\0")
         for patch in self.patches:
-            digest.update(patch.name.encode() + b"\0" + patch.read_bytes() + b"\0")
+            digest.update(
+                patch.name.encode() + b"\0" + patch.read_bytes().replace(b"\r\n", b"\n") + b"\0"
+            )
         return digest.hexdigest()[:12]
 
     def release_tag(self) -> str:

@@ -165,3 +165,26 @@ def test_the_patched_builds_cover_every_mirrored_platform_and_the_mirror_waits_f
         "Publish each as the release its pin names"
     ]["run"]
     assert "already published" in release and "--latest=false" in release
+
+
+def test_the_release_tag_is_the_same_for_lf_and_crlf_checkouts(tmp_path):
+    # A Windows runner checks the patches out with CRLF; every platform must name one release.
+    patched = _patched()
+    pin = patched.load_pin("postgres_scanner")
+    crlf = tmp_path / pin.patches[0].name
+    crlf.write_bytes(pin.patches[0].read_bytes().replace(b"\n", b"\r\n"))
+    assert b"\r\n" in crlf.read_bytes()
+    other = patched.Pin(**{**pin.__dict__, "patches": (crlf,)})
+    assert other.release_tag() == pin.release_tag()
+
+
+def test_the_published_postgres_scanner_release_tag_is_unchanged():
+    # build-duckdb-extensions.yml run 46241528052 published this tag; the digest must keep naming it.
+    assert _patched().load_pin("postgres_scanner").release_tag() == (
+        "duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-9cb2071cc274"
+    )
+
+
+def test_patches_are_checked_out_byte_exact():
+    attributes = (REPO / ".gitattributes").read_text().split("\n")
+    assert "packaging/duckdb-ext/** -text" in attributes
