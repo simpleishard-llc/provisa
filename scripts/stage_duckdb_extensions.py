@@ -89,18 +89,22 @@ def _patched():
 def install_patched() -> None:
     """INSTALL each extension Provisa builds patched from the release its pin names, from the
     ``provisa`` repository, into the extension directory a connection reads, with the repository's
-    trust anchor where the connection reads anchors. A connection cannot reach a PostgreSQL without
-    it, so one that cannot be fetched or does not load stops the staging."""
+    trust anchor where the connection reads anchors. One already installed from the pin's release is
+    left as it is, so a start that runs this fetches nothing until the pin moves. A connection cannot
+    reach a PostgreSQL without it, so one that cannot be fetched or does not load stops the staging."""
     patched = _patched()
-    _, platform = running_version_platform()
+    raw_version, platform = running_version_platform()
     ext_dir = Path(extension_directory() or _DUCKDB_HOME / "extensions")
     anchors = extension_config().get("extension_repository_directory")
     repositories = Path(str(anchors)) if anchors else _DUCKDB_HOME / "extension_repositories"
     for name in patched.patched_names():
+        pin = patched.load_pin(name)
+        if patched.is_installed(pin, ext_dir, repositories, raw_version, platform):
+            print(f"  [OK  ] {name} from {pin.release_tag()} (already staged)")
+            continue
         with tempfile.TemporaryDirectory(prefix="provisa-patched-") as scratch:
-            pin = patched.load_pin(name)
             extension, anchor = patched.fetch(pin, platform, Path(scratch))
-            patched.install(name, extension, anchor, ext_dir, repositories)
+            patched.install(name, extension, anchor, ext_dir, repositories, pin.release_tag())
             print(f"  [OK  ] {name} from {pin.release_tag()}")
 
 
@@ -146,5 +150,22 @@ async def _main() -> int:
     return 1 if failed else 0
 
 
+def main(argv: list[str]) -> int:
+    """``--patched`` stages only the extensions Provisa builds patched: what every start script runs
+    before the backend (start-ui-install.sh, start-ui.sh), since a connection to the control plane
+    loads postgres from the ``provisa`` repository. With no argument, every extension."""
+    if argv == ["--patched"]:
+        print(
+            "Staging the patched DuckDB extensions into: "
+            f"{extension_directory() or 'DuckDB per-user directory'}"
+        )
+        install_patched()
+        return 0
+    if argv:
+        print("usage: stage_duckdb_extensions.py [--patched]", file=sys.stderr)
+        return 2
+    return asyncio.run(_main())
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(_main()))
+    sys.exit(main(sys.argv[1:]))

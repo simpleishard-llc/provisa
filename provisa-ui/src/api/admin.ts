@@ -2874,6 +2874,18 @@ export async function fetchMyInvites(): Promise<PendingInvite[]> {
   return data.invites;
 }
 
+/**
+ * REQ-1616: the server refused the invitation itself -- unknown (deleted, or from before a reset of
+ * the deployment), spent or expired. Every retry would be refused the same way, so whoever holds it
+ * drops it; any other failure leaves it held for a retry.
+ */
+export class InviteRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InviteRefusedError";
+  }
+}
+
 export async function redeemInvite(
   token: string,
 ): Promise<{ user_id: string; org_id: string; role_id: string }> {
@@ -2884,7 +2896,11 @@ export async function redeemInvite(
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(serverMessage(data, requestFailed("Redeem invite", res.status)));
+    const message = serverMessage(data, requestFailed("Redeem invite", res.status));
+    if (res.status === 400 && data.code === "auth.invalid_invite_token") {
+      throw new InviteRefusedError(message);
+    }
+    throw new Error(message);
   }
   return res.json();
 }

@@ -190,3 +190,58 @@ export function foldsLast(core: Core): void {
     }),
   );
 }
+
+/** What of an edge labelsAtTargets reads and styles. */
+interface FlowEnd {
+  position(): { x: number; y: number };
+  width(): number;
+  height(): number;
+}
+interface FlowEdge {
+  data(k: string): unknown;
+  source(): FlowEnd;
+  target(): FlowEnd;
+  style(s: Record<string, unknown>): void;
+}
+
+type Pt = { x: number; y: number };
+
+/** Where the straight line from ``from``'s centre to ``to``'s centre leaves ``from``'s box. */
+function sideOf(from: FlowEnd, to: FlowEnd): Pt {
+  const a = from.position();
+  const b = to.position();
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const k = Math.min(
+    dx === 0 ? Infinity : from.width() / 2 / Math.abs(dx),
+    dy === 0 ? Infinity : from.height() / 2 / Math.abs(dy),
+  );
+  return { x: a.x + k * dx, y: a.y + k * dy };
+}
+
+/** REQ-2239: each line's transform drawn on that line, beside the field it makes. The stylesheet
+ * draws a label at the line's middle and nudges it up or down by a hash of its text; in a flow two
+ * lines leaving one field for neighbouring fields run a few pixels apart there, so the nudge put a
+ * transform on its neighbour's line (UPPER read as the plain copy's, 2026-11-29). Here each label
+ * is moved along its own straight line, from the middle to the arrowhead's end, far enough back
+ * that the text stands clear of the arrow (ARROW_ROOM across the layers, the room layerGap
+ * leaves) and never past the middle, so it stays on its line and nearer the field it makes. */
+export function labelsAtTargets(core: Core): void {
+  const cy = core as unknown as { edges(): { forEach(fn: (e: FlowEdge) => void): void } };
+  cy.edges().forEach((e) => {
+    const label = String(e.data("label") ?? "");
+    const s = sideOf(e.source(), e.target());
+    const t = sideOf(e.target(), e.source());
+    const length = Math.hypot(t.x - s.x, t.y - s.y);
+    if (length === 0) return; // the two fields touch: no line is drawn to carry a label
+    const across = Math.abs(t.x - s.x);
+    // How far back from the arrowhead the label's centre stands, along the line.
+    const clear = ARROW_ROOM + textWidth(label, SIZE.edgeLabel) / 2 + LABEL_PAD;
+    const back = Math.min(across > 0 ? (clear * length) / across : clear, length / 2);
+    const at = { x: t.x + ((s.x - t.x) / length) * back, y: t.y + ((s.y - t.y) / length) * back };
+    e.style({
+      "text-margin-x": at.x - (s.x + t.x) / 2,
+      "text-margin-y": at.y - (s.y + t.y) / 2,
+    });
+  });
+}

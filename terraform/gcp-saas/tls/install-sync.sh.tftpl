@@ -32,6 +32,18 @@ After=network-online.target
 Type=oneshot
 ExecStart=/usr/local/bin/provisa-tls-sync
 UNIT
+# A suspended VM (the idle coordinator and sandbox VM, REQ-2006) does not reboot, and the hourly
+# timer counts only time it ran: a renewal stored while it slept reaches it at its resume.
+cat > /etc/systemd/system/provisa-tls-sync-resume.service <<'UNIT'
+[Unit]
+Description=Provisa TLS certificate from Secret Manager, at resume from a suspend
+After=suspend.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/provisa-tls-sync
+[Install]
+WantedBy=suspend.target
+UNIT
 cat > /etc/systemd/system/provisa-tls-sync.timer <<'UNIT'
 [Unit]
 Description=Provisa TLS certificate from Secret Manager, hourly
@@ -42,7 +54,7 @@ OnUnitActiveSec=1h
 WantedBy=timers.target
 UNIT
 systemctl daemon-reload
-systemctl enable provisa-tls-sync-boot.service provisa-tls-sync.timer
+systemctl enable provisa-tls-sync-boot.service provisa-tls-sync-resume.service provisa-tls-sync.timer
 systemctl start provisa-tls-sync.timer
 # This boot's own: the units take over from the next one.
 /usr/local/bin/provisa-tls-sync --boot

@@ -969,18 +969,20 @@ async def stop_idle_sandbox_vm(since: datetime) -> None:  # REQ-2006
     """Suspend the sandbox tier's own VM once no sandbox is open and no tier on it has been in use
     for ``PROVISA_SANDBOX_IDLE_STOP_SECONDS`` -- counted from the last use any tier on the VM
     recorded, each from its last request to a sandbox, or from when it started (``since``, this
-    one's) or last resumed (sandbox_wake.resumed_at), whichever is later. An open sandbox keeps it
+    one's) or last resumed (vm_resume.resumed_at), whichever is later: the request that resumed
+    the VM has not reached its sandbox yet, and every use recorded before the suspend is older
+    than the idle window. An open sandbox keeps it
     up until it is reaped: suspended under it, its visitor met the tier starting again
     (sandbox.starting). Suspended, it keeps its memory, so its servers resume as they were; the UI
     server resumes it when a request for the tier finds it down (provisa/sandbox_wake.py). Run by
     each sandbox tier on a VM of its own."""
-    from provisa import sandbox_wake
+    from provisa import sandbox_wake, vm_resume
     from provisa.api.demo_sandbox import any_open, vm_last_active
 
     instance = sandbox_wake.SANDBOX_INSTANCE
     assert instance is not None  # scheduled only where the tier runs on a VM of its own
     idle = int(os.environ["PROVISA_SANDBOX_IDLE_STOP_SECONDS"])
-    resumed = sandbox_wake.resumed_at()
+    resumed = vm_resume.resumed_at()
     if resumed is not None:
         since = max(since, resumed)
     if await any_open():

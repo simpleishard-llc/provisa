@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "Passwörter stimmen nicht überein",
     "registrationFailed": "Registrierung fehlgeschlagen",
     "firebaseSignInFailed": "Firebase-Anmeldung fehlgeschlagen",
+    "inviteNoLongerValid": "Dieser Einladungslink ist nicht mehr gültig und wurde daher nicht verwendet. Melden Sie sich erneut an, um ohne ihn fortzufahren.",
     "operatorSignIn": "Betreiber-Anmeldung",
     "operatorSignInTitle": "Betreiber-Anmeldung",
     "backToSignIn": "Zurück zur Anmeldung",

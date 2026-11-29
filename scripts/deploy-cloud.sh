@@ -960,17 +960,28 @@ verify_sandbox_demo() {
     -H "x-org-provisa: $org" "$SITE/sandboxes/closing"
 }
 
-# The coordinator, which holds the control plane the sandbox reset changes, up and answering. It
-# powers itself off when idle (its front door starts it on a visitor's hit); a reset that reached
-# for its database then timed out. Started as deploy_sandbox_vm starts the sandbox VM, then
-# awaited on /health, which the API answers only once its lifespan, database included, is up.
+# Bring back an instance found in state $2 (REQ-2006): a suspended one (the idle coordinator and
+# sandbox VM are suspended, not stopped) is resumed -- GCE refuses to start it -- and a stopped
+# one started. One up or coming up is left alone.
+wake_instance() {
+  local name="$1" status="$2"
+  case "$status" in
+    SUSPENDED) gcloud compute instances resume "$name" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
+    TERMINATED|STOPPED) gcloud compute instances start "$name" --zone "$ZONE" --project "$PROJECT" >/dev/null ;;
+  esac
+}
+
+# The coordinator, which holds the control plane the sandbox reset changes, up and answering. Its
+# front door suspends it when idle (and resumes it on a visitor's hit); a reset that reached for
+# its database then timed out. Woken as deploy_sandbox_vm wakes the sandbox VM, then awaited on
+# /health, which the API answers only once its lifespan, database included, is up.
 ensure_coordinator() {
   local status
   status="$(gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
     --format='value(status)')"
   if [ "$status" != "RUNNING" ]; then
-    echo "== coordinator $NODE: $status; starting it for the sandbox reset"
-    gcloud compute instances start "$NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null
+    echo "== coordinator $NODE: $status; waking it for the sandbox reset"
+    wake_instance "$NODE" "$status"
   fi
   # A cold coordinator boots the VM, its database and the API's lifespan (~115s in engine-wake
   # alone): longer than verify_api's budget after a plain restart.
@@ -997,8 +1008,8 @@ deploy_sandbox_vm() {
     ensure_coordinator
   fi
   if [ "$status" != "RUNNING" ]; then
-    echo "== sandbox VM: $status; starting it for the push"
-    gcloud compute instances start "$SANDBOX_NODE" --zone "$ZONE" --project "$PROJECT" >/dev/null
+    echo "== sandbox VM: $status; waking it for the push"
+    wake_instance "$SANDBOX_NODE" "$status"
   fi
   NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1 CONTAINERS=compose-provisa-sandbox-1
   SANDBOX_PUBLISH="$(gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \

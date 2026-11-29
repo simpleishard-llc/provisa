@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "Пароли не совпадают",
     "registrationFailed": "Не удалось зарегистрироваться",
     "firebaseSignInFailed": "Не удалось войти через Firebase",
+    "inviteNoLongerValid": "Эта ссылка-приглашение больше не действительна, поэтому она не была использована. Войдите снова, чтобы продолжить без неё.",
     "operatorSignIn": "Вход оператора",
     "operatorSignInTitle": "Вход оператора",
     "backToSignIn": "Назад ко входу",

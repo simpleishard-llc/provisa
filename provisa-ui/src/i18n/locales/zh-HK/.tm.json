@@ -3959,6 +3959,7 @@
   "zh-HK/loginPage.json::loginPage.firstLoginHeading": "Set up this deployment",
   "zh-HK/loginPage.json::loginPage.firstLoginTitle": "This is the first login",
   "zh-HK/loginPage.json::loginPage.haveAccountSignIn": "Have an account? Sign in",
+  "zh-HK/loginPage.json::loginPage.inviteNoLongerValid": "That invitation link is no longer valid, so it was not used. Sign in again to continue without it.",
   "zh-HK/loginPage.json::loginPage.loading": "Loading...",
   "zh-HK/loginPage.json::loginPage.loggingIn": "Logging in...",
   "zh-HK/loginPage.json::loginPage.loginTitle": "Login",

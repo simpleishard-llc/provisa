@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "パスワードが一致しません",
     "registrationFailed": "登録に失敗しました",
     "firebaseSignInFailed": "Firebaseサインインに失敗しました",
+    "inviteNoLongerValid": "この招待リンクは無効になったため、使用されませんでした。招待なしで続行するには、もう一度サインインしてください。",
     "operatorSignIn": "オペレーターサインイン",
     "operatorSignInTitle": "オペレーターサインイン",
     "backToSignIn": "サインインに戻る",
