@@ -35,6 +35,10 @@
     "focusTables": "Tabellen: {{names}}",
     "focusMissing": "Niet gevonden: {{names}}",
     "showAll": "Alles tonen",
-    "showWithdrawn": "Teruggetrokken tonen"
+    "showWithdrawn": "Teruggetrokken tonen",
+    "filterPlaceholder": "Tabellen filteren op naam, domein, bron of tag",
+    "overCap": "De selectie bevat {{tables}} tabellen, meer dan de {{cap}} die het diagram tekent. Selecteer minder domeinen of filter de tabellen.",
+    "overCapDomains": "Domeinen selecteren",
+    "overCapFilter": "Tabellen filteren"
   }
 }

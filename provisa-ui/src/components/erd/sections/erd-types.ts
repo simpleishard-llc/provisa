@@ -46,4 +46,6 @@ export interface ErdPanelProps {
   overlay?: ReactNode;
   // REQ-1921: the Show withdrawn switch, for a person who may preview withdrawn objects.
   withdrawn?: ShowWithdrawn;
+  // REQ-2368: what the canvas says when the tables drawn are over the graph's node cap.
+  overCap?: (count: number, cap: number) => ReactNode;
 }

@@ -17,10 +17,13 @@ import { useNavigate } from "react-router-dom";
 import { useScreenInputs } from "../../mcp/screenState";
 import { useTranslation } from "react-i18next";
 import { Button, Group, Loader, Text } from "@mantine/core";
+import { FilterInput } from "../admin/FilterInput";
+import { useUrlFilter } from "../list/useUrlFilter";
+import { useTagAssignments } from "../../hooks/useTagQueries";
 import { useLeaveGuard } from "../list/panelLeave";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useAllRelationships, useDomains, useTables } from "../../hooks/useAdminQueries";
-import { erdViewHref } from "../../lib/entityHref";
+import { ERD_FILTER_PARAM, erdViewHref } from "../../lib/entityHref";
 import {
   deleteErdLayout,
   fetchErdLayout,
@@ -40,6 +43,7 @@ import {
   sameFocus,
   type ErdPlaces,
 } from "./erd-saved-layout";
+import { erdFilterTables, tagsByTable } from "./erd-filter";
 import { useErdView } from "./useErdView";
 import { useShowWithdrawn } from "./useShowWithdrawn";
 
@@ -68,6 +72,50 @@ function ErdFocusBar({ resolved, onClear }: { resolved: ResolvedErdFocus; onClea
 
 const NONE: string[] = [];
 
+/** REQ-2368: the canvas of an ERD over the graph's node cap -- how many tables the selection holds
+ * against the cap, and both ways down: fewer domains, or the ERD's filter. */
+function ErdOverCap({
+  count,
+  cap,
+  onDomains,
+  onFilter,
+}: {
+  count: number;
+  cap: number;
+  /** Opens the domain filter; absent where the page offers none. */
+  onDomains: (() => void) | null;
+  onFilter: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Text size="sm" data-testid="erd-over-cap-message">
+        {t("erdModal.overCap", { tables: count, cap })}
+      </Text>
+      <Group gap="xs">
+        {onDomains !== null && (
+          <Button
+            size="compact-sm"
+            variant="default"
+            onClick={onDomains}
+            data-testid="erd-over-cap-domains"
+          >
+            {t("erdModal.overCapDomains")}
+          </Button>
+        )}
+        <Button
+          size="compact-sm"
+          variant="default"
+          onClick={onFilter}
+          data-testid="erd-over-cap-filter"
+        >
+          {t("erdModal.overCapFilter")}
+        </Button>
+      </Group>
+    </>
+  );
+}
+
 export function ErdView({
   page,
   search = "",
@@ -90,7 +138,17 @@ export function ErdView({
   const guard = useLeaveGuard();
   const { focus, setFocus, collapsed, layout, setLayout, takeFocus } = useErdView();
   const [collapsedDomains, setCollapsedDomains] = useState<string[] | "all">([]);
-  const { checkedDomains, domains: filterDomains } = useDomainFilter();
+  const {
+    checkedDomains,
+    domains: filterDomains,
+    domainsEnabled,
+    setDomainMenuOpen,
+  } = useDomainFilter();
+  // REQ-2368: the ERD's own filter, in the URL as a list page's is; it narrows what is drawn.
+  const [erdFilter, setErdFilter] = useUrlFilter(ERD_FILTER_PARAM);
+  const filterRef = useRef<HTMLInputElement | null>(null);
+  const { tagAssignments } = useTagAssignments();
+  const tableTags = useMemo(() => tagsByTable(tagAssignments), [tagAssignments]);
   const withdrawn = useShowWithdrawn();
   const { tables, loading: tablesLoading } = useTables({ includeWithdrawn: withdrawn.include });
   const { relationships, loading: relationshipsLoading } = useAllRelationships({
@@ -179,10 +237,10 @@ export function ErdView({
     [shown, tables, shownDomains, placed],
   );
   const drawn = useMemo(() => {
-    if (waiting.length === 0) return tables;
     const held = new Set(waiting.map((t) => t.id));
-    return tables.filter((t) => !held.has(t.id));
-  }, [tables, waiting]);
+    const placed = held.size === 0 ? tables : tables.filter((t) => !held.has(t.id));
+    return erdFilterTables(placed, erdFilter, tableTags);
+  }, [tables, waiting, erdFilter, tableTags]);
   const arrange = useCallback(() => setEdited(true), []);
 
   const save = async (name: string): Promise<boolean> => {
@@ -258,6 +316,14 @@ export function ErdView({
           placesRef={placesRef}
           layoutMenu={
             <>
+              <FilterInput
+                value={erdFilter}
+                onChange={setErdFilter}
+                placeholder={t("erdModal.filterPlaceholder")}
+                testId="erd-filter"
+                remember={false}
+                inputRef={filterRef}
+              />
               <ErdLayoutMenu
                 layouts={layouts}
                 current={layout}
@@ -285,6 +351,16 @@ export function ErdView({
             )
           }
           withdrawn={withdrawn.control}
+          overCap={(count, cap) => (
+            <ErdOverCap
+              count={count}
+              cap={cap}
+              onDomains={
+                domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
+              }
+              onFilter={() => filterRef.current?.focus()}
+            />
+          )}
           highlightTableIds={highlightTableIds}
           highlightRelationshipIds={highlightRelationshipIds}
           search={search}
@@ -295,14 +371,23 @@ export function ErdView({
             guard(() =>
               page === "tables"
                 ? onOpen(String(id))
-                : navigate(erdViewHref("tables", { ...focus, table: id, layout })),
+                : navigate(
+                    erdViewHref("tables", { ...focus, table: id, layout, filter: erdFilter }),
+                  ),
             )
           }
           onRelationshipClick={(id) =>
             guard(() =>
               page === "relationships"
                 ? onOpen(id)
-                : navigate(erdViewHref("relationships", { ...focus, relationship: id, layout })),
+                : navigate(
+                    erdViewHref("relationships", {
+                      ...focus,
+                      relationship: id,
+                      layout,
+                      filter: erdFilter,
+                    }),
+                  ),
             )
           }
         />
