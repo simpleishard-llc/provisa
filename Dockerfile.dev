@@ -80,16 +80,19 @@ COPY uv.lock .
 # REQ-2071: provisa-notebook, a dependency built from this repository (Dockerfile does the same).
 COPY provisa-notebook/ ./provisa-notebook/
 COPY provisa-client/ ./provisa-client/
-COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
+# The build-tool uv stays out of /usr/local/bin: the uv wheel (a provisa dependency) installs its
+# executable there, where code sources find it (REQ-1993, find_uv_bin); 515's cleanup of a build
+# uv at that path deleted it and every code source failed with UvNotFound.
+COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /opt/uv-build/uv
 RUN --mount=type=bind,from=pyodide-downloads,target=/pyodide-downloads,rw \
-    uv export --frozen --no-dev --no-emit-project --no-hashes --no-annotate --no-header \
+    /opt/uv-build/uv export --frozen --no-dev --no-emit-project --no-hashes --no-annotate --no-header \
       -o /tmp/locked.txt \
  && grep -v '^-e ' /tmp/locked.txt > /tmp/requirements.txt \
  && pip install --no-cache-dir --no-deps -r /tmp/requirements.txt \
  && PROVISA_NOTEBOOK_DOWNLOADS=/pyodide-downloads PYTHONPATH=provisa-notebook \
       python -m provisa_notebook.build > /dev/null \
  && pip install --no-cache-dir --no-deps ./provisa-notebook \
- && rm -rf /usr/local/bin/uv /tmp/locked.txt /tmp/requirements.txt provisa-notebook provisa-client
+ && rm -rf /opt/uv-build /tmp/locked.txt /tmp/requirements.txt provisa-notebook provisa-client
 # provisa from that wheel; the source tree below runs, with the wheel's compiled encoders in it
 # (Dockerfile does the same).
 COPY --from=provisa-wheel-build /wheels/ /tmp/provisa-wheel/
@@ -101,6 +104,8 @@ RUN pip install --no-cache-dir --no-deps /tmp/provisa-wheel/provisa-*.whl \
 COPY main.py pyproject.toml ./
 COPY provisa/ ./provisa/
 RUN cp /encoders/* ./provisa/ && rm -rf /encoders && python -c "import provisa._encoders.pgwire"
+# REQ-1993: code sources build with the uv wheel's executable; no image is built without it.
+RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # REQ-294: the image is built with its assets inside it (Dockerfile does the same).
 ENV PROVISA_DUCKDB_EXT_DIR=/opt/provisa/duckdb-ext
 ENV PROVISA_RUNTIME_DEPS_CACHE=/opt/provisa/runtime-deps
