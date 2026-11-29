@@ -190,6 +190,46 @@ def _builds_json(expr: exp.Expression) -> bool:  # pyright: ignore[reportPrivate
     )
 
 
+def _json_columns(select: exp.Select) -> set[tuple[str, str]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The (alias, column) pairs ``select`` reads that hold a JSON value: each column of a derived
+    table or a CTE it reads whose value that query builds (``_builds_json``) or casts as JSON --
+    an untyped hop's relationship and ends (translator_union._build_all_rels_union), a domain
+    union's node (NODE_COLUMN), a walk's trail."""
+    with_ = select.args.get("with_")
+    ctes = {cte.alias_or_name: cte.this for cte in (with_.expressions if with_ is not None else [])}
+    held: set[tuple[str, str]] = set()
+    sources = [select.args.get("from_"), *(select.args.get("joins") or [])]
+    for source in (s.this for s in sources if s is not None):
+        if isinstance(source, exp.Subquery):
+            query = source.this
+        elif isinstance(source, exp.Table) and not source.db and source.name in ctes:
+            query = ctes[source.name]
+        else:
+            continue
+        if not isinstance(query, exp.Query):
+            continue
+        for projection in query.selects:
+            value = cast(
+                exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                projection.this if isinstance(projection, exp.Alias) else projection,
+            )
+            as_json = isinstance(value, exp.Cast) and value.to.this in (
+                exp.DataType.Type.JSON,
+                exp.DataType.Type.JSONB,
+            )
+            if as_json or _builds_json(value):
+                held.add((source.alias_or_name, projection.alias_or_name))
+    return held
+
+
+def _compared(column: exp.Column, json_valued: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``column`` as the DISTINCT compares it: a JSON value as jsonb, which PostgreSQL has an
+    equality for and json has none; each other engine takes the jsonb as its own JSON type."""
+    if not json_valued:
+        return column
+    return exp.Cast(this=column, to=exp.DataType.build("JSONB"))
+
+
 def _distinct_below_json(select: exp.Select) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``RETURN DISTINCT`` of a node, an edge or a path, its DISTINCT taken over the columns the
     JSON values are built from, in a derived table, and the values built over its rows.
@@ -222,6 +262,7 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:  # pyright: ignore[r
                 names.setdefault((column.table, column.name), f"_d{len(names)}")
     if not names:
         return select
+    json_valued = _json_columns(select)
 
     def over_rows(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(node, exp.Column) and (node.table, node.name) in names:
@@ -238,9 +279,12 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:  # pyright: ignore[r
         "expressions",
         [
             exp.alias_(
-                exp.Column(
-                    this=exp.Identifier(this=name, quoted=True),
-                    table=exp.Identifier(this=table),
+                _compared(
+                    exp.Column(
+                        this=exp.Identifier(this=name, quoted=True),
+                        table=exp.Identifier(this=table),
+                    ),
+                    (table, name) in json_valued,
                 ),
                 alias,
                 quoted=True,
