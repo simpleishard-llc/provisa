@@ -55,7 +55,7 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 
 - **Names across the whole data estate.** Every admitted object, export and grounded column term gets a checked, clash-free name, and only the worker that changed the model rewrites the names, so names stay consistent as the model grows.
 
-## v0.1.0-alpha.514 (2026-11-29)
+## v0.1.0-alpha.514 (2026-11-28)
 
 ### Querying & protocols
 
@@ -90,25 +90,82 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Column rules by tag or classification.** One rule hides or masks every column carrying a tag such as PII, wherever it appears, instead of maintaining rules column by column.
 - **Template fakes for JSON columns.** Masked JSON columns return realistic fake objects with the right shape, so test and demo environments work without real personal data.
 
-## v0.1.0-alpha.515 (2026-12-01)
+## v0.1.0-alpha.515 (2026-11-29)
 
 ### Identity & organizations
 
-- **Email approvers on new requests.** Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.
 - **Generated break-glass password with forced rotation.** The emergency admin account cannot be used from a leaked config file or a reused password.
 - **Last-platform-admin guard and recovery.** An installation can never lock itself out of platform administration.
 - **Audit entry for org deletion.** Auditors can see who deleted an org and when, after its data is gone.
+- **Mandatory config download on org deletion.** No org is deleted without a restorable copy of its configuration.
+
+### Engines & performance
+
+- **Schema-only boot replicas on every engine.** Restarts are fast and never re-copy source data.
+
+### Modeling & naming
+
+- **One naming authority end to end.** Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.
+
+### Sources
+
+- **Custom classification kinds.** Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.
+
+### Catalog & data products
+
+- **Contract type check and alias names.** Consumers are warned when a source breaks a data contract, and never see physical column names.
+- **Hybrid Discover score.** Discover suggestions show a score, key match and confidence together, so the likeliest relationships rank first and coincidences are flagged.
+
+### UI & modeling
+
+- **One-request ontology graph.** Large ontology graphs open in one request.
+- **Read grants cell names the roles.** A grants cell names the roles a grant was given to, and a column role list reads as a restriction.
+- **Detail panels in tabs.** A long detail panel, the source panel first, splits into Overview, Settings and Governance tabs instead of one long scroll.
 
 ### Install & ops
 
-- **High availability as published recovery time.** Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.
 - **Every protocol on secondary nodes.** Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.
 - **cert-manager certificates in Helm.** Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.
+- **WSL2 network bindings.** Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
+
+## v0.1.0-alpha.516 (2026-12-01)
+
+### Querying & protocols
+
+- **gRPC status codes and server reflection.** gRPC clients receive the standard status code for every failure and can discover the service by reflection, so generated clients and tools such as grpcurl work without a proto file.
+- **SPARQL conformance.** SPARQL tools get the standard answers to the standard query forms, so existing SPARQL clients work unchanged.
+- **REST schema, 401 and HEAD.** The REST API publishes its schema, answers an unsigned request with 401 and supports HEAD, so REST clients and gateways behave as they do with any standard API.
+- **OData and SPARQL in Query it.** Query it offers OData for tables and relationships and SPARQL wherever Cypher is offered, so any object opens as a query in any language.
+
+### Modeling & naming
+
+- **Logical names checked on kept-table and command arguments.** A table kept by a command call or passed as a command argument is named by its client-facing name and is checked against it, so a mistyped name is refused instead of reading the wrong table.
+
+### UI & modeling
+
+- **Every list pages.** A list of thousands of objects pages and stays responsive.
+- **Lineage and ontology graph caps.** Lineage and ontology graphs draw up to a node cap and say when a selection is larger, with a filter at hand.
+
+### Governance & security
+
+- **Writes wording.** A write entry reads as the restriction it is, named Writes, and still needs an entitlement.
+- **Entitlements wording.** The screens and messages for per-person entitlements use the same words as roles and grants.
+
+### Identity & organizations
+
+- **Last-platform-admin guard and recovery: remaining rules.** An installation can never lock itself out of platform administration.
+- **Audit entry for org deletion: remaining rules.** Auditors can see who deleted an org and when, after its data is gone.
+- **Email approvers on new requests.** Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.
+
+### Install & ops
+
+- **Every protocol on secondary nodes: remaining rules.** Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.
+- **cert-manager certificates in Helm: remaining rules.** Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.
+- **High availability as published recovery time.** Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.
 
 ### Engines & performance
 
 - **Tier-keyed Trino resource groups.** Higher tiers get more concurrency and memory on shared Trino, so paying tenants are not throttled like free ones.
-- **Schema-only boot replicas on every engine.** Restarts are fast and never re-copy source data.
 - **Edit conflicts and one reconcile path.** Two admins can no longer silently overwrite each other's model edits.
 
 ### Catalog & data products
@@ -122,16 +179,14 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Present-and-inert environment state.** Admins see at a glance which environments still need data bindings.
 - **Model store owns every write.** Every model change is versioned and synced the same way, whatever was edited.
 
+## v0.1.0-alpha.517 (2026-12-03)
+
 ### Governance & security
 
 - **Complete typed engine authorization.** No engine statement runs without a verified authorization, closing the last ungoverned paths.
 - **Public metrics.** Company-wide metrics are defined once and visible to every domain.
-
-### Modeling & naming
-
-- **One naming authority end to end.** Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.
-
-## v0.1.0-alpha.516 (2026-12-03)
+- **Generated files always in the org folder.** One org's generated code and data never land where another org's process can read them.
+- **Metric ownership by domain.** Each metric has an accountable owner, and only they or an org admin change it.
 
 ### Querying & protocols
 
@@ -140,42 +195,40 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Polyfill provenance and hint rows.** Buyers see where each PostgreSQL equivalence was verified and which source-specific hints apply.
 - **Shared named types on every surface.** Nested objects and enums appear as named, reused types in GraphQL and gRPC, so generated client code stays small and stable.
 
-### Governance & security
-
-- **Generated files always in the org folder.** One org's generated code and data never land where another org's process can read them.
-- **Metric ownership by domain.** Each metric has an accountable owner, and only they or an org admin change it.
-
 ### Catalog & data products
 
 - **Alation export target.** Alation customers get Provisa's model in their catalog like the other supported catalogs.
-- **Contract type check and alias names.** Consumers are warned when a source breaks a data contract, and never see physical column names.
 - **Role and column requests; suggestion outcomes.** Buyers ask for the role and columns they need in one form and see what was decided.
 
 ### Demos & website
 
 - **Contact-sales form.** Enterprise prospects reach sales from the site without needing a mail client.
 
+### UI & modeling
+
+- **Graph scaling to 5,000 nodes.** Graphs stay responsive as they grow toward 5,000 nodes, each graph type held to its measured cap.
+
+### Identity & organizations
+
+- **Mandatory config download on org deletion: remaining rules.** No org is deleted without a restorable copy of its configuration.
+
+### Install & ops
+
+- **WSL2 network bindings: remaining rules.** Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
+
 ### Engines & performance
 
 - **Separate interactive and batch workloads.** Materialized-view refreshes cannot slow interactive queries.
 - **Opt out of view answers per request.** An analyst who needs the live base-table answer bypasses pre-aggregated views for one query without changing the model.
 
+## v0.1.0-alpha.518 (2026-12-05)
+
 ### Install & ops
 
 - **Single-node Trino and queue-aware autoscaling.** A small Helm install runs Trino in one pod, and larger ones add workers when queries queue, not only when CPU is busy.
-
-### Identity & organizations
-
-- **Mandatory config download on org deletion.** No org is deleted without a restorable copy of its configuration.
-
-## v0.1.0-alpha.517 (2026-12-05)
-
-### Install & ops
-
 - **Ops trend, usage and freshness reports.** Operators see trends, resource use and data freshness in built-in reports instead of ad-hoc log queries.
 - **Prometheus metrics and cluster health.** Operators monitor Provisa in their existing Prometheus and OpenTelemetry stack.
 - **Helm values schema.** A wrong Helm value fails at install with a clear message instead of a broken deployment.
-- **WSL2 network bindings.** Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
 
 ### Modeling & semantic layer
 
@@ -210,17 +263,17 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 
 - **Deprecate metrics, roles and row rules.** Teams retire any model object with a warning period, not only tables and columns.
 
+## v0.1.0-alpha.519 (2026-12-07)
+
 ### AI assistance
 
 - **Sandbox and daily assistant budgets.** Trial assistant use has a hard, visible spending cap.
-
-## v0.1.0-alpha.518 (2026-12-07)
+- **Found terms to relationships.** Terms found in a document turn into model relationships in one step.
 
 ### Sources
 
 - **Jira Data Center.** Self-hosted Jira shops query issues the same way Cloud users do.
 - **Registered remote hosts for code sources.** Code sources run on the customer's own machines, close to their data.
-- **Custom classification kinds.** Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.
 - **Teradata, Db2, Vertica, Netezza, Informix, Sybase, Spanner sources.** Enterprises with legacy warehouses query them directly beside modern sources.
 
 ### Catalog & data products
@@ -231,18 +284,13 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 ### UI & modeling
 
 - **Ontology graph export; focus carried to queries.** Teams take the governed ontology into other RDF tools and keep their focus when moving to a query.
-- **One-request ontology graph.** Large ontology graphs open in one request.
 
 ### Modeling & semantic layer
 
 - **owl:sameAs and Purview term roles.** Ontology counts are per real-world entity, and Purview shows each term's role.
 - **Workbook row citations; uncited passages.** Citations to spreadsheets stay correct as the sheet changes.
 
-### AI assistance
-
-- **Found terms to relationships.** Terms found in a document turn into model relationships in one step.
-
-## v0.1.0-alpha.519 (2026-12-09)
+## v0.1.0-alpha.520 (2026-12-09)
 
 ### Governance & security
 
@@ -262,13 +310,12 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Sync schedules, webhooks and full take-from-catalog.** Catalog and Provisa stay in step on a schedule, with differences decided by people or the customer's own workflow.
 - **Restore on re-register; retired-link findings.** Undoing a removal keeps history and links, and broken references are found, not discovered by users.
 
-## v0.1.0-alpha.520 (2026-12-11)
+## v0.1.0-alpha.521 (2026-12-11)
 
 ### Sources
 
 - **Identical remote-schema handling for all adapters.** GraphQL, gRPC and OpenAPI sources classify and register operations the same way, so behavior is predictable across source types.
 - **HTML lists read as tables.** Bulleted and numbered lists on web pages become tables, widening what a file source can read.
-- **Visible discovery failures.** Admins see why no tables were discovered instead of an empty list.
 - **Shared pgwire-calcite runtime.** The Calcite connector runtime loads once and is shared by every pgwire server, cutting memory and start time per source.
 - **pgwire-calcite protocol parity.** Sources reached through Calcite report column sizes and types like Provisa's own server, so SQL tools display them correctly.
 - **Calcite dialect fixes at the source.** SQL sent to JDBC sources is fixed in the Calcite dialect, so every source on that dialect benefits.
@@ -289,6 +336,10 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Customer 360 demo: match quality and a second question.** Prospects see entity-resolution quality measured, not asserted.
 - **OSV data in the vulnerabilities demo.** The demo answers exposure questions with real public vulnerability data.
 
+### Identity & organizations
+
+- **Role members from SCIM, LDAP, Graph and Google.** Reviews and reports see who actually holds a role, whatever system manages membership.
+
 ### Governance & security
 
 - **Rate and cost caps on public endpoints.** Published anonymous endpoints have the tightest limits, so a public data portal cannot run up engine costs or be abused.
@@ -305,7 +356,7 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 
 - **Buyer view of a data product.** A user who cannot yet read a product sees what it offers and how to request it, which turns the catalog into a self-serve storefront.
 
-## v0.1.0-alpha.521 (2026-12-13)
+## v0.1.0-alpha.522 (2026-12-13)
 
 ### Sources
 
@@ -315,7 +366,6 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 ### Identity & organizations
 
 - **Approve or deny org join requests.** Org admins approve people who ask to join, so teams onboard colleagues without a support ticket.
-- **Role members from SCIM, LDAP, Graph and Google.** Reviews and reports see who actually holds a role, whatever system manages membership.
 
 ### Environments & change control
 
@@ -336,7 +386,7 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Access requests from the catalog.** Users ask for a table or column they found, and the request becomes a reviewed grant.
 - **Effective-access explainer.** Admins see exactly what a set of roles and session values can read and why, answering access questions in seconds.
 
-## v0.1.0-alpha.522 (2026-12-15)
+## v0.1.0-alpha.523 (2026-12-15)
 
 ### Querying & protocols
 
@@ -375,7 +425,7 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Engine discover() introspection fix.** Source introspection through each engine returns complete table lists.
 - **Copy or move a table to another source.** A table is copied under governance to another source, for migrations or offloading.
 
-## v0.1.0-alpha.523 (2026-12-17)
+## v0.1.0-alpha.524 (2026-12-17)
 
 ### Catalog & data products
 
@@ -397,7 +447,7 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 
 - **Drivers for sources, engines and secrets.** Every built-in implementation is a driver, so partners extend Provisa the same way.
 
-## v0.1.0-alpha.524 (2026-12-19)
+## v0.1.0-alpha.525 (2026-12-19)
 
 ### UI & modeling
 
@@ -410,15 +460,12 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Spark change data.** Inserts, updates and deletes on Delta and Iceberg tables are served as change data for downstream sync.
 - **Spark procedures as commands.** Maintenance such as compaction and snapshot expiry runs as governed commands from Provisa.
 - **OneDrive and Google Drive file crawling.** Hosted and server installs read files straight from OneDrive and Google Drive, with no desktop sync client.
-- **Twelve SaaS brands over OpenAPI.** Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.
-- **Custom Great Expectations checks as commands.** Teams extend quality checks with their own Python functions through the same governed command surface.
-- **Marquez source.** Lineage held in Marquez is queryable through its public API.
-- **Databricks catalog functions and models.** Unity Catalog functions and MLflow models are offered as governed functions.
 
 ### Modeling & semantic layer
 
 - **Entity resolution from tags.** Records that refer to the same customer or product across sources are linked in one shared map, so cross-source questions return one answer per entity.
 - **Entities found in text.** Notes and documents link to the products and tables they mention, so unstructured text joins structured data.
+- **Entity resolution from tags.** A shared map of which records across sources refer to the same thing, built from tags and kept in the Entities domain.
 
 ### Demos & website
 
@@ -427,6 +474,20 @@ This roadmap shows where Provisa is headed, one release at a time; a release shi
 - **Masked-column request demo.** Shows an analyst seeing why a column is masked, requesting it, and getting a governed grant.
 - **dbt project demo.** Shows a dbt project governed by role with lineage, unchanged.
 - **Wildfire exposure demo.** Shows insured value inside this week's wildfire perimeter and which policyholders to call first.
+
+## v0.1.0-alpha.526 (2026-12-21)
+
+### Modeling & semantic layer
+
+- **Entities found in text.** Sales notes link to the products they mention and a policy links to the tables it governs, searched only where tagged.
+
+### Sources
+
+- **Visible discovery failures.** Admins see why no tables were discovered instead of an empty list.
+- **Twelve SaaS brands over OpenAPI.** Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.
+- **Custom Great Expectations checks as commands.** Teams extend quality checks with their own Python functions through the same governed command surface.
+- **Marquez source.** Lineage held in Marquez is queryable through its public API.
+- **Databricks catalog functions and models.** Unity Catalog functions and MLflow models are offered as governed functions.
 
 ### Environments & change control
 

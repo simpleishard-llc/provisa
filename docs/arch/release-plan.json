@@ -1,12 +1,12 @@
 {
  "capacity_per_release": 30,
  "capacity_unit": "missing product rules",
- "basis": "Capacity is planned in missing product rules, not requirements: about 30 per 2-day release. Basis: 53 requirements reached complete in the 14 days to 2026-11-27, at about 3.9 delivered rules each (the verification's mean), so about 15 rules a day. It is recalibrated after each release from the product rules actually delivered. Rules are counted from the 2026-11-27 rule-by-rule verification (req-verify-1127 batches 1-7) against origin/main 9a5d7e81ed; REQ-2196 counts 7 (seven source types) and REQ-2018 counts 10 (ten native-query sources). Coverage-only gaps are not features and are not planned. 513 and 514 list what their code ships: a requirement belongs to the first release whose branch (tag v0.1.0-alpha.512, origin/release/v0.1.0-alpha.513, origin/main for 514) holds every test named for its delivered rules, plus the requirements v1 recorded as completed in that window; requirements whose delivered tests were already at 512 are in the appendix. From 515: the 78 split requirements (REQ-2283..REQ-2360) and the not-started requirements, ordered in-progress first, then MUST, SHOULD, MAY, then remaining work of shipped features and correctness before new surface (demos last within a priority), dependencies first. 138 requirements, 286 product rules.",
+ "basis": "Capacity is planned in missing product rules, not requirements: about 30 per 2-day release. Basis: 53 requirements reached complete in the 14 days to 2026-11-27, at about 3.9 delivered rules each (the verification's mean), so about 15 rules a day. It is recalibrated after each release from the product rules actually delivered. Rules are counted from the 2026-11-27 rule-by-rule verification (req-verify-1127 batches 1-7) against origin/main 9a5d7e81ed; REQ-2196 counts 7 (seven source types) and REQ-2018 counts 10 (ten native-query sources). Coverage-only gaps are not features and are not planned. 513 and 514 list what their code ships: a requirement belongs to the first release whose branch (tag v0.1.0-alpha.512, origin/release/v0.1.0-alpha.513, origin/main for 514) holds every test named for its delivered rules, plus the requirements v1 recorded as completed in that window; requirements whose delivered tests were already at 512 are in the appendix. From 515: the 78 split requirements (REQ-2283..REQ-2360) and the not-started requirements, ordered in-progress first, then MUST, SHOULD, MAY, then remaining work of shipped features and correctness before new surface (demos last within a priority), dependencies first. 138 requirements, 286 product rules. Replanned 2026-11-29 (maintainer): 513, 514 and 515 are shipped, with the dates their GitHub releases published (US Eastern). 515 lists what its release notes show delivered; a requirement whose delivered rules only partly shipped appears in 515 and its remaining rules, counted as 1, in 516 or later. Every other planned 515 feature moved on under the same capacity rule. 516 opens with 515 known issues as hardening, then the work already on main (paging, graph caps, Writes wording, OData in Query it, entitlement wording), then the plan in the same order, with the entity work last among SHOULD. Cadence is every 2 days from 2026-12-01.",
  "releases": [
   {
    "version": "513",
    "date": "2026-11-27",
-   "status": "converging",
+   "status": "shipped",
    "topics": [
     {
      "topic": "Querying & protocols",
@@ -193,8 +193,8 @@
   },
   {
    "version": "514",
-   "date": "2026-11-29",
-   "status": "on main (cut from main)",
+   "date": "2026-11-28",
+   "status": "shipped",
    "topics": [
     {
      "topic": "Querying & protocols",
@@ -322,41 +322,272 @@
   },
   {
    "version": "515",
-   "date": "2026-12-01",
-   "status": "planned",
-   "planned_rules": 30,
+   "date": "2026-11-29",
+   "status": "shipped",
    "topics": [
     {
      "topic": "Identity & organizations",
      "features": [
       {
-       "req": "REQ-1022",
-       "feature": "Email approvers on new requests",
-       "benefit": "Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 1
-      },
-      {
        "req": "REQ-2290",
        "feature": "Generated break-glass password with forced rotation",
        "benefit": "The emergency admin account cannot be used from a leaked config file or a reused password.",
        "priority": "MUST",
-       "state": "in-progress",
-       "rules": 3
+       "state": "complete"
       },
       {
        "req": "REQ-2291",
        "feature": "Last-platform-admin guard and recovery",
        "benefit": "An installation can never lock itself out of platform administration.",
        "priority": "MUST",
-       "state": "in-progress",
-       "rules": 4
+       "state": "in-progress"
       },
       {
        "req": "REQ-2293",
        "feature": "Audit entry for org deletion",
        "benefit": "Auditors can see who deleted an org and when, after its data is gone.",
+       "priority": "MUST",
+       "state": "in-progress"
+      },
+      {
+       "req": "REQ-2292",
+       "feature": "Mandatory config download on org deletion",
+       "benefit": "No org is deleted without a restorable copy of its configuration.",
+       "priority": "SHOULD",
+       "state": "in-progress"
+      }
+     ]
+    },
+    {
+     "topic": "Engines & performance",
+     "features": [
+      {
+       "req": "REQ-2300",
+       "feature": "Schema-only boot replicas on every engine",
+       "benefit": "Restarts are fast and never re-copy source data.",
+       "priority": "MUST",
+       "state": "complete"
+      }
+     ]
+    },
+    {
+     "topic": "Modeling & naming",
+     "features": [
+      {
+       "req": "REQ-2361",
+       "feature": "One naming authority end to end",
+       "benefit": "Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.",
+       "priority": "MUST",
+       "state": "complete"
+      }
+     ]
+    },
+    {
+     "topic": "Sources",
+     "features": [
+      {
+       "req": "REQ-2335",
+       "feature": "Custom classification kinds",
+       "benefit": "Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.",
+       "priority": "SHOULD",
+       "state": "complete"
+      }
+     ]
+    },
+    {
+     "topic": "Catalog & data products",
+     "features": [
+      {
+       "req": "REQ-2336",
+       "feature": "Contract type check and alias names",
+       "benefit": "Consumers are warned when a source breaks a data contract, and never see physical column names.",
+       "priority": "MUST",
+       "state": "complete"
+      },
+      {
+       "req": "REQ-413",
+       "feature": "Hybrid Discover score",
+       "benefit": "Discover suggestions show a score, key match and confidence together, so the likeliest relationships rank first and coincidences are flagged.",
+       "priority": "SHOULD",
+       "state": "complete"
+      }
+     ]
+    },
+    {
+     "topic": "UI & modeling",
+     "features": [
+      {
+       "req": "REQ-2338",
+       "feature": "One-request ontology graph",
+       "benefit": "Large ontology graphs open in one request.",
+       "priority": "SHOULD",
+       "state": "complete"
+      },
+      {
+       "req": "REQ-2365",
+       "feature": "Read grants cell names the roles",
+       "benefit": "A grants cell names the roles a grant was given to, and a column role list reads as a restriction.",
+       "priority": "SHOULD",
+       "state": "proposed"
+      },
+      {
+       "req": "REQ-2366",
+       "feature": "Detail panels in tabs",
+       "benefit": "A long detail panel, the source panel first, splits into Overview, Settings and Governance tabs instead of one long scroll.",
+       "priority": "SHOULD",
+       "state": "proposed"
+      }
+     ]
+    },
+    {
+     "topic": "Install & ops",
+     "features": [
+      {
+       "req": "REQ-2288",
+       "feature": "Every protocol on secondary nodes",
+       "benefit": "Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.",
+       "priority": "MUST",
+       "state": "in-progress"
+      },
+      {
+       "req": "REQ-2289",
+       "feature": "cert-manager certificates in Helm",
+       "benefit": "Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.",
+       "priority": "MUST",
+       "state": "in-progress"
+      },
+      {
+       "req": "REQ-2316",
+       "feature": "WSL2 network bindings",
+       "benefit": "Windows users on WSL2 reach the UI from their Windows browser without manual port setup.",
+       "priority": "SHOULD",
+       "state": "in-progress"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "version": "516",
+   "date": "2026-12-01",
+   "status": "planned",
+   "planned_rules": 29,
+   "topics": [
+    {
+     "topic": "Querying & protocols",
+     "features": [
+      {
+       "req": "REQ-2167",
+       "feature": "gRPC status codes and server reflection",
+       "benefit": "gRPC clients receive the standard status code for every failure and can discover the service by reflection, so generated clients and tools such as grpcurl work without a proto file.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 3
+      },
+      {
+       "req": "REQ-2167",
+       "feature": "SPARQL conformance",
+       "benefit": "SPARQL tools get the standard answers to the standard query forms, so existing SPARQL clients work unchanged.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 3
+      },
+      {
+       "req": "REQ-2167",
+       "feature": "REST schema, 401 and HEAD",
+       "benefit": "The REST API publishes its schema, answers an unsigned request with 401 and supports HEAD, so REST clients and gateways behave as they do with any standard API.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 3
+      },
+      {
+       "req": "REQ-2252",
+       "feature": "OData and SPARQL in Query it",
+       "benefit": "Query it offers OData for tables and relationships and SPARQL wherever Cypher is offered, so any object opens as a query in any language.",
+       "priority": "SHOULD",
+       "state": "complete",
+       "rules": 0
+      }
+     ]
+    },
+    {
+     "topic": "Modeling & naming",
+     "features": [
+      {
+       "req": "REQ-194",
+       "feature": "Logical names checked on kept-table and command arguments",
+       "benefit": "A table kept by a command call or passed as a command argument is named by its client-facing name and is checked against it, so a mistyped name is refused instead of reading the wrong table.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 2
+      }
+     ]
+    },
+    {
+     "topic": "UI & modeling",
+     "features": [
+      {
+       "req": "REQ-2367",
+       "feature": "Every list pages",
+       "benefit": "A list of thousands of objects pages and stays responsive.",
+       "priority": "MUST",
+       "state": "accepted",
+       "rules": 0
+      },
+      {
+       "req": "REQ-2368",
+       "feature": "Lineage and ontology graph caps",
+       "benefit": "Lineage and ontology graphs draw up to a node cap and say when a selection is larger, with a filter at hand.",
+       "priority": "MUST",
+       "state": "accepted",
+       "rules": 0
+      }
+     ]
+    },
+    {
+     "topic": "Governance & security",
+     "features": [
+      {
+       "req": "REQ-2074",
+       "feature": "Writes wording",
+       "benefit": "A write entry reads as the restriction it is, named Writes, and still needs an entitlement.",
+       "priority": "MUST",
+       "state": "complete",
+       "rules": 0
+      },
+      {
+       "req": "REQ-2219",
+       "feature": "Entitlements wording",
+       "benefit": "The screens and messages for per-person entitlements use the same words as roles and grants.",
+       "priority": "SHOULD",
+       "state": "complete",
+       "rules": 0
+      }
+     ]
+    },
+    {
+     "topic": "Identity & organizations",
+     "features": [
+      {
+       "req": "REQ-2291",
+       "feature": "Last-platform-admin guard and recovery: remaining rules",
+       "benefit": "An installation can never lock itself out of platform administration.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 1
+      },
+      {
+       "req": "REQ-2293",
+       "feature": "Audit entry for org deletion: remaining rules",
+       "benefit": "Auditors can see who deleted an org and when, after its data is gone.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 1
+      },
+      {
+       "req": "REQ-1022",
+       "feature": "Email approvers on new requests",
+       "benefit": "Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.",
        "priority": "MUST",
        "state": "in-progress",
        "rules": 1
@@ -367,16 +598,8 @@
      "topic": "Install & ops",
      "features": [
       {
-       "req": "REQ-1459",
-       "feature": "High availability as published recovery time",
-       "benefit": "Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 3
-      },
-      {
        "req": "REQ-2288",
-       "feature": "Every protocol on secondary nodes",
+       "feature": "Every protocol on secondary nodes: remaining rules",
        "benefit": "Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.",
        "priority": "MUST",
        "state": "in-progress",
@@ -384,11 +607,19 @@
       },
       {
        "req": "REQ-2289",
-       "feature": "cert-manager certificates in Helm",
+       "feature": "cert-manager certificates in Helm: remaining rules",
        "benefit": "Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.",
        "priority": "MUST",
        "state": "in-progress",
        "rules": 1
+      },
+      {
+       "req": "REQ-1459",
+       "feature": "High availability as published recovery time",
+       "benefit": "Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 3
       }
      ]
     },
@@ -402,14 +633,6 @@
        "priority": "MUST",
        "state": "in-progress",
        "rules": 1
-      },
-      {
-       "req": "REQ-2300",
-       "feature": "Schema-only boot replicas on every engine",
-       "benefit": "Restarts are fast and never re-copy source data.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 2
       },
       {
        "req": "REQ-2307",
@@ -470,7 +693,15 @@
        "rules": 1
       }
      ]
-    },
+    }
+   ]
+  },
+  {
+   "version": "517",
+   "date": "2026-12-03",
+   "status": "planned",
+   "planned_rules": 29,
+   "topics": [
     {
      "topic": "Governance & security",
      "features": [
@@ -489,29 +720,25 @@
        "priority": "MUST",
        "state": "in-progress",
        "rules": 1
+      },
+      {
+       "req": "REQ-2323",
+       "feature": "Generated files always in the org folder",
+       "benefit": "One org's generated code and data never land where another org's process can read them.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 2
+      },
+      {
+       "req": "REQ-2342",
+       "feature": "Metric ownership by domain",
+       "benefit": "Each metric has an accountable owner, and only they or an org admin change it.",
+       "priority": "MUST",
+       "state": "in-progress",
+       "rules": 1
       }
      ]
     },
-    {
-     "topic": "Modeling & naming",
-     "features": [
-      {
-       "req": "REQ-2361",
-       "feature": "One naming authority end to end",
-       "benefit": "Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.",
-       "priority": "MUST",
-       "state": "in-progress"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "version": "516",
-   "date": "2026-12-03",
-   "status": "planned",
-   "planned_rules": 28,
-   "topics": [
     {
      "topic": "Querying & protocols",
      "features": [
@@ -550,27 +777,6 @@
      ]
     },
     {
-     "topic": "Governance & security",
-     "features": [
-      {
-       "req": "REQ-2323",
-       "feature": "Generated files always in the org folder",
-       "benefit": "One org's generated code and data never land where another org's process can read them.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 2
-      },
-      {
-       "req": "REQ-2342",
-       "feature": "Metric ownership by domain",
-       "benefit": "Each metric has an accountable owner, and only they or an org admin change it.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 1
-      }
-     ]
-    },
-    {
      "topic": "Catalog & data products",
      "features": [
       {
@@ -580,14 +786,6 @@
        "priority": "MUST",
        "state": "in-progress",
        "rules": 1
-      },
-      {
-       "req": "REQ-2336",
-       "feature": "Contract type check and alias names",
-       "benefit": "Consumers are warned when a source breaks a data contract, and never see physical column names.",
-       "priority": "MUST",
-       "state": "in-progress",
-       "rules": 2
       },
       {
        "req": "REQ-2340",
@@ -613,6 +811,45 @@
      ]
     },
     {
+     "topic": "UI & modeling",
+     "features": [
+      {
+       "req": "REQ-2368",
+       "feature": "Graph scaling to 5,000 nodes",
+       "benefit": "Graphs stay responsive as they grow toward 5,000 nodes, each graph type held to its measured cap.",
+       "priority": "MUST",
+       "state": "accepted",
+       "rules": 2
+      }
+     ]
+    },
+    {
+     "topic": "Identity & organizations",
+     "features": [
+      {
+       "req": "REQ-2292",
+       "feature": "Mandatory config download on org deletion: remaining rules",
+       "benefit": "No org is deleted without a restorable copy of its configuration.",
+       "priority": "SHOULD",
+       "state": "in-progress",
+       "rules": 1
+      }
+     ]
+    },
+    {
+     "topic": "Install & ops",
+     "features": [
+      {
+       "req": "REQ-2316",
+       "feature": "WSL2 network bindings: remaining rules",
+       "benefit": "Windows users on WSL2 reach the UI from their Windows browser without manual port setup.",
+       "priority": "SHOULD",
+       "state": "in-progress",
+       "rules": 1
+      }
+     ]
+    },
+    {
      "topic": "Engines & performance",
      "features": [
       {
@@ -632,7 +869,15 @@
        "rules": 1
       }
      ]
-    },
+    }
+   ]
+  },
+  {
+   "version": "518",
+   "date": "2026-12-05",
+   "status": "planned",
+   "planned_rules": 29,
+   "topics": [
     {
      "topic": "Install & ops",
      "features": [
@@ -643,33 +888,7 @@
        "priority": "SHOULD",
        "state": "in-progress",
        "rules": 2
-      }
-     ]
-    },
-    {
-     "topic": "Identity & organizations",
-     "features": [
-      {
-       "req": "REQ-2292",
-       "feature": "Mandatory config download on org deletion",
-       "benefit": "No org is deleted without a restorable copy of its configuration.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 3
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "version": "517",
-   "date": "2026-12-05",
-   "status": "planned",
-   "planned_rules": 30,
-   "topics": [
-    {
-     "topic": "Install & ops",
-     "features": [
+      },
       {
        "req": "REQ-2295",
        "feature": "Ops trend, usage and freshness reports",
@@ -690,14 +909,6 @@
        "req": "REQ-2315",
        "feature": "Helm values schema",
        "benefit": "A wrong Helm value fails at install with a clear message instead of a broken deployment.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
-      },
-      {
-       "req": "REQ-2316",
-       "feature": "WSL2 network bindings",
-       "benefit": "Windows users on WSL2 reach the UI from their Windows browser without manual port setup.",
        "priority": "SHOULD",
        "state": "in-progress",
        "rules": 1
@@ -834,7 +1045,15 @@
        "rules": 1
       }
      ]
-    },
+    }
+   ]
+  },
+  {
+   "version": "519",
+   "date": "2026-12-07",
+   "status": "planned",
+   "planned_rules": 24,
+   "topics": [
     {
      "topic": "AI assistance",
      "features": [
@@ -845,17 +1064,17 @@
        "priority": "SHOULD",
        "state": "in-progress",
        "rules": 2
+      },
+      {
+       "req": "REQ-2339",
+       "feature": "Found terms to relationships",
+       "benefit": "Terms found in a document turn into model relationships in one step.",
+       "priority": "SHOULD",
+       "state": "in-progress",
+       "rules": 1
       }
      ]
-    }
-   ]
-  },
-  {
-   "version": "518",
-   "date": "2026-12-07",
-   "status": "planned",
-   "planned_rules": 24,
-   "topics": [
+    },
     {
      "topic": "Sources",
      "features": [
@@ -871,14 +1090,6 @@
        "req": "REQ-2328",
        "feature": "Registered remote hosts for code sources",
        "benefit": "Code sources run on the customer's own machines, close to their data.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
-      },
-      {
-       "req": "REQ-2335",
-       "feature": "Custom classification kinds",
-       "benefit": "Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.",
        "priority": "SHOULD",
        "state": "in-progress",
        "rules": 1
@@ -924,14 +1135,6 @@
        "priority": "SHOULD",
        "state": "in-progress",
        "rules": 2
-      },
-      {
-       "req": "REQ-2338",
-       "feature": "One-request ontology graph",
-       "benefit": "Large ontology graphs open in one request.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
       }
      ]
     },
@@ -955,24 +1158,11 @@
        "rules": 2
       }
      ]
-    },
-    {
-     "topic": "AI assistance",
-     "features": [
-      {
-       "req": "REQ-2339",
-       "feature": "Found terms to relationships",
-       "benefit": "Terms found in a document turn into model relationships in one step.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
-      }
-     ]
     }
    ]
   },
   {
-   "version": "519",
+   "version": "520",
    "date": "2026-12-09",
    "status": "planned",
    "planned_rules": 30,
@@ -1067,7 +1257,7 @@
    ]
   },
   {
-   "version": "520",
+   "version": "521",
    "date": "2026-12-11",
    "status": "planned",
    "planned_rules": 30,
@@ -1088,14 +1278,6 @@
        "feature": "HTML lists read as tables",
        "benefit": "Bulleted and numbered lists on web pages become tables, widening what a file source can read.",
        "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
-      },
-      {
-       "req": "REQ-2304",
-       "feature": "Visible discovery failures",
-       "benefit": "Admins see why no tables were discovered instead of an empty list.",
-       "priority": "MAY",
        "state": "in-progress",
        "rules": 1
       },
@@ -1197,6 +1379,19 @@
      ]
     },
     {
+     "topic": "Identity & organizations",
+     "features": [
+      {
+       "req": "REQ-2346",
+       "feature": "Role members from SCIM, LDAP, Graph and Google",
+       "benefit": "Reviews and reports see who actually holds a role, whatever system manages membership.",
+       "priority": "SHOULD",
+       "state": "in-progress",
+       "rules": 1
+      }
+     ]
+    },
+    {
      "topic": "Governance & security",
      "features": [
       {
@@ -1251,10 +1446,10 @@
    ]
   },
   {
-   "version": "521",
+   "version": "522",
    "date": "2026-12-13",
    "status": "planned",
-   "planned_rules": 30,
+   "planned_rules": 29,
    "topics": [
     {
      "topic": "Sources",
@@ -1287,14 +1482,6 @@
        "priority": "SHOULD",
        "state": "accepted",
        "rules": 3
-      },
-      {
-       "req": "REQ-2346",
-       "feature": "Role members from SCIM, LDAP, Graph and Google",
-       "benefit": "Reviews and reports see who actually holds a role, whatever system manages membership.",
-       "priority": "SHOULD",
-       "state": "in-progress",
-       "rules": 1
       }
      ]
     },
@@ -1377,7 +1564,7 @@
    ]
   },
   {
-   "version": "522",
+   "version": "523",
    "date": "2026-12-15",
    "status": "planned",
    "planned_rules": 28,
@@ -1529,7 +1716,7 @@
    ]
   },
   {
-   "version": "523",
+   "version": "524",
    "date": "2026-12-17",
    "status": "planned",
    "planned_rules": 30,
@@ -1621,10 +1808,10 @@
    ]
   },
   {
-   "version": "524",
+   "version": "525",
    "date": "2026-12-19",
    "status": "planned",
-   "planned_rules": 26,
+   "planned_rules": 25,
    "topics": [
     {
      "topic": "UI & modeling",
@@ -1681,38 +1868,6 @@
        "priority": "SHOULD",
        "state": "accepted",
        "rules": 1
-      },
-      {
-       "req": "REQ-2306",
-       "feature": "Twelve SaaS brands over OpenAPI",
-       "benefit": "Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.",
-       "priority": "MAY",
-       "state": "accepted",
-       "rules": 1
-      },
-      {
-       "req": "REQ-1664",
-       "feature": "Custom Great Expectations checks as commands",
-       "benefit": "Teams extend quality checks with their own Python functions through the same governed command surface.",
-       "priority": "MAY",
-       "state": "accepted",
-       "rules": 1
-      },
-      {
-       "req": "REQ-2264",
-       "feature": "Marquez source",
-       "benefit": "Lineage held in Marquez is queryable through its public API.",
-       "priority": "MAY",
-       "state": "accepted",
-       "rules": 1
-      },
-      {
-       "req": "REQ-2276",
-       "feature": "Databricks catalog functions and models",
-       "benefit": "Unity Catalog functions and MLflow models are offered as governed functions.",
-       "priority": "MAY",
-       "state": "accepted",
-       "rules": 1
       }
      ]
     },
@@ -1734,6 +1889,14 @@
        "priority": "SHOULD",
        "state": "accepted",
        "rules": 1
+      },
+      {
+       "req": "REQ-2281",
+       "feature": "Entity resolution from tags",
+       "benefit": "A shared map of which records across sources refer to the same thing, built from tags and kept in the Entities domain.",
+       "priority": "SHOULD",
+       "state": "accepted",
+       "rules": 8
       }
      ]
     },
@@ -1777,6 +1940,72 @@
        "feature": "Wildfire exposure demo",
        "benefit": "Shows insured value inside this week's wildfire perimeter and which policyholders to call first.",
        "priority": "SHOULD",
+       "state": "accepted",
+       "rules": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "version": "526",
+   "date": "2026-12-21",
+   "status": "planned",
+   "planned_rules": 16,
+   "topics": [
+    {
+     "topic": "Modeling & semantic layer",
+     "features": [
+      {
+       "req": "REQ-2282",
+       "feature": "Entities found in text",
+       "benefit": "Sales notes link to the products they mention and a policy links to the tables it governs, searched only where tagged.",
+       "priority": "SHOULD",
+       "state": "accepted",
+       "rules": 6
+      }
+     ]
+    },
+    {
+     "topic": "Sources",
+     "features": [
+      {
+       "req": "REQ-2304",
+       "feature": "Visible discovery failures",
+       "benefit": "Admins see why no tables were discovered instead of an empty list.",
+       "priority": "MAY",
+       "state": "in-progress",
+       "rules": 1
+      },
+      {
+       "req": "REQ-2306",
+       "feature": "Twelve SaaS brands over OpenAPI",
+       "benefit": "Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.",
+       "priority": "MAY",
+       "state": "accepted",
+       "rules": 1
+      },
+      {
+       "req": "REQ-1664",
+       "feature": "Custom Great Expectations checks as commands",
+       "benefit": "Teams extend quality checks with their own Python functions through the same governed command surface.",
+       "priority": "MAY",
+       "state": "accepted",
+       "rules": 1
+      },
+      {
+       "req": "REQ-2264",
+       "feature": "Marquez source",
+       "benefit": "Lineage held in Marquez is queryable through its public API.",
+       "priority": "MAY",
+       "state": "accepted",
+       "rules": 1
+      },
+      {
+       "req": "REQ-2276",
+       "feature": "Databricks catalog functions and models",
+       "benefit": "Unity Catalog functions and MLflow models are offered as governed functions.",
+       "priority": "MAY",
        "state": "accepted",
        "rules": 1
       }

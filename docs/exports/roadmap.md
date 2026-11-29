@@ -2,24 +2,26 @@
 
 > Generated from `docs/arch/release-plan.json` by `scripts/gen_roadmap.py`. Do not hand-edit.
 
-One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are publish dates; planned releases are not committed.
+One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.526. Dates are publish dates; planned releases are not committed.
 
 | Release | Date | Status | Requirements | Product rules |
 |---|---|---|---|---|
-| 513 | 2026-11-27 | converging | 18 | shipped |
-| 514 | 2026-11-29 | on main (cut from main) | 12 | shipped |
-| 515 | 2026-12-01 | planned | 18 | 30 |
-| 516 | 2026-12-03 | planned | 14 | 28 |
-| 517 | 2026-12-05 | planned | 17 | 30 |
-| 518 | 2026-12-07 | planned | 11 | 24 |
-| 519 | 2026-12-09 | planned | 9 | 30 |
-| 520 | 2026-12-11 | planned | 17 | 30 |
-| 521 | 2026-12-13 | planned | 11 | 30 |
-| 522 | 2026-12-15 | planned | 13 | 28 |
-| 523 | 2026-12-17 | planned | 8 | 30 |
-| 524 | 2026-12-19 | planned | 21 | 26 |
+| 513 | 2026-11-27 | shipped | 18 | shipped |
+| 514 | 2026-11-28 | shipped | 12 | shipped |
+| 515 | 2026-11-29 | shipped | 15 | shipped |
+| 516 | 2026-12-01 | planned | 22 | 29 |
+| 517 | 2026-12-03 | planned | 16 | 29 |
+| 518 | 2026-12-05 | planned | 16 | 29 |
+| 519 | 2026-12-07 | planned | 10 | 24 |
+| 520 | 2026-12-09 | planned | 9 | 30 |
+| 521 | 2026-12-11 | planned | 17 | 30 |
+| 522 | 2026-12-13 | planned | 10 | 29 |
+| 523 | 2026-12-15 | planned | 13 | 28 |
+| 524 | 2026-12-17 | planned | 8 | 30 |
+| 525 | 2026-12-19 | planned | 14 | 25 |
+| 526 | 2026-12-21 | planned | 10 | 16 |
 
-## v0.1.0-alpha.513: 2026-11-27 (converging)
+## v0.1.0-alpha.513: 2026-11-27 (shipped)
 
 ### Querying & protocols
 
@@ -72,7 +74,7 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 
 - **REQ-194** Names across the whole data estate [MUST] [complete] — Every admitted object, export and grounded column term gets a checked, clash-free name, and only the worker that changed the model rewrites the names, so names stay consistent as the model grows.
 
-## v0.1.0-alpha.514: 2026-11-29 (on main (cut from main))
+## v0.1.0-alpha.514: 2026-11-28 (shipped)
 
 > Provisa's GitHub organization becomes simpleishard-llc with this release: the repository, release assets and container images (ghcr.io/simpleishard-llc) move there (maintainer 2026-11-27).
 
@@ -109,25 +111,82 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2278** Column rules by tag or classification [MUST] [complete] — One rule hides or masks every column carrying a tag such as PII, wherever it appears, instead of maintaining rules column by column.
 - **REQ-2279** Template fakes for JSON columns [SHOULD] [complete] — Masked JSON columns return realistic fake objects with the right shape, so test and demo environments work without real personal data.
 
-## v0.1.0-alpha.515: 2026-12-01 (planned)
+## v0.1.0-alpha.515: 2026-11-29 (shipped)
 
 ### Identity & organizations
 
-- **REQ-1022** Email approvers on new requests [MUST] [in-progress] — Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.
-- **REQ-2290** Generated break-glass password with forced rotation [MUST] [in-progress] — The emergency admin account cannot be used from a leaked config file or a reused password.
+- **REQ-2290** Generated break-glass password with forced rotation [MUST] [complete] — The emergency admin account cannot be used from a leaked config file or a reused password.
 - **REQ-2291** Last-platform-admin guard and recovery [MUST] [in-progress] — An installation can never lock itself out of platform administration.
 - **REQ-2293** Audit entry for org deletion [MUST] [in-progress] — Auditors can see who deleted an org and when, after its data is gone.
+- **REQ-2292** Mandatory config download on org deletion [SHOULD] [in-progress] — No org is deleted without a restorable copy of its configuration.
+
+### Engines & performance
+
+- **REQ-2300** Schema-only boot replicas on every engine [MUST] [complete] — Restarts are fast and never re-copy source data.
+
+### Modeling & naming
+
+- **REQ-2361** One naming authority end to end [MUST] [complete] — Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.
+
+### Sources
+
+- **REQ-2335** Custom classification kinds [SHOULD] [complete] — Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.
+
+### Catalog & data products
+
+- **REQ-2336** Contract type check and alias names [MUST] [complete] — Consumers are warned when a source breaks a data contract, and never see physical column names.
+- **REQ-413** Hybrid Discover score [SHOULD] [complete] — Discover suggestions show a score, key match and confidence together, so the likeliest relationships rank first and coincidences are flagged.
+
+### UI & modeling
+
+- **REQ-2338** One-request ontology graph [SHOULD] [complete] — Large ontology graphs open in one request.
+- **REQ-2365** Read grants cell names the roles [SHOULD] [proposed] — A grants cell names the roles a grant was given to, and a column role list reads as a restriction.
+- **REQ-2366** Detail panels in tabs [SHOULD] [proposed] — A long detail panel, the source panel first, splits into Overview, Settings and Governance tabs instead of one long scroll.
 
 ### Install & ops
 
-- **REQ-1459** High availability as published recovery time [MUST] [in-progress] — Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.
 - **REQ-2288** Every protocol on secondary nodes [MUST] [in-progress] — Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.
 - **REQ-2289** cert-manager certificates in Helm [MUST] [in-progress] — Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.
+- **REQ-2316** WSL2 network bindings [SHOULD] [in-progress] — Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
+
+## v0.1.0-alpha.516: 2026-12-01 (planned)
+
+### Querying & protocols
+
+- **REQ-2167** gRPC status codes and server reflection [MUST] [in-progress] — gRPC clients receive the standard status code for every failure and can discover the service by reflection, so generated clients and tools such as grpcurl work without a proto file.
+- **REQ-2167** SPARQL conformance [MUST] [in-progress] — SPARQL tools get the standard answers to the standard query forms, so existing SPARQL clients work unchanged.
+- **REQ-2167** REST schema, 401 and HEAD [MUST] [in-progress] — The REST API publishes its schema, answers an unsigned request with 401 and supports HEAD, so REST clients and gateways behave as they do with any standard API.
+- **REQ-2252** OData and SPARQL in Query it [SHOULD] [complete] — Query it offers OData for tables and relationships and SPARQL wherever Cypher is offered, so any object opens as a query in any language.
+
+### Modeling & naming
+
+- **REQ-194** Logical names checked on kept-table and command arguments [MUST] [in-progress] — A table kept by a command call or passed as a command argument is named by its client-facing name and is checked against it, so a mistyped name is refused instead of reading the wrong table.
+
+### UI & modeling
+
+- **REQ-2367** Every list pages [MUST] [accepted] — A list of thousands of objects pages and stays responsive.
+- **REQ-2368** Lineage and ontology graph caps [MUST] [accepted] — Lineage and ontology graphs draw up to a node cap and say when a selection is larger, with a filter at hand.
+
+### Governance & security
+
+- **REQ-2074** Writes wording [MUST] [complete] — A write entry reads as the restriction it is, named Writes, and still needs an entitlement.
+- **REQ-2219** Entitlements wording [SHOULD] [complete] — The screens and messages for per-person entitlements use the same words as roles and grants.
+
+### Identity & organizations
+
+- **REQ-2291** Last-platform-admin guard and recovery: remaining rules [MUST] [in-progress] — An installation can never lock itself out of platform administration.
+- **REQ-2293** Audit entry for org deletion: remaining rules [MUST] [in-progress] — Auditors can see who deleted an org and when, after its data is gone.
+- **REQ-1022** Email approvers on new requests [MUST] [in-progress] — Approvers get an email with approve and deny links when a creation request is raised, so requests do not sit unseen.
+
+### Install & ops
+
+- **REQ-2288** Every protocol on secondary nodes: remaining rules [MUST] [in-progress] — Clients on pgwire, Bolt, gRPC or MCP are load-balanced across every node of a cluster.
+- **REQ-2289** cert-manager certificates in Helm: remaining rules [MUST] [in-progress] — Kubernetes operators get certificates issued and renewed automatically instead of managing TLS Secrets by hand.
+- **REQ-1459** High availability as published recovery time [MUST] [in-progress] — Every tier gets a stated recovery time in minutes, so buyers can plan around it without paying for an HA upgrade.
 
 ### Engines & performance
 
 - **REQ-2284** Tier-keyed Trino resource groups [MUST] [in-progress] — Higher tiers get more concurrency and memory on shared Trino, so paying tenants are not throttled like free ones.
-- **REQ-2300** Schema-only boot replicas on every engine [MUST] [in-progress] — Restarts are fast and never re-copy source data.
 - **REQ-2307** Edit conflicts and one reconcile path [MUST] [in-progress] — Two admins can no longer silently overwrite each other's model edits.
 
 ### Catalog & data products
@@ -141,16 +200,14 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2299** Present-and-inert environment state [MUST] [in-progress] — Admins see at a glance which environments still need data bindings.
 - **REQ-2308** Model store owns every write [MUST] [in-progress] — Every model change is versioned and synced the same way, whatever was edited.
 
+## v0.1.0-alpha.517: 2026-12-03 (planned)
+
 ### Governance & security
 
 - **REQ-2302** Complete typed engine authorization [MUST] [in-progress] — No engine statement runs without a verified authorization, closing the last ungoverned paths.
 - **REQ-2319** Public metrics [MUST] [in-progress] — Company-wide metrics are defined once and visible to every domain.
-
-### Modeling & naming
-
-- **REQ-2361** One naming authority end to end [MUST] [in-progress] — Names suggested before saving and names shown after saving come from one place, so a table or relationship is called the same thing in the UI, the API and every query language.
-
-## v0.1.0-alpha.516: 2026-12-03 (planned)
+- **REQ-2323** Generated files always in the org folder [MUST] [in-progress] — One org's generated code and data never land where another org's process can read them.
+- **REQ-2342** Metric ownership by domain [MUST] [in-progress] — Each metric has an accountable owner, and only they or an org admin change it.
 
 ### Querying & protocols
 
@@ -159,42 +216,40 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2352** Polyfill provenance and hint rows [MUST] [in-progress] — Buyers see where each PostgreSQL equivalence was verified and which source-specific hints apply.
 - **REQ-1987** Shared named types on every surface [SHOULD] [in-progress] — Nested objects and enums appear as named, reused types in GraphQL and gRPC, so generated client code stays small and stable.
 
-### Governance & security
-
-- **REQ-2323** Generated files always in the org folder [MUST] [in-progress] — One org's generated code and data never land where another org's process can read them.
-- **REQ-2342** Metric ownership by domain [MUST] [in-progress] — Each metric has an accountable owner, and only they or an org admin change it.
-
 ### Catalog & data products
 
 - **REQ-2330** Alation export target [MUST] [in-progress] — Alation customers get Provisa's model in their catalog like the other supported catalogs.
-- **REQ-2336** Contract type check and alias names [MUST] [in-progress] — Consumers are warned when a source breaks a data contract, and never see physical column names.
 - **REQ-2340** Role and column requests; suggestion outcomes [MUST] [in-progress] — Buyers ask for the role and columns they need in one form and see what was decided.
 
 ### Demos & website
 
 - **REQ-2286** Contact-sales form [MUST] [in-progress] — Enterprise prospects reach sales from the site without needing a mail client.
 
+### UI & modeling
+
+- **REQ-2368** Graph scaling to 5,000 nodes [MUST] [accepted] — Graphs stay responsive as they grow toward 5,000 nodes, each graph type held to its measured cap.
+
+### Identity & organizations
+
+- **REQ-2292** Mandatory config download on org deletion: remaining rules [SHOULD] [in-progress] — No org is deleted without a restorable copy of its configuration.
+
+### Install & ops
+
+- **REQ-2316** WSL2 network bindings: remaining rules [SHOULD] [in-progress] — Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
+
 ### Engines & performance
 
 - **REQ-1042** Separate interactive and batch workloads [SHOULD] [in-progress] — Materialized-view refreshes cannot slow interactive queries.
 - **REQ-2283** Opt out of view answers per request [SHOULD] [in-progress] — An analyst who needs the live base-table answer bypasses pre-aggregated views for one query without changing the model.
 
+## v0.1.0-alpha.518: 2026-12-05 (planned)
+
 ### Install & ops
 
 - **REQ-2285** Single-node Trino and queue-aware autoscaling [SHOULD] [in-progress] — A small Helm install runs Trino in one pod, and larger ones add workers when queries queue, not only when CPU is busy.
-
-### Identity & organizations
-
-- **REQ-2292** Mandatory config download on org deletion [SHOULD] [in-progress] — No org is deleted without a restorable copy of its configuration.
-
-## v0.1.0-alpha.517: 2026-12-05 (planned)
-
-### Install & ops
-
 - **REQ-2295** Ops trend, usage and freshness reports [SHOULD] [in-progress] — Operators see trends, resource use and data freshness in built-in reports instead of ad-hoc log queries.
 - **REQ-2314** Prometheus metrics and cluster health [SHOULD] [in-progress] — Operators monitor Provisa in their existing Prometheus and OpenTelemetry stack.
 - **REQ-2315** Helm values schema [SHOULD] [in-progress] — A wrong Helm value fails at install with a clear message instead of a broken deployment.
-- **REQ-2316** WSL2 network bindings [SHOULD] [in-progress] — Windows users on WSL2 reach the UI from their Windows browser without manual port setup.
 
 ### Modeling & semantic layer
 
@@ -229,17 +284,17 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 
 - **REQ-2322** Deprecate metrics, roles and row rules [SHOULD] [in-progress] — Teams retire any model object with a warning period, not only tables and columns.
 
+## v0.1.0-alpha.519: 2026-12-07 (planned)
+
 ### AI assistance
 
 - **REQ-2324** Sandbox and daily assistant budgets [SHOULD] [in-progress] — Trial assistant use has a hard, visible spending cap.
-
-## v0.1.0-alpha.518: 2026-12-07 (planned)
+- **REQ-2339** Found terms to relationships [SHOULD] [in-progress] — Terms found in a document turn into model relationships in one step.
 
 ### Sources
 
 - **REQ-2327** Jira Data Center [SHOULD] [in-progress] — Self-hosted Jira shops query issues the same way Cloud users do.
 - **REQ-2328** Registered remote hosts for code sources [SHOULD] [in-progress] — Code sources run on the customer's own machines, close to their data.
-- **REQ-2335** Custom classification kinds [SHOULD] [in-progress] — Organizations detect their own identifiers, such as employee ids, the way built-in kinds are detected.
 - **REQ-2343** Teradata, Db2, Vertica, Netezza, Informix, Sybase, Spanner sources [SHOULD] [in-progress] — Enterprises with legacy warehouses query them directly beside modern sources.
 
 ### Catalog & data products
@@ -250,18 +305,13 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 ### UI & modeling
 
 - **REQ-2332** Ontology graph export; focus carried to queries [SHOULD] [in-progress] — Teams take the governed ontology into other RDF tools and keep their focus when moving to a query.
-- **REQ-2338** One-request ontology graph [SHOULD] [in-progress] — Large ontology graphs open in one request.
 
 ### Modeling & semantic layer
 
 - **REQ-2334** owl:sameAs and Purview term roles [SHOULD] [in-progress] — Ontology counts are per real-world entity, and Purview shows each term's role.
 - **REQ-2341** Workbook row citations; uncited passages [SHOULD] [in-progress] — Citations to spreadsheets stay correct as the sheet changes.
 
-### AI assistance
-
-- **REQ-2339** Found terms to relationships [SHOULD] [in-progress] — Terms found in a document turn into model relationships in one step.
-
-## v0.1.0-alpha.519: 2026-12-09 (planned)
+## v0.1.0-alpha.520: 2026-12-09 (planned)
 
 ### Governance & security
 
@@ -281,13 +331,12 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2355** Sync schedules, webhooks and full take-from-catalog [SHOULD] [in-progress] — Catalog and Provisa stay in step on a schedule, with differences decided by people or the customer's own workflow.
 - **REQ-2356** Restore on re-register; retired-link findings [SHOULD] [in-progress] — Undoing a removal keeps history and links, and broken references are found, not discovered by users.
 
-## v0.1.0-alpha.520: 2026-12-11 (planned)
+## v0.1.0-alpha.521: 2026-12-11 (planned)
 
 ### Sources
 
 - **REQ-454** Identical remote-schema handling for all adapters [SHOULD] [in-progress] — GraphQL, gRPC and OpenAPI sources classify and register operations the same way, so behavior is predictable across source types.
 - **REQ-2186** HTML lists read as tables [SHOULD] [in-progress] — Bulleted and numbered lists on web pages become tables, widening what a file source can read.
-- **REQ-2304** Visible discovery failures [MAY] [in-progress] — Admins see why no tables were discovered instead of an empty list.
 - **REQ-2254** Shared pgwire-calcite runtime [MUST] [accepted] — The Calcite connector runtime loads once and is shared by every pgwire server, cutting memory and start time per source.
 - **REQ-2255** pgwire-calcite protocol parity [MUST] [accepted] — Sources reached through Calcite report column sizes and types like Provisa's own server, so SQL tools display them correctly.
 - **REQ-2256** Calcite dialect fixes at the source [MUST] [accepted] — SQL sent to JDBC sources is fixed in the Calcite dialect, so every source on that dialect benefits.
@@ -308,6 +357,10 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2325** Customer 360 demo: match quality and a second question [SHOULD] [in-progress] — Prospects see entity-resolution quality measured, not asserted.
 - **REQ-2326** OSV data in the vulnerabilities demo [SHOULD] [in-progress] — The demo answers exposure questions with real public vulnerability data.
 
+### Identity & organizations
+
+- **REQ-2346** Role members from SCIM, LDAP, Graph and Google [SHOULD] [in-progress] — Reviews and reports see who actually holds a role, whatever system manages membership.
+
 ### Governance & security
 
 - **REQ-1060** Rate and cost caps on public endpoints [MUST] [accepted] — Published anonymous endpoints have the tightest limits, so a public data portal cannot run up engine costs or be abused.
@@ -324,7 +377,7 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 
 - **REQ-2181** Buyer view of a data product [MUST] [accepted] — A user who cannot yet read a product sees what it offers and how to request it, which turns the catalog into a self-serve storefront.
 
-## v0.1.0-alpha.521: 2026-12-13 (planned)
+## v0.1.0-alpha.522: 2026-12-13 (planned)
 
 ### Sources
 
@@ -334,7 +387,6 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 ### Identity & organizations
 
 - **REQ-1251** Approve or deny org join requests [SHOULD] [accepted] — Org admins approve people who ask to join, so teams onboard colleagues without a support ticket.
-- **REQ-2346** Role members from SCIM, LDAP, Graph and Google [SHOULD] [in-progress] — Reviews and reports see who actually holds a role, whatever system manages membership.
 
 ### Environments & change control
 
@@ -355,7 +407,7 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2210** Access requests from the catalog [SHOULD] [accepted] — Users ask for a table or column they found, and the request becomes a reviewed grant.
 - **REQ-2211** Effective-access explainer [SHOULD] [accepted] — Admins see exactly what a set of roles and session values can read and why, answering access questions in seconds.
 
-## v0.1.0-alpha.522: 2026-12-15 (planned)
+## v0.1.0-alpha.523: 2026-12-15 (planned)
 
 ### Querying & protocols
 
@@ -394,7 +446,7 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-1872** Engine discover() introspection fix [SHOULD] [accepted] — Source introspection through each engine returns complete table lists.
 - **REQ-1941** Copy or move a table to another source [SHOULD] [accepted] — A table is copied under governance to another source, for migrations or offloading.
 
-## v0.1.0-alpha.523: 2026-12-17 (planned)
+## v0.1.0-alpha.524: 2026-12-17 (planned)
 
 ### Catalog & data products
 
@@ -416,7 +468,7 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 
 - **REQ-2169** Drivers for sources, engines and secrets [SHOULD] [accepted] — Every built-in implementation is a driver, so partners extend Provisa the same way.
 
-## v0.1.0-alpha.524: 2026-12-19 (planned)
+## v0.1.0-alpha.525: 2026-12-19 (planned)
 
 ### UI & modeling
 
@@ -429,15 +481,12 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2274** Spark change data [SHOULD] [accepted] — Inserts, updates and deletes on Delta and Iceberg tables are served as change data for downstream sync.
 - **REQ-2275** Spark procedures as commands [SHOULD] [accepted] — Maintenance such as compaction and snapshot expiry runs as governed commands from Provisa.
 - **REQ-2280** OneDrive and Google Drive file crawling [SHOULD] [accepted] — Hosted and server installs read files straight from OneDrive and Google Drive, with no desktop sync client.
-- **REQ-2306** Twelve SaaS brands over OpenAPI [MAY] [accepted] — Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.
-- **REQ-1664** Custom Great Expectations checks as commands [MAY] [accepted] — Teams extend quality checks with their own Python functions through the same governed command surface.
-- **REQ-2264** Marquez source [MAY] [accepted] — Lineage held in Marquez is queryable through its public API.
-- **REQ-2276** Databricks catalog functions and models [MAY] [accepted] — Unity Catalog functions and MLflow models are offered as governed functions.
 
 ### Modeling & semantic layer
 
 - **REQ-2281** Entity resolution from tags [SHOULD] [accepted] — Records that refer to the same customer or product across sources are linked in one shared map, so cross-source questions return one answer per entity.
 - **REQ-2282** Entities found in text [SHOULD] [accepted] — Notes and documents link to the products and tables they mention, so unstructured text joins structured data.
+- **REQ-2281** Entity resolution from tags [SHOULD] [accepted] — A shared map of which records across sources refer to the same thing, built from tags and kept in the Entities domain.
 
 ### Demos & website
 
@@ -446,6 +495,20 @@ One release every 2 days, from v0.1.0-alpha.513 to v0.1.0-alpha.524. Dates are p
 - **REQ-2220** Masked-column request demo [SHOULD] [accepted] — Shows an analyst seeing why a column is masked, requesting it, and getting a governed grant.
 - **REQ-2232** dbt project demo [SHOULD] [accepted] — Shows a dbt project governed by role with lineage, unchanged.
 - **REQ-2250** Wildfire exposure demo [SHOULD] [accepted] — Shows insured value inside this week's wildfire perimeter and which policyholders to call first.
+
+## v0.1.0-alpha.526: 2026-12-21 (planned)
+
+### Modeling & semantic layer
+
+- **REQ-2282** Entities found in text [SHOULD] [accepted] — Sales notes link to the products they mention and a policy links to the tables it governs, searched only where tagged.
+
+### Sources
+
+- **REQ-2304** Visible discovery failures [MAY] [in-progress] — Admins see why no tables were discovered instead of an empty list.
+- **REQ-2306** Twelve SaaS brands over OpenAPI [MAY] [accepted] — Teams connect common SaaS tools by picking a brand and signing in, with no API spec to find.
+- **REQ-1664** Custom Great Expectations checks as commands [MAY] [accepted] — Teams extend quality checks with their own Python functions through the same governed command surface.
+- **REQ-2264** Marquez source [MAY] [accepted] — Lineage held in Marquez is queryable through its public API.
+- **REQ-2276** Databricks catalog functions and models [MAY] [accepted] — Unity Catalog functions and MLflow models are offered as governed functions.
 
 ### Environments & change control
 
@@ -611,4 +674,4 @@ REQ-818, REQ-1027, REQ-1240, REQ-1366, REQ-1367, REQ-1536, REQ-1563, REQ-1564, R
 
 Capacity: about 30 missing product rules per release.
 
-Capacity is planned in missing product rules, not requirements: about 30 per 2-day release. Basis: 53 requirements reached complete in the 14 days to 2026-11-27, at about 3.9 delivered rules each (the verification's mean), so about 15 rules a day. It is recalibrated after each release from the product rules actually delivered. Rules are counted from the 2026-11-27 rule-by-rule verification (req-verify-1127 batches 1-7) against origin/main 9a5d7e81ed; REQ-2196 counts 7 (seven source types) and REQ-2018 counts 10 (ten native-query sources). Coverage-only gaps are not features and are not planned. 513 and 514 list what their code ships: a requirement belongs to the first release whose branch (tag v0.1.0-alpha.512, origin/release/v0.1.0-alpha.513, origin/main for 514) holds every test named for its delivered rules, plus the requirements v1 recorded as completed in that window; requirements whose delivered tests were already at 512 are in the appendix. From 515: the 78 split requirements (REQ-2283..REQ-2360) and the not-started requirements, ordered in-progress first, then MUST, SHOULD, MAY, then remaining work of shipped features and correctness before new surface (demos last within a priority), dependencies first. 138 requirements, 286 product rules.
+Capacity is planned in missing product rules, not requirements: about 30 per 2-day release. Basis: 53 requirements reached complete in the 14 days to 2026-11-27, at about 3.9 delivered rules each (the verification's mean), so about 15 rules a day. It is recalibrated after each release from the product rules actually delivered. Rules are counted from the 2026-11-27 rule-by-rule verification (req-verify-1127 batches 1-7) against origin/main 9a5d7e81ed; REQ-2196 counts 7 (seven source types) and REQ-2018 counts 10 (ten native-query sources). Coverage-only gaps are not features and are not planned. 513 and 514 list what their code ships: a requirement belongs to the first release whose branch (tag v0.1.0-alpha.512, origin/release/v0.1.0-alpha.513, origin/main for 514) holds every test named for its delivered rules, plus the requirements v1 recorded as completed in that window; requirements whose delivered tests were already at 512 are in the appendix. From 515: the 78 split requirements (REQ-2283..REQ-2360) and the not-started requirements, ordered in-progress first, then MUST, SHOULD, MAY, then remaining work of shipped features and correctness before new surface (demos last within a priority), dependencies first. 138 requirements, 286 product rules. Replanned 2026-11-29 (maintainer): 513, 514 and 515 are shipped, with the dates their GitHub releases published (US Eastern). 515 lists what its release notes show delivered; a requirement whose delivered rules only partly shipped appears in 515 and its remaining rules, counted as 1, in 516 or later. Every other planned 515 feature moved on under the same capacity rule. 516 opens with 515 known issues as hardening, then the work already on main (paging, graph caps, Writes wording, OData in Query it, entitlement wording), then the plan in the same order, with the entity work last among SHOULD. Cadence is every 2 days from 2026-12-01.
