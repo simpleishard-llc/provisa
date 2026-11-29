@@ -66,7 +66,7 @@ data_products:
   limitations: A system record no rule can match to a Salesforce account (a short name, a personal
     email) keeps the link the hub gives it
   sla: Rebuilt each time the customer master syncs from the four systems
-  support_contact: kennethstott@gmail.com
+  support_contact: support@provisa.dev
   tables: [view_master, view_hub_findings, view_hub_match_rate, view_renewal_risk_checked]
 domains:
 - id: customer360

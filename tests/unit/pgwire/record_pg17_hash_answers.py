@@ -29,7 +29,7 @@ from psycopg import pq
 from tests.unit.pgwire.hash_corpus import ENUM, statements
 
 _ANSWERS = Path(__file__).with_name("pg17_hash_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 4ac8e215-1b67-4d03-9f7e-c3d0a6b2f178
 #
 # This source code is licensed under the Business Source License 1.1

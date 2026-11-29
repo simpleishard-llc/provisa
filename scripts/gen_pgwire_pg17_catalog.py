@@ -116,7 +116,7 @@ def main() -> None:
         if line.startswith("# Canary:")
     ]
     lines = [
-        "# Copyright (c) 2026 Kenneth Stott",
+        "# Copyright (c) 2026 SimpleIsHard LLC",
         *canary[:1],
         "#",
         "# This source code is licensed under the Business Source License 1.1",
