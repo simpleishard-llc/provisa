@@ -485,6 +485,15 @@ class RoleTtlType:  # REQ-1907
 
 
 @strawberry.type
+class RootFieldsType:  # REQ-194, REQ-627
+    """The custom root fields a table served in a Hasura preset is read by, each served under
+    that exact name; null = the name composed from the table's root field."""
+
+    select_by_pk: str | None = None
+    select_aggregate: str | None = None
+
+
+@strawberry.type
 class PagingType:  # REQ-318
     """A table's paging as declared (provisa.core.paging): a paged REST endpoint's type and
     parameters, or a connection table's row bound. Unset fields are null."""
@@ -581,6 +590,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     api_endpoint_error: str | None = None
     # REQ-1907: operator-set role -> TTL seconds (effective = max(cache_ttl, ttl)); empty = none.
     role_ttl: list[RoleTtlType] = strawberry.field(default_factory=list)
+    # REQ-194, REQ-627: the custom root fields a Hasura import kept, edited in the table form.
+    root_fields: RootFieldsType = strawberry.field(default_factory=RootFieldsType)
     # REQ-318: what reads the table page by page ("endpoint" | "connection"), null when nothing
     # does; its declared paging; and the operator's graphql_remote.max_rows a connection table's
     # own bound may only lower.
@@ -1241,6 +1252,14 @@ class RoleTtlInput:  # REQ-1907
 
 
 @strawberry.input
+class RootFieldsInput:  # REQ-194, REQ-627
+    """A table's custom root fields, the whole set: null = none set for that root field."""
+
+    select_by_pk: str | None = None
+    select_aggregate: str | None = None
+
+
+@strawberry.input
 class SourceCdcConfigInput:  # REQ-824
     bootstrap_servers: str
     topic_prefix: str
@@ -1630,6 +1649,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     # value and an update keeps the stored one.
     gql_naming_convention: str | None = strawberry.UNSET
     role_ttl: list[RoleTtlInput] | None = strawberry.UNSET  # REQ-1907: the whole list
+    root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with

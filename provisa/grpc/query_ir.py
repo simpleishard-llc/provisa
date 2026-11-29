@@ -23,7 +23,12 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from provisa.compiler.aggregate_gen import _is_comparable, _is_numeric
-from provisa.compiler.naming import active_gql_convention, apply_gql_name, root_field_variant
+from provisa.compiler.naming import (
+    active_gql_convention,
+    apply_gql_name,
+    root_field_variant,
+    served_aggregate_field,
+)
 from provisa.grpc.proto_gen import _physical_to_proto
 
 
@@ -526,10 +531,13 @@ def _row_selection(ctx: Any, table_id: int, read_mask: ReadMask | None) -> str:
     return " ".join(fields)
 
 
-def _aggregate_field_name(field_name: str) -> str:
+def _aggregate_field_name(meta: Any) -> str:
     """The GraphQL root field name schema_gen's ``_build_aggregate_query_field`` exposes for this
-    table (REQ-1359), so gRPC's synthesized query text targets exactly what the schema built."""
-    return root_field_variant(field_name, "aggregate", active_gql_convention())
+    table (REQ-1359), so gRPC's synthesized query text targets exactly what the schema built: in
+    the table's own convention, and a Hasura-preset table's custom select_aggregate (REQ-627)."""
+    return served_aggregate_field(
+        meta.field_name, meta.gql_convention or active_gql_convention(), dict(meta.root_fields)
+    )
 
 
 def _group_by_field_name(field_name: str) -> str:
@@ -661,7 +669,7 @@ def grpc_table_to_aggregate_graphql_text(
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
-    agg_field = _aggregate_field_name(meta.field_name)
+    agg_field = _aggregate_field_name(meta)
     selection = _agg_fields_selection(ctx, meta.table_id, funcs, columns)
     # {Type}Aggregate nests its functions under an "aggregate" sub-field (build_aggregate_types
     # in aggregate_gen.py: {"aggregate": ..., "nodes": ...}) — the compiler's

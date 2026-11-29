@@ -23,6 +23,7 @@ import { FilesGlobFieldset } from "./FilesGlobFieldset";
 import { ImportSetField } from "./ImportSetField";
 import { isFilesSourceType } from "./tableSectionFields";
 import { SparqlQueryField } from "./SparqlQueryField";
+import { RootFieldsField } from "./RootFieldsField";
 
 /** The Identity section of a table's form: the same when it is created and when it is edited. */
 export function TableIdentitySection({
@@ -162,6 +163,11 @@ export function TableIdentitySection({
           allowDeselect={false}
         />
       </FormField>
+      {/* REQ-627: the custom root fields a Hasura-preset table is read by. */}
+      <RootFieldsField
+        value={editingTable.rootFields}
+        onChange={(rootFields) => setEditingTable({ ...editingTable, rootFields })}
+      />
       <TableRegionField table={editingTable} isView={isView} onChange={setEditingTable} />
       {/* REQ-788: a files source's table may be one table over a glob of its files. */}
       {!isView && isFilesSourceType(sourceType) && (

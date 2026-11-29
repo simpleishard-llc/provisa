@@ -103,6 +103,7 @@ import { PanelWorking } from "./sources/PanelWorking";
 import { useNavPayload } from "../hooks/useNavPayload";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
 import { roleTtlValid, tableTtlSignalError } from "./tables/roleTtl";
+import { rootFieldsValid } from "./tables/rootFields";
 import { declaredPaging, pagingChanged, pagingInput, pagingProblem } from "./tables/paging";
 import { refusalError, serverMessage } from "../i18n/serverMessage";
 import {
@@ -792,6 +793,10 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     // REQ-1907: an invalid role TTL row blocks the whole save before any mutation runs.
     if (!roleTtlValid(editingTable.roleTtl)) {
       return translate("tableEditForm.roleTtlFixErrors");
+    }
+    // REQ-627: a custom root field that is not a GraphQL name, or one name for both, blocks it.
+    if (!rootFieldsValid(editingTable.rootFields)) {
+      return translate("tableEditForm.rootFieldsFixErrors");
     }
     // REQ-318: paging the table cannot take blocks the save too (the server refuses it by name).
     if (

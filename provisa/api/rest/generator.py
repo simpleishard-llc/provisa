@@ -30,7 +30,7 @@ from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
-from graphql import GraphQLError, GraphQLObjectType, GraphQLSchema
+from graphql import GraphQLError, GraphQLNonNull, GraphQLObjectType, GraphQLSchema
 
 from provisa.api.errors import ApiError
 from provisa.cache.middleware import build_cache_headers
@@ -206,12 +206,30 @@ def _resolve_agg_field_name(schema: GraphQLSchema, table: str, group_by: bool) -
     query_type = schema.query_type
     if query_type is None:
         return None
-    snake_suffix, camel_suffix = (
-        ("_group_by", "GroupBy") if group_by else ("_aggregate", "Aggregate")
-    )
-    for candidate in (f"{table}{snake_suffix}", f"{table}{camel_suffix}"):
+    if not group_by:
+        return _served_aggregate_field(query_type, table)
+    for candidate in (f"{table}_group_by", f"{table}GroupBy"):
         if candidate in query_type.fields:
             return candidate
+    return None
+
+
+def _served_aggregate_field(query_type: GraphQLObjectType, table: str) -> str | None:
+    """REQ-1359, REQ-627: the root field the schema serves ``table``'s aggregate under, found by
+    its shape (an ``{aggregate, nodes}`` object whose nodes are the table's rows) rather than by
+    composing a name, so a Hasura-preset table's custom select_aggregate is the one queried."""
+    base = query_type.fields.get(table)
+    if base is None:
+        return None
+    row_type = _unwrap_type(base.type)
+    for name, field in query_type.fields.items():
+        result = field.type.of_type if isinstance(field.type, GraphQLNonNull) else field.type
+        if not isinstance(result, GraphQLObjectType):
+            continue
+        nodes = result.fields.get("nodes")
+        if "aggregate" in result.fields and nodes is not None:
+            if _unwrap_type(nodes.type) is row_type:
+                return name
     return None
 
 

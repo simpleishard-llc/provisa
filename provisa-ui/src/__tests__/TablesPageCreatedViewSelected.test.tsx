@@ -72,6 +72,7 @@ function view(
     registeredAt: "2026-11-01T00:00:00+00:00",
     cacheTtl: 60,
     roleTtl: [],
+    rootFields: { selectByPk: null, selectAggregate: null },
     pagingKind: null,
     pagination: null,
     pagingCeilingRows: null,

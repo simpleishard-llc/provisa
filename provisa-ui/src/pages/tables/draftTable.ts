@@ -113,6 +113,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     registeredAt: null, // not registered yet
     cacheTtl: typeof i.cacheTtl === "number" ? i.cacheTtl : null,
     roleTtl: [],
+    rootFields: { selectByPk: null, selectAggregate: null },
     pagingKind: r.pagingKind,
     pagination: r.pagination,
     pagingCeilingRows: r.pagingCeilingRows,

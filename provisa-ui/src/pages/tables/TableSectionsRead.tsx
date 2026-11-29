@@ -128,6 +128,17 @@ export function IdentityRead({
       value: table.alias ?? null,
     },
     { label: t("tableEditForm.namingConventionLabel"), value: naming },
+    // REQ-627: the custom root fields a Hasura-preset table is read by.
+    {
+      label: t("tableEditForm.rootFieldSelectByPkLabel"),
+      value: table.rootFields.selectByPk,
+      testId: "table-identity-root-field-select-by-pk",
+    },
+    {
+      label: t("tableEditForm.rootFieldSelectAggregateLabel"),
+      value: table.rootFields.selectAggregate,
+      testId: "table-identity-root-field-select-aggregate",
+    },
     {
       label: t("tableEditForm.descriptionLabel"),
       value: table.description || null,

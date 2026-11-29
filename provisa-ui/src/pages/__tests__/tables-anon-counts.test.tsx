@@ -88,6 +88,7 @@ function table(id: number, tableName: string, overrides: Partial<RegisteredTable
     registeredAt: "2026-11-01T00:00:00+00:00",
     cacheTtl: 60,
     roleTtl: [] as RoleTtl[],
+    rootFields: { selectByPk: null, selectAggregate: null },
     pagingKind: null,
     pagination: null,
     pagingCeilingRows: null,

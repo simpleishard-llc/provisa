@@ -1027,7 +1027,7 @@ KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "hot",
     "promotions",
     "relay_pagination",
-    "root_fields",  # REQ-627: set by a Hasura import
+    "root_fields",  # REQ-627: kept unless the form carries it (TableInput.root_fields)
 )
 # REQ-2000: a column's embedding and its model are carried by the form, which sets them.
 COLUMN_KEPT_ON_FORM_EDIT: tuple[str, ...] = (

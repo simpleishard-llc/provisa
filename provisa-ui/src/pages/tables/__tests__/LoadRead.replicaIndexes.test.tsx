@@ -36,6 +36,7 @@ const TABLE = {
   replicate: 0,
   loadProtected: null,
   roleTtl: [],
+  rootFields: { selectByPk: null, selectAggregate: null },
   delta: null,
   live: null,
   businessKey: [],

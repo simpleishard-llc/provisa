@@ -243,6 +243,11 @@ class NamesTable:
             if r.object_kind == object_kind and r.object_id == object_id
         }
 
+    def root_field_holders(self, name: str) -> tuple[NameRow, ...]:  # REQ-194, REQ-627
+        """Every row whose GraphQL query root field is ``name`` (a table's field or a variant);
+        empty when no table's root field is so named."""
+        return tuple(self._root_fields.get(name, ()))
+
     def root_field(self, name: str) -> NameRow | None:  # REQ-467
         """The row of GraphQL query root field ``name`` (a table's field, its aggregate,
         group-by or connection field: the row's surface says which); None when no table's root
@@ -494,9 +499,11 @@ def _table_rows(
     # REQ-194, REQ-627: a Hasura-preset table's custom root fields, as Hasura set them.
     root_fields: Mapping[str, str] = dict(tm.root_fields) if hasura is not None else {}
     for variant in ("aggregate", "group_by", "connection"):
-        name = naming.root_field_variant(tm.field_name, variant, convention)
-        if variant == "aggregate" and hasura is not None:
-            name = naming.custom_root_field(root_fields, "select_aggregate", name)
+        name = (
+            naming.served_aggregate_field(tm.field_name, convention, root_fields)
+            if variant == "aggregate"
+            else naming.root_field_variant(tm.field_name, variant, convention)
+        )
         out.append(row(f"graphql_{variant}", name, ("graphql_query",)))
     if hasura is not None and ctx.pk_columns.get(tm.table_id):
         # REQ-194: a Hasura-preset table's read of one row by its primary key.

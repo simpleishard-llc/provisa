@@ -37,6 +37,7 @@ const TABLE = {
   domainId: "ops",
   alias: null,
   gqlNamingConvention: null,
+  rootFields: { selectByPk: null, selectAggregate: null },
   description: null,
   draft: false,
   region: null,

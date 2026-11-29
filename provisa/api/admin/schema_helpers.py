@@ -48,6 +48,7 @@ from provisa.api.admin.types import (
     MutationResult,
     RegisteredTableType,
     RoleTtlType,
+    RootFieldsType,
     UniqueConstraintType,
     TableColumnType,
     WriteGrantType,
@@ -550,6 +551,7 @@ async def _fetch_table_with_columns(
         role_ttl=[
             RoleTtlType(role=role, ttl=ttl) for role, ttl in dict(row["role_ttl"]).items()
         ],  # REQ-1907
+        root_fields=RootFieldsType(**dict(row["root_fields"])),  # REQ-194, REQ-627
         paging_kind=_paging_kind,  # REQ-318
         pagination=paging_type(row["pagination"]),
         paging_ceiling_rows=graphql_remote_max_rows(_state.config.graphql_remote.max_rows),

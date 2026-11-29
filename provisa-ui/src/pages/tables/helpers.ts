@@ -73,6 +73,11 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     // applies them all in one transaction. Write grants are saved on their own section's Save.
     gqlNamingConvention: t.gqlNamingConvention || null,
     roleTtl: t.roleTtl.map(({ role, ttl }) => ({ role, ttl })),
+    // REQ-627: the whole set; null is none set for that root field.
+    rootFields: {
+      selectByPk: t.rootFields.selectByPk,
+      selectAggregate: t.rootFields.selectAggregate,
+    },
     replicate: t.replicate,
     rowMaterialize: t.rowMaterialize, // REQ-1865
     live: t.live
