@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas que puntúan al menos el umbral empiezan marcadas para aceptar. Una fila sin ninguna casilla marcada queda sin decidir.",
+    "intro": "Marque la primera casilla de una fila para aceptarla al aplicar, o «No sugerir nunca» para que no se vuelva a sugerir. Las filas cuya puntuación alcanza al menos el umbral empiezan marcadas para aceptar, salvo que solo una coincidencia de claves las puntúe o que probablemente sean una coincidencia casual. Una fila sin ninguna casilla marcada queda sin decidir.",
     "colScore": "Puntuación",
+    "colKeyMatch": "Coincidencia de claves",
     "colConfidence": "Confianza",
     "colJev": "Jev",
     "colKind": "Tipo",
@@ -63,6 +64,8 @@
     "through": "A través de {{table}}.",
     "twoDimensions": "Sus columnas ya se unen a dos dimensiones compartidas distintas, así que no se puede aceptar.",
     "admittedOnKeyValues": "Admitido porque los valores clave coinciden en los datos; la medida se muestra junto a la confianza del modelo.",
+    "likelyCoincidence": "Probablemente una coincidencia casual: ambas columnas son los identificadores sustitutos de sus propias tablas y el modelo no propuso el par, así que no empieza marcada.",
+    "keyMatchOnly": "Puntuada solo por su coincidencia de claves, así que no empieza marcada.",
     "hiddenByFilter_one": "El filtro oculta {{count}} fila.",
     "hiddenByFilter_other": "El filtro oculta {{count}} filas.",
     "editAria": "Editar {{name}}"

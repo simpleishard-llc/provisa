@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Seleziona la prima casella di una riga per accettarla quando applichi, oppure «Non suggerire mai» perché non venga mai più suggerita. Le righe con punteggio almeno pari alla soglia partono selezionate per l'accettazione. Una riga senza caselle selezionate resta indecisa.",
+    "intro": "Seleziona la prima casella di una riga per accettarla quando applichi, oppure «Non suggerire mai» perché non venga mai più suggerita. Le righe con punteggio almeno pari alla soglia partono selezionate per l'accettazione, a meno che il punteggio venga solo da una corrispondenza di chiavi o che siano probabilmente una coincidenza. Una riga senza caselle selezionate resta indecisa.",
     "colScore": "Punteggio",
+    "colKeyMatch": "Corrispondenza di chiavi",
     "colConfidence": "Attendibilità",
     "colJev": "Jev",
     "colKind": "Tipo",
@@ -63,6 +64,8 @@
     "through": "Tramite {{table}}.",
     "twoDimensions": "Le sue colonne si uniscono già a due dimensioni condivise diverse, quindi non può essere accettata.",
     "admittedOnKeyValues": "Ammessa perché i valori chiave corrispondono nei dati; la misura è mostrata accanto alla confidenza del modello.",
+    "likelyCoincidence": "Probabilmente una coincidenza: entrambe le colonne sono gli ID surrogati delle proprie tabelle e il modello non ha proposto la coppia, quindi non parte selezionata.",
+    "keyMatchOnly": "Punteggio dato solo dalla corrispondenza di chiavi, quindi non parte selezionata.",
     "hiddenByFilter_one": "{{count}} riga è nascosta dal filtro.",
     "hiddenByFilter_other": "{{count}} righe sono nascoste dal filtro.",
     "editAria": "Modifica {{name}}"

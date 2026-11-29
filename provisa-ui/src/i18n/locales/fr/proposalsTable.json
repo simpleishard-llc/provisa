@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Cochez la première case d’une ligne pour l’accepter lorsque vous appliquez, ou « Ne jamais suggérer » pour qu’elle ne soit plus jamais suggérée. Les lignes dont le score atteint au moins le seuil sont cochées pour acceptation au départ. Une ligne sans case cochée reste indécise.",
+    "intro": "Cochez la première case d’une ligne pour l’accepter lorsque vous appliquez, ou « Ne jamais suggérer » pour qu’elle ne soit plus jamais suggérée. Les lignes dont le score atteint au moins le seuil sont cochées pour acceptation au départ, sauf si seule une correspondance de clés les note ou si elles relèvent probablement d’une coïncidence. Une ligne sans case cochée reste indécise.",
     "colScore": "Score",
+    "colKeyMatch": "Correspondance de clés",
     "colConfidence": "Confiance",
     "colJev": "Jev",
     "colKind": "Type",
@@ -63,6 +64,8 @@
     "through": "Via {{table}}.",
     "twoDimensions": "Ses colonnes sont déjà jointes à deux dimensions partagées différentes, elle ne peut donc pas être acceptée.",
     "admittedOnKeyValues": "Admise parce que les valeurs de clé concordent dans les données ; la mesure est affichée à côté de la confiance du modèle.",
+    "likelyCoincidence": "Probablement une coïncidence : les deux colonnes sont les identifiants de substitution de leurs propres tables et le modèle n’a pas proposé la paire, elle n’est donc pas cochée au départ.",
+    "keyMatchOnly": "Noté sur sa seule correspondance de clés, il n’est donc pas coché au départ.",
     "hiddenByFilter_one": "{{count}} ligne est masquée par le filtre.",
     "hiddenByFilter_other": "{{count}} lignes sont masquées par le filtre.",
     "editAria": "Modifier {{name}}"

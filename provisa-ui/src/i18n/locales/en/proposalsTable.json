@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows scoring at least the threshold start ticked to accept. A row with neither box ticked stays undecided.",
+    "intro": "Tick a row's first box to accept it when you apply, or Never suggest so it is never suggested again. Rows whose Score is at least the threshold start ticked to accept, unless only a key match scores them or they are likely a coincidence. A row with neither box ticked stays undecided.",
     "colScore": "Score",
+    "colKeyMatch": "Key match",
     "colConfidence": "Confidence",
     "colJev": "Jev",
     "colKind": "Kind",
@@ -63,6 +64,8 @@
     "through": "Through {{table}}.",
     "twoDimensions": "Its columns already join two different shared dimensions, so it cannot be accepted.",
     "admittedOnKeyValues": "Admitted on key values matching in the data; the measure is shown beside the model's confidence.",
+    "likelyCoincidence": "Likely a coincidence: both columns are their own tables' surrogate ids and the model did not propose the pair, so it does not start ticked.",
+    "keyMatchOnly": "Scored by its key match alone, so it does not start ticked.",
     "hiddenByFilter_one": "{{count}} row is hidden by the filter.",
     "hiddenByFilter_other": "{{count}} rows are hidden by the filter.",
     "editAria": "Edit {{name}}"

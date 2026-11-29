@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "勾选一行的第一个框即在应用时接受该行，勾选“不再建议”则以后不会再建议该行。得分不低于阈值的行默认勾选为接受。两个框都未勾选的行保持待定。",
+    "intro": "勾选一行的第一个框即在应用时接受该行，勾选“不再建议”则以后不会再建议该行。评分不低于阈值的行默认勾选为接受，但仅凭键匹配得分或可能只是巧合的行除外。两个框都未勾选的行保持待定。",
     "colScore": "评分",
+    "colKeyMatch": "键匹配",
     "colConfidence": "置信度",
     "colJev": "Jev",
     "colKind": "类型",
@@ -63,6 +64,8 @@
     "through": "经由 {{table}}。",
     "twoDimensions": "其列已关联到两个不同的共享维度，因此无法接受。",
     "admittedOnKeyValues": "因数据中键值匹配而采纳；测量结果显示在模型置信度旁边。",
+    "likelyCoincidence": "可能只是巧合：两列都是各自表的代理 ID，且模型未提出这对列，因此默认不勾选。",
+    "keyMatchOnly": "仅凭键匹配得分，因此默认不勾选。",
     "hiddenByFilter_one": "筛选器隐藏了 {{count}} 行。",
     "hiddenByFilter_other": "筛选器隐藏了 {{count}} 行。",
     "editAria": "编辑 {{name}}"

@@ -10,7 +10,7 @@
 
 // REQ-413: a date or timestamp is never a key candidate, so the dialog names only the four
 // compared type groups the server sends (provisa/discovery/columns.py GROUPS), in every locale;
-// and a run's result heads the model's own rating "Confidence", beside the final Score.
+// and a run's result heads the model's own rating "Confidence", beside the final Score and Key match.
 
 import { describe, it, expect } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
@@ -53,6 +53,8 @@ const proposal: RunProposal = {
   target_column: "id",
   cardinality: "many-to-one",
   score: 0.9,
+  key_match: null,
+  likely_coincidence: false,
   measured: false,
   measure: null,
   confidence: 0.8,
@@ -92,7 +94,7 @@ const state: RunProposalsState = {
 };
 
 describe("proposals table", () => {
-  it("heads the model's rating Confidence, second after Score", () => {
+  it("heads Score, Key match, the model's rating Confidence and Jev, in that order", () => {
     renderWithProviders(
       <ProposalsTable
         state={state}
@@ -105,7 +107,10 @@ describe("proposals table", () => {
       .getAllByRole("columnheader")
       .map((h) => h.textContent?.trim() ?? "");
     const score = headers.findIndex((h) => h.startsWith("Score"));
-    expect(headers[score + 1]).toMatch(/^Confidence/);
+    // REQ-413 (amended 2026-11-28): the Score, then the three numbers it combines.
+    expect(headers[score + 1]).toMatch(/^Key match/);
+    expect(headers[score + 2]).toMatch(/^Confidence/);
+    expect(headers[score + 3]).toMatch(/^Jev/);
     expect(headers.some((h) => h.startsWith("Model"))).toBe(false);
   });
 });
