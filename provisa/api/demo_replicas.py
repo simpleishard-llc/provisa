@@ -395,7 +395,8 @@ async def copy_built_views_to_sandbox(
     own store with their build records (``mv_build_state``), before its runtime is built: a view
     the template's record holds as fresh is carried with its rows, so the sandbox's first reads
     are answered from them rather than by expanding the view over its sources (REQ-2006). The
-    builds carried, as the sandbox's record now holds them (:func:`carry_view_freshness`)."""
+    builds carried, as the sandbox's record now holds them: its runtime build registers each fresh
+    (``MVRegistry.carry``)."""
     from sqlalchemy import delete, insert, select
 
     from provisa.api import demo_region_seed
@@ -445,19 +446,6 @@ async def copy_built_views_to_sandbox(
         )
         await conn.execute_core_many(insert(mv_build_state), carried)
     return carried
-
-
-def carry_view_freshness(registry: Any, builds: list[dict]) -> None:
-    """Each carried build's view (:func:`copy_built_views_to_sandbox`) fresh in the sandbox's
-    runtime ``registry``, with its rows: a runtime build registers every view stale
-    (app_rebuild), and a stale view is read by expanding its SQL against its sources. Fresh as of
-    the open: the rows are those the template's inputs gave, which are refreshed only on a signal,
-    and the sandbox's replicas are copies of the same landed rows. A carried view its runtime does
-    not register is refused by name: its record would describe a build nothing reads."""
-    for build in builds:
-        if registry.get(build["mv_id"]) is None:
-            raise RuntimeError(f"view {build['mv_id']} was carried and its runtime registers none")
-        registry.mark_refreshed(build["mv_id"], build["row_count"])
 
 
 def seed_paths(demo_directory: Path) -> tuple[Path, Path]:

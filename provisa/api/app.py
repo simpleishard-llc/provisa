@@ -2569,6 +2569,7 @@ async def build_org_runtime(
     storage_url: str | None = None,
     model_cloned: bool = False,
     provisioned: bool = False,
+    carried_views: list[dict] | None = None,
 ) -> OrgRuntime:  # REQ-1266, REQ-1524
     """Build the org's runtime (``_build_org_runtime``) as one model change.
 
@@ -2585,6 +2586,10 @@ async def build_org_runtime(
     ``provisioned``: the org's schema was created a moment ago, in this process
     (orgs_router._provision_org_task), and holds none of the built-in views, which the seed makes
     as one script.
+
+    ``carried_views`` (REQ-2006): the view builds carried into the org's store with their rows
+    before this build (demo_replicas.copy_built_views_to_sandbox, a demo sandbox's first build):
+    each view is registered fresh by the build itself (MVRegistry.carry).
 
     Whether the schema's script runs is the schema's own answer: its layout stamp
     (_set_up_org_schema)."""
@@ -2604,6 +2609,7 @@ async def build_org_runtime(
             storage_url=storage_url,
             model_cloned=model_cloned,
             provisioned=provisioned,
+            carried_views=carried_views,
         )
 
 
@@ -2696,6 +2702,7 @@ async def _build_org_runtime(
     storage_url: str | None = None,
     model_cloned: bool = False,
     provisioned: bool = False,
+    carried_views: list[dict] | None = None,
 ) -> OrgRuntime:  # REQ-1266
     """Build (or rebuild) the per-org data-plane runtime for ``org_id`` and register it.
 
@@ -2745,6 +2752,11 @@ async def _build_org_runtime(
         data_mode=data_mode,
         mutation_handling=mutation_handling,
     )
+    if carried_views:
+        # REQ-2006: registered fresh as the schema build registers them (app_rebuild): the
+        # after-answer pass and the lifecycle wiring run detached from this build, and either
+        # could read a carried view before a mark made after the build.
+        rt.mv_registry.carry(carried_views)
     key = runtime_key(org_id, env)
     # REQ-1448: sampled BEFORE the CREATE CATALOG statements below are issued, not after. A shard
     # that restarts part-way through this build must leave the runtime stamped with the OLD
@@ -3106,6 +3118,7 @@ async def _build_org_runtime(
                 # REQ-2006: the replica convergence is started below, after a template's seed is adopted.
                 await _rebuild_schemas(converge=False, cause=rebuild_trace.ORG_BUILD)
             clock.mark("its schemas")
+            rt.mv_registry.require_carried_registered()  # REQ-2006
         await _converge_after_seed(org_id, env)
 
         # REQ-1882 (amended 2026-09-29): the wiring below starts process-lifetime scheduler jobs and
