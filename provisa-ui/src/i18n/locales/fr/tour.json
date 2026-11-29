@@ -2067,6 +2067,7 @@
       "resuming": "Reprise en cours. Veuillez patienter…",
       "waiting": "En attente du chargement complet de cette page…",
       "stuck": "Cette étape prend plus de temps que prévu. La page est peut-être encore en cours de chargement.",
+      "startFailed": "La visite n'a pas pu démarrer : {{error}}",
       "retry": "Réessayer",
       "skip": "Ignorer cette étape",
       "exit": "Quitter la visite",

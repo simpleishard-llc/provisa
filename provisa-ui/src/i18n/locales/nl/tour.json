@@ -2067,6 +2067,7 @@
       "resuming": "Bezig met hervatten. Even geduld…",
       "waiting": "Wachten tot deze pagina volledig is geladen…",
       "stuck": "Deze stap duurt langer dan verwacht. De pagina wordt mogelijk nog geladen.",
+      "startFailed": "De rondleiding kon niet starten: {{error}}",
       "retry": "Opnieuw proberen",
       "skip": "Deze stap overslaan",
       "exit": "Rondleiding beëindigen",

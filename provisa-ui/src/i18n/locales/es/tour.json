@@ -2067,6 +2067,7 @@
       "resuming": "Reanudando. Espere…",
       "waiting": "Esperando a que esta página termine de cargarse…",
       "stuck": "Este paso está tardando más de lo esperado. Puede que la página aún se esté cargando.",
+      "startFailed": "No se pudo iniciar el recorrido: {{error}}",
       "retry": "Reintentar",
       "skip": "Omitir este paso",
       "exit": "Salir del recorrido",

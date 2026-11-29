@@ -2067,6 +2067,7 @@
       "resuming": "Ripresa in corso. Attendi…",
       "waiting": "In attesa che questa pagina finisca di caricarsi…",
       "stuck": "Questo passaggio sta richiedendo più tempo del previsto. La pagina potrebbe essere ancora in caricamento.",
+      "startFailed": "Impossibile avviare il tour: {{error}}",
       "retry": "Riprova",
       "skip": "Salta questo passaggio",
       "exit": "Esci dal tour",

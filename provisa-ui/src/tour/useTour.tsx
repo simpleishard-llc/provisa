@@ -76,7 +76,7 @@ import { runUiActions } from "../mcp/uiActions";
 import { ANCHOR_WAIT_MS, waitForElement, watchAbsent } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
-import { CancelButton } from "../components/form/CancelButton";
+import { TourStatusOverlay } from "./TourStatusOverlay";
 
 /** REQ-2010: the named demo's own track was walked to its end in this browser. Saved per control
  * plane and org (REQ-2008), so each demo, and each fresh start of one, offers its track first. It
@@ -398,6 +398,12 @@ function warmStep(index: number): void {
   warm();
 }
 
+// REQ-2013: what a launch runs, picked once the org's prerequisites are known: a tour and whether
+// it starts fresh, or the Deep Dives menu, or nothing at all.
+type Pick = { scope: RunScope; fresh: boolean } | "menu" | null;
+/** `launch`'s arguments: what it runs (a scope, or a pick made from what the org has), and fresh. */
+type LaunchArgs = [pick: RunScope | ((has: OrgHas) => Pick), fresh: boolean];
+
 /**
  * What the tour is doing while no popover is on screen.
  *
@@ -411,6 +417,9 @@ export type TourStatus =
   | { kind: "waiting"; step: number }
   // `reason`: what the page said of a step whose object does not exist (REQ-2052).
   | { kind: "stuck"; step: number; reason?: string }
+  // A launch whose read of what the org has failed: `error` is the read's own message, shown in
+  // the stuck card; Retry runs `launch` again with the same arguments.
+  | { kind: "startFailed"; error: string; launch: LaunchArgs }
   // REQ-2115: the step's own actions running, under its caption, before its popover.
   | { kind: "acting"; step: number; key: string }
   | null;
@@ -466,7 +475,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<TourStatus>(null);
   useEffect(() => {
-    const pending = status?.kind === "waiting" || status?.kind === "stuck";
+    const pending =
+      status?.kind === "waiting" || status?.kind === "stuck" || status?.kind === "startFailed";
     document.body.classList.toggle(PENDING_CLASS, pending);
     return () => document.body.classList.remove(PENDING_CLASS);
   }, [status]);
@@ -1098,11 +1108,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
   // that source of the race; the in-flight guard (`driverRef.current` set immediately) still blocks
   // a double-start from a second click during the wait.
   // Run one tour: the core tour (resuming a saved position unless `fresh`) or a Deep Dives topic.
-  // REQ-2013: what a launch runs, picked once the org's prerequisites are known: a tour and whether
-  // it starts fresh, or the Deep Dives menu, or nothing at all.
-  type Pick = { scope: RunScope; fresh: boolean } | "menu" | null;
+  // REQ-2013: what a launch runs is picked once the org's prerequisites are known (Pick).
   const launch = useCallback(
-    (pick: RunScope | ((has: OrgHas) => Pick), fresh: boolean) => {
+    (...[pick, fresh]: LaunchArgs) => {
       if (driverRef.current) return;
       // Nothing this viewer may open: every step's page is denied to them.
       if (typeof pick === "string" && itineraries[pick].length === 0) return;
@@ -1147,7 +1155,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
       // its own "Loading..." state. REQ-2013: what runs is picked as soon as what the org has is
       // known; the Deep Dives menu opens then, a tour once its pages are ready too.
       const orgCheck = whatTheOrgHas();
-      const ready = Promise.all([prefetchAllPageChunks(), prefetchTourData(), orgCheck]);
+      // Not `orgCheck`: a failed read is the catch's below, and `ready` is awaited only after it.
+      const ready = Promise.all([prefetchAllPageChunks(), prefetchTourData()]);
       void orgCheck
         .then((has) => {
           setOrgHas(has);
@@ -1190,12 +1199,12 @@ export function TourProvider({ children }: { children: ReactNode }) {
         })
         .catch((e: unknown) => {
           // What the org has could not be read: no tour starts, and the launcher is not left
-          // "preparing" for one that never will. The failure itself is not swallowed.
+          // "preparing" for one that never will. The read's error is shown in the stuck card,
+          // with Retry launching again.
           const inst = driverRef.current;
           driverRef.current = null;
           inst?.destroy();
-          setStatus(null);
-          throw e;
+          setStatus({ kind: "startFailed", error: errorText(e), launch: [pick, fresh] });
         });
     },
     [itineraries, prefetchTourData, closeTourPolly, openMenu, whatTheOrgHas, offered],
@@ -1272,6 +1281,11 @@ export function TourProvider({ children }: { children: ReactNode }) {
         <TourStatusOverlay
           status={status}
           onRetry={() => {
+            if (status?.kind === "startFailed") {
+              setStatus(null);
+              launch(...status.launch);
+              return;
+            }
             setStatus(null);
             setAttempt((n) => n + 1);
           }}
@@ -1285,83 +1299,23 @@ export function TourProvider({ children }: { children: ReactNode }) {
             if (next === undefined) endTour("completed");
             else setActiveStep(next);
           }}
-          onExit={() => endTour("dismissed")}
+          onExit={() => {
+            // A failed start has no tour to end: its card just goes.
+            if (status?.kind === "startFailed") setStatus(null);
+            else endTour("dismissed");
+          }}
         />
       </TourContext.Provider>
     </TourRunningContext.Provider>
   );
 }
 
-/**
- * The tour's own progress surface, shown whenever the tour is working with no popover on screen.
- *
- * It sits above driver.js's backdrop so a visitor waiting on a slow page sees what is being waited
- * for instead of a dimmed, unresponsive screen; on a stuck step it is also the only way out that
- * keeps the saved position.
- */
-function TourStatusOverlay({
-  status,
-  onRetry,
-  onSkip,
-  onExit,
-}: {
-  status: TourStatus;
-  onRetry: () => void;
-  onSkip: () => void;
-  onExit: () => void;
-}) {
-  const { t } = useTranslation();
-  if (!status) return null;
-  if (status.kind === "acting") {
-    // A caption, not a card: the screen is what the visitor watches while the step acts.
-    return (
-      <div className="tour-acting-caption" role="status" aria-live="polite">
-        {t(`tour.steps.${status.key}.acting`)}
-      </div>
-    );
+/** An unknown rejection's message: an Error's (or a DOMException's, not an Error everywhere). */
+export function errorText(e: unknown): string {
+  if (typeof e === "object" && e !== null && "message" in e && typeof e.message === "string") {
+    return e.message;
   }
-  const stuck = status.kind === "stuck";
-  const message =
-    status.kind === "preparing"
-      ? status.resuming
-        ? t("tour.status.resuming")
-        : t("tour.status.starting")
-      : status.kind === "waiting"
-        ? t("tour.status.waiting")
-        : (status.reason ?? t("tour.status.stuck"));
-  return (
-    <div className="tour-status-overlay" role="status" aria-live="polite">
-      <div className="tour-status-card">
-        {!stuck && <div className="tour-status-spinner" aria-hidden />}
-        <p className="tour-status-message">{message}</p>
-        {stuck ? (
-          <div className="tour-status-actions">
-            <button type="button" className="tour-status-btn primary" onClick={onRetry}>
-              {t("tour.status.retry")}
-            </button>
-            <button type="button" className="tour-status-btn" onClick={onSkip}>
-              {t("tour.status.skip")}
-            </button>
-            <button type="button" className="tour-status-btn" onClick={onExit}>
-              {t("tour.status.exit")}
-            </button>
-          </div>
-        ) : (
-          <div className="tour-status-actions">
-            {/* A step still waiting can be passed over too: its page may never paint what the
-                step points at, and a step that waits on an answer waits a minute before it is
-                called stuck. */}
-            {status.kind === "waiting" && (
-              <button type="button" className="tour-status-btn" onClick={onSkip}>
-                {t("tour.status.skip")}
-              </button>
-            )}
-            <CancelButton onClick={onExit} />
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return String(e);
 }
 
 export function useTour(): TourContextValue {
