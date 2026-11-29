@@ -35,6 +35,10 @@
     "focusTables": "טבלאות: {{names}}",
     "focusMissing": "לא נמצא: {{names}}",
     "showAll": "הצגת הכול",
-    "showWithdrawn": "הצגת פריטים שנמשכו"
+    "showWithdrawn": "הצגת פריטים שנמשכו",
+    "filterPlaceholder": "סינון טבלאות לפי שם, דומיין, מקור או תגית",
+    "overCap": "הבחירה כוללת {{tables}} טבלאות, יותר מ-{{cap}} שהתרשים מצייר. בחרו פחות דומיינים, או סננו את הטבלאות.",
+    "overCapDomains": "בחירת דומיינים",
+    "overCapFilter": "סינון טבלאות"
   }
 }

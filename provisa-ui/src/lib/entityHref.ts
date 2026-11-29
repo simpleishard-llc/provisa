@@ -43,6 +43,9 @@ export type EntityKind =
 
 const q = (v: string | number) => encodeURIComponent(String(v));
 
+/** REQ-2368: the URL parameter holding the ERD's filter. */
+export const ERD_FILTER_PARAM = "erdFilter";
+
 /** The mark naming a section of a library document on its panel: its heading, or its page when it
  * has none; null for the whole document. */
 export function sectionMark(heading: string | null, page: number | null): string | null {
@@ -149,6 +152,8 @@ export function erdViewHref(
     relationship?: string | number;
     /** REQ-2189: the saved layout shown; none for Automatic. */
     layout?: string | null;
+    /** REQ-2368: the ERD's filter; none when empty. */
+    filter?: string;
   },
 ): string {
   const list = (names: string[]) => names.map(q).join(",");
@@ -158,5 +163,6 @@ export function erdViewHref(
   if (link.table !== undefined) query.push(`table=${q(link.table)}`);
   if (link.relationship !== undefined) query.push(`relationship=${q(link.relationship)}`);
   if (link.layout) query.push(`layout=${q(link.layout)}`);
+  if (link.filter) query.push(`${ERD_FILTER_PARAM}=${q(link.filter)}`);
   return `/${page}?${query.join("&")}`;
 }

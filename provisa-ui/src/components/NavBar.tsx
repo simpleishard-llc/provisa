@@ -57,6 +57,8 @@ export function NavBar() {
     productDomains,
     checkedProductDomains,
     toggleProductDomain,
+    domainMenuOpen,
+    setDomainMenuOpen,
   } = useDomainFilter();
   const { displayName, email, devMode, authEnabled, capabilities, billing, activeOrgId } =
     useAuth();
@@ -278,7 +280,13 @@ export function NavBar() {
       <div className="navbar-role">
         {domainsEnabled && onDomainFilteredPage && domains.length > 0 && (
           <div className="navbar-domain-wrapper">
-            <Menu position="bottom-end" withinPortal transitionProps={{ duration: 0 }}>
+            <Menu
+              position="bottom-end"
+              withinPortal
+              transitionProps={{ duration: 0 }}
+              opened={domainMenuOpen}
+              onChange={setDomainMenuOpen}
+            >
               <Menu.Target>
                 <button
                   type="button"

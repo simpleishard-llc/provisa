@@ -39,6 +39,10 @@ interface DomainFilterContextValue {
   checkedProductDomains: Set<string>;
   toggleProductDomain: (id: string) => void;
   ensureProductDomainChecked: (id: string) => void;
+  /** REQ-2368: whether the navbar's domain filter menu is open; a page opens it (the ERD over its
+   * node cap) where the reader is asked to select fewer domains. */
+  domainMenuOpen: boolean;
+  setDomainMenuOpen: (open: boolean) => void;
 }
 
 // Pure merge of the persisted domain-filter state against the currently-available domains. A domain
@@ -95,6 +99,8 @@ const DomainFilterContext = createContext<DomainFilterContextValue>({
   productDomains: [],
   setProductDomains: () => {},
   checkedProductDomains: new Set(),
+  domainMenuOpen: false,
+  setDomainMenuOpen: () => {},
   toggleProductDomain: () => {},
   ensureProductDomainChecked: () => {},
 });
@@ -143,6 +149,7 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
   // The role set whose domains have been answered (or refused): until it is the current one, the
   // checked domains are still being restored.
   const [answeredFor, setAnsweredFor] = useState<string | null>(null);
+  const [domainMenuOpen, setDomainMenuOpen] = useState(false);
 
   useEffect(() => {
     fetchSettings()
@@ -223,6 +230,8 @@ export function DomainFilterProvider({ children }: { children: React.ReactNode }
         checkedProductDomains,
         toggleProductDomain: productSelection.toggle,
         ensureProductDomainChecked: productSelection.ensure,
+        domainMenuOpen,
+        setDomainMenuOpen,
       }}
     >
       {children}

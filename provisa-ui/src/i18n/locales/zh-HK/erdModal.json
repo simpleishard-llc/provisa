@@ -35,6 +35,10 @@
     "focusTables": "資料表：{{names}}",
     "focusMissing": "找不到：{{names}}",
     "showAll": "全部顯示",
-    "showWithdrawn": "顯示已撤回"
+    "showWithdrawn": "顯示已撤回",
+    "filterPlaceholder": "按名稱、域、來源或標籤篩選表格",
+    "overCap": "所選內容包含 {{tables}} 個表格，超過圖表可繪製的 {{cap}} 個。請選擇較少的域，或篩選表格。",
+    "overCapDomains": "選擇域",
+    "overCapFilter": "篩選表格"
   }
 }

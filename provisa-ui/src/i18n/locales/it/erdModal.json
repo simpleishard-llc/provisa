@@ -35,6 +35,10 @@
     "focusTables": "Tabelle: {{names}}",
     "focusMissing": "Non trovato: {{names}}",
     "showAll": "Mostra tutto",
-    "showWithdrawn": "Mostra ritirati"
+    "showWithdrawn": "Mostra ritirati",
+    "filterPlaceholder": "Filtra le tabelle per nome, dominio, origine o tag",
+    "overCap": "La selezione contiene {{tables}} tabelle, oltre le {{cap}} che il diagramma disegna. Seleziona meno domini o filtra le tabelle.",
+    "overCapDomains": "Seleziona domini",
+    "overCapFilter": "Filtra tabelle"
   }
 }
