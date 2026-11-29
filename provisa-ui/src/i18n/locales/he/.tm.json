@@ -3954,6 +3954,7 @@
   "he/loginPage.json::loginPage.displayName": "Display Name",
   "he/loginPage.json::loginPage.email": "Email",
   "he/loginPage.json::loginPage.firebaseSignInFailed": "Firebase sign-in failed",
+  "he/loginPage.json::loginPage.inviteNoLongerValid": "That invitation link is no longer valid, so it was not used. Sign in again to continue without it.",
   "he/loginPage.json::loginPage.firstLoginBody": "Nobody administers this deployment yet. Whoever signs in first becomes the platform administrator, with full control over organizations, users, and data sources. Choose a sign-in method below to claim it.",
   "he/loginPage.json::loginPage.firstLoginHeading": "Set up this deployment",
   "he/loginPage.json::loginPage.firstLoginTitle": "This is the first login",

@@ -33,6 +33,7 @@ import {
   registerAccount,
   fetchInviteInfo,
   redeemInvite,
+  InviteRefusedError,
 } from "../api/admin";
 import type { InviteInfo } from "../api/admin";
 import { CLAIMED_ADMIN_FLAG } from "../components/PlatformAdminWelcomeModal";
@@ -196,9 +197,39 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
   // is a different render tree than this page. Record the claim so the shell can state, once, what
   // this sign-in just made the user. Only a true response sets it — a claim the server refused
   // (the slot was already taken) must not produce a "you are now the administrator" modal.
+  //
+  // A first-login claim carries no invitation. The slot is unclaimed only on a deployment that has
+  // no administrator yet, so nobody there can have issued one: an invitation still held in this
+  // browser is left over from before the deployment was reset (its invites deleted with
+  // everything else), and redeeming it would refuse the sign-in that is taking the slot.
   const claimAndRecord = async () => {
+    forgetInvite();
     if (await claimBootstrap()) {
       setStored(CLAIMED_ADMIN_FLAG, "1", { global: true });
+    }
+  };
+
+  // REQ-1616: redeem the invitation this browser is holding, if any. Answers whether sign-in may
+  // finish. An invitation the server refuses (unknown, spent or expired) is refused identically on
+  // every retry, so it is dropped and the visitor told the link is no longer valid: the next
+  // attempt then signs in with nothing held. Any other failure keeps it held and propagates.
+  const redeemHeldInvite = async (): Promise<boolean> => {
+    const inviteToken = pendingInvite();
+    if (!inviteToken) return true;
+    setProvisioning(true);
+    try {
+      await redeemInvite(inviteToken);
+      forgetInvite();
+      return true;
+    } catch (err) {
+      if (!(err instanceof InviteRefusedError)) throw err;
+      forgetInvite();
+      // The account exists now, so the next attempt signs in to it rather than creating it again.
+      setMode("login");
+      setError(t("loginPage.inviteNoLongerValid"));
+      return false;
+    } finally {
+      setProvisioning(false);
     }
   };
 
@@ -343,16 +374,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       // REQ-1616: read from the remembered token rather than from this tab's query string. The two
       // are the same on the ordinary path; they differ exactly where the query was lost, and there
       // the query says "no invitation" about a visitor who is holding one.
-      const inviteToken = pendingInvite();
-      if (inviteToken) {
-        setProvisioning(true);
-        try {
-          await redeemInvite(inviteToken);
-          forgetInvite();
-        } finally {
-          setProvisioning(false);
-        }
-      }
+      if (!(await redeemHeldInvite())) return;
       finishLogin(idToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loginPage.firebaseSignInFailed"));
@@ -383,16 +405,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
         await claimAndRecord();
       }
       // REQ-1616: the remembered token, for the same reason as the provider path above.
-      const inviteToken = pendingInvite();
-      if (inviteToken) {
-        setProvisioning(true);
-        try {
-          await redeemInvite(inviteToken);
-          forgetInvite();
-        } finally {
-          setProvisioning(false);
-        }
-      }
+      if (!(await redeemHeldInvite())) return;
       finishLogin(idToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loginPage.firebaseSignInFailed"));

@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "Les mots de passe ne correspondent pas",
     "registrationFailed": "Échec de l'inscription",
     "firebaseSignInFailed": "Échec de la connexion Firebase",
+    "inviteNoLongerValid": "Ce lien d'invitation n'est plus valide, il n'a donc pas été utilisé. Reconnectez-vous pour continuer sans lui.",
     "operatorSignIn": "Connexion opérateur",
     "operatorSignInTitle": "Connexion opérateur",
     "backToSignIn": "Retour à la connexion",

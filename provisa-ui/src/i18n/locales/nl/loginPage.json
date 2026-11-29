@@ -30,6 +30,7 @@
     "passwordsDoNotMatch": "Wachtwoorden komen niet overeen",
     "registrationFailed": "Registratie mislukt",
     "firebaseSignInFailed": "Aanmelden bij Firebase mislukt",
+    "inviteNoLongerValid": "Deze uitnodigingslink is niet meer geldig en is daarom niet gebruikt. Meld u opnieuw aan om zonder verder te gaan.",
     "operatorSignIn": "Aanmelden als operator",
     "operatorSignInTitle": "Aanmelden als operator",
     "backToSignIn": "Terug naar aanmelden",
