@@ -246,6 +246,7 @@ class AppState:
     _replica_hot_task: LongLived | None = None  # REQ-826: the Hot promotion evaluation
     _temp_keeper_task: LongLived | None = None  # REQ-1926: the keeper of sessions' temp tables
     _graph_session_task: LongLived | None = None  # REQ-2176: the sweep of graph sessions
+    _resume_watch_task: LongLived | None = None  # REQ-2006: reconnects after a VM resume
     _term_scan_task: LongLived | None = None  # REQ-2179: the watch over document scans
     # Readiness (REQ /ready): False until the boot warmup probe has primed the lazy per-request paths
     # (materialize-store attach + a warm engine terminal). /ready returns 503 while this is False so a
@@ -4819,6 +4820,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         await _stop_long_lived(state._replica_hot_task)
     if state._graph_session_task:
         await _stop_long_lived(state._graph_session_task)
+    if state._resume_watch_task:
+        await _stop_long_lived(state._resume_watch_task)
     if state._term_scan_task:
         await _stop_long_lived(state._term_scan_task)
     if state._temp_keeper_task:

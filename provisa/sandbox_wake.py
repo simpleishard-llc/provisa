@@ -27,7 +27,6 @@ import logging
 import os
 import threading
 import time
-from datetime import UTC, datetime
 
 import httpx
 
@@ -56,11 +55,6 @@ FAILED_AFTER_S = 600.0
 #: A refusal this long after the tier's last one is a new outage: no request reached it meanwhile
 #: to say it had come back.
 REFUSAL_GAP_S = 900.0
-
-#: A wall clock that advanced this many seconds more than the monotonic clock between two looks
-#: (:func:`resumed_at`) says the VM was suspended between them: CLOCK_MONOTONIC does not count the
-#: time a suspended VM is paused, and the wall clock does. Far above any scheduling delay.
-RESUME_GAP_S = 60.0
 
 _log = logging.getLogger(__name__)
 _claim = threading.Lock()
@@ -110,27 +104,6 @@ async def suspend(instance: str) -> None:
             ),
             f"suspend {instance}",
         )
-
-
-#: The clocks at this process's last look (wall, monotonic), and when it last saw the VM resume.
-_clocks: tuple[float, float] | None = None
-_resumed: datetime | None = None
-_wall = time.time
-_monotonic = time.monotonic
-
-
-def resumed_at() -> datetime | None:
-    """When this VM last resumed from a suspend, as far as this process has seen: None when it has
-    not been suspended since the process started. Looked at once a minute by the idle job, which
-    counts a resume as a start: the request that resumed the VM has not reached its sandbox yet,
-    and every use recorded before the suspend is older than the idle window."""
-    global _clocks, _resumed
-    wall, mono = _wall(), _monotonic()
-    with _claim:
-        if _clocks is not None and (wall - _clocks[0]) - (mono - _clocks[1]) > RESUME_GAP_S:
-            _resumed = datetime.fromtimestamp(wall, UTC)
-        _clocks = (wall, mono)
-        return _resumed
 
 
 def refused(base: str, found: str) -> float:
