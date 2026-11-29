@@ -63,8 +63,12 @@ weight 700.
   and the ontology sidebar's legend draw the same colours.
 - No icon and no type row: the band's colour (and the legend) says the type. The name is the bold
   first row; the body (`lines`) is the rows under it, small, monospace and tight, all from 6px past
-  the band (`TEXT_LEFT`). Cytoscape draws one font per label, so a box's text is drawn as one SVG
-  image over its fill (stylesheet.ts `cardImage`); its cytoscape label is empty. A name or row
+  the band (`TEXT_LEFT`). Cytoscape draws one font per label, so a box with a body draws its text
+  as one SVG image over its fill (stylesheet.ts `cardImage`) and its cytoscape label is empty. A
+  box with its name only draws the name as its cytoscape label, in the same place and font, so a
+  graph of such boxes (the ontology's lanes) builds no image per box (REQ-2368). Every node's name
+  is drawn only at `SIZE.minLabel` screen pixels or more: zoomed out further, the boxes are drawn
+  without text. A name or row
   wider than the box's room is cut with an ellipsis (model.ts `ellipsise`); the default hover card
   shows the whole name and every row cut short (`clipped`).
 - A fold node (`kind: "more"`) is the same box, dashed, with no band, its name centred and muted.

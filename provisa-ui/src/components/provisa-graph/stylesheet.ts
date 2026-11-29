@@ -40,7 +40,7 @@ const band = (e: Ele) => `${((SIZE.band / (e.data("w") as number)) * 100).toFixe
 const escapeXml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/'/g, "&apos;");
 
-/** A box's text, drawn as one image over its fill (REQ-2239, amended 2026-11-28, THE SHARED NODE
+/** A box's text, its body included, drawn as one image over its fill (REQ-2239, amended 2026-11-28, THE SHARED NODE
  * STYLE IS COMPACT): its name bold on the first row, its body's rows under it in a small
  * monospace, tight, all from TEXT_LEFT. Cytoscape draws one font per label, so the two sizes and
  * weights of a box are drawn as an image; model.ts has already cut each row to the box's room. */
@@ -85,8 +85,9 @@ export function graphStylesheet(t: GraphTokens) {
         "underlay-opacity": t.shadowOpacity,
         "underlay-padding": 2,
         "underlay-shape": "round-rectangle",
-        // A diamond's or a fold node's name, centred (a box's text is its card); model.ts has
-        // already cut it to the room, so it never wraps.
+        // A diamond's or a fold node's name, centred, and a name-only box's (below); a box with a
+        // body draws its text as its card. model.ts has already cut it to the room, so it never
+        // wraps.
         label: "data(caption)",
         "font-family": FONT,
         "font-size": SIZE.name,
@@ -95,12 +96,25 @@ export function graphStylesheet(t: GraphTokens) {
         "text-wrap": "none",
         "text-valign": "center",
         "text-halign": "center",
+        // REQ-2368: a name is drawn only at a zoom it can be read at; zoomed out, the boxes are
+        // drawn without text.
+        "min-zoomed-font-size": SIZE.minLabel,
         cursor: "pointer",
       },
     },
     {
-      // A box: its text is its card, drawn over the whole box.
-      selector: 'node[kind = "node"][shape = "box"]',
+      // A box with its name only: the name is its cytoscape label, bold, from TEXT_LEFT and
+      // centred on its one row, as its card would draw it. Cytoscape caches a label's texture, so
+      // a label costs nothing per box where an image per box stalls a large graph (REQ-2368).
+      selector: 'node[kind = "node"][shape = "box"][body = "no"]',
+      style: {
+        "text-halign": "left-inside",
+        "text-margin-x": TEXT_LEFT,
+      },
+    },
+    {
+      // A box with a body: its text is its card, drawn over the whole box.
+      selector: 'node[kind = "node"][shape = "box"][body = "yes"]',
       style: {
         "background-image": (e: Ele) => cardImage(e, t),
         "background-width": "100%",
@@ -148,7 +162,7 @@ export function graphStylesheet(t: GraphTokens) {
     },
     // A withdrawn table (REQ-1921): the same box, its border dashed.
     { selector: 'node[withdrawn = "yes"]', style: { "border-style": "dashed" } },
-    // A draft's name is italic (its card draws it so; a diamond's label here).
+    // A draft's name is italic (a card draws it so; a label here).
     { selector: 'node[status = "draft"]', style: { "font-style": "italic" } },
     { selector: 'node[status = "deprecated"]', style: { opacity: 0.55 } },
     { selector: 'node[status = "retired"]', style: { opacity: 0.35 } },

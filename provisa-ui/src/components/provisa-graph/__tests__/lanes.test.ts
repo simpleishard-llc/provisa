@@ -273,7 +273,7 @@ describe("terms sit level with their columns (REQ-2239, amended 2026-11-11)", ()
       // In each run of tables tied on their product, a table is followed by one it shares a term
       // with whenever any table still to come in the run shares one with it.
       let runs = 0;
-      for (let i = 0; i < tables.length; ) {
+      for (let i = 0; i < tables.length;) {
         let j = i + 1;
         while (j < tables.length && close(productY(tables[j]), productY(tables[i]))) j++;
         const run = tables.slice(i, j);
@@ -867,9 +867,7 @@ describe("a node's label", () => {
     cytoscape({
       headless: true,
       styleEnabled: true,
-      elements: graphElements(spec) as unknown as Parameters<
-        typeof cytoscape
-      >[0]["elements"],
+      elements: graphElements(spec) as unknown as Parameters<typeof cytoscape>[0]["elements"],
       style: graphStylesheet(graphTokens(false)) as unknown as Parameters<
         typeof cytoscape
       >[0]["style"],
@@ -883,20 +881,28 @@ describe("a node's label", () => {
     expect(w).toBeGreaterThan(SIZE.nodeWidth);
   });
 
-  it("is drawn inside its node: a box's as its card from past the band, the rest centred", () => {
+  it("is drawn inside its node: a box's from past the band, the rest centred", () => {
     const cy = drawn();
     cy.nodes().forEach((n) => {
       const w = n.data("w") as number;
       const room = n.data("textW") as number;
       // Every row fits its room (model.ts cut it), and the room is inside the box past the band.
       for (const row of String(n.data("label")).split("\n"))
-        expect(Math.min(nameWidth(row), rowWidth(row)), `${n.id()} ${row}`).toBeLessThanOrEqual(room);
+        expect(Math.min(nameWidth(row), rowWidth(row)), `${n.id()} ${row}`).toBeLessThanOrEqual(
+          room,
+        );
       expect(TEXT_LEFT + room + TEXT_RIGHT, n.id()).toBeLessThanOrEqual(w);
       expect(n.style("text-wrap"), n.id()).toBe("none");
-      if (n.data("kind") === "node") {
-        // A box draws no cytoscape label: its text is its card.
+      if (n.data("kind") === "node" && n.data("body") === "yes") {
+        // A box with a body draws no cytoscape label: its text is its card.
         expect(n.data("caption"), n.id()).toBe("");
         expect(String(n.style("background-image")), n.id()).toContain("data:image/svg+xml");
+      } else if (n.data("kind") === "node") {
+        // A box with its name only draws it as its label, from past the band (REQ-2368).
+        expect(n.data("caption"), n.id()).toBe(n.data("title"));
+        expect(n.style("text-halign"), n.id()).toBe("left-inside");
+        expect(n.style("text-margin-x"), n.id()).toBe(`${TEXT_LEFT}px`);
+        expect(String(n.style("background-image")), n.id()).not.toContain("data:image");
       } else {
         expect(n.data("caption"), n.id()).toBe(n.data("title"));
         expect(n.style("text-halign"), n.id()).toBe("center");
@@ -964,7 +970,13 @@ describe("the room between two lanes for the labels of the lines across them", (
     const label = "SUM, COUNT, CAST, UPPER via staging.v";
     const at = placeLanes(
       [
-        { id: "inputs", items: [{ id: "a", w: 100, h: 40 }, { id: "z", w: 200, h: 40 }] },
+        {
+          id: "inputs",
+          items: [
+            { id: "a", w: 100, h: 40 },
+            { id: "z", w: 200, h: 40 },
+          ],
+        },
         { id: "tables", items: [{ id: "b", w: 100, h: 40 }] },
       ],
       [{ id: "a>b", source: "a", target: "b", label }],
