@@ -41,12 +41,7 @@ const termEdge = (id: string, a: string, b: string, label: string) => ({
 /** A term bound to a column of a table a product holds. */
 const grounded = (term: string, tableId: number, col: string, productId: string) => [
   { id: `b:${term}`, a: term, b: `c:${tableId}:${col}`, kind: "term_binding" as const },
-  {
-    id: `h:${tableId}:${col}`,
-    a: `t:${tableId}`,
-    b: `c:${tableId}:${col}`,
-    kind: "has_column" as const,
-  },
+  { id: `h:${tableId}:${col}`, a: `t:${tableId}`, b: `c:${tableId}:${col}`, kind: "has_column" as const },
   { id: `m:${productId}:${tableId}`, a: productId, b: `t:${tableId}`, kind: "member" as const },
 ];
 

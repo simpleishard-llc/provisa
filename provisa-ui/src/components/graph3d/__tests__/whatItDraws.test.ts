@@ -137,8 +137,7 @@ describe("the 3D view's hops, counted between terms from the focus alone", () =>
   });
 
   it("steps once across the term links for each hop", () => {
-    const at = (depth: number) =>
-      ids(drawn(depth, LAYERS, chain)).filter((id) => id.startsWith("term:"));
+    const at = (depth: number) => ids(drawn(depth, LAYERS, chain)).filter((id) => id.startsWith("term:"));
     expect(at(1)).toEqual(["term:7", "term:8"]);
     expect(at(2)).toEqual(["term:7", "term:8", "term:9"]);
     expect(at(Infinity)).toEqual(["term:7", "term:8", "term:9"]);
