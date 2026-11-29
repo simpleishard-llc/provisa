@@ -14,68 +14,256 @@
 
 import { dataGraphql, metaReader, rootQuery } from "../../api/metaGraph";
 
-/** The ontology's terms as ``role``'s Cypher graph serves them: their label, and the relationship
- * types a term link is served under (each a type of the term edges junction, term to term) -- the
- * server's own (/data/graph-schema, by the terms table's registration), never derived here. */
+/** A single hop the graph serves from a term (or a table) to a meta element: its relationship
+ * type, and the label of the element it reaches. */
+export interface Hop {
+  type: string;
+  label: string;
+}
+
+/** The ontology's terms as ``role``'s Cypher graph serves them: their label, the relationship
+ * types a term link is served under (each a type of the term edges junction, term to term), and
+ * the single hops to the meta elements the view draws with them (REQ-2136): a term's columns, a
+ * column's registered table (``columnTable``: its type is served from the table to the column,
+ * its label the tables'), a class term's tables, a table's data products and a term's domains.
+ * A hop the role's graph does not serve is null. All the server's own (/data/graph-schema, by the
+ * registered tables), never derived here. */
 export interface TermsGraph {
   label: string;
   links: string[];
+  columns: Hop | null;
+  columnTable: Hop | null;
+  tables: Hop | null;
+  products: Hop | null;
+  domains: Hop | null;
 }
 
-/** The junction a term link is a row of (ontology._term_edges, as ontologyData reads it). */
+/** What the view draws besides its terms and their links (REQ-2136): under Ontology a class
+ * term's tables, under Columns each column a term is and the column's table, under Data the data
+ * products holding the tables drawn, under Domains the terms' domains; ``within``, the domains
+ * the view keeps (every domain, when none), which the tables and domains drawn are in. */
+export interface Shown {
+  tables: boolean;
+  columns: boolean;
+  products: boolean;
+  domains: boolean;
+  within: string[];
+}
+
+/** Nothing but the terms and their links. */
+export const TERMS_ONLY: Shown = {
+  tables: false,
+  columns: false,
+  products: false,
+  domains: false,
+  within: [],
+};
+
+/** The tables the terms and their meta elements are rows of, by domain and registered name. */
+const TERMS = { domain: "ontology", table: "_terms" };
+const META = {
+  columns: { domain: "meta", table: "table_columns" },
+  tables: { domain: "meta", table: "registered_tables" },
+  products: { domain: "meta", table: "data_products" },
+  domains: { domain: "meta", table: "domains" },
+};
+
+/** The junctions a hop is a row of (the ontology's and meta's, as ontologyData reads them). */
 const TERM_EDGES = "_term_edges";
+const TERM_REFS = "_term_refs";
+const PRODUCT_TABLES = "data_product_tables";
+const TERM_DOMAINS = "_domains";
+
+type RelType = {
+  type: string;
+  source: string;
+  target: string;
+  junction_table_name: string | null;
+};
+
+/** The one relationship type served from ``source`` to ``target`` through ``junction`` (none:
+ * a key), as a hop to ``target``; null when either end is not served or no type joins them. */
+function hopOf(
+  rels: RelType[],
+  source: string | undefined,
+  target: string | undefined,
+  junction: string | null,
+  what: string,
+): Hop | null {
+  if (source === undefined || target === undefined) return null;
+  const types = [
+    ...new Set(
+      rels
+        .filter(
+          (r) => r.source === source && r.target === target && r.junction_table_name === junction,
+        )
+        .map((r) => r.type),
+    ),
+  ];
+  if (types.length > 1)
+    throw new Error(`${what} is served under ${types.length} types, not one: ${types.join(", ")}`);
+  return types.length === 0 ? null : { type: types[0], label: target };
+}
 
 export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   const m = await metaReader(role);
+  const wanted = [TERMS, ...Object.values(META)];
   const q = rootQuery(
     m,
     "OntologyTermsTable",
     "registered_tables",
-    { fields: ["id"] },
-    { domain_id: { eq: "ontology" }, table_name: { eq: "_terms" } },
+    { fields: ["id", "domain_id", "table_name"] },
+    {
+      _or: wanted.map((w) => ({ domain_id: { eq: w.domain }, table_name: { eq: w.table } })),
+    },
   );
   if (q === null) throw new Error("the role cannot read the ontology's terms table");
-  const tables = (await dataGraphql<{ registered_tables: { id: number }[] }>(q, {}, role))
-    .registered_tables;
-  if (tables.length !== 1)
-    throw new Error(`the ontology's terms table is registered ${tables.length} times, not once`);
+  const tables = (
+    await dataGraphql<{
+      registered_tables: { id: number; domainId: string; tableName: string }[];
+    }>(q, {}, role)
+  ).registered_tables;
+  const idOf = (w: { domain: string; table: string }): number | undefined => {
+    const found = tables.filter((t) => t.domainId === w.domain && t.tableName === w.table);
+    if (found.length > 1)
+      throw new Error(`${w.domain}.${w.table} is registered ${found.length} times, not once`);
+    return found[0]?.id;
+  };
+  const termsId = idOf(TERMS);
+  if (termsId === undefined) throw new Error("the ontology's terms table is not registered");
   const resp = await fetch("/data/graph-schema", { headers: { "X-Provisa-Role": role } });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   const body = (await resp.json()) as {
     node_labels: { label: string; table_id: number }[];
-    relationship_types: {
-      type: string;
-      source: string;
-      target: string;
-      junction_table_name: string | null;
-    }[];
+    relationship_types: RelType[];
   };
-  const found = body.node_labels.find((n) => n.table_id === tables[0].id);
-  if (found === undefined)
+  const labelOf = (id: number | undefined) =>
+    id === undefined ? undefined : body.node_labels.find((n) => n.table_id === id)?.label;
+  const label = labelOf(termsId);
+  if (label === undefined)
     throw new Error("the ontology's terms have no Cypher label for the role");
-  const links = body.relationship_types
-    .filter(
-      (r) =>
-        r.source === found.label &&
-        r.target === found.label &&
-        r.junction_table_name === TERM_EDGES,
-    )
+  const rels = body.relationship_types;
+  const links = rels
+    .filter((r) => r.source === label && r.target === label && r.junction_table_name === TERM_EDGES)
     .map((r) => r.type);
-  return { label: found.label, links: [...new Set(links)].sort() };
+  const columns = labelOf(idOf(META.columns));
+  const tablesLabel = labelOf(idOf(META.tables));
+  const columnTable = hopOf(rels, tablesLabel, columns, null, "a column's table");
+  return {
+    label,
+    links: [...new Set(links)].sort(),
+    columns: hopOf(rels, label, columns, TERM_REFS, "a term's columns"),
+    // Served from the table to its columns: the hop reaches the table, against its direction.
+    columnTable:
+      columnTable === null || tablesLabel === undefined
+        ? null
+        : { type: columnTable.type, label: tablesLabel },
+    tables: hopOf(rels, label, tablesLabel, null, "a class term's tables"),
+    products: hopOf(
+      rels,
+      tablesLabel,
+      labelOf(idOf(META.products)),
+      PRODUCT_TABLES,
+      "a table's data products",
+    ),
+    domains: hopOf(rels, label, labelOf(idOf(META.domains)), TERM_DOMAINS, "a term's domains"),
+  };
+}
+
+/** A hop the view draws, or why it cannot be written: the role's graph does not serve it. */
+function served(hop: Hop | null, what: string): Hop {
+  if (hop === null) throw new Error(`the role's graph serves no hop to ${what}`);
+  return hop;
+}
+
+/** The view's meta elements as single hops from each term ``a`` reached (REQ-2136, maintainer
+ * 2026-11-29: multiple hops to terms, individual hops to the meta elements): each its own OPTIONAL
+ * MATCH from ``a`` alone, typed, so a term with none keeps its row; and the variables each
+ * returns. */
+function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars: string[] } {
+  const matches: string[] = [];
+  const vars: string[] = [];
+  const within = (v: string, key: string) =>
+    shown.within.length === 0
+      ? ""
+      : ` WHERE ${v}.${key} IN [${[...shown.within]
+          .sort()
+          .map((d) => `'${d.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`)
+          .join(", ")}]`;
+  if (shown.columns) {
+    const col = served(graph.columns, "a term's columns");
+    const tab = served(graph.columnTable, "a column's table");
+    matches.push(
+      `OPTIONAL MATCH (a)-[rc:${col.type}]->(c:${col.label})<-[rt:${tab.type}]-(ct:${tab.label})` +
+        within("ct", "domain_id"),
+    );
+    vars.push("rc", "c", "rt", "ct");
+    if (shown.products) {
+      const prod = served(graph.products, "a table's data products");
+      matches.push(
+        `OPTIONAL MATCH (a)-[:${col.type}]->(pc:${col.label})<-[:${tab.type}]-(pt:${tab.label})` +
+          `-[rp:${prod.type}]->(p:${prod.label})` +
+          within("pt", "domain_id"),
+      );
+      vars.push("pt", "rp", "p");
+    }
+  }
+  if (shown.tables) {
+    const tab = served(graph.tables, "a class term's tables");
+    matches.push(
+      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within("g", "domain_id"),
+    );
+    vars.push("rg", "g");
+    if (shown.products) {
+      const prod = served(graph.products, "a table's data products");
+      matches.push(
+        `OPTIONAL MATCH (a)-[:${tab.type}]->(gt:${tab.label})-[rgp:${prod.type}]->(gp:${prod.label})` +
+          within("gt", "domain_id"),
+      );
+      vars.push("gt", "rgp", "gp");
+    }
+  }
+  if (shown.domains) {
+    const dom = served(graph.domains, "a term's domains");
+    matches.push(`OPTIONAL MATCH (a)-[rd:${dom.type}]->(d:${dom.label})` + within("d", "id"));
+    vars.push("rd", "d");
+  }
+  return { matches, vars };
+}
+
+/** ``start`` (the terms, bound to ``a``), the view's meta elements from each, and the links
+ * leaving each term (``links``: the OPTIONAL MATCH binding ``r`` and ``b``, null when the view
+ * keeps no link type), answered once each. With neither, the terms alone. */
+function statement(
+  start: string,
+  graph: TermsGraph,
+  shown: Shown,
+  links: string | null,
+  distinct: boolean,
+): string {
+  const { matches, vars } = groundingOf(graph, shown);
+  const steps = [start, ...matches, ...(links === null ? [] : [links])];
+  const returned = ["a", ...(links === null ? [] : ["r", "b"]), ...vars];
+  if (returned.length === 1) return `${start} RETURN a`;
+  // A term's meta elements multiply its rows: each once.
+  const once = distinct || vars.length > 0 ? "DISTINCT " : "";
+  return `${steps.join(" ")} RETURN ${once}${returned.join(", ")}`;
 }
 
 /** The view's terms read as one Cypher query: from ``roots`` (the terms the view's root reads -- a
  * search's matches, a focus's terms, or with neither every term its filters keep), each walked
  * ``depth`` steps over the term links (a fixed Hops value, or All's: as far as the view's walk went
- * to reach the end of the connected part), the terms reached each once and the links leaving them.
- * ``edgeTypes``: the link types the view keeps (every link type, when none). Typed, its ends
- * labelled and bounded as the view is, it runs as it is opened, never every path through the whole
- * graph (REQ-2174, amended 2026-11-26). With no root, it answers no term, as the view draws none. */
+ * to reach the end of the connected part), the terms reached each once and the links between them,
+ * and from each term reached single hops to the meta elements the view draws (``shown``). Typed,
+ * its ends labelled and bounded as the view is, it runs as it is opened, never every path through
+ * the whole graph (REQ-2174, amended 2026-11-26). With no root, it answers no term, as the view
+ * draws none. */
 export function allHopsCypher(
   graph: TermsGraph,
   roots: readonly number[],
   depth: number,
   edgeTypes: readonly string[],
+  shown: Shown,
 ): string {
   if (!Number.isInteger(depth) || depth < 0)
     throw new Error(`a walk is a whole number of hops, not ${depth}`);
@@ -84,39 +272,52 @@ export function allHopsCypher(
   const types = keptLinks(graph, edgeTypes);
   const one = ids.length === 1;
   const among = `[${ids.join(", ")}]`;
-  // No link the view keeps: the roots alone, as the view drew them.
-  if (types === null || ids.length === 0)
-    return one
-      ? `MATCH (a:${label} {id: ${ids[0]}}) RETURN a`
-      : `MATCH (a:${label}) WHERE a.id IN ${among} RETURN a`;
-  const links = `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) RETURN DISTINCT a, r, b`;
+  const atRoots = one
+    ? `MATCH (a:${label} {id: ${ids[0]}})`
+    : `MATCH (a:${label}) WHERE a.id IN ${among}`;
+  // No root: no term, as the view draws none.
+  if (ids.length === 0) return `${atRoots} RETURN a`;
+  // No link the view keeps: the roots alone, as the view drew them, with their meta elements.
+  if (types === null) return statement(atRoots, graph, shown, null, true);
+  // At no hop a link is drawn to another root alone (REQ-2136).
   if (depth === 0)
-    return one
-      ? `MATCH (a:${label} {id: ${ids[0]}}) ${links}`
-      : `MATCH (a:${label}) WHERE a.id IN ${among} ${links}`;
+    return statement(
+      atRoots,
+      graph,
+      shown,
+      `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among}`,
+      true,
+    );
   const start = one ? `(t:${label} {id: ${ids[0]}})` : `(t:${label})`;
   const where = one ? "" : ` WHERE t.id IN ${among}`;
-  return `MATCH ${start}-[:${types}*0..${depth}]-(a:${label})${where} ${links}`;
+  return statement(
+    `MATCH ${start}-[:${types}*0..${depth}]-(a:${label})${where}`,
+    graph,
+    shown,
+    `OPTIONAL MATCH (a)-[r:${types}]->(b:${label})`,
+    true,
+  );
 }
 
-/** The terms a view draws, ``terms``, as one Cypher query: each term once and the links between
- * them of the types the view keeps. What a focus draws within the view's read -- a neighbourhood
- * no reach filter states -- is still these terms and links (REQ-2136). */
+/** The terms a view draws, ``terms``, as one Cypher query: each term once, the links between
+ * them of the types the view keeps, and the meta elements the view draws with them (``shown``).
+ * What a focus draws within the view's read -- a neighbourhood no reach filter states -- is still
+ * these terms and links (REQ-2136). */
 export function drawnCypher(
   graph: TermsGraph,
   terms: readonly number[],
   edgeTypes: readonly string[],
+  shown: Shown,
 ): string {
   const ids = [...new Set(terms)].sort((a, b) => a - b);
   const { label } = graph;
   const among = `[${ids.join(", ")}]`;
   const types = keptLinks(graph, edgeTypes);
-  if (types === null || ids.length === 0)
-    return `MATCH (a:${label}) WHERE a.id IN ${among} RETURN a`;
-  return (
-    `MATCH (a:${label}) WHERE a.id IN ${among} ` +
-    `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among} RETURN a, r, b`
-  );
+  const start = `MATCH (a:${label}) WHERE a.id IN ${among}`;
+  if (ids.length === 0) return `${start} RETURN a`;
+  const links =
+    types === null ? null : `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among}`;
+  return statement(start, graph, shown, links, false);
 }
 
 /** The term link types the view keeps, as a Cypher type alternation; null when it keeps none. */

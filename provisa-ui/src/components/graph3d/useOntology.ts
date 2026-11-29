@@ -37,7 +37,7 @@ import {
   type TableColumnsRow,
 } from "./tableColumns";
 import { readOntology } from "./ontologyRead";
-import { allHopsCypher, drawnCypher, termsCypherGraph } from "./ontologyCypher";
+import { allHopsCypher, drawnCypher, termsCypherGraph, type Shown } from "./ontologyCypher";
 import { NODE_BUDGET } from "./neighbourhood";
 import { scopeOf, type OntologyPreset } from "./ontologyPresets";
 
@@ -69,6 +69,21 @@ export interface Walk {
   roots: number[];
   depth: number;
   edgeTypes: string[];
+  /** The meta elements the view draws with its terms, each a single hop from a term (REQ-2136). */
+  shown: Shown;
+}
+
+/** What ``scope`` draws besides its terms (REQ-2136): a class term's tables under Ontology, the
+ * columns a term is and their tables under Columns, the data products holding the tables drawn
+ * under Data, the terms' domains under Domains, each in the domains it keeps. */
+export function shownOf(scope: QueryScope): Shown {
+  return {
+    tables: scope.layers.has("ontology"),
+    columns: scope.layers.has("columns"),
+    products: scope.layers.has("data"),
+    domains: scope.layers.has("domains"),
+    within: [...scope.domains],
+  };
 }
 
 /** The ontology as ``scope`` reads it, opened as one query (REQ-2136), by the rules it reads by
@@ -86,7 +101,14 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   // REQ-2136, REQ-2174: the view as one Cypher query, for every Hops value: from the terms its
   // root reads -- those counted -- walked as far as the view reads.
   const walk = (depth: number): Walk | null =>
-    terms ? { roots: counted.map((r) => r.id), depth, edgeTypes: [...scope.edgeTypes] } : null;
+    terms
+      ? {
+          roots: counted.map((r) => r.id),
+          depth,
+          edgeTypes: [...scope.edgeTypes],
+          shown: shownOf(scope),
+        }
+      : null;
   // Past the budget at the root, the view draws the terms counted alone (the overview's).
   if (counted.length > NODE_BUDGET)
     return { over: counted.length, rows: counted, query, language: "graphql", walk: walk(0) };
@@ -131,6 +153,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
             opened.roots,
             opened.depth,
             scope.edgeTypes,
+            shownOf(scope),
           ),
           language: opened.language,
           walk: walked,
@@ -365,8 +388,9 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     return {
       key: walkKey,
       walk: async () =>
-        allHopsCypher(await termsCypherGraph(actingRoles), w.roots, w.depth, w.edgeTypes),
-      drawn: async (terms) => drawnCypher(await termsCypherGraph(actingRoles), terms, w.edgeTypes),
+        allHopsCypher(await termsCypherGraph(actingRoles), w.roots, w.depth, w.edgeTypes, w.shown),
+      drawn: async (terms) =>
+        drawnCypher(await termsCypherGraph(actingRoles), terms, w.edgeTypes, w.shown),
     };
   }, [walkKey, actingRoles]);
   const notice =

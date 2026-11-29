@@ -132,12 +132,13 @@ describe("a view's own Cypher", () => {
 
 describe("a view's own Cypher as SPARQL", () => {
   // Each state the ontology view opens as its own Cypher: Hops 0, 1, 2, 3 and All from one root
-  // and from several, a focus's drawn terms; the Cypher each is, as the view writes it.
+  // and from several, a focus's drawn terms, with and without the meta elements the view draws;
+  // the Cypher each is, as the view writes it.
   const states = WALKS.walks.map((w) => {
     const written =
       w.writer === "drawn"
-        ? drawnCypher(WALKS.graph, w.roots, w.edgeTypes)
-        : allHopsCypher(WALKS.graph, w.roots, w.depth, w.edgeTypes);
+        ? drawnCypher(WALKS.graph, w.roots, w.edgeTypes, w.shown)
+        : allHopsCypher(WALKS.graph, w.roots, w.depth, w.edgeTypes, w.shown);
     return [w.name, written, w.writer === "drawn"] as const;
   });
 

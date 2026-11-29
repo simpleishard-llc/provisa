@@ -1634,12 +1634,6 @@
       "reason": "400: A GRAPH pattern names its graph by a variable; name it by its IRI"
     },
     {
-      "case": "property-path::pp14",
-      "job": "SPARQL-G11",
-      "since": "2026-11-22",
-      "reason": "500: Execution failed: missing FROM-clause entry for table \"X\""
-    },
-    {
       "case": "property-path::pp16",
       "job": "SPARQL-G11",
       "since": "2026-11-22",

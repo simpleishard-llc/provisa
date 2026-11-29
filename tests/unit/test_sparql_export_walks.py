@@ -12,7 +12,10 @@
 walk the view writes (provisa-ui ontologyCypher.ts, its text pinned by ontologyWalks.json, which
 the UI's own test checks the writer against) is run as Cypher and as its SPARQL export -- read
 back by the SPARQL front end -- on DuckDB over one small term graph whose links are rows of a
-typed junction, as the ontology's are, and both give the same terms and links."""
+typed junction, as the ontology's are, with the meta elements the view draws beside its terms
+(a term's columns and their tables, a class term's tables, the tables' data products, the terms'
+domains), and both give the same answer. A walk that pins the nodes and edges the view draws
+(the UI's test draws them from the same rows) is answered by exactly those."""
 
 # Requirements: REQ-2136, REQ-2174, REQ-2135
 
@@ -45,7 +48,53 @@ _WALKS = json.loads(
     ).read_text()
 )
 _TERM = "Ontology_Terms"
-_TYPES = {(_TERM, "id"): "INTEGER", (_TERM, "name"): "VARCHAR"}
+_GRAPH = _WALKS["graph"]
+_DATA = _WALKS["data"]
+#: Each meta element the view draws: its type name, its table, its key and its other properties,
+#: with their SQL types.
+_META = {
+    "Meta:TableColumns": (
+        "Meta_TableColumns",
+        "table_columns",
+        "column_key",
+        {"column_key": "VARCHAR", "table_id": "INTEGER", "column_name": "VARCHAR"},
+    ),
+    "Meta:RegisteredTables": (
+        "Meta_RegisteredTables",
+        "registered_tables",
+        "id",
+        {
+            "id": "INTEGER",
+            "table_name": "VARCHAR",
+            "domain_id": "VARCHAR",
+            "class_term_id": "INTEGER",
+        },
+    ),
+    "Meta:DataProducts": (
+        "Meta_DataProducts",
+        "data_products",
+        "id",
+        {"id": "VARCHAR", "name": "VARCHAR", "domain_id": "VARCHAR"},
+    ),
+    "Meta:Domains": ("Meta_Domains", "domains", "id", {"id": "VARCHAR"}),
+}
+_TYPES = {
+    (_TERM, "id"): "INTEGER",
+    (_TERM, "name"): "VARCHAR",
+    **{
+        (type_name, prop): sql
+        for type_name, _t, _k, props in _META.values()
+        for prop, sql in props.items()
+    },
+}
+#: The view's node id of a meta element, by its table and key (ontologyData.ts).
+_VIEW_ID = {
+    "_terms": "term:{}",
+    "table_columns": "c:{}",
+    "registered_tables": "t:{}",
+    "data_products": "p:{}",
+    "domains": "d:{}",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +121,7 @@ def _model() -> CypherLabelMap:
         properties={"id": "id", "name": "name"},
         domain_id="ontology",
     )
-    links = {
+    links: dict[str, RelationshipMapping] = {
         t: RelationshipMapping(
             rel_type=t,
             source_label=_TERM,
@@ -94,35 +143,114 @@ def _model() -> CypherLabelMap:
         )
         for t in _WALKS["graph"]["links"]
     }
+    meta = {
+        _META[label][0]: NodeMapping(
+            label=label,
+            type_name=_META[label][0],
+            domain_label="Meta",
+            table_label=label.split(":")[1],
+            table_id=i,
+            source_id="pg-main",
+            id_column=_META[label][2],
+            pk_columns=[],
+            catalog_name="pg",
+            schema_name="meta",
+            table_name=_META[label][1],
+            properties={p: p for p in _META[label][3]},
+            domain_id="meta",
+        )
+        for i, label in enumerate(_META, 2)
+    }
+    columns, tables = _META["Meta:TableColumns"][0], _META["Meta:RegisteredTables"][0]
+    products, domains = _META["Meta:DataProducts"][0], _META["Meta:Domains"][0]
+
+    def junction(name: str, src: str, dst: str) -> JunctionMapping:
+        return JunctionMapping(
+            catalog_name="pg",
+            schema_name="ontology" if name.startswith("_") else "meta",
+            table_name=name,
+            type_name=name,
+            source_columns=(src,),
+            target_columns=(dst,),
+        )
+
+    # The single hops the view's meta elements are reached by, as the seed serves them
+    # (provisa/api/_meta_seed.py): a term's columns and domains through their junctions, a
+    # column's table by its key (served from the table), a class term's tables by
+    # class_term_id, a table's products through the membership junction.
+    hops = [
+        (_GRAPH["columns"]["type"], _TERM, columns, "id", "column_key",
+         junction("_term_refs", "term_id", "column_key")),
+        (_GRAPH["columnTable"]["type"], tables, columns, "id", "table_id", None),
+        (_GRAPH["tables"]["type"], _TERM, tables, "id", "class_term_id", None),
+        (_GRAPH["products"]["type"], tables, products, "id", "id",
+         junction("data_product_tables", "table_id", "product_id")),
+        (_GRAPH["domains"]["type"], _TERM, domains, "id", "id",
+         junction("_domains", "term_id", "domain_id")),
+    ]  # fmt: skip
+    for rel_type, src, dst, src_col, dst_col, via in hops:
+        links[rel_type] = RelationshipMapping(
+            rel_type=rel_type,
+            source_label=src,
+            target_label=dst,
+            join_source_column=src_col,
+            join_target_column=dst_col,
+            field_name=rel_type.lower(),
+            many=True,
+            via=via,
+            registered=True,
+        )
     return CypherLabelMap(
-        nodes={_TERM: term},
+        nodes={_TERM: term, **meta},
         relationships=links,
-        domains={"Ontology": [_TERM]},
-        nodes_by_table={"Terms": [_TERM]},
+        domains={"Ontology": [_TERM], "Meta": list(meta)},
+        nodes_by_table={"Terms": [_TERM], **{m.table_label: [t] for t, m in meta.items()}},
     )
 
 
 @pytest.fixture
 def con() -> duckdb.DuckDBPyConnection:
-    """1 is a kind of 2 and related to it, and 2 related back to 1; 2 is a kind of 3, 3 related
-    to 4, 4 a kind of 5: 5 is four links from 1. 7 is related to 6; 8 has no link."""
+    """The fixture's rows (ontologyWalks.json's data): 1 is a kind of 2 and related to it, and 2
+    related back to 1; 2 is a kind of 3, 3 related to 4, 4 a kind of 5: 5 is four links from 1. 7
+    is related to 6; 8 has no link. Terms 1, 3 and 6 are a column each, of tables 10, 11 and 12;
+    term 2 is the class of table 11 and term 1 of table 12; products p1 and p2 hold tables 10 and
+    11; terms 1 and 6 are in pets, 2 and 3 in sales."""
     c = duckdb.connect()
     c.execute("ATTACH ':memory:' AS pg")
     c.execute("CREATE SCHEMA pg.ontology")
+    c.execute("CREATE SCHEMA pg.meta")
     c.execute("CREATE TABLE pg.ontology._terms (id INTEGER, name VARCHAR)")
-    c.execute(
-        "INSERT INTO pg.ontology._terms VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e'), "
-        "(6, 'f'), (7, 'g'), (8, 'h')"
-    )
+    c.executemany("INSERT INTO pg.ontology._terms VALUES (?, ?)", _DATA["terms"])
     c.execute(
         "CREATE TABLE pg.ontology._term_edges (id INTEGER, from_term_id INTEGER, "
         "to_term_id INTEGER, rel_type VARCHAR)"
     )
-    c.execute(
-        "INSERT INTO pg.ontology._term_edges VALUES (1, 1, 2, 'KIND_OF'), (2, 2, 3, 'KIND_OF'), "
-        "(3, 3, 4, 'RELATED_TO'), (4, 4, 5, 'KIND_OF'), (5, 1, 2, 'RELATED_TO'), "
-        "(6, 2, 1, 'RELATED_TO'), (7, 7, 6, 'RELATED_TO')"
+    c.executemany(
+        "INSERT INTO pg.ontology._term_edges VALUES (?, ?, ?, ?)",
+        [[i, *e] for i, e in enumerate(_DATA["edges"], 1)],
     )
+    for _type, table, _key, props in _META.values():
+        cols = ", ".join(f"{p} {sql}" for p, sql in props.items())
+        c.execute(f"CREATE TABLE pg.meta.{table} ({cols})")
+    c.executemany("INSERT INTO pg.meta.registered_tables VALUES (?, ?, ?, ?)", _DATA["tables"])
+    c.executemany(
+        "INSERT INTO pg.meta.table_columns VALUES (?, ?, ?)",
+        [[f"{t}:{n}", t, n] for t, n in _DATA["columns"]],
+    )
+    c.executemany(
+        "INSERT INTO pg.meta.data_products VALUES (?, ?, ?)",
+        [p[:3] for p in _DATA["products"]],
+    )
+    c.executemany("INSERT INTO pg.meta.domains VALUES (?)", [[d] for d in _DATA["domains"]])
+    c.execute("CREATE TABLE pg.ontology._term_refs (term_id INTEGER, column_key VARCHAR)")
+    c.executemany("INSERT INTO pg.ontology._term_refs VALUES (?, ?)", _DATA["refs"])
+    c.execute("CREATE TABLE pg.meta.data_product_tables (product_id VARCHAR, table_id INTEGER)")
+    c.executemany(
+        "INSERT INTO pg.meta.data_product_tables VALUES (?, ?)",
+        [[p[0], t] for p in _DATA["products"] for t in p[3]],
+    )
+    c.execute("CREATE TABLE pg.ontology._domains (term_id INTEGER, domain_id VARCHAR)")
+    c.executemany("INSERT INTO pg.ontology._domains VALUES (?, ?)", _DATA["termDomains"])
     return c
 
 
@@ -134,23 +262,31 @@ def _rows(con, ast, lm) -> list[dict]:
     return assemble_rows(take_cut([dict(zip(names, r)) for r in cur.fetchall()], []), graph_vars)
 
 
+def _node_id(node) -> str:
+    """A Cypher answer's node as the view's id of it."""
+    for label, (name, table, key, _props) in _META.items():
+        if node.label in (label, name):
+            return _VIEW_ID[table].format(node.properties[key])
+    assert node.label in (_TERM, "Ontology:Terms"), node.label
+    return _VIEW_ID["_terms"].format(node.properties["id"])
+
+
 def _cypher_value(v):
-    """A Cypher answer's node as its term id, its relationship as its type."""
+    """A Cypher answer's node as the view's id of it, its relationship as its type."""
     if v is None:
         return None
     if hasattr(v, "type") and hasattr(v, "start_node"):
         return v.type
-    return v.properties["id"]
+    return _node_id(v)
 
 
 def _sparql_value(v):
-    """A SPARQL answer's subject as its term id, its predicate as its edge type."""
+    """A SPARQL answer's subject as the view's id of it, its predicate as its edge type."""
     if v is None:
         return None
     if "node" in v:
-        assert v["node"]["table"] == "_terms"
         (key,) = v["node"]["key"]
-        return key
+        return _VIEW_ID[v["node"]["table"]].format(key)
     return v["iri"].removeprefix(f"{BASE}/vocab/rel/")
 
 
@@ -188,6 +324,29 @@ def test_each_hop_reaches_further_and_all_reaches_the_end_of_the_connected_part(
         if w["roots"] == [1] and w["edgeTypes"] == [] and w["writer"] == "walk"
     }
     assert reached == {0: {1}, 1: {1, 2}, 2: {1, 2, 3}, 3: {1, 2, 3, 4}, 4: {1, 2, 3, 4, 5}}
+
+
+_DRAWN = [w for w in _WALKS["walks"] if "nodes" in w]
+
+
+@pytest.mark.parametrize("walk", _DRAWN, ids=[w["name"] for w in _DRAWN])
+def test_the_view_s_cypher_reads_the_nodes_and_edges_the_view_draws(con, walk):
+    """REQ-2136 (maintainer 2026-11-29): the terms walked, the meta elements a single hop from
+    each, and the links between the terms read: exactly the nodes and edges the view draws from
+    the same rows (the UI's ontologyCypher test draws them), none more."""
+    lm = _model()
+    nodes: set[str] = set()
+    edges: set[frozenset[str]] = set()
+    for row in _rows(con, parse_cypher(walk["cypher"]), lm):
+        for v in row.values():
+            if v is None:
+                continue
+            if hasattr(v, "start_node"):
+                edges.add(frozenset((_node_id(v.start_node), _node_id(v.end_node))))
+            else:
+                nodes.add(_node_id(v))
+    assert nodes == set(walk["nodes"])
+    assert edges == {frozenset(e) for e in walk["edges"]}
 
 
 def test_a_bounded_walk_is_a_nested_optional_path_and_a_link_of_several_types_a_branch_each():

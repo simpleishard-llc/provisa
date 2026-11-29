@@ -13,8 +13,9 @@
 // semantic SQL), Cypher or SPARQL (where its one root maps). A focus (the page's search, or a node
 // focused) is drawn as a neighbourhood the query does not state, so with one set the view does not
 // open as its GraphQL. A view that says its own Cypher (the ontology's: its terms and their links,
-// REQ-2174) opens as it in every state, focused or not, and as the SPARQL the server writes from
-// that Cypher (its Cypher export, the one a GraphQL read's SPARQL is written by).
+// REQ-2174, and the meta elements its layers draw a single hop from each term, REQ-2136) opens as
+// it in every state, focused or not, and as the SPARQL the server writes from that Cypher (its
+// Cypher export, the one a GraphQL read's SPARQL is written by).
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";

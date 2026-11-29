@@ -14,28 +14,53 @@
 // through the whole graph (an untyped, unbounded [*] timed out over 185k nodes, 2026-11-28).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { allHopsCypher, cypherAsSparql, drawnCypher, termsCypherGraph } from "../ontologyCypher";
+import {
+  allHopsCypher,
+  cypherAsSparql,
+  drawnCypher,
+  termsCypherGraph,
+  TERMS_ONLY,
+  type Shown,
+  type TermsGraph,
+} from "../ontologyCypher";
+import { glossaryGraph, termEdges, type TermRow } from "../ontologyData";
 import WALKS from "./ontologyWalks.json";
 
 vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/metaGraph")>()),
   metaReader: async () => ({ schema: null, roots: new Map() }),
   rootQuery: () => "query OntologyTermsTable { registered_tables { id } }",
-  dataGraphql: async () => ({ registered_tables: [{ id: 41 }] }),
+  dataGraphql: async () => ({
+    registered_tables: [
+      { id: 41, domainId: "ontology", tableName: "_terms" },
+      { id: 9, domainId: "meta", tableName: "table_columns" },
+      { id: 8, domainId: "meta", tableName: "registered_tables" },
+      { id: 7, domainId: "meta", tableName: "data_products" },
+    ],
+  }),
 }));
 
-const GRAPH = { label: "Ontology:Terms", links: ["KIND_OF", "PART_OF", "RELATED_TO"] };
+const GRAPH: TermsGraph = {
+  label: "Ontology:Terms",
+  links: ["KIND_OF", "PART_OF", "RELATED_TO"],
+  columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
+  columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
+  tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
+  products: { type: "PRODUCT", label: "Meta:DataProducts" },
+  domains: null,
+};
+const NONE = TERMS_ONLY;
 
 describe("allHopsCypher", () => {
   it("walks a focus's term links to the walk's depth, answering terms and links once", () => {
-    expect(allHopsCypher(GRAPH, [7], 4, [])).toBe(
+    expect(allHopsCypher(GRAPH, [7], 4, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(a:Ontology:Terms) " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
     );
   });
 
   it("walks from several roots, in id order", () => {
-    expect(allHopsCypher(GRAPH, [16, 15], 2, [])).toBe(
+    expect(allHopsCypher(GRAPH, [16, 15], 2, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
@@ -43,26 +68,28 @@ describe("allHopsCypher", () => {
   });
 
   it("keeps only the link types the view keeps", () => {
-    expect(allHopsCypher(GRAPH, [7], 3, ["PART_OF", "KIND_OF", "TRANSLATION_OF"])).toBe(
+    expect(allHopsCypher(GRAPH, [7], 3, ["PART_OF", "KIND_OF", "TRANSLATION_OF"], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(a:Ontology:Terms) " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
     );
   });
 
-  it("reads the roots and the links leaving them at no hop (no search, no focus)", () => {
-    expect(allHopsCypher(GRAPH, [2, 1], 0, [])).toBe(
+  it("reads the roots and the links between them at no hop (no search, no focus)", () => {
+    expect(allHopsCypher(GRAPH, [2, 1], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE b.id IN [1, 2] RETURN DISTINCT a, r, b",
     );
-    expect(allHopsCypher(GRAPH, [7], 0, [])).toBe(
+    expect(allHopsCypher(GRAPH, [7], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE b.id IN [7] RETURN DISTINCT a, r, b",
     );
   });
 
   it("is bounded by each Hops value the view walks, 1, 2, ... and All's depth", () => {
     for (const depth of [1, 2, 3, 9]) {
-      const q = allHopsCypher(GRAPH, [7], depth, []);
+      const q = allHopsCypher(GRAPH, [7], depth, [], NONE);
       expect(q).toContain(`*0..${depth}]`);
       expect(q).not.toMatch(/\[\*\]|\*\]|\*\.\.\]/);
       expect(q).toContain("RETURN DISTINCT a, r, b");
@@ -70,29 +97,68 @@ describe("allHopsCypher", () => {
   });
 
   it("answers no term for a root that read none, as the view draws none", () => {
-    expect(allHopsCypher(GRAPH, [], 2, [])).toBe(
+    expect(allHopsCypher(GRAPH, [], 2, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [] RETURN a",
     );
   });
 
   it("reads the roots alone when no link type the view keeps is served", () => {
-    expect(allHopsCypher(GRAPH, [7], 2, ["ANTONYM_OF"])).toBe(
+    expect(allHopsCypher(GRAPH, [7], 2, ["ANTONYM_OF"], NONE)).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) RETURN a",
     );
-    expect(allHopsCypher({ label: "Terms", links: [] }, [2, 1], 2, [])).toBe(
+    expect(allHopsCypher({ ...GRAPH, label: "Terms", links: [] }, [2, 1], 2, [], NONE)).toBe(
       "MATCH (a:Terms) WHERE a.id IN [1, 2] RETURN a",
     );
   });
 
+  // REQ-2136 (maintainer 2026-11-29): multiple hops to terms, individual hops to the meta
+  // elements the view draws, each typed as the graph serves it.
+  it("takes single typed hops from each term reached to the columns and their tables", () => {
+    const columns: Shown = { ...NONE, columns: true };
+    expect(allHopsCypher(GRAPH, [44], 4, ["KIND_OF"], columns)).toBe(
+      "MATCH (t:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(a:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) " +
+        "RETURN DISTINCT a, r, b, rc, c, rt, ct",
+    );
+  });
+
+  it("adds a class term's tables and the tables' products, in the domains kept", () => {
+    const shown: Shown = { ...NONE, tables: true, products: true, within: ["sales", "hr"] };
+    expect(allHopsCypher(GRAPH, [2, 1], 0, ["PART_OF"], shown)).toBe(
+      "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
+        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE g.domain_id IN ['hr', 'sales'] " +
+        "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
+        "WHERE gt.domain_id IN ['hr', 'sales'] " +
+        "OPTIONAL MATCH (a)-[r:PART_OF]->(b:Ontology:Terms) WHERE b.id IN [1, 2] " +
+        "RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp",
+    );
+  });
+
+  it("keeps the roots' meta elements when no link type the view keeps is served", () => {
+    expect(allHopsCypher(GRAPH, [7], 2, ["ANTONYM_OF"], { ...NONE, columns: true })).toBe(
+      "MATCH (a:Ontology:Terms {id: 7}) " +
+        "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) RETURN DISTINCT a, rc, c, rt, ct",
+    );
+  });
+
+  it("refuses a meta element the role's graph does not serve, naming it", () => {
+    expect(() => allHopsCypher(GRAPH, [7], 1, [], { ...NONE, domains: true })).toThrow(
+      "the role's graph serves no hop to a term's domains",
+    );
+  });
+
   it("refuses a depth that is not a whole number of hops", () => {
-    expect(() => allHopsCypher(GRAPH, [7], Infinity, [])).toThrow(/whole number/);
-    expect(() => allHopsCypher(GRAPH, [7], -1, [])).toThrow(/whole number/);
+    expect(() => allHopsCypher(GRAPH, [7], Infinity, [], NONE)).toThrow(/whole number/);
+    expect(() => allHopsCypher(GRAPH, [7], -1, [], NONE)).toThrow(/whole number/);
   });
 });
 
 describe("drawnCypher", () => {
   it("reads the terms a focus draws and the links between them", () => {
-    expect(drawnCypher(GRAPH, [4, 1, 2, 1], ["RELATED_TO", "KIND_OF"])).toBe(
+    expect(drawnCypher(GRAPH, [4, 1, 2, 1], ["RELATED_TO", "KIND_OF"], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2, 4] " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [1, 2, 4] " +
         "RETURN a, r, b",
@@ -100,7 +166,7 @@ describe("drawnCypher", () => {
   });
 
   it("reads the terms alone when the view keeps no link type served", () => {
-    expect(drawnCypher(GRAPH, [3], ["ANTONYM_OF"])).toBe(
+    expect(drawnCypher(GRAPH, [3], ["ANTONYM_OF"], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [3] RETURN a",
     );
   });
@@ -115,6 +181,8 @@ describe("termsCypherGraph", () => {
       json: async () => ({
         node_labels: [
           { label: "Meta:TableColumns", table_id: 9 },
+          { label: "Meta:RegisteredTables", table_id: 8 },
+          { label: "Meta:DataProducts", table_id: 7 },
           { label: "Ontology:Terms", table_id: 41 },
         ],
         relationship_types: [
@@ -144,13 +212,44 @@ describe("termsCypherGraph", () => {
             target: "Ontology:Terms",
             junction_table_name: null,
           },
+          {
+            type: "TABLE_COLUMNS",
+            source: "Meta:RegisteredTables",
+            target: "Meta:TableColumns",
+            junction_table_name: null,
+          },
+          {
+            type: "GROUNDS",
+            source: "Ontology:Terms",
+            target: "Meta:RegisteredTables",
+            junction_table_name: null,
+          },
+          {
+            type: "PRODUCT",
+            source: "Meta:RegisteredTables",
+            target: "Meta:DataProducts",
+            junction_table_name: "data_product_tables",
+          },
+          // A product's tables: the other way through the same junction.
+          {
+            type: "MEMBER_TABLES",
+            source: "Meta:DataProducts",
+            target: "Meta:RegisteredTables",
+            junction_table_name: "data_product_tables",
+          },
         ],
       }),
     }));
     vi.stubGlobal("fetch", fetchMock);
+    // The domains table is not one the role reads: no hop to a term's domains.
     expect(await termsCypherGraph("analyst")).toEqual({
       label: "Ontology:Terms",
       links: ["KIND_OF", "RELATED_TO"],
+      columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
+      columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
+      tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
+      products: { type: "PRODUCT", label: "Meta:DataProducts" },
+      domains: null,
     });
     expect(fetchMock).toHaveBeenCalledWith("/data/graph-schema", {
       headers: { "X-Provisa-Role": "analyst" },
@@ -164,9 +263,104 @@ describe("the walks the SPARQL export is proven on", () => {
   it.each(WALKS.walks.map((w) => [w.name, w] as const))("%s is what the view writes", (_n, w) => {
     const written =
       w.writer === "drawn"
-        ? drawnCypher(WALKS.graph, w.roots, w.edgeTypes)
-        : allHopsCypher(WALKS.graph, w.roots, w.depth, w.edgeTypes);
+        ? drawnCypher(WALKS.graph, w.roots, w.edgeTypes, w.shown)
+        : allHopsCypher(WALKS.graph, w.roots, w.depth, w.edgeTypes, w.shown);
     expect(written).toBe(w.cypher);
+  });
+});
+
+/** The rows the view's read answers for ``terms`` under ``shown`` and ``edgeTypes``, from the
+ * fixture's data (ontologyData's TermRow): what termSelection reads of each term. */
+function termRows(terms: number[], shown: Shown, edgeTypes: string[]): TermRow[] {
+  const d = WALKS.data;
+  const inDomain = (domain: string) => shown.within.length === 0 || shown.within.includes(domain);
+  const products = (table: number) =>
+    shown.products
+      ? d.products
+          .filter((p) => (p[3] as number[]).includes(table))
+          .map((p) => ({
+            dataProduct: { id: p[0] as string, name: p[1] as string, domainId: p[2] as string },
+          }))
+      : [];
+  const tableOf = (id: number) => d.tables.find((t) => t[0] === id)!;
+  return terms.map((id) => ({
+    id,
+    name: d.terms.find((t) => t[0] === id)![1] as string,
+    definition: null,
+    refCount: d.refs.filter((r) => r[0] === id).length,
+    deprecated: false,
+    retired: false,
+    status: "approved",
+    grounding: "grounded",
+    edgesOut: d.edges
+      .map((e, i) => ({
+        id: i + 1,
+        fromTermId: e[0] as number,
+        toTermId: e[1] as number,
+        relType: e[2] as string,
+      }))
+      .filter(
+        (e) => e.fromTermId === id && (edgeTypes.length === 0 || edgeTypes.includes(e.relType)),
+      ),
+    ...(shown.domains
+      ? {
+          domains: d.termDomains
+            .filter((x) => x[0] === id && inDomain(x[1] as string))
+            .map((x) => ({ domainId: x[1] as string })),
+        }
+      : {}),
+    ...(shown.tables
+      ? {
+          tables: d.tables
+            .filter((t) => t[3] === id && inDomain(t[2] as string))
+            .map((t) => ({
+              id: t[0] as number,
+              tableName: t[1] as string,
+              domainId: t[2] as string,
+              dataProductTables: products(t[0] as number),
+            })),
+        }
+      : {}),
+    ...(shown.columns
+      ? {
+          refs: d.refs
+            .filter((r) => r[0] === id)
+            .map((r) => {
+              const [table, column] = (r[1] as string).split(":");
+              const t = tableOf(Number(table));
+              return {
+                columnKey: r[1] as string,
+                columnName: column,
+                tableId: t[0] as number,
+                tableName: t[1] as string,
+                domainId: t[2] as string,
+                registeredTable: {
+                  id: t[0] as number,
+                  dataProductTables: products(t[0] as number),
+                },
+              };
+            })
+            .filter((r) => inDomain(r.domainId)),
+        }
+      : {}),
+  })) as unknown as TermRow[];
+}
+
+// REQ-2136: the nodes and edges the server's test reads with each walk's Cypher
+// (tests/unit/test_sparql_export_walks.py) are the ones the view draws from the same rows.
+describe("the nodes and edges a walk's Cypher reads", () => {
+  const drawnWalks = WALKS.walks.filter(
+    (w): w is (typeof WALKS.walks)[number] & { nodes: string[]; edges: string[][] } => "nodes" in w,
+  );
+  it.each(drawnWalks.map((w) => [w.name, w] as const))("%s are what the view draws", (_n, w) => {
+    const terms = w.nodes.filter((n) => n.startsWith("term:")).map((n) => Number(n.slice(5)));
+    const rows = termRows(terms, w.shown, w.edgeTypes);
+    const g = glossaryGraph(rows, termEdges(rows));
+    expect(g.nodes.map((n) => n.id).sort()).toEqual([...w.nodes].sort());
+    const pair = (a: string, b: string) => [a, b].sort().join(" ");
+    expect([...new Set(g.edges.map((e) => pair(e.a, e.b)))].sort()).toEqual(
+      [...new Set(w.edges.map(([a, b]) => pair(a, b)))].sort(),
+    );
   });
 });
 
