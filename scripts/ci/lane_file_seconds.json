@@ -542,6 +542,7 @@
   "tests/integration/test_role_with_no_domains_e2e.py": 50.4,
   "tests/integration/test_routines_offered_e2e.py": 33.6,
   "tests/integration/test_row_filter_every_transport.py": 25.5,
+  "tests/integration/test_resume_reconnect_pg.py": 10.0,
   "tests/integration/test_row_level_filter_mongodb_e2e.py": 23.4,
   "tests/integration/test_row_level_filter_neo4j_e2e.py": 0.0,
   "tests/integration/test_row_level_filter_sql_e2e.py": 46.5,

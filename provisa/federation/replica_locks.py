@@ -38,6 +38,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from provisa.core import request_deadline
 from provisa.core.host_lock import FileLock, host_lock_dir
@@ -115,6 +116,23 @@ class BuildClaim:
             {"cls": _REPLICA_LOCK_CLASS, "name": replica_lock_name(org_id, key)},
         )
 
+    def lost(self) -> None:
+        """Let go of a session that is gone (REQ-2006): its peer ended it, or it died while this
+        VM was suspended. Nothing is said to the server -- a statement on a dead session fails, or
+        hangs until TCP gives up -- and the locks went with the session. The connection is
+        invalidated, so it is closed and never reused: SQLAlchemy refuses every statement on a
+        connection invalidated inside its transaction (PendingRollbackError)."""
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            conn, self._conn = self._conn, None
+            engine, self._engine = self._engine, None
+            if conn is not None:
+                conn.invalidate()
+                conn.close()
+            if engine is not None:
+                engine.dispose()
+
     def close(self) -> None:
         """Release everything this claim holds."""
         shield = request_deadline.shielded()
@@ -165,11 +183,40 @@ def _delta_claim(platform_url: str) -> BuildClaim:
     """This process's one claim for its delta writers on ``platform_url``, opened on first use
     and kept: a delta is small and frequent, and a connection per delta would cost more than
     the delta. The locks on it are released one by one as each delta ends; the control plane
-    releases whatever is left if the process dies."""
+    releases whatever is left if the process dies. A claim whose session was lost
+    (:func:`_lost_delta_claim`) is replaced by a new one."""
     claim = _delta_claims.get(platform_url)
     if claim is None:
         claim = _delta_claims[platform_url] = BuildClaim(platform_url)
     return claim
+
+
+def _lost_delta_claim(platform_url: str, failure: DBAPIError) -> None:
+    """The delta claim on ``platform_url`` met ``failure``: when it says the session is gone
+    (``connection_invalidated``), the claim is let go and the next delta opens a new one;
+    any other failure is the caller's to see."""
+    if not failure.connection_invalidated:
+        raise failure
+    claim = _delta_claims.pop(platform_url, None)
+    if claim is not None:
+        log.warning(
+            "the delta claim's control-plane session was lost (%s); a new one is opened",
+            failure.orig,
+        )
+        claim.lost()
+
+
+def drop_delta_claims() -> None:
+    """Let go of every delta claim's session (REQ-2006): after this VM resumed from a suspend, a
+    session kept across it may be dead, and the first statement on it hangs until TCP gives up.
+    Each next delta opens a new one. Its locks are between deltas, so none is held for a
+    delta in progress; one in progress releases on the new claim, which holds nothing, and its
+    lock went with the old session."""
+    with _delta_guard:
+        claims = list(_delta_claims.values())
+        _delta_claims.clear()
+    for claim in claims:
+        claim.lost()
 
 
 @asynccontextmanager
@@ -185,9 +232,20 @@ async def replica_write_lock(
     is on the event loop's or a listener's own task, never on a request's thread. Writers of
     one replica in one process are already one at a time (``events.land_lock``)."""
     waited = 0.0
+    replaced = False
     while True:
         with _delta_guard:
-            held = _delta_claim(platform_url).try_replica(org_id, key)
+            try:
+                held = _delta_claim(platform_url).try_replica(org_id, key)
+            except DBAPIError as failure:
+                # REQ-2006: the session died under the claim (a resumed VM, a restarted control
+                # plane). Its locks went with it; the claim is replaced and the lock asked again,
+                # once: a new session that is lost at once means the control plane is not there.
+                _lost_delta_claim(platform_url, failure)
+                if replaced:
+                    raise
+                replaced = True
+                continue
         if held:
             break
         if waited == 0.0:
@@ -198,4 +256,9 @@ async def replica_write_lock(
         yield
     finally:
         with _delta_guard:
-            _delta_claim(platform_url).release_replica(org_id, key)
+            try:
+                _delta_claim(platform_url).release_replica(org_id, key)
+            except DBAPIError as failure:
+                # REQ-2006: the session died while the delta held the lock, and the lock went
+                # with it: nothing is left to release. The claim is replaced.
+                _lost_delta_claim(platform_url, failure)
