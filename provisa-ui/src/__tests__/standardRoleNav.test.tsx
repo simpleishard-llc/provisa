@@ -21,6 +21,8 @@
  * - REQ-1327 (amended 2026-11-14): `/` opens the first navigation page the acting role holds the
  *   right for, as the Admin entry chooses; no role lands on a refusal. Requests and My Secrets
  *   open to every member, so every role with an org membership is offered Admin.
+ * - REQ-1327 (amended 2026-11-29): `/` opens Sources for every role the bar shows Sources to; a
+ *   role it does not opens on its first page in bar order.
  */
 
 import { readFileSync } from "node:fs";
@@ -115,16 +117,7 @@ const PRODUCTS = "Products";
 const SECURITY = "Security";
 const EXPLORE = "Explore";
 
-const EVERY_ENTRY = [
-  SOURCES,
-  TABLES,
-  RELATIONSHIPS,
-  MODEL,
-  CONTEXT,
-  PRODUCTS,
-  SECURITY,
-  EXPLORE,
-];
+const EVERY_ENTRY = [SOURCES, TABLES, RELATIONSHIPS, MODEL, CONTEXT, PRODUCTS, SECURITY, EXPLORE];
 const READER = [CONTEXT, PRODUCTS];
 // REQ-1327 (amended 2026-11-14): a holder of command_execution or create_view is shown Derived.
 const COMMAND_READER = [MODEL, CONTEXT, PRODUCTS, EXPLORE];
@@ -134,23 +127,23 @@ const GOVERNOR = [TABLES, MODEL, CONTEXT, PRODUCTS, SECURITY];
 // role → [the bar's entries in order, whether the user menu offers Admin, the landing page]
 const EXPECTED: Record<string, [string[], boolean, string]> = {
   viewer: [READER, true, "/context/health"],
-  analyst: [COMMAND_READER, true, "/schema"],
-  data_writer: [COMMAND_READER, true, "/schema"],
-  developer: [BUILDER, true, "/schema"],
-  modeler: [BUILDER, true, "/schema"],
+  analyst: [COMMAND_READER, true, "/commands"],
+  data_writer: [COMMAND_READER, true, "/commands"],
+  developer: [BUILDER, true, "/relationships"],
+  modeler: [BUILDER, true, "/relationships"],
   data_product_owner: [READER, true, "/context/health"],
   security_admin: [GOVERNOR, true, "/tables"],
   data_steward: [
     [TABLES, RELATIONSHIPS, MODEL, CONTEXT, PRODUCTS, SECURITY, EXPLORE],
     true,
-    "/schema",
+    "/tables",
   ],
   dq_steward: [READER, true, "/context/health"],
   source_admin: [[SOURCES, TABLES, MODEL, CONTEXT, PRODUCTS], true, "/sources"],
   member_admin: [[CONTEXT, PRODUCTS, SECURITY], true, "/context/health"],
   org_operator: [READER, true, "/context/health"],
-  org_admin: [EVERY_ENTRY, true, "/schema"],
-  sandbox: [EVERY_ENTRY, true, "/schema"],
+  org_admin: [EVERY_ENTRY, true, "/sources"],
+  sandbox: [EVERY_ENTRY, true, "/sources"],
   platform_admin: [[], true, "/admin/orgs"],
   // REQ-1058: the visitor role holds nothing until the org publishes to it.
   public: [[], true, "/admin/my-secrets"],
@@ -201,16 +194,17 @@ describe("the standard roles' navigation", () => {
       await waitFor(() => expect(screen.getByTestId("landed")).toHaveTextContent(landing));
     });
 
-    it("lands on Explore when the bar shows it, else on the first entry the bar shows it", () => {
-      // The landing page is Explore for a role that has it, else the bar's first entry, or Admin's
-      // first page where the bar has none.
+    it("lands on Sources when the bar shows it, else on the first entry the bar shows it", () => {
+      // REQ-1327 (amended 2026-11-29): the landing page is Sources for a role that has it, else the
+      // bar's first entry, or Admin's first page where the bar has none.
       const bar: Record<string, string> = {
         [SOURCES]: "/sources",
         [TABLES]: "/tables",
         [RELATIONSHIPS]: "/relationships",
+        [MODEL]: "/commands",
         [CONTEXT]: "/context/health",
       };
-      if (entries.includes(EXPLORE)) expect(landing).toBe("/schema");
+      if (entries.includes(SOURCES)) expect(landing).toBe("/sources");
       else if (entries.length > 0) expect(landing).toBe(bar[entries[0]]);
       else expect(admin).toBe(true);
     });
