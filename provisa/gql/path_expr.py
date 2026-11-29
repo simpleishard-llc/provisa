@@ -25,6 +25,7 @@ property paths) each pair of ends once. TRAIL, ACYCLIC and SIMPLE are refused by
 
 from __future__ import annotations
 
+import dataclasses
 from typing import cast
 
 import sqlglot.expressions as exp
@@ -104,6 +105,68 @@ def _cut_at(name: str, limit: int, mode: PathMode) -> exp.Expression:  # pyright
         )
         past = past.where(exp.Not(this=exp.Exists(this=within)))
     return exp.Exists(this=past)
+
+
+def _junction_key(rm: RelationshipMapping) -> tuple | None:
+    """What a typed junction hop shares with the other types of its junction, or None where the
+    hop is no single type's row of a junction told apart by its type column."""
+    via = rm.via
+    if (
+        via is None
+        or not via.type_column
+        or via.type_value is None
+        or via.type_values
+        or via.hop_conditions
+    ):
+        return None
+    return (
+        rm.source_label,
+        rm.target_label,
+        rm.join_source_column,
+        rm.join_target_column,
+        via.catalog_name,
+        via.schema_name,
+        via.table_name,
+        via.source_columns,
+        via.target_columns,
+        via.type_column,
+    )
+
+
+def _one_read_per_junction(rels: list[RelationshipMapping]) -> list[RelationshipMapping]:
+    """``rels`` with the types that are rows of one junction, told apart by its type column,
+    between the same two ends, made one mapping whose type column holds any of their values
+    (``JunctionMapping.type_values``, as a one-hop ``[r:A|B]`` reads it): a step over many types
+    of the ontology's term edges reads the junction once, not once per type (REQ-2135). A type
+    named twice keeps its second hop apart, so a walk counts it twice as before."""
+    groups: list[tuple[tuple | None, list[RelationshipMapping]]] = []
+    for rm in rels:
+        key = _junction_key(rm)
+        group = next(
+            (
+                g
+                for k, g in groups
+                if key is not None and k == key and all(m.via != rm.via for m in g)
+            ),
+            None,
+        )
+        if group is None:
+            groups.append((key, [rm]))
+        else:
+            group.append(rm)
+    merged: list[RelationshipMapping] = []
+    for _, group in groups:
+        first = group[0]
+        if len(group) == 1 or first.via is None:
+            merged.append(first)
+            continue
+        type_values = tuple(
+            m.via.type_value for m in group if m.via is not None and m.via.type_value
+        )
+        merged.append(
+            dataclasses.replace(first, via=dataclasses.replace(first.via, type_values=type_values))
+        )
+    return merged
 
 
 class PathExprMixin:  # REQ-2135
@@ -224,10 +287,29 @@ class PathExprMixin:  # REQ-2135
             return self._hops(rels, path.inverse)
         if isinstance(path, AltPath):
             ways = [o for o in path.options if not self._only_parameterized(o)] or path.options
-            return _union_all([self._as_select(self._step_relation(o, mode)) for o in ways])
+            return _union_all([self._as_select(s) for s in self._alternatives(ways, mode)])
         if isinstance(path, SeqPath):
             return self._sequence([self._step_relation(p, mode) for p in path.parts])
         return self._repeat(path, mode)
+
+    def _alternatives(
+        self, ways: tuple[PathExpr, ...] | list[PathExpr], mode: PathMode
+    ) -> list[exp.Select | exp.Union]:
+        """The step relations of an alternative's options. Its edges walked the same way round
+        are one set of hops (:meth:`_hops`), so types that are rows of one junction read it once,
+        whatever the number of types; every other option is its own step relation."""
+        steps: list[exp.Select | exp.Union] = []
+        edges: dict[bool, list[RelationshipMapping]] = {}
+        for way in ways:
+            if isinstance(way, EdgeStep | NegatedEdges):
+                if not self._rels_of(way):
+                    # The edge's own refusal names it.
+                    steps.append(self._step_relation(way, mode))
+                    continue
+                edges.setdefault(way.inverse, []).extend(self._rels_of(way))
+            else:
+                steps.append(self._step_relation(way, mode))
+        return [self._hops(rels, inverse) for inverse, rels in edges.items()] + steps
 
     @staticmethod
     def _as_select(step: exp.Select | exp.Union) -> exp.Select:
@@ -238,7 +320,7 @@ class PathExprMixin:  # REQ-2135
     def _hops(self, rels: list[RelationshipMapping], inverse: bool) -> exp.Select | exp.Union:
         """One row per edge of these relationships, walked source to target or, inverse, back."""
         selects: list[exp.Select] = []
-        for rel in rels:
+        for rel in _one_read_per_junction(rels):
             src = self._lm.nodes.get(rel.source_label)
             tgt = self._lm.nodes.get(rel.target_label)
             if src is None or tgt is None:
@@ -284,6 +366,20 @@ class PathExprMixin:  # REQ-2135
                 f"A path repeated at least {path.min} times can't be walked within {limit} hops"
             )
         body = self._step_relation(path.body, mode)
+        if not by_limit and limit == 1:
+            # At most one repetition walks no further than the body: no recursion to read it twice.
+            step = (
+                body
+                if path.min == 1
+                else _union_all([self._as_select(body), *self._identity(path.body)])
+            )
+            if mode == PathMode.REACH:
+                step = (
+                    exp.select(*_ENDS)
+                    .distinct()
+                    .from_(exp.alias_(exp.Subquery(this=step), alias="_reach"))
+                )
+            return step
         name = f"_path{len(self._recursive_ctes)}"
         bound = limit + 1 if by_limit else limit
         cte = exp.Union(
