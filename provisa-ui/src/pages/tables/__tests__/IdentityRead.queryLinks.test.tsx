@@ -49,6 +49,7 @@ const CUSTOMERS = {
   domainId: "sales",
   alias: "clients",
   gqlNamingConvention: null,
+  rootFields: { selectByPk: null, selectAggregate: null },
   description: null,
   draft: false,
   region: null,

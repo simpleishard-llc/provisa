@@ -11632,5 +11632,12 @@
   "es/yourData.json::yourData.rest": "REST",
   "es/yourData.json::yourData.sql": "SQL",
   "es/yourData.json::yourData.title": "Your data",
-  "es/tour.json::tour.status.startFailed": "The tour could not start: {{error}}"
+  "es/tour.json::tour.status.startFailed": "The tour could not start: {{error}}",
+  "es/tableEditForm.json::tableEditForm.rootFieldSelectByPkLabel": "Read-by-key root field",
+  "es/tableEditForm.json::tableEditForm.rootFieldSelectAggregateLabel": "Aggregate root field",
+  "es/tableEditForm.json::tableEditForm.rootFieldHelp": "The exact GraphQL root field name the table is read by when it is served in a Hasura naming convention, as a Hasura import kept it. Leave it empty to use the name composed from the table's root field.",
+  "es/tableEditForm.json::tableEditForm.rootFieldPlaceholder": "Composed from the table's root field",
+  "es/tableEditForm.json::tableEditForm.rootFieldInvalid": "Not a GraphQL name: start with a letter or _, then use letters, digits or _, and do not start with __.",
+  "es/tableEditForm.json::tableEditForm.rootFieldSameName": "The read-by-key and aggregate root fields need different names.",
+  "es/tableEditForm.json::tableEditForm.rootFieldsFixErrors": "Fix the root field names before saving."
 }

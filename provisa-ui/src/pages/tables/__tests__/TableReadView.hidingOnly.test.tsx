@@ -60,6 +60,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     registeredAt: "2026-11-01T00:00:00+00:00",
     cacheTtl: null,
     roleTtl: [],
+    rootFields: { selectByPk: null, selectAggregate: null },
     pagingKind: null,
     pagination: null,
     pagingCeilingRows: null,

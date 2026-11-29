@@ -50,6 +50,7 @@ const TABLE = {
   description: null,
   region: null,
   gqlNamingConvention: null,
+  rootFields: { selectByPk: null, selectAggregate: null },
   apiEndpoint: null,
   apiEndpointError: null,
   queryTemplate: QUERY,

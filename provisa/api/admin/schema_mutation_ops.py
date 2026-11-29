@@ -687,9 +687,12 @@ async def register_table(
                     model = with_read_grant(model, acting_role_of(info))
                 try:
                     _carried_grants = model.write_grants  # REQ-2074, REQ-2109
+                    _carried_root_fields = model.root_fields  # REQ-627
                     model = await table_repo.keep_unedited(_conn, model)  # REQ-1919
                     if carried(input.write_grants):
                         model = model.model_copy(update={"write_grants": _carried_grants})
+                    if carried(input.root_fields):
+                        model = model.model_copy(update={"root_fields": _carried_root_fields})
                     from provisa.api.admin._declared_keys import registration_keys
 
                     # REQ-433: a removed source table registered again is that table restored.

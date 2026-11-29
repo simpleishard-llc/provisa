@@ -471,6 +471,13 @@ export interface RoleTtl {
   ttl: number;
 }
 
+/** REQ-194, REQ-627: the custom root fields a table served in a Hasura preset is read by, each
+ * under that exact name; null = the name composed from the table's root field. */
+export interface RootFields {
+  selectByPk: string | null;
+  selectAggregate: string | null;
+}
+
 // REQ-318: a table's paging as declared — a paged REST endpoint's type and parameters, or a
 // connection table's row bound (provisa/core/paging.py). Unset fields are null.
 export type PagingKind = "endpoint" | "connection";
@@ -515,6 +522,7 @@ export interface RegisteredTable {
   registeredAt: string | null;
   cacheTtl: number | null;
   roleTtl: RoleTtl[]; // REQ-1907: role → TTL; effective = max(cache_ttl, role_ttl(role))
+  rootFields: RootFields; // REQ-194, REQ-627: edited on Identity, kept from a Hasura import
   // REQ-318: what reads the table page by page (null: nothing does), its declared paging, and
   // the operator's graphql_remote.max_rows a connection table's own bound may only lower.
   pagingKind: PagingKind | null;

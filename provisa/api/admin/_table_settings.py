@@ -20,6 +20,7 @@ nothing saved)."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import strawberry
@@ -29,7 +30,14 @@ from provisa.api.admin.types import MutationResult
 from provisa.core.schema_org import registered_tables, roles, sources
 
 if TYPE_CHECKING:
-    from provisa.api.admin.types import RLSRuleInput, RoleTtlInput, TableInput, WriteGrantInput
+    from provisa.api.admin.types import (
+        RLSRuleInput,
+        RoleTtlInput,
+        RootFieldsInput,
+        TableInput,
+        WriteGrantInput,
+    )
+    from provisa.compiler.names_table import NamesTable
     from provisa.compiler.naming import LabelClash
     from provisa.core.database import Connection
     from provisa.core.models import Table, WriteGrant
@@ -211,6 +219,59 @@ def naming_refusal(convention: str | None) -> MutationResult | None:
     )
 
 
+#: A GraphQL name (the spec's Name); one starting with ``__`` is reserved for introspection.
+_GRAPHQL_NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
+#: REQ-627: the names-table surface each custom root field is served on.
+_ROOT_FIELD_SURFACE = {"select_by_pk": "graphql_by_pk", "select_aggregate": "graphql_aggregate"}
+
+
+def root_fields_of(inp: "RootFieldsInput") -> dict[str, str]:  # REQ-194, REQ-627
+    """The custom root fields ``inp`` sets, by Hasura's custom_root_fields key; null = none."""
+    given = {"select_by_pk": inp.select_by_pk, "select_aggregate": inp.select_aggregate}
+    return {kind: name for kind, name in given.items() if name is not None}
+
+
+def root_fields_refusal(  # REQ-194, REQ-627
+    root_fields: dict[str, str], table_id: int | None, names: "NamesTable | None"
+) -> MutationResult | None:
+    """The refusal of custom root fields that are not GraphQL names, that name one field twice,
+    or that another table's root field (or another of this table's) is served under, naming it.
+    ``table_id``: the table saved, None while it is registered; ``names``: the names table of the
+    model version built, None before the first build, when no root field is served yet."""
+    for kind, name in root_fields.items():
+        if not _GRAPHQL_NAME.fullmatch(name) or name.startswith("__"):
+            return MutationResult(
+                success=False,
+                message=(
+                    f"{kind} {name!r} is not a GraphQL name: a letter or _, then letters, digits "
+                    f"or _, not starting with __"
+                ),
+                code="schema.root_field_invalid",
+                params={"field": kind, "name": name},
+            )
+    if len(set(root_fields.values())) < len(root_fields):
+        name = next(iter(root_fields.values()))
+        return MutationResult(
+            success=False,
+            message=f"select_by_pk and select_aggregate are both {name!r}; give each its own name",
+            code="schema.root_field_taken",
+            params={"name": name, "table": "select_by_pk"},
+        )
+    if names is None:
+        return None
+    for kind, name in root_fields.items():
+        for held in names.root_field_holders(name):
+            if held.table_id == table_id and held.surface == _ROOT_FIELD_SURFACE[kind]:
+                continue  # its own name, kept
+            return MutationResult(
+                success=False,
+                message=f"{kind} {name!r} is the GraphQL root field of {held.label}; choose another",
+                code="schema.root_field_taken",
+                params={"name": name, "table": held.label},
+            )
+    return None
+
+
 def label_clash_result(clash: "LabelClash") -> MutationResult:  # REQ-572
     """The refusal of a table or domain whose Cypher label the other already has, naming both."""
     return MutationResult(
@@ -250,6 +311,20 @@ async def with_carried_settings(
         if refusal is not None:
             raise TableSaveRefused(refusal)
         updates["role_ttl"] = {e.role: e.ttl for e in inp.role_ttl}
+    if carried(inp.root_fields):
+        if inp.root_fields is None:
+            raise TableSaveRefused(_null_refused("rootFields"))
+        from provisa.api.admin._hiding_guard import stored_table
+        from provisa.api.app import state
+
+        root_fields = root_fields_of(inp.root_fields)
+        stored = await stored_table(conn, model)
+        refusal = root_fields_refusal(
+            root_fields, None if stored is None else stored["id"], state.names_table
+        )
+        if refusal is not None:
+            raise TableSaveRefused(refusal)
+        updates["root_fields"] = root_fields
     if carried(inp.replicate):
         refusal = invalid_replicate(inp.replicate)
         if refusal is not None:

@@ -389,6 +389,10 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
       role
       ttl
     }
+    rootFields {
+      selectByPk
+      selectAggregate
+    }
     pagingKind
     pagination {
       type

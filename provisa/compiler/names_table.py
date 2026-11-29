@@ -243,6 +243,11 @@ class NamesTable:
             if r.object_kind == object_kind and r.object_id == object_id
         }
 
+    def root_field_holders(self, name: str) -> tuple[NameRow, ...]:  # REQ-194, REQ-627
+        """Every row whose GraphQL query root field is ``name`` (a table's field or a variant);
+        empty when no table's root field is so named."""
+        return tuple(self._root_fields.get(name, ()))
+
     def root_field(self, name: str) -> NameRow | None:  # REQ-467
         """The row of GraphQL query root field ``name`` (a table's field, its aggregate,
         group-by or connection field: the row's surface says which); None when no table's root

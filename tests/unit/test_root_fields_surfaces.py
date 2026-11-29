@@ -145,3 +145,50 @@ def test_prefixed_tables_of_one_name_in_two_domains_both_serve():
     roots = set(generate_schema(si).query_type.fields)
     # Each domain's prefix tells the two apart (a domain's prefix is its GraphQL alias).
     assert len({r for r in roots if r.endswith("__orders")}) == 2, roots
+
+
+# --- the table form's root_fields setting, judged on save (REQ-627) ---------------------------
+
+
+def _refusal(root_fields: dict[str, str], table_id: int | None):
+    from provisa.api.admin._table_settings import root_fields_refusal
+    from provisa.compiler.names_table import context_names
+
+    return root_fields_refusal(root_fields, table_id, context_names(build_context(CUSTOM)))
+
+
+def test_root_fields_that_are_graphql_names_and_free_are_saved():
+    assert (
+        _refusal({"select_by_pk": "catalog_one", "select_aggregate": "catalog_totals"}, 1) is None
+    )
+
+
+def test_a_table_keeps_its_own_root_field_names():
+    assert (
+        _refusal({"select_by_pk": "catalog_item", "select_aggregate": "catalog_stats"}, 1) is None
+    )
+
+
+@pytest.mark.parametrize("name", ["1catalog", "catalog-item", "__catalog", "", "catalog item"])
+def test_a_root_field_that_is_not_a_graphql_name_is_refused(name):
+    refusal = _refusal({"select_by_pk": name}, 1)
+    assert refusal is not None and refusal.code == "schema.root_field_invalid"
+    assert repr(name) in refusal.message
+
+
+def test_one_name_for_both_root_fields_is_refused():
+    refusal = _refusal({"select_by_pk": "catalog_x", "select_aggregate": "catalog_x"}, 1)
+    assert refusal is not None and refusal.code == "schema.root_field_taken"
+    assert "'catalog_x'" in refusal.message
+
+
+def test_a_root_field_another_table_is_served_under_is_refused_by_name():
+    refusal = _refusal({"select_aggregate": "f__ledger"}, 1)
+    assert refusal is not None and refusal.code == "schema.root_field_taken"
+    assert "'f__ledger'" in refusal.message and "ledger" in refusal.params["table"]
+
+
+def test_a_root_field_the_table_serves_on_another_surface_is_refused():
+    # catalog_item is this table's by_pk field: its aggregate may not take it.
+    refusal = _refusal({"select_aggregate": "catalog_item"}, 1)
+    assert refusal is not None and refusal.code == "schema.root_field_taken"
