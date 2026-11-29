@@ -272,7 +272,9 @@ describe("the ontology's queries, whole and as snippets, as the GraphQL corpus h
     expect(product).toMatch(/m__dataProducts\(where: \{ id: \{ eq: "1" \} \}\)/);
     // A deeper read reaches one more step in the same root field's where, each term read once.
     const deeper = ontologyQuery(m, { ...base, focus: "term:7", depth: 3 }) as string;
-    expect(deeper.split("id: { eq: 7 }").length).toBeGreaterThan(term.split("id: { eq: 7 }").length);
+    expect(deeper.split("id: { eq: 7 }").length).toBeGreaterThan(
+      term.split("id: { eq: 7 }").length,
+    );
     expect(deeper.split("refs {")).toHaveLength(2);
     expect(deeper.split("\n").filter((l) => /^ {2}\w/.test(l))).toHaveLength(1);
     // All reads its root alone, then walks each hop by its terms' ids.

@@ -329,9 +329,9 @@ describe("REQ-2143: the Ontology View's query under a search", () => {
     expect(hop(2).match(/domains \{/g)).toHaveLength(1);
     expect(hop(2)).toContain("edgesIn");
     // A fixed hop count is never walked.
-    expect(() =>
-      ontologyHopQuery(reader(), { ...s, depth: 2 }, 1, [3, 4]),
-    ).toThrow(/read by its reach filter/);
+    expect(() => ontologyHopQuery(reader(), { ...s, depth: 2 }, 1, [3, 4])).toThrow(
+      /read by its reach filter/,
+    );
     // Without a search: one level, the edges' ends by id, and no edges read the other way.
     const flat = squash(ontologyQuery(reader(), scope(["ontology", "domains", "columns"])));
     expect(flat.match(/refs \{/g)).toHaveLength(1);
