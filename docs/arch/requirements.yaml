@@ -42046,7 +42046,7 @@
     GitHub, Microsoft and email/password. Kept here for history; do not implement against it.] First Google-signed-in
     user becomes sole initial admin. [END SUPERSEDED BLOCK] This path is NOT required or supported by
     Helm/enterprise deployments and is NOT a fallback if OIDC/SAML/LDAP is misconfigured. Supersedes informal
-    "REQ-1259" label; that requirement concerns TLS certificates, not authentication. (Amended 2026-11-29, maintainer.) Sign-in with a provider pop-up must complete in browsers that block third-party storage (Edge tracking prevention, Safari, Chrome without third-party cookies). Found on cloud.provisa.dev, where the Google pop-up signed in, went blank and closed, and the page reported the pop-up closed by the user. The deployment serves the Firebase auth handler paths (/__/auth/ and /__/firebase/) itself, proxied to the project's firebaseapp.com host, and the injected web config names the deployment's own host as its auth domain, so the pop-up and the page share one origin. The host is added to the Firebase project's authorized domains and OAuth redirect URIs by the deployment's setup.
+    "REQ-1259" label; that requirement concerns TLS certificates, not authentication.
   use_case: 'Cloud appliance deployments targeting individual users or small teams on GCP provide fastest
     time-to-value: zero auth config required, sign in with Google, immediate product access. Enterprises
     use Helm with their own OIDC/SAML/LDAP (REQ-1265) instead.'
