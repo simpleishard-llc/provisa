@@ -1,48 +1,22 @@
 {
-  "version": "v0.1.0-alpha.514",
-  "previous": "v0.1.0-alpha.513",
-  "date": "2026-11-28",
+  "version": "v0.1.0-alpha.515",
+  "previous": "v0.1.0-alpha.514",
+  "date": "2026-11-29",
   "features": [
     {
       "category": "API & Integration",
       "entries": [
         {
-          "text": "Every GraphQL one-to-many nested path must expose the same query arguments as the related target table's root query field.",
+          "text": "For all remote schema adapters (GraphQL, gRPC, OpenAPI), a root query/GET operation whose return type is a scalar (not an object or message) MUST be registered as a tracked function with `return_schema [{\"name\": \"value\", \"type\": <scalar_type>}]`, not as a virtual table.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Access requests",
+      "category": "Authentication",
       "entries": [
         {
-          "text": "Maintainer 2026-11-07: two scenarios, and roles and access rights are never edited directly in production.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Admin UI",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-11: consistency across the 2D diagrams has been hard to keep, so every 2D graph view (the ERD, the graph explorer's lane diagram, the ontology graph and any later one) is drawn by one component of Provisa's own, built on the existing graph library (cytoscape), and by nothing else.",
-          "changes": [
-            "Every graph keeps its view's mode on resize; lanes bend pairs apart; fit goes below the least zoom",
-            "The Lineage page drawn by the one graph component, as the 2D ontology graph is",
-            "The flow preset puts a group fold node last; flow tests",
-            "Network graph takes the shared hover command bar; 3D bar order; lineage enlarge icon",
-            "Lineage edges carry their transforms in both views",
-            "One image export module for every graph; frame header keeps data downloads only",
-            "Lineage layouts give edge labels room between layers and lanes",
-            "One fit control, 3D zoom in/out, pan and zoom hint on every graph"
-          ]
-        },
-        {
-          "text": "Maintainer 2026-11-11: a list such as Registered Tables gets long for a developer, so rows can be selected and deleted together.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-12: three pairs of words each mean one thing, in every label, tooltip and accessible name of the UI.",
+          "text": "A claimed platform-admin slot lands the administrator in a populated deployment, not an empty one.",
           "changes": []
         }
       ]
@@ -51,18 +25,16 @@
       "category": "Authorization",
       "entries": [
         {
-          "text": "Removing a person from an org is an org_admin operation and it removes them from both planes. [SUPERSEDED by amendment, 2026-10-03 -- Describes the pre-implementation state; the route is now org_admin-gated and removes both planes (orgs_router.py:1089-1095).",
+          "text": "The deployment can never be left with zero platform_admins.",
           "changes": []
         },
         {
-          "text": "platform_admin is a purely control-plane role with ZERO data capabilities anywhere, including root.",
+          "text": "Pressing delete on an organization downloads that org's configuration before the deletion is confirmed.",
           "changes": []
         },
         {
-          "text": "Maintainer 2026-11-05: security choices link to the organization's policy.",
-          "changes": [
-            "Tags list shows counts; the panel groups where applied and what depends on it"
-          ]
+          "text": "Deletion scrubs personal data while preserving the record that the deletion happened.",
+          "changes": []
         }
       ]
     },
@@ -70,126 +42,25 @@
       "category": "Boot-Time Replica Landing",
       "entries": [
         {
-          "text": "Boot-time eager landing for MATERIALIZED sources must create schema-only (zero-row) replica tables, not full data copies.",
-          "changes": [
-            "Boot copies no rows into a replica"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Branded API Sources",
-      "entries": [
-        {
-          "text": "Branded source types implemented over the generic API sources.",
-          "changes": []
-        },
-        {
-          "text": "A source built from a published API specification carries exclusions: operations and request arguments of the specification that the source does not offer.",
+          "text": "Split 2026-11-27 from (Boot-time replicas are schema-only and idempotent) after verification.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Business Glossary & Ontology",
+      "category": "Clustered Deployment Configuration",
       "entries": [
         {
-          "text": "A term stays the curated word, a SKOS concept, and its OWL role is derived from what it grounds.",
-          "changes": []
-        },
-        {
-          "text": "The glossary's Generate with AI menu gains From a document: a steward provides a document (PDF, Word, Markdown, HTML) and the glossary proposes the concepts it defines and uses (business concepts, roles, organization types, policies, processes, regulations), never named individuals (a particular person, company or policy edition).",
-          "changes": []
-        },
-        {
-          "text": "An org keeps a reference library: documents relevant to its ongoing work in Provisa (policies, regulations, contracts, specifications, standards), added as a file or an http(s) URL.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-11, from a comparison with Entropy Data.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-14: 'just show a list of differences with Accept buttons'; 'predetermined choices made by the data steward on how to handle diffs'; an ontology 'is just added to the catalog list'; 'the catalog list is where you declare how to handle diffs'.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-14: 'when keeping things in sync you must have soft deletes'; 'we can't reuse a retired name. it was retired for a reason'; 'without knowing why something was renamed you can't tell what the right approach would be'.",
-          "changes": [
-            "A merge retires a glossary term or domain it removes",
-            "A code table the engine attaches is still fed by its relationship's join; env-copy test follows domain retirement"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Catalog Explore",
-      "entries": [
-        {
-          "text": "Polly can operate the UI in the user's browser: navigate to a screen, fill in fields, choose options and press buttons, visibly, so the user watches each step happen.",
+          "text": "Secondary nodes in a cluster deployment run application tier only (Provisa API/UI + in-process protocol listeners on ports 3000, 5439, 7687, etc.).",
           "changes": []
         }
       ]
     },
     {
-      "category": "Chat UI",
+      "category": "Compiler & Schema",
       "entries": [
         {
-          "text": "Polly's spend is metered and, in demo sandboxes, capped.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Column-Level Masking",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-25.",
-          "changes": [
-            "JSON template fake tests, scenario e2e and lane timing",
-            "Adequacy computes a sample's fakes by the statement a faked read sends",
-            "set_column_fake's template note within the tool size budget",
-            "Digest a JSON column as its canonical text on every engine"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Command Line",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-08.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Commercial Website",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-09.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-09.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Compilation Caching",
-      "entries": [
-        {
-          "text": "Raw-SQL-text surfaces (pgwire, Flight SQL, HTTP Cypher-to-SQL, Bolt) should cache the compiled physical-to-semantic table-ref rewrite, keyed on SQL/Cypher text or parsed shape, to avoid re-executing make_semantic_sql on every call.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Config Export",
-      "entries": [
-        {
-          "text": "Config exports carry JSON Pointer refs for internal cross-references plus composed physical resourcePath URIs for data elements, enabling external validators and interchange converters (Ossie/DDN) to resolve semantic and physical locations without second passes.",
+          "text": "Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution.",
           "changes": []
         }
       ]
@@ -198,20 +69,7 @@
       "category": "Control Plane & Deployment",
       "entries": [
         {
-          "text": "Control plane module (`provisa/control_plane/`): manages SLA monitoring, quota enforcement, and cluster health aggregation across multi-tenant deployments.",
-          "changes": []
-        },
-        {
-          "text": "Helm chart (`helm/`): Kubernetes deployment via Helm chart.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Cypher Mutations",
-      "entries": [
-        {
-          "text": "[SUPERSEDED by 2026-10-27 -- the consolidated design below replaces every earlier text of this requirement.",
+          "text": "WSL2 Windows deployment: `start-ui.sh` and install scripts detect WSL2 environment and adjust host network bindings accordingly.",
           "changes": []
         }
       ]
@@ -220,40 +78,12 @@
       "category": "Data Catalog Integration",
       "entries": [
         {
-          "text": "Semantic URIs (provisa:// scheme) on metadata-exported assets, addressed by business identity, self-describing to the point practical: kind is stated in the URI path at the leaf transition and domain nesting is unmarked (homogeneous).",
+          "text": "Every metadata export target has an end-to-end test against the real service, and no target is complete without one.",
           "changes": []
         },
         {
-          "text": "Catalog upsert preserves human enrichment: an attribute-ownership contract for every exporter.",
+          "text": "Split 2026-11-27 from (Data contracts per output port (ODPS/ODCS)) after verification.",
           "changes": []
-        },
-        {
-          "text": "The Data Product detail panel shows a computed, read-only \"Related Tables\" section: tables one approved relationship away from the product's member tables (source or target of a relationships-table row where exactly one end is a current member), each annotated with the connecting relationship's alias or cardinality.",
-          "changes": []
-        },
-        {
-          "text": "The data product export publishes Provisa's data products as listings in the internal catalogs an enterprise's other data teams use.",
-          "changes": []
-        },
-        {
-          "text": "Catalogs are their own admin panel, and Provisa both publishes to and reads from them.",
-          "changes": []
-        },
-        {
-          "text": "A data product (ODPS) declares a data contract (ODCS) for each output port, stored with the product rather than generated at export: the port's schema (its member's columns), its promises, a structured SLA (freshness from the member's declared freshness) and its terms.",
-          "changes": [
-            "Consumer views name each column by its query name; access said once",
-            "consumer-view column hover finds an aliased column's term by its query name",
-            "Contract logical-type promise check",
-            "Check every offer contract on a dataset against its source types",
-            "type-check members with no cache_ttl once after each model build"
-          ]
-        },
-        {
-          "text": "A data product organises an access request.",
-          "changes": [
-            "Split suggester guard so counting never requires sign-in"
-          ]
         }
       ]
     },
@@ -261,24 +91,7 @@
       "category": "Data Discovery",
       "entries": [
         {
-          "text": "`crawl_directory` (provisa/file_source/crawler.py) shall accept `simple_links: bool = True`, `same_domain: bool = True`, and `exclude_pattern: str | None = None`, threaded through `_walk_fsspec`/`_walk_fsspec_recursive`.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Data Governance",
-      "entries": [
-        {
-          "text": "User attribute sources: the IdP is the system of record for attributes it provides (OIDC claims: groups, department, region); locally-administered user attributes supplement what the IdP does not carry.",
-          "changes": []
-        },
-        {
-          "text": "Both IdP-sourced and local attributes resolve into the same `user.*` namespace consumed by RLS predicates; predicates are source-agnostic.",
-          "changes": []
-        },
-        {
-          "text": "The `deprecated` system tag applies to every object of the model: metrics, commands, roles and row-level rules, as well as source, table/view, column and relationship.",
+          "text": "The create_source mutation (provisa/api/admin/schema_mutation.py) shall support an opt-in discover_tables_now flag that, when true, triggers an automatic background crawl_directory call immediately after source creation succeeds.",
           "changes": []
         }
       ]
@@ -287,258 +100,16 @@
       "category": "Data Quality Sources",
       "entries": [
         {
-          "text": "The profiler classifies columns from their profiled values, as Purview's classification rules do.",
-          "changes": [
-            "Custom classification kinds on Context > Classification: + Kind, edit, duplicate, delete",
-            "r514 e2e core: results keep their least on screen; specs follow/2147/2259/2277"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Demo Provisioning",
-      "entries": [
-        {
-          "text": "provisa.dev has a live demos page with one card for each published named demo: its title, description and screenshot, and an \"Open live demo\" button.",
+          "text": "Split 2026-11-27 from (Profiler classification kinds (SSN, IBAN, cities...)) after verification.",
           "changes": []
         }
       ]
     },
     {
-      "category": "Developer Experience",
+      "category": "Kubernetes Deployment",
       "entries": [
         {
-          "text": "Maintainer 2026-11-04: the repository carries a dev container definition (.devcontainer) that VS Code and GitHub Codespaces open as is.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Docker Image Build",
-      "entries": [
-        {
-          "text": "The provisa/provisa:local core Docker image must have the built React SPA present in static/ at image-build time; CI core-image jobs must run the vite build into static/ before `docker build`.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Domain Hierarchy",
-      "entries": [
-        {
-          "text": "Add hierarchical domain structure via parent_domain_id to Domain model, with flattening applied at execution time to governance, addressing, and access control layers.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Domain Model",
-      "entries": [
-        {
-          "text": "When use_domains=false, domain_prefix is forced off (internally overridden to false) and domain-based access gating is bypassed entirely.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Enterprise SaaS",
-      "entries": [
-        {
-          "text": "Jira Cloud is a source type (jira) read and written through its own Apache Calcite adapter's bundled pgwire server, as ServiceNow is: an API with a query language is read through Calcite, JQL taking what can be pushed down.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Environments",
-      "entries": [
-        {
-          "text": "Every environment operation is available from the provisa command line, because an environment change is rarely the only thing happening: it lands beside a schema change in a source, a deployment, a data load or a test run, and those are scripted.",
-          "changes": []
-        },
-        {
-          "text": "Environments take their shape from two exemplars, and which one governs is decided per half of the design rather than argued case by case.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Extensible Functions",
-      "entries": [
-        {
-          "text": "Command calls take bind parameters and column references as arguments.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Federation",
-      "entries": [
-        {
-          "text": "(Amended 2026-09-28, LIVE-TESTED, mixed per-source verdict:) Evaluate Supabase's `wrappers` framework (github.com/supabase/wrappers, Apache-2.0, pgrx/Rust) as a SUPPLEMENT to, not a wholesale replacement of,/'s dedicated per-source FDWs.",
-          "changes": []
-        },
-        {
-          "text": "(Amended 2026-09-28, scope widened to include mongodb; see's policy decision) A captive-Postgres pattern for source types reached via Supabase `wrappers`: SaaS-API types (Stripe, HubSpot, Airtable, Notion, Auth0, etc.) AND mongodb specifically.",
-          "changes": [
-            "A GET whose rows have no properties is untyped",
-            "Brand token_params sent with the client credentials grant",
-            "Find next-page cursors nested at any depth or in camelCase",
-            "Brand version header from the spec's own header parameter, per operation",
-            "Carry the per-operation version on the loaded endpoint",
-            "Read the rows of a response that is the rows or a page wrapping them",
-            "Every brand header reaches the built-in OpenAPI code source calls"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Federation Engine Abstraction",
-      "entries": [
-        {
-          "text": "Spike: generalize time-travel (as_of) from a hardcoded Iceberg/Delta source-type special case to a general connector capability, so time-travel can be synthesized over non-versioned sources (REST APIs, MongoDB, etc.) from materialization snapshots.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Glossary Admin",
-      "entries": [
-        {
-          "text": "The Ontology page's filter controls are shorthand for a SPARQL query that scopes the graph. [SUPERSEDED by 2026-10-22 -- the SPARQL button is the \"Open as query\" control of every graph view (OPEN AS QUERY below).",
-          "changes": []
-        },
-        {
-          "text": "The Ontology View reads, on the server, the graph it draws, and the query it reads is the one Open as query exports.",
-          "changes": []
-        },
-        {
-          "text": "A glossary term's read view shows the term's neighbourhood as a small graph laid out left to right in layers: the terms whose relationships point to this term, the term itself, the terms this term's relationships point to, then what the term refers to (the columns it is applied to, and for a Class term the tables).",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Governance Column Visibility",
-      "entries": [
-        {
-          "text": "What is public is available to all domains.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Graph Query",
-      "entries": [
-        {
-          "text": "Common APOC calls work unchanged against Provisa's Cypher surface (HTTP and Bolt), scheduled before green because agent frameworks depend on them: LangChain's Neo4j integration and similar tools call apoc.meta.data / apoc.meta.schema to learn the graph's schema before writing Cypher.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Hasura Migration",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-09. dbt survives: a team keeps its dbt project and goes on running it. [SUPERSEDED by 2026-11-09 -- dbt survives, so it is a source that stays in sync and not a one-time import.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Identity",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-07: requests and other work are addressed to roles, and where membership comes from an identity provider Provisa does not know who holds a role.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "JDBC/ODBC Integration",
-      "entries": [
-        {
-          "text": "Maintainer 2026-10-30: all metadata pgwire presents lives in the meta domain. pg_catalog and information_schema are answered from it, so there is one source of what a table, column, type or relationship is, and no second store of metadata. pgwire may still rewrite a client's statement and add what true PostgreSQL shows and the model does not hold, such as additional roles, so a client sees PostgreSQL, but it holds none of the details itself.",
-          "changes": [
-            "Register reg* OID-alias types in SQLAlchemy ischema_names",
-            "Update graphql meta-model golden for regproc type recognition"
-          ]
-        },
-        {
-          "text": "Maintainer 2026-11-02: the Rust DataRow encoder (experiment J483: 14.5x text, 40.8x binary on 5M rows) replaces the Python path, and its blockers have to be resolved: named time zones, nanosecond units, date64, every type pgwire serves (inet, cidr, money, geometric, range, tsvector, xml, catalog types and their arrays), the raw DataRow passthrough and the row coercers.",
-          "changes": [
-            "Engine image pin and column_types contract error",
-            "Extend _await_ready deadline during rolling image update",
-            "Three root causes for NixOS CI failures",
-            "Run the perf demo's ClickHouse on 26.8 so its DIRECT source connects",
-            "Apply bytes_where_not_text on DIRECT read path",
-            "Build the Linux provisa wheel from source for Build image",
-            "Compile the source-built wheel with the pinned rustup toolchain's cargo",
-            "Build image builds the provisa wheel from source after the cache and the release, rebuilding a stale one",
-            "List the build image's release-wheel fetch on the pip-path guard; ziglang 0.17.1"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "JSON Columns",
-      "entries": [
-        {
-          "text": "[SUPERSEDED by (amended 2026-11-11, TYPED ARRAYS ARE AN IR TYPE), 2026-11-11 -- an array of a primitive is now a semantic SQL type; structs and maps stay JSON.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Kafka Sources & Sink",
-      "entries": [
-        {
-          "text": "Schema Registry integration: fetch Avro/Protobuf/JSON Schema from Confluent Schema Registry.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "MCP & AI Integration",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-13: asked which values of a column may indicate non-compliance with a cited library section, the assistant writes a candidate condition from the section's text, runs it as a governed query under the asker's rights, and reports counts and examples as \"may indicate\", quoting the section and saying the counts cover only the rows the asker reads; it never states non-compliance as fact.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Materialization Store",
-      "entries": [
-        {
-          "text": "An aggregate query is answered from a fresh materialized view that pre-aggregates its table, with nothing declared (Amended 2026-10-14, maintainer ruling: the earlier catalog rewrote the SELECT list to the bare columns its aggregates used and re-applied filters to pre-aggregated rows, which gave wrong answers, and nothing set serves_aggregates, so it never fired).",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Model Propagation",
-      "entries": [
-        {
-          "text": "A model or governance change reaches every worker and every instance.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Model Store",
-      "entries": [
-        {
-          "text": "The model store.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Multi-Tenant Onboarding",
-      "entries": [
-        {
-          "text": "Self-service multi-tenant onboarding with four coupled workstreams: (1) sign-up → create-org → become-org-admin workflow where any authenticated user creates a new organization (org_<id> PG schema + role_<id>), specifying zero or more allowed email domains that will auto-join via domain matching, and becomes its admin, replacing the single-admin bootstrap gate; (2) split super-admin roles into platform-scoped (tenant/org/user/billing/provisioning management, zero standing data access) and org-scoped (data plane: sources, model, members, secrets within one org_<id>), with cross-plane data access requiring audited, time-boxed break-glass elevation; (3) request-to-join by known org identifier (org name or GUID), reusing the approval queue pattern from creation_requests; (4) domain-based auto-join where a user's verified email domain is matched against an organization's allowed-domains list captured at org creation, automatically joining the user to the org if a match is found.",
+          "text": "Helm chart cert provisioning must be a values.yaml toggle: supply an existing TLS Secret name, or specify cert-manager issuer configuration to auto-provision certificates.",
           "changes": []
         }
       ]
@@ -547,56 +118,16 @@
       "category": "Naming Convention",
       "entries": [
         {
-          "text": "Maintainer 2026-11-07: SQL names are case insensitive.",
+          "text": "Split 2026-11-27 from (naming authority) after verification.",
           "changes": []
         }
       ]
     },
     {
-      "category": "OpenAPI Auto-Registration Connector",
+      "category": "Onboarding & Entry Points",
       "entries": [
         {
-          "text": "Maintainer 2026-11-21.",
-          "changes": [
-            "Each engine attaches a dev-mode code source through its pgwire sidecar",
-            "Save openapi and graphql_remote sources as built-in code sources; the runtime serves them",
-            "A Postgres engine attaches dev sources without the identity directory",
-            "built-in code is read and hosted with -B so no bytecode changes its content hash",
-            "A COPY's format name may be quoted; pgfront and catalog tests for ClickHouse",
-            "ClickHouse sidecar integration tests",
-            "Push _nf_ conditions into ClickHouse governed subqueries",
-            "Push _nf_ conditions into subqueries on every compiled front door",
-            "Parse postgres-dialect SQL with postgres in push_nf_into_subqueries; fix Cypher type",
-            "Output clickhouse dialect from push_nf_into_subqueries; fix Cypher type to IS_REGION_DETAIL",
-            "push_nf_into_subqueries stays PostgreSQL, finds FROM and unqualified parameters; front-door tests name real labels and pass the parameter",
-            "An attached read's text argument pinned to byte order is its literal"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Operational Views",
-      "entries": [
-        {
-          "text": "Management/operations reporting is delivered as defined views in the built-in ops domain, extending the registry mechanism (_OPS_LOG_TABLE_VIEWS + _seed_ops_domain): each report is a view joining query_audit_log to catalog metadata, registered as a first-class ops-domain table so it is queryable through every governed surface (SQL/pgwire, GraphQL, Cypher) under role + domain access control.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Performance Benchmark",
-      "entries": [
-        {
-          "text": "The benchmark contract has governance knobs: row rules per table, the share of columns masked, central redaction on or off, role inheritance depth (derived roles included) and telemetry on or off.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Performance Benchmarking",
-      "entries": [
-        {
-          "text": "The perf benchmark tooling should produce results in a format suitable for public marketing presentation, comparing throughput (bytes/sec, QPS) and latency (percentile distributions) across federation engines (duckdb, postgresql, trino) and transports (pgwire, Bolt, HTTP, Arrow Flight).",
+          "text": "Website-to-SaaS entry-point wiring: the marketing site's primary CTAs (calls-to-action) map to the specified onboarding paths: \"Try it now\" initiates an anonymous ephemeral sandbox session; [SUPERSEDED by a private commercial requirement, 2026-10-03 -- is superseded; on a deployment that sells the org, org creation waits at awaiting_checkout until a subscription pays for it.",
           "changes": []
         }
       ]
@@ -605,12 +136,8 @@
       "category": "Platform Admin Break-Glass Access",
       "entries": [
         {
-          "text": "Platform super-admin is a seeded local break-glass account (username + bcrypt password via simple auth provider), created at install with an installation-generated random password.",
-          "changes": [
-            "Seeded break-glass platform-admin account",
-            "Banner copy fails loudly and records the run last; skip-path test names the password change",
-            "sign-in answers password_change_required with the break-glass change-password form"
-          ]
+          "text": "Split 2026-11-27 from (Seeded break-glass platform admin account) after verification.",
+          "changes": []
         }
       ]
     },
@@ -618,46 +145,7 @@
       "category": "Profile Runs Terrain View",
       "entries": [
         {
-          "text": "Every 3D stage (BaseScene: the graph explorer, the inline product graph, the Ontology View and the profile graphs) shows the most information it can from where it looks.",
-          "changes": [
-            "A connected ontology graph is one query",
-            "A nested where is applied by the grouped read",
-            "The one ontology query is a reach filter",
-            "The ontology count stays at the root; the read carries the reach",
-            "A junction field's grouped read is its relationships' COLLECT"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Protocol Conformance",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-04: the PostgreSQL drivers' own upstream test suites run against a Provisa test instance over pgwire, as CockroachDB runs them against its own server: pgjdbc, psycopg, asyncpg, npgsql and pgx, each at a pinned upstream version.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-11, on conformance discipline.",
-          "changes": [
-            "Each grid row prints its provenance from the test configuration"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Public Data Publishing",
-      "entries": [
-        {
-          "text": "Publishing is a governance grant, not new machinery: each org has a built-in 'public' role starting with ZERO visibility.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Query Governance",
-      "entries": [
-        {
-          "text": "Every call to provisa/federation/runtime.py's execute_engine (and any other physical execution primitive) MUST pass an explicit, typed authorization argument, never a bare SQL string with no accountability.",
+          "text": "Split 2026-11-27 from (3D/2D graph stage: best view, layouts, lanes, one ontology graph) after verification.",
           "changes": []
         }
       ]
@@ -666,263 +154,11 @@
       "category": "Registration & Governance",
       "entries": [
         {
-          "text": "Maintainer 2026-11-18 ('all AI assisted features should narrow their concerns to the filtered domains (for example the ontology relationships assistant should only work against the selected domains)').",
-          "changes": [
-            "Normalize domain id in find_table_id scope guard and DB query"
-          ]
-        },
-        {
-          "text": "Maintainer 2026-11-20.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-20.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Role Assignments",
-      "entries": [
-        {
-          "text": "Maintainer 2026-11-07: access to specific tables and columns is often per person, and a role per person explodes.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "SPARQL",
-      "entries": [
-        {
-          "text": "A sparql source may name a reasoner, HermiT first, and an OWL axioms file.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "SPARQL Query Frontend",
-      "entries": [
-        {
-          "text": "Later: SPARQL Update is lowered to the governed writes that exist: ontology curation (under its rights,), mutations and commands.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Schema Registration",
-      "entries": [
-        {
-          "text": "The model records the precision and scale of a numeric column.",
-          "changes": [
-            "Exact decimals in Parquet from the registered type or the values"
-          ]
-        },
-        {
-          "text": "A zoned timestamp is an instant, and the model has a type for it: timestamptz, carried as UTC with its zone marked, beside timestamp, a date and time with no zone.",
-          "changes": []
-        },
-        {
-          "text": "The canonical IR has type aliases.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Security",
-      "entries": [
-        {
-          "text": "Composite grant entries: an entry in a grant list (visible_to, writable_by, a mask entry's to) may be a+b, meaning the reader holds all of the named roles.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-10-30: a role is given R or RW on a model, and that is the ceiling of what it may do; RW includes create, which has no row to narrow.",
+          "text": "Catalog preparation is centralized per query language.",
           "changes": []
         },
         {
           "text": "Maintainer 2026-11-25.",
-          "changes": [
-            "Column rules carried with environments; rule-key check inside the decision's connection",
-            "Column rules in config, export and environment trees; term-ref change rebuilds",
-            "An imported hide column rule asks column_grant; import page opens on it"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "Sizing Guide",
-      "entries": [
-        {
-          "text": "The documentation has a sizing guide for a customer, and the steps to run the sizing tool that produces it.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Snowflake Horizon Catalog Export",
-      "entries": [
-        {
-          "text": "Auto-generate Horizon Catalog listing descriptions from Provisa's Data Product Product Page metadata including owner, domain, and member tables/columns.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Source Connectors",
-      "entries": [
-        {
-          "text": "Google Sheets source adapter (`provisa/google_sheets/`): registered via `POST /admin/sources/google_sheets`.",
-          "changes": []
-        },
-        {
-          "text": "A table on an Elasticsearch source can be registered from a native search instead of an index: one JSON document, {\"index\":..., \"query\": {...}}, the Query DSL of a _search request, optionally with aggs, sort and highlight.",
-          "changes": []
-        },
-        {
-          "text": "A Node or Python code source runs in one of two modes.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-02: rather than a generic Python driver option, Provisa adds each of these as its own source type, as HANA, Exasol and Athena are: Teradata, IBM Db2, Vertica, Netezza, Informix, Sybase (ASE and IQ) and Google Spanner.",
-          "changes": []
-        },
-        {
-          "text": "Maintainer 2026-11-08.",
-          "changes": [
-            "Document @on-start's setup values as the parameter the reader accepts"
-          ]
-        },
-        {
-          "text": "Maintainer 2026-11-09.",
-          "changes": [
-            "Update spark_source fixture to use type spark not python",
-            "Reuse existing connection loop in _stood_in to fix Spark script validation",
-            "No Spark script; Python code sources open a Spark source's session",
-            "Minted Flight block for the Python source's table read; the demo cluster answers locally"
-          ]
-        }
-      ]
-    },
-    {
-      "category": "State Store",
-      "entries": [
-        {
-          "text": "The platform state store.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Subscriptions",
-      "entries": [
-        {
-          "text": "Kaggle registers under the admin UI's \"Subscriptions\" source category (provisa-ui/src/pages/sources/constants.ts SOURCE_TYPES).",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Tag Registry",
-      "entries": [
-        {
-          "text": "Tag assignments are readable as a queryable relation, not only through the admin API: a `column_tags` view yields one row per (object_type, source, schema, table, column, relationship, tag_id), NULL at the levels coarser than the assignment's own grain, so table-level and source-level tags are not lost to a column-only projection.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Tenant Isolation",
-      "entries": [
-        {
-          "text": "Every file Provisa itself generates (a source's conversion caches and crawl downloads, the Calcite file adapter's working files, replicas, checker and profiler output, large results, downloaded runtimes' and bundles' per-org state, and any other file a source or engine writes by default) is written only under its org's directory in the server's default file location.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Trino Resource Management",
-      "entries": [
-        {
-          "text": "Per-tenant Trino resource groups enforce isolated CPU/memory ceilings and concurrency limits (maxRunning, maxQueued) per org_id, preventing noisy-neighbor contention on the shared cluster.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Trino Scaling & HA",
-      "entries": [
-        {
-          "text": "Horizontal Trino worker scale-out path: staged from single-node (coordinator executes, worker replicas=0) -> dedicated workers (include-coordinator=false, trino-worker replicas>0, coordinator remains single) -> k8s HPA on workers autoscaling on CPU/queue depth.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "UI",
-      "entries": [
-        {
-          "text": "The sonnets named demo: Shakespeare's 154 sonnets in Postgres, embedded into Qdrant, searched by meaning, grown into a graph.",
-          "changes": []
-        },
-        {
-          "text": "The reviews named demo: an electronics shop's three NoSQL stores, read live and joined on the product id they share.",
-          "changes": []
-        },
-        {
-          "text": "A named demo, files (Instant data lake): a folder of mixed CSV, Parquet, XLSX and JSON files (a small city open-data drop: 311 complaints in one CSV file a month, building permits in Parquet, a budget workbook, inspections in JSON) becomes a governed catalog through one files source, read where it lies with no load step.",
-          "changes": []
-        },
-        {
-          "text": "A named demo, customer-360 (Customer 360 across enterprise SaaS): Salesforce accounts and renewals, ServiceNow incidents, Jira issues and Stripe test-mode invoices, built once against real accounts and served from TTL -1 replicas.",
-          "changes": []
-        },
-        {
-          "text": "A named demo, vulnerabilities (Are we shipping an exploited vulnerability?): A demo GitHub organization whose repositories pin old dependency versions (repositories, dependency manifests and Dependabot alerts through the GitHub source), joined to govdata's NVD vulnerabilities, CWE catalog, CISA Known Exploited Vulnerabilities and OSV tables, trimmed at build to the CVEs that touch those packages plus the whole KEV catalog.",
-          "changes": []
-        },
-        {
-          "text": "An industry vertical demo, pharma: Which of our products face shortage or recall risk?",
-          "changes": []
-        },
-        {
-          "text": "An industry vertical demo, audit firm: Single Audit readiness: do a nonprofit client's recorded federal awards match what the government reports paying it?",
-          "changes": []
-        },
-        {
-          "text": "A feature demo, data quality (quality): a medallion over the demo's own Postgres, every layer after bronze a materialized view kept current by the product's own cascade, driven by landing alone.",
-          "changes": []
-        },
-        {
-          "text": "A capability demo, insider review at an investment bank: Is anyone sending deal-sensitive or customer data out of the bank?",
-          "changes": []
-        },
-        {
-          "text": "[SUPERSEDED by 2026-10-17 -- Explore has two top-level tabs, Python and Notebook, not one area with two sub-tabs.",
-          "changes": []
-        },
-        {
-          "text": "A named demo, banking: end-of-day reporting without copying the ledger.",
-          "changes": []
-        },
-        {
-          "text": "A capability demo, \"Give an agent your data\": can an AI agent be given a retailer's order data and held to what the person it acts for may see?",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "UI & Design Patterns",
-      "entries": [
-        {
-          "text": "A working surface is not modal: an editor or a form an operator works in is part of the page.",
-          "changes": []
-        }
-      ]
-    },
-    {
-      "category": "Views (Governed Computed Datasets)",
-      "entries": [
-        {
-          "text": "A Provisa view whose SQL reads one source only can be deployed onto that source (Deploy to DB on the table's page): Provisa writes CREATE OR REPLACE VIEW with the view's SQL in the chosen schema of the source, and the source then answers the view natively as Provisa did.",
           "changes": []
         }
       ]
@@ -930,413 +166,240 @@
   ],
   "changes": [
     {
-      "scope": "actions",
+      "scope": "auth",
       "entries": [
-        "A code command's re-read output columns keep their Columns-tab governance"
+        "Test instances and demos seed an org_admin by first-run setup, not the config superuser"
       ]
     },
     {
-      "scope": "admin",
+      "scope": "boot",
       "entries": [
-        "Gate the naming-suggestion resolvers"
+        "Wake the engine shard in the background, never on the boot"
       ]
     },
     {
-      "scope": "bench",
+      "scope": "clickhouse",
       "entries": [
-        "mini.sh --base REF runs base and candidate rounds alternately on one VM and compares them"
-      ]
-    },
-    {
-      "scope": "cli",
-      "entries": [
-        "Provisa run without --demo names the install provisa.yaml in PROVISA_CONFIG",
-        "Profile materialize store applies only with the profile engine"
-      ]
-    },
-    {
-      "scope": "codesource",
-      "entries": [
-        "Code entered here as a fourth origin for every code source language",
-        "Grant a worker its Nix store closure, not the store; strip LD_LIBRARY_PATH; surface canvas load errors",
-        "Build image fetches the provisa wheel from its release on a miss"
+        "Refuse a server before 26 at connect; test on ClickHouse 26.10 with UUID",
+        "array_cat, arrays of two dimensions, hash_array, width_bucket, json_array_length and instant edges",
+        "State instant rows' refusal by name; array_cat's form replaces its refusal",
+        "regexp_replace and regexp_substr of the empty pattern answer PostgreSQL's",
+        "regexp_replace's Nth match from start of an empty-matching pattern searches as PostgreSQL",
+        "A streamed DIRECT read converts its batches as a whole read does",
+        "Read PostgreSQL's regex escapes as PostgreSQL does before RE2",
+        "ASCII digits in regex escapes; tests follow the RE2 form",
+        "Substring of a pattern, SIMILAR TO, the Nth match's pattern, column patterns and leftmost-first matches read as PostgreSQL does",
+        "The catalog's regex functions read their pattern as PostgreSQL does",
+        "Literal readers raise PostgreSQL's range errors; numerics held to 38 digits each side",
+        "PostgreSQL's longest match where RE2 chooses another, and six-argument regexp_replace",
+        "A constant pattern of regexp_replace from a start is read where its checks pass; stale regex tests follow the RE2 form",
+        "Hold dates and timestamps outside 1900..2299 in calls of literals",
+        "A constant range past a far bound raises 22000 first; measured and expected follow the hold",
+        "A pattern that can match the empty text is searched as PostgreSQL searches it",
+        "Money times or divided by a NaN or infinite float raises 22003, not CH407",
+        "Money times or divided by a float with a NULL argument answers NULL",
+        "Scale is the Decimal type's; mod reads its literal arguments",
+        "One DIRECT Arrow conversion for every read; DateTime in the server type's unit",
+        "Engine integration tests on ClickHouse 26.10",
+        "Two result columns of one name answer as PostgreSQL's"
       ]
     },
     {
       "scope": "commands",
       "entries": [
-        "Columns tab for a command output columns, with alias and description",
-        "Command output column tags, terms and classification; alias is the queried name",
-        "Relation argument as a table, a query or rows; graph-schema lists served commands",
-        "Query it argument form, gRPC command hand-off, i18n for all locales",
-        "Relation source as a radio group in the argument form",
-        "JSON:API in a command Query it line; JSON:API Explorer calls a command"
+        "A quoted SQL literal is read as its argument's declared type",
+        "Relation argument table names its served name, read governed"
+      ]
+    },
+    {
+      "scope": "compiler",
+      "entries": [
+        "A window's or FILTER's call is named for its function, as FigureColname names it",
+        "A governed relation under a mixed-case alias is quoted with the qualifiers that read it"
       ]
     },
     {
       "scope": "conformance",
       "entries": [
-        "Run the functions Trino leg as three shards joined by the merge"
-      ]
-    },
-    {
-      "scope": "core",
-      "entries": [
-        "Register PostgreSQL system types with the dialect type map"
+        "functions.json from run 45541980979 on 655b434255, nothing below the floor",
+        "A float's last-digits difference from an engine's math library is a documented difference",
+        "Take the two fixed clickhouse-server float cases off functions.json",
+        "Take the two fixed regexp_replace cases off functions.json",
+        "mysql-family interval_out/intervaltypmodout refuse by name, not wrong answers",
+        "clickhouse-server base passed 2091, edge served 1820 as run 45686505128 measured (dexp/dlog1 are documented differences, not passes)",
+        "Measured tables read each overload's samples; ClickHouse DESCRIBE in its driver"
       ]
     },
     {
       "scope": "cypher",
       "entries": [
-        "A subpattern's other-way branch reads its own hop; a free end follows the named end's mapping",
-        "An OPTIONAL undirected self-referential hop is one outer join matching either direction",
-        "startNode(r)/endNode(r) read as values and as property sources",
-        "startNode/endNode of an unmatched OPTIONAL either-way hop are NULL",
-        "An OPTIONAL undirected self-referential FK hop is one row per relationship; its path edge is oriented per row",
-        "A named path's relationship is reported as stored, whichever way the pattern traversed it",
-        "A variable-length path reads in pattern order and a recursive one returns every node and relationship",
-        "A variable-length walk over several relationship types whose types place both free ends on one label is walked"
-      ]
-    },
-    {
-      "scope": "demo",
-      "entries": [
-        "Start Provisa only after the demo servers answer",
-        "Signal only the demo servers this checkout started"
+        "graph-schema names a junction by its registered table; Open as query e2e reads the prettified hand-off"
       ]
     },
     {
       "scope": "deploy",
       "entries": [
-        "Use --abbrev=0 to find release tag for engine image pin"
+        "cloud-dev deploy installs a release from its own artifacts",
+        "Verify the cloud engine path with no account after a reset",
+        "Release deploy replaces a stack whose API is down",
+        "Release deploy runs the installer rendered from the tag's terraform",
+        "Release deploy rolls the shard to the release's engine images"
       ]
     },
     {
       "scope": "discovery",
       "entries": [
-        "Read registered GraphQL columns; leave an unreadable table out of a run",
-        "An unnamed accepted proposal takes an id built from its ends",
-        "Measure a masked column under its mask; keep a registered GraphQL selection column across an endpoint refresh"
+        "Hybrid Score, key match, empty confidence, likely coincidence"
       ]
     },
     {
-      "scope": "docker",
+      "scope": "drivers",
       "entries": [
-        "Build provisa-ui in a ui-build stage so a source-checkout image serves the UI",
-        "Dockerfile.dev builds the UI in the ui-build stage; release-prebuilt drops its unused static/ UI build",
-        "Pin ziglang 0.17.1; PyPI yanked 0.17.0"
+        "ClickHouse reads DIRECT results as Arrow, each value the row read's"
       ]
     },
     {
-      "scope": "fakes",
+      "scope": "erd",
       "entries": [
-        "Refused fake names the column type and what fits it in plain words"
+        "Node cap of 300 and the ERD filter"
       ]
     },
     {
-      "scope": "federation",
+      "scope": "functions",
       "entries": [
-        "Native attach walk leaves a dev code source the schema build has not named",
-        "row-cache missing-table check reads the store dialect, not sqlite3; no REQ id in the DuckDB refusal"
+        "Read a command's relation argument whole, held to the role's hard row cap",
+        "Hold a relation argument to the default row limit unless the role holds FULL_RESULTS"
       ]
     },
     {
-      "scope": "files",
+      "scope": "geometric",
       "entries": [
-        "onedrive:// and gdrive:// File Crawler transports",
-        "Engines read onedrive:// and gdrive:// live through the Calcite file adapter",
-        "Trino reads onedrive:// and gdrive:// via trino-file storage-config; repin calcite to engine-v0.130.0",
-        "Gdrive domain-wide delegation subject on calcite engine-v0.131.0; google_workspace live lane",
-        "Name an unstaged connector bundle on Register tables; stage moved bundles at launch"
-      ]
-    },
-    {
-      "scope": "golang",
-      "entries": [
-        "Read context and @loader for Go code sources"
-      ]
-    },
-    {
-      "scope": "google_sheets",
-      "entries": [
-        "List a landed sheet's columns through the Sheets API"
+        "poly_contain is lseg_inside_poly's recursion on ClickHouse, DuckDB and Trino; length of a shape by its type; ClickHouse bounding box"
       ]
     },
     {
       "scope": "graph",
       "entries": [
-        "Resize keeps the view's mode; lines between one pair bend apart with clear labels",
-        "Sidebar splitter drags on pointer events"
+        "Apply an edge's restyled label room at once, so its label box is re-measured"
       ]
     },
     {
-      "scope": "graph-schema",
+      "scope": "graph3d",
       "entries": [
-        "Drop the no-schema guard in served_commands; fixtures carry a real schema"
+        "Ontology All hops opens as a typed, bounded Cypher walk",
+        "Ontology opens as Cypher in every state; RETURN DISTINCT of graph values runs on PostgreSQL"
       ]
     },
     {
-      "scope": "graphql-remote",
+      "scope": "integrate",
       "entries": [
-        "A refresh from the endpoint keeps every column property the endpoint does not own",
-        "Every reader selects a registered column through its gql_selection",
-        "A refresh does not make a column of the field the model reads through its own selection"
+        "Tests and grid rows follow the merged ClickHouse stack"
       ]
     },
     {
-      "scope": "grpc",
+      "scope": "ontology",
       "entries": [
-        "Serve reflection v1 beside v1alpha; conformance OK case queries the fixture table"
-      ]
-    },
-    {
-      "scope": "i18n",
-      "entries": [
-        "Drop orphaned referenceLibrary help keys from every locale TM"
-      ]
-    },
-    {
-      "scope": "install",
-      "entries": [
-        "Install paths set ORG_ID=root",
-        "First launch keeps an existing ORG_ID, writes root only when absent"
-      ]
-    },
-    {
-      "scope": "install-host",
-      "entries": [
-        "Keep ORG_ID=root with the release env content; existing installs keep their org",
-        "Pull the published Zaychik image from ghcr.io/simpleishard-llc"
-      ]
-    },
-    {
-      "scope": "jsonapi",
-      "entries": [
-        "JSON:API 1.1 content negotiation, reserved params, lookup 404, jsonapi object; conformance fixture table"
-      ]
-    },
-    {
-      "scope": "launcher",
-      "entries": [
-        "Stage moved pgwire bundles from Maven, not the GitHub release"
-      ]
-    },
-    {
-      "scope": "library",
-      "entries": [
-        "A term's document citations read, picked and removed"
-      ]
-    },
-    {
-      "scope": "logging",
-      "entries": [
-        "Redact credentials from every URL a log line formats"
-      ]
-    },
-    {
-      "scope": "mcp",
-      "entries": [
-        "Tool definitions back under the size budget",
-        "system-section confirm rule leaves the propose_fakes line as it was",
-        "Conformance answers for bad bearers, unknown tools and logging/setLevel"
-      ]
-    },
-    {
-      "scope": "naming",
-      "entries": [
-        "Suggestions from the authority, served SQL names, shaping guard"
-      ]
-    },
-    {
-      "scope": "nix",
-      "entries": [
-        "Root flake with the NixOS module, the release package and app, and a dev shell"
-      ]
-    },
-    {
-      "scope": "nixos",
-      "entries": [
-        "nixosModules.provisa runs the release as a service on users' hosts",
-        "Native start names PROVISA_CONFIG; installer job restores Trino plugins",
-        "Stage assets in the guest, sandbox reads /nix/store, cwd off sys.path, service runtime dir, app compose config",
-        "Guest store on disk, sandbox runtime dir, uvicorn app dir, lz4, unit shards, lane app-image inputs, service bundle cache",
-        "render_graph on nix-ld's libraries, steady-open test alone, targeted guest runs",
-        "Lanes load a primed zaychik image; the delta scenario rereads a locked store",
-        "nix-ld carries harfbuzz for its pango; the CI host trusts Docker's bridges",
-        "A guest lane budgets by the job limit its planner raised",
-        "The module trusts the Docker bridges; the app-image file runs alone",
-        "gRPC approval hook answers on every request loop; guest swap; warm stream reads; image-build bound",
-        "Guest swap reaches the VM; boot refuses a guest without swap"
-      ]
-    },
-    {
-      "scope": "packaging",
-      "entries": [
-        "Native installers ship exactly uv.lock's dependency set"
-      ]
-    },
-    {
-      "scope": "params",
-      "entries": [
-        "A relationship field's grouped read binds its parameter from the join key"
-      ]
-    },
-    {
-      "scope": "perf",
-      "entries": [
-        "Keep the seeder's ORDERS default unique in the compose file"
-      ]
-    },
-    {
-      "scope": "pgwire",
-      "entries": [
-        "Make the explain write check's comment skip linear"
+        "Open as query offers SPARQL wherever it offers the view's Cypher"
       ]
     },
     {
       "scope": "polly",
       "entries": [
-        "Name failed tools on a blank ending; fake kinds fit by column family; propose_fakes no prerequisite",
-        "Read attached files and hand back downloads",
-        "Log each chat turn; upload drafted code with upload_code; blank ending states stop reason",
-        "Glossary writes refresh the screen; Polly acts on and reports the term on screen"
+        "State how code functions are tagged (@table, @query, @command)"
       ]
     },
     {
-      "scope": "redirect",
+      "scope": "polyfill",
       "entries": [
-        "One results store per deployment for every format; local results answered at the request's base URI"
+        "DuckDB timestamp edges answer or raise as PostgreSQL does",
+        "DuckDB's date-against-timestamp tweaks stated in the tweak guard; a statement sqlglot cannot read is left to the transpile",
+        "ClickHouse timestamptz_larger/smaller and isfinite answer edge literals exactly",
+        "DuckDB cot of a zero is infinity; an infinite instant's difference refused by name",
+        "An instant's difference is DuckDB's row alone; other dialects keep their own",
+        "regexp_replace g of an empty-matching pattern on ClickHouse searches as PostgreSQL",
+        "Engine and source hint rows in the grid and its pages",
+        "Area of a shape on DuckDB's whole path is geo_ops' row form, NaN and infinities included",
+        "DuckDB's Date wrong answers: extract and age of an infinity, interval scaling rounds half to even",
+        "DuckDB's sum(interval) past a field raises 22008; a mark in DuckDB's echoed cast column is no raise"
       ]
     },
     {
-      "scope": "release",
+      "scope": "provisa-graph",
       "entries": [
-        "Serve the wheel index at pkgs.provisa.dev",
-        "Publish images and demo bundles to ghcr.io/simpleishard-llc",
-        "Collapse identical duplicate wheels in the index to the newest release",
-        "List a duplicate wheel name at the newest release and print the hidden copies"
+        "Each node role its own colour across kinds; sidebar legend in its view's canvas colours; ERD edges in the shared edge colour"
       ]
     },
     {
-      "scope": "release-notes",
+      "scope": "regex",
       "entries": [
-        "Published release notes name no requirement id"
+        "An empty match where a non-empty one ended is replaced as PostgreSQL replaces it on DuckDB, Trino and openGauss"
       ]
     },
     {
-      "scope": "rustlang",
+      "scope": "registration",
       "entries": [
-        "Read context and @loader for Rust code sources"
+        "Refuse a column typed as NULL"
       ]
     },
     {
-      "scope": "setup",
+      "scope": "sandbox",
       "entries": [
-        "setup.sh checks and installs the dev toolchain at the dev container pins",
-        "macOS without Homebrew installs Node and Go from pinned tarballs, offers Homebrew for Docker",
-        "Review samples step replaces Your data",
-        "Existing relationships no longer pass Discover relationships"
+        "Suspend the idle sandbox VM and detect a down VM in seconds"
       ]
     },
     {
-      "scope": "site",
+      "scope": "security",
       "entries": [
-        "Release emails with double opt-in"
+        "Default read roles org setting; restriction cell compares with it"
       ]
     },
     {
-      "scope": "sources",
+      "scope": "telemetry",
       "entries": [
-        "The code source's mapping note names no requirement id",
-        "Setup stepper records each step's outcome per source; Skip, Finish setup, Run setup again",
-        "A source type declares whether it has the setup flow"
+        "No compaction removal while a query may open a landed trace file"
       ]
     },
     {
-      "scope": "sql",
+      "scope": "transpiler",
       "entries": [
-        "Schema collapse tab no longer covers the side splitter",
-        "Analyze with several statements asks which one"
-      ]
-    },
-    {
-      "scope": "terraform",
-      "entries": [
-        "Copy the break-glass banner to the GCP serial console"
-      ]
-    },
-    {
-      "scope": "trino",
-      "entries": [
-        "Every file catalog gets its own base-directory"
+        "Folded refusal raises by engine capability, CAST where provisa_raise is absent",
+        "Integer forms' unchosen branches are total on embedded ClickHouse",
+        "Mod and gcd of integers and mod of numerics answer or raise as PostgreSQL on ClickHouse",
+        "Type I/O reads time 24:00:00, timetz offsets to 15:59 and dates BC; 24:00:00 reaches the client",
+        "An unaliased polyfilled column is named as PostgreSQL names it: ?column? for an operator, the type for a cast"
       ]
     },
     {
       "scope": "ui",
       "entries": [
-        "The code reference link opens in a new tab so the source dialog stays open",
-        "SparkClusterFields and SuggestProductModal validate on click",
-        "Profile runs dialog deep link",
-        "Tag and classification forms take the panel head",
-        "Tag value list and kind switch in the shared form layout",
-        "A tag panel offers Duplicate; shipped kinds stated as no create",
-        "Ontology is a work surface again; the header guard holds management pages only",
-        "Explore shell: one gutter and frame for every Explore surface",
-        "SPARQL prefixes strip in the query block; GraphiQL themed to Provisa tokens and flush; e2e for the Explore shell",
-        "The JSON:API tour step points at the result panel",
-        "TagsTab form-open flag is not a busy flag; rename to createOpen",
-        "SQL handed to the SQL Explorer arrives formatted; graph Open as query runs at once",
-        "/tables?open= becomes ?table=<id>",
-        "Each SQL Explorer tab owns its results",
-        "Shared step strip for source setup and the modeling wizards, step in the URL",
-        "The create form's deep link is written from the live URL, beside the opened source's",
-        "Label relationship physicalName as API name",
-        "Short parenthesised list values stay whole; low-priority columns give way first",
-        "Tag citation wording belongs to the assignment",
-        "Discover relationships dialog takes the large dialog size, its settings in two columns, and a deep link",
-        "List hides one column per drawing, not per size report",
-        "Data product Profile section opens profile runs dialog from the URL",
-        "Platform regions take the object page anatomy",
-        "Environments take the object page anatomy",
-        "Admin page header e2e at 1280 and 1900; translations",
-        "Team and Environments actions move to the panel head; rows only select",
-        "Environment head says Protect or Unprotect; translations",
-        "Classification list scroller is the list's direct child, so the panel head is not covered",
-        "Object names link to their deep links",
-        "Required fields checked on press, not by a disabled action",
-        "An object link takes the size of the text it names",
-        "PanelBody, one vertical rhythm for a detail panel body",
-        "Page help (?) on every page from a route-keyed registry",
-        "A term's Documents section lists, adds, accepts and removes library citations",
-        "Parameterized tables obvious in the Tables list and detail panel",
-        "Tables ?open= resolves through useDetailParam.resolve",
-        "Ontology term panel takes the standard panel head; PII asks its reason",
-        "expand-all and collapse-all icons on every group of 3+ collapsibles, and the contract document",
-        "An Explore editor with no statement says so before sending",
-        "Source setup is one flow, the same step strip after save and on the read view",
-        "Main UI unit failures: graph-fit stub, guard entry of the removed Spark panel, ColumnRules validate-on-click, table tests provide auth, derived-role search excludes by the whole role",
-        "Term panel body and head actions use the standard PanelBody",
-        "Source setup choices in the panel's command bar; strip shows progress only",
-        "Every dialog keeps its buttons in a fixed bottom bar",
-        "Save as follows the link before the layout loads; core-tour test reads the button in the dialog bar",
-        "Modeling wizards are dialogs whose step choices are the fixed bar; strip shows progress",
-        "Modeling wizards stay in the + Model panel, step choices in its command bar",
-        "Quality tab profiler name links to its source",
-        "Lay the setup stepper body out with PanelBody",
-        "A result_set argument offers only the tables that fit its columns",
-        "Command form offers Code (entered), kept as entered code",
-        "Top bar splits into two rows below the single-row width",
-        "Top bar measures its single row live to choose one or two rows",
-        "Domains picker lists business domains, then System domains",
-        "formLayoutGuard not-a-form entry moves from NavBar to NavBarDomainList",
-        "Translate lineage edge text (column count, via)",
-        "r514 UI Unit failures"
-      ]
-    },
-    {
-      "scope": "ui-server",
-      "entries": [
-        "Read the UI address only on a query node"
+        "Open a GraphQL query handed to the explorer prettified",
+        "Graph detail panel hides and shows by its edge handle",
+        "Command Visible To fields are the multi-select of the org's roles",
+        "A saved or deleted command rereads what the role is served",
+        "Command Returns shows its dataset's shape",
+        "Page header actions overflow into a (...) menu; one (?) per page header",
+        "A query forwarded into the Cypher explorer always runs",
+        "A write CALL or a query with parameter placeholders opens unrun in Cypher and SPARQL",
+        "Open every docs link in a new tab through DocsLink",
+        "The Cypher frame's stats view scrolls inside the frame",
+        "Product map is an icon-only header command",
+        "The role inheritance graph drawn as before: one box per role listing its capabilities",
+        "Every shared graph draws compact nodes",
+        "Graphs open at no more than natural size; a group is as wide as its title",
+        "Review samples finish button reads Reviewed data",
+        "Source detail panel tabs: Overview, Settings, Governance",
+        "Profiler settings take their section on the field, per the form guard",
+        "Read grants cells name granted roles as chips, +N lists inheriting roles, three rows tall",
+        "Read grants cell cap uses the chip height itself; the badge height var is scoped to the badge",
+        "A field (?) closes on Escape from its icon",
+        "Read grants cell links each role name to its role",
+        "A column role list is a restriction, labelled Restricted to",
+        "A restriction admitting only the default readers shows nothing",
+        "Ontology page head overflows its commands into (...) like every page",
+        "Every dropdown shows at most 100 options and says when more match",
+        "The more-match hint in every locale",
+        "Point grants docs targets at \"Read constraints and grants\"; link default read roles help",
+        "Discover suggestions show Score, Key match, Confidence, Jev; tick by the hybrid"
       ]
     }
   ]

@@ -3,6 +3,265 @@
 All notable changes to Provisa are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## v0.1.0-alpha.515
+
+Released 2026-11-29.
+
+### Features
+
+#### API & Integration
+
+- For all remote schema adapters (GraphQL, gRPC, OpenAPI), a root query/GET operation whose return type is a scalar (not an object or message) MUST be registered as a tracked function with `return_schema [{"name": "value", "type": <scalar_type>}]`, not as a virtual table.
+
+#### Authentication
+
+- A claimed platform-admin slot lands the administrator in a populated deployment, not an empty one.
+
+#### Authorization
+
+- The deployment can never be left with zero platform_admins.
+- Pressing delete on an organization downloads that org's configuration before the deletion is confirmed.
+- Deletion scrubs personal data while preserving the record that the deletion happened.
+
+#### Boot-Time Replica Landing
+
+- Split 2026-11-27 from (Boot-time replicas are schema-only and idempotent) after verification.
+
+#### Clustered Deployment Configuration
+
+- Secondary nodes in a cluster deployment run application tier only (Provisa API/UI + in-process protocol listeners on ports 3000, 5439, 7687, etc.).
+
+#### Compiler & Schema
+
+- Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution.
+
+#### Control Plane & Deployment
+
+- WSL2 Windows deployment: `start-ui.sh` and install scripts detect WSL2 environment and adjust host network bindings accordingly.
+
+#### Data Catalog Integration
+
+- Every metadata export target has an end-to-end test against the real service, and no target is complete without one.
+- Split 2026-11-27 from (Data contracts per output port (ODPS/ODCS)) after verification.
+
+#### Data Discovery
+
+- The create_source mutation (provisa/api/admin/schema_mutation.py) shall support an opt-in discover_tables_now flag that, when true, triggers an automatic background crawl_directory call immediately after source creation succeeds.
+
+#### Data Quality Sources
+
+- Split 2026-11-27 from (Profiler classification kinds (SSN, IBAN, cities...)) after verification.
+
+#### Kubernetes Deployment
+
+- Helm chart cert provisioning must be a values.yaml toggle: supply an existing TLS Secret name, or specify cert-manager issuer configuration to auto-provision certificates.
+
+#### Naming Convention
+
+- Split 2026-11-27 from (naming authority) after verification.
+
+#### Onboarding & Entry Points
+
+- Website-to-SaaS entry-point wiring: the marketing site's primary CTAs (calls-to-action) map to the specified onboarding paths: "Try it now" initiates an anonymous ephemeral sandbox session; [SUPERSEDED by a private commercial requirement, 2026-10-03 -- is superseded; on a deployment that sells the org, org creation waits at awaiting_checkout until a subscription pays for it.
+
+#### Platform Admin Break-Glass Access
+
+- Split 2026-11-27 from (Seeded break-glass platform admin account) after verification.
+
+#### Profile Runs Terrain View
+
+- Split 2026-11-27 from (3D/2D graph stage: best view, layouts, lanes, one ontology graph) after verification.
+
+#### Registration & Governance
+
+- Catalog preparation is centralized per query language.
+- Maintainer 2026-11-25.
+
+### Changes
+
+#### auth
+
+- Test instances and demos seed an org_admin by first-run setup, not the config superuser
+
+#### boot
+
+- Wake the engine shard in the background, never on the boot
+
+#### clickhouse
+
+- Refuse a server before 26 at connect; test on ClickHouse 26.10 with UUID
+- array_cat, arrays of two dimensions, hash_array, width_bucket, json_array_length and instant edges
+- State instant rows' refusal by name; array_cat's form replaces its refusal
+- regexp_replace and regexp_substr of the empty pattern answer PostgreSQL's
+- regexp_replace's Nth match from start of an empty-matching pattern searches as PostgreSQL
+- A streamed DIRECT read converts its batches as a whole read does
+- Read PostgreSQL's regex escapes as PostgreSQL does before RE2
+- ASCII digits in regex escapes; tests follow the RE2 form
+- Substring of a pattern, SIMILAR TO, the Nth match's pattern, column patterns and leftmost-first matches read as PostgreSQL does
+- The catalog's regex functions read their pattern as PostgreSQL does
+- Literal readers raise PostgreSQL's range errors; numerics held to 38 digits each side
+- PostgreSQL's longest match where RE2 chooses another, and six-argument regexp_replace
+- A constant pattern of regexp_replace from a start is read where its checks pass; stale regex tests follow the RE2 form
+- Hold dates and timestamps outside 1900..2299 in calls of literals
+- A constant range past a far bound raises 22000 first; measured and expected follow the hold
+- A pattern that can match the empty text is searched as PostgreSQL searches it
+- Money times or divided by a NaN or infinite float raises 22003, not CH407
+- Money times or divided by a float with a NULL argument answers NULL
+- Scale is the Decimal type's; mod reads its literal arguments
+- One DIRECT Arrow conversion for every read; DateTime in the server type's unit
+- Engine integration tests on ClickHouse 26.10
+- Two result columns of one name answer as PostgreSQL's
+
+#### commands
+
+- A quoted SQL literal is read as its argument's declared type
+- Relation argument table names its served name, read governed
+
+#### compiler
+
+- A window's or FILTER's call is named for its function, as FigureColname names it
+- A governed relation under a mixed-case alias is quoted with the qualifiers that read it
+
+#### conformance
+
+- functions.json from run 45541980979 on 655b434255, nothing below the floor
+- A float's last-digits difference from an engine's math library is a documented difference
+- Take the two fixed clickhouse-server float cases off functions.json
+- Take the two fixed regexp_replace cases off functions.json
+- mysql-family interval_out/intervaltypmodout refuse by name, not wrong answers
+- clickhouse-server base passed 2091, edge served 1820 as run 45686505128 measured (dexp/dlog1 are documented differences, not passes)
+- Measured tables read each overload's samples; ClickHouse DESCRIBE in its driver
+
+#### cypher
+
+- graph-schema names a junction by its registered table; Open as query e2e reads the prettified hand-off
+
+#### deploy
+
+- cloud-dev deploy installs a release from its own artifacts
+- Verify the cloud engine path with no account after a reset
+- Release deploy replaces a stack whose API is down
+- Release deploy runs the installer rendered from the tag's terraform
+- Release deploy rolls the shard to the release's engine images
+
+#### discovery
+
+- Hybrid Score, key match, empty confidence, likely coincidence
+
+#### drivers
+
+- ClickHouse reads DIRECT results as Arrow, each value the row read's
+
+#### erd
+
+- Node cap of 300 and the ERD filter
+
+#### functions
+
+- Read a command's relation argument whole, held to the role's hard row cap
+- Hold a relation argument to the default row limit unless the role holds FULL_RESULTS
+
+#### geometric
+
+- poly_contain is lseg_inside_poly's recursion on ClickHouse, DuckDB and Trino; length of a shape by its type; ClickHouse bounding box
+
+#### graph
+
+- Apply an edge's restyled label room at once, so its label box is re-measured
+
+#### graph3d
+
+- Ontology All hops opens as a typed, bounded Cypher walk
+- Ontology opens as Cypher in every state; RETURN DISTINCT of graph values runs on PostgreSQL
+
+#### integrate
+
+- Tests and grid rows follow the merged ClickHouse stack
+
+#### ontology
+
+- Open as query offers SPARQL wherever it offers the view's Cypher
+
+#### polly
+
+- State how code functions are tagged (@table, @query, @command)
+
+#### polyfill
+
+- DuckDB timestamp edges answer or raise as PostgreSQL does
+- DuckDB's date-against-timestamp tweaks stated in the tweak guard; a statement sqlglot cannot read is left to the transpile
+- ClickHouse timestamptz_larger/smaller and isfinite answer edge literals exactly
+- DuckDB cot of a zero is infinity; an infinite instant's difference refused by name
+- An instant's difference is DuckDB's row alone; other dialects keep their own
+- regexp_replace g of an empty-matching pattern on ClickHouse searches as PostgreSQL
+- Engine and source hint rows in the grid and its pages
+- Area of a shape on DuckDB's whole path is geo_ops' row form, NaN and infinities included
+- DuckDB's Date wrong answers: extract and age of an infinity, interval scaling rounds half to even
+- DuckDB's sum(interval) past a field raises 22008; a mark in DuckDB's echoed cast column is no raise
+
+#### provisa-graph
+
+- Each node role its own colour across kinds; sidebar legend in its view's canvas colours; ERD edges in the shared edge colour
+
+#### regex
+
+- An empty match where a non-empty one ended is replaced as PostgreSQL replaces it on DuckDB, Trino and openGauss
+
+#### registration
+
+- Refuse a column typed as NULL
+
+#### sandbox
+
+- Suspend the idle sandbox VM and detect a down VM in seconds
+
+#### security
+
+- Default read roles org setting; restriction cell compares with it
+
+#### telemetry
+
+- No compaction removal while a query may open a landed trace file
+
+#### transpiler
+
+- Folded refusal raises by engine capability, CAST where provisa_raise is absent
+- Integer forms' unchosen branches are total on embedded ClickHouse
+- Mod and gcd of integers and mod of numerics answer or raise as PostgreSQL on ClickHouse
+- Type I/O reads time 24:00:00, timetz offsets to 15:59 and dates BC; 24:00:00 reaches the client
+- An unaliased polyfilled column is named as PostgreSQL names it: ?column? for an operator, the type for a cast
+
+#### ui
+
+- Open a GraphQL query handed to the explorer prettified
+- Graph detail panel hides and shows by its edge handle
+- Command Visible To fields are the multi-select of the org's roles
+- A saved or deleted command rereads what the role is served
+- Command Returns shows its dataset's shape
+- Page header actions overflow into a (...) menu; one (?) per page header
+- A query forwarded into the Cypher explorer always runs
+- A write CALL or a query with parameter placeholders opens unrun in Cypher and SPARQL
+- Open every docs link in a new tab through DocsLink
+- The Cypher frame's stats view scrolls inside the frame
+- Product map is an icon-only header command
+- The role inheritance graph drawn as before: one box per role listing its capabilities
+- Every shared graph draws compact nodes
+- Graphs open at no more than natural size; a group is as wide as its title
+- Review samples finish button reads Reviewed data
+- Source detail panel tabs: Overview, Settings, Governance
+- Profiler settings take their section on the field, per the form guard
+- Read grants cells name granted roles as chips, +N lists inheriting roles, three rows tall
+- Read grants cell cap uses the chip height itself; the badge height var is scoped to the badge
+- A field (?) closes on Escape from its icon
+- Read grants cell links each role name to its role
+- A column role list is a restriction, labelled Restricted to
+- A restriction admitting only the default readers shows nothing
+- Ontology page head overflows its commands into (...) like every page
+- Every dropdown shows at most 100 options and says when more match
+- The more-match hint in every locale
+- Point grants docs targets at "Read constraints and grants"; link default read roles help
+- Discover suggestions show Score, Key match, Confidence, Jev; tick by the hybrid
+
 ## v0.1.0-alpha.514
 
 Released 2026-11-28.
