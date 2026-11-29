@@ -43,7 +43,7 @@ async def _until(predicate) -> None:
 async def test_a_template_that_steps_aside_frees_its_place_for_the_next():
     queue = TemplateBuilds()
     for name in ("live", "b", "c"):
-        queue.add(SimpleNamespace(name=name), build=True)
+        queue.add(SimpleNamespace(name=name, order=None), build=True)
     landed = asyncio.Event()
 
     async def _prepare(demo, _build):
@@ -57,7 +57,7 @@ async def test_a_template_that_steps_aside_frees_its_place_for_the_next():
     assert queue.state_of("b") == "ready"
     assert queue.state_of("live") == "building"
     # A template queued while the one aside still waits is built by new workers (claim).
-    queue.add(SimpleNamespace(name="d"), build=True)
+    queue.add(SimpleNamespace(name="d", order=None), build=True)
     assert queue.claim() is True
     later = asyncio.ensure_future(queue.run(1, _prepare))
     await asyncio.wait_for(_until(lambda: queue.state_of("d") == "ready"), 5)
