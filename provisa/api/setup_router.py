@@ -123,12 +123,12 @@ def _idp_override() -> str | None:
     return v if v else None
 
 
-async def _auto_configure_idp(provider: str, pool) -> None:
-    """Write auth config for provider from env vars — no wizard required."""
-    import uuid
-    from provisa.api.admin._config_io import config_path, read_config_for_setup, write_config
+def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
+    """The config PROVISA_IDP=``provider`` calls for, as ``(config, fresh)``, or ``None`` when the
+    config on disk already has everything. ``fresh`` is a first configuration (no auth section, or
+    provider ``none``), whose accounts ``_seed_idp_accounts`` seeds; a reconcile seeds none."""
+    from provisa.api.admin._config_io import read_config_for_setup
 
-    cfg_path = config_path()
     cfg = read_config_for_setup()
     if "auth" in cfg and cfg["auth"].get("provider") not in (None, "none"):
         # REQ-125: the provider is settled, but the break-glass account may not be — a
@@ -149,12 +149,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
         if "jwt_secret" not in cfg["auth"]:
             cfg["auth"]["jwt_secret"] = secrets.token_urlsafe(48)
             changed = True
-        if changed:
-            write_config(cfg_path, cfg)
-            from provisa.api.app import _load_and_build
-
-            await _load_and_build(str(cfg_path))
-        return  # already configured
+        return (cfg, False) if changed else None
 
     auth_section: dict = {
         "provider": provider,
@@ -168,12 +163,6 @@ async def _auto_configure_idp(provider: str, pool) -> None:
         "PROVISA_SUPERUSER_PASSWORD"
     ):
         auth_section["superuser"] = _superuser_section()
-
-    # PROVISA_MULTITENANCY promotes the deployment from single-admin bootstrap to multitenant
-    # onboarding: the first authenticated user still claims the platform superadmin slot, but later
-    # identities are admitted (not denied) and join an org by redeeming an invite. Off by default so
-    # desktop/native firebase stays the single-administrator REQ-1266 mode.
-    multitenant = os.environ.get("PROVISA_MULTITENANCY", "").lower() in ("1", "true", "yes")
 
     if provider == "firebase":
         # REQ-1266: limited Firebase mode — the first authenticated user becomes the sole
@@ -198,41 +187,88 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     # and an external-IdP deployment is exactly where that sign-in is needed.
     auth_section["jwt_secret"] = secrets.token_urlsafe(48)
 
-    if provider == "basic" and pool:
-        async with pool.acquire() as conn:
-            count_result = await conn.execute_core(select(func.count()).select_from(local_users))
-            count = count_result.scalar()
-            if count == 0:
-                pw_hash = bcrypt.hashpw(b"admin", bcrypt.gensalt()).decode("utf-8")
-                admin_id = str(uuid.uuid4())
-                await conn.upsert(
-                    local_users,
-                    {
-                        "id": admin_id,
-                        "username": "admin",
-                        "password_hash": pw_hash,
-                        "display_name": "Admin",
-                        "is_active": True,
-                    },
-                    index_elements=["username"],
-                    update_columns=[],
-                )
-                # REQ-1394: the bootstrap password exists in plaintext only here, so the SCRAM
-                # verifier is derived alongside the bcrypt hash. Without it the seeded admin could
-                # not negotiate SASL over pgwire until the password was changed.
-                await write_verifier(pool, admin_id, "admin", "admin")
-                if not multitenant:
-                    await _seat_bootstrap_admin(admin_id)
-                    _name_local_mcp_principal(pool, admin_id)
-
     cfg["auth"] = auth_section
     # multitenancy is a top-level config field (models.py), not part of the auth section.
-    if multitenant:
+    if _multitenant():
         cfg["multitenancy"] = True
+    return cfg, True
+
+
+def _multitenant() -> bool:
+    """PROVISA_MULTITENANCY promotes the deployment from single-admin bootstrap to multitenant
+    onboarding: the first authenticated user still claims the platform superadmin slot, but later
+    identities are admitted (not denied) and join an org by redeeming an invite. Off by default so
+    desktop/native firebase stays the single-administrator REQ-1266 mode."""
+    return os.environ.get("PROVISA_MULTITENANCY", "").lower() in ("1", "true", "yes")
+
+
+async def _seed_idp_accounts(provider: str, pool) -> None:
+    """The accounts a first configuration of ``provider`` starts with: basic seeds an ``admin``
+    account when the deployment has none."""
+    import uuid
+
+    if provider != "basic" or not pool:
+        return
+    async with pool.acquire() as conn:
+        count_result = await conn.execute_core(select(func.count()).select_from(local_users))
+        count = count_result.scalar()
+        if count != 0:
+            return
+        pw_hash = bcrypt.hashpw(b"admin", bcrypt.gensalt()).decode("utf-8")
+        admin_id = str(uuid.uuid4())
+        await conn.upsert(
+            local_users,
+            {
+                "id": admin_id,
+                "username": "admin",
+                "password_hash": pw_hash,
+                "display_name": "Admin",
+                "is_active": True,
+            },
+            index_elements=["username"],
+            update_columns=[],
+        )
+        # REQ-1394: the bootstrap password exists in plaintext only here, so the SCRAM
+        # verifier is derived alongside the bcrypt hash. Without it the seeded admin could
+        # not negotiate SASL over pgwire until the password was changed.
+        await write_verifier(pool, admin_id, "admin", "admin")
+        if not _multitenant():
+            await _seat_bootstrap_admin(admin_id)
+            _name_local_mcp_principal(pool, admin_id)
+
+
+async def _auto_configure_idp(provider: str, pool) -> None:
+    """Write auth config for provider from env vars — no wizard required — and rebuild on it.
+    For a running server (``/setup/status``); the boot writes it before its one build instead
+    (``configure_idp_before_build``)."""
+    from provisa.api.admin._config_io import config_path, write_config
+
+    update = _idp_config_update(provider)
+    if update is None:
+        return  # already configured
+    cfg, fresh = update
+    if fresh:
+        await _seed_idp_accounts(provider, pool)
+    cfg_path = config_path()
     write_config(cfg_path, cfg)
     from provisa.api.app import _load_and_build
 
     await _load_and_build(str(cfg_path))
+
+
+def configure_idp_before_build(provider: str) -> bool:
+    """The boot's half of ``_auto_configure_idp``: write the auth section before the boot's one
+    model build, so that build serves it and no second build follows. Returns whether this was a
+    first configuration, whose accounts the boot seeds (``_seed_idp_accounts``) once the build
+    has the stores up."""
+    from provisa.api.admin._config_io import config_path, write_config
+
+    update = _idp_config_update(provider)
+    if update is None:
+        return False
+    cfg, fresh = update
+    write_config(config_path(), cfg)
+    return fresh
 
 
 def _auth_enabled(auth_cfg) -> bool:
