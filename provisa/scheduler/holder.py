@@ -94,6 +94,13 @@ class SchedulerHolder:
             )
         return self._held
 
+    def reconnect(self) -> None:
+        """Let go of the claim's session (REQ-2006: after this VM resumed from a suspend, when it
+        may be dead, and a statement on it would hang until TCP gives up). The lock goes with the
+        session; the next firing opens a new one and asks again, as after any lost session."""
+        with self._guard:
+            self._drop()
+
     def _drop(self) -> None:
         conn, self._conn, self._held = self._conn, None, False
         if conn is not None:

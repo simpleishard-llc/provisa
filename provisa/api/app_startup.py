@@ -117,6 +117,35 @@ def control_plane_engines() -> list:  # REQ-2006
     return engines
 
 
+def resume_engines() -> list:  # REQ-2006
+    """Every engine whose pool this process drops after a resume: its control planes and every
+    other pool of server connections it built (provisa.core.database.pooled_server_engines -- the
+    org and region stores, the materialization and ingest stores)."""
+    from provisa.core.database import pooled_server_engines
+
+    return [*control_plane_engines(), *pooled_server_engines()]
+
+
+def kept_sessions() -> list:  # REQ-2006
+    """How to let go of each session this process keeps open outside a pool, after a resume: the
+    push listeners' delta claims (federation.replica_locks), the scheduler holders' claims, and
+    the LISTEN connections. Each opens a new session on its next use."""
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.core.database import reconnect_listeners
+    from provisa.federation.replica_locks import drop_delta_claims
+
+    holders = {
+        id(holder): holder
+        for holder in (state._scheduler_holder, state._region_holder)
+        if holder is not None
+    }
+    return [
+        drop_delta_claims,
+        *(holder.reconnect for holder in holders.values()),
+        *reconnect_listeners(),
+    ]
+
+
 def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
     """This process's claims on the scheduled and shared background work — the deployment's and
     its region's (``provisa.scheduler.holder.Holders``) — created on first use and closed at
@@ -220,12 +249,12 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
         )
 
     # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
-    # and drops its control-plane pools then, so no request waits on a connection that died while
-    # the VM slept.
+    # and drops its pools of server connections and the sessions it keeps open then, so no
+    # request or listener waits on a connection that died while the VM slept.
     from provisa import vm_resume
 
     state._resume_watch_task = spawn_long_lived(
-        vm_resume.watch(vm_resume.Reconnect(control_plane_engines)), name="resume-watch"
+        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions)), name="resume-watch"
     )
 
     # REQ-1926: every worker keeps its own sessions' temporary-table schemas alive in the state of
