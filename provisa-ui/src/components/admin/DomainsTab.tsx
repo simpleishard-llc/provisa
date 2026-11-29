@@ -12,17 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Group,
-  Pagination,
-  SimpleGrid,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Button, Group, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { FolderTree, X } from "lucide-react";
 import { PeopleMultiPicker } from "../entitlements/PeoplePicker";
@@ -43,13 +33,13 @@ import { DetailFields } from "../detail/DetailFields";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
 import { ListBulkBar } from "../list/ListBulkBar";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { PanelDelete } from "../list/PanelDelete";
 import { PanelActions, SplitPane } from "../list/SplitPane";
 import { useListSelection } from "../list/listSelection";
 import { useRememberedDetail } from "../list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../list/leftOut";
-import { pageItems, useListSortGroup, type ListColumn } from "../list/useListSortGroup";
+import { LIST_PAGE_SIZE, useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { useUrlFilter } from "../list/useUrlFilter";
 import { FilterInput } from "./FilterInput";
 import {
@@ -62,8 +52,6 @@ import {
 import { DefaultReadRolesCard } from "./DefaultReadRolesCard";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
-
-const PAGE_SIZE = 50;
 
 /** REQ-2219 (amended 2026-11-24): what a domain's Steward field names, people and roles as
  * entered. */
@@ -111,7 +99,6 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
     (e: unknown) => setDomainMsg({ text: e instanceof Error ? e.message : String(e), ok: false }),
     [],
   );
-  const [page, setPage] = useState(0);
   const [search, setSearch] = useUrlFilter();
 
   // REQ-471: each domain's alias as its root fields are named, every one its own.
@@ -191,14 +178,14 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
   if (linked !== seeded && shownDomains.length > 0) {
     setSeeded(linked);
     const at = sortGroup.items.findIndex((item) => item.type === "row" && item.row.id === linked);
-    if (at >= 0 && sortGroup.groupBy.length === 0) setPage(Math.floor(at / PAGE_SIZE));
+    if (at >= 0) sortGroup.setPage(Math.floor(at / LIST_PAGE_SIZE));
   }
   useEffect(() => {
     if (linked === null) return;
     document
       .querySelector(`[data-testid="domain-row-${CSS.escape(linked)}"]`)
       ?.scrollIntoView({ block: "center" });
-  }, [linked, page, shownDomains.length]);
+  }, [linked, sortGroup.page, shownDomains.length]);
 
   const closeAdd = () => {
     setAdding(false);
@@ -380,8 +367,6 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
     </Stack>
   );
 
-  const totalPages = Math.max(1, Math.ceil(shownDomains.length / PAGE_SIZE));
-
   return (
     <>
       {refusal.dialog}
@@ -392,7 +377,6 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
             value={search}
             onChange={(v) => {
               setSearch(v);
-              setPage(0);
             }}
             placeholder={t("adminPage.domainsFilterPlaceholder")}
             testId="domains-filter"
@@ -487,7 +471,6 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
                     )}
                     <ListItems
                       state={sortGroup}
-                      items={pageItems(sortGroup, page, PAGE_SIZE)}
                       colSpan={5}
                       rowKey={(d) => d.id}
                       render={(d) => (
@@ -514,16 +497,7 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
                     />
                   </Table.Tbody>
                 </ListTable>
-                {totalPages > 1 && sortGroup.groupBy.length === 0 && (
-                  <Group justify="flex-end">
-                    <Pagination
-                      total={totalPages}
-                      value={page + 1}
-                      onChange={(p) => setPage(p - 1)}
-                      size="sm"
-                    />
-                  </Group>
-                )}
+                <ListPager state={sortGroup} />
               </Stack>
             }
           >

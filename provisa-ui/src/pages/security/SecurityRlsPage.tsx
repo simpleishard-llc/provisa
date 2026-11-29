@@ -50,6 +50,7 @@ import {
   ListRow,
   ListEmpty,
   ListItems,
+  ListPager,
 } from "../../components/list/ListTable";
 import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { PanelActions, SplitPane } from "../../components/list/SplitPane";
@@ -745,83 +746,88 @@ export function SecurityRlsPage() {
           backToList: t("tablesPage.backToList"),
         }}
         list={
-          <ListTable minWidth={720} testId="rules-list">
-            <ListHead
-              sortGroup={ruleSortGroup}
-              columns={[
-                { col: "id" },
-                { col: "scope" },
-                { col: "role" },
-                { col: "right" },
-                { col: "filter" },
-                { col: "description" },
-              ]}
-            />
-            <Table.Tbody>
-              {filtered.length === 0 && (
-                <ListEmpty colSpan={6} testId="rules-empty">
-                  {rules.length === 0
-                    ? t("securityPage.noRulesDefined")
-                    : t("securityPage.noRulesMatchFilter")}
-                </ListEmpty>
-              )}
-              <ListItems
-                state={ruleSortGroup}
-                colSpan={6}
-                rowKey={(r) => r.id}
-                render={(r) => (
-                  <React.Fragment>
-                    <ListRow
-                      // The row whose detail the right-hand panel is showing.
-                      selected={expandedRule === r.id}
-                      onClick={() => {
-                        // The row opens its detail in the panel, swaps it, or closes it.
-                        setExpandedRule(expandedRule === r.id ? null : r.id);
-                        setEditingRuleInRow(null);
-                        setShowRuleForm(false);
-                      }}
-                    >
-                      <Table.Td>{r.id}</Table.Td>
-                      <Table.Td>
-                        {r.tagId ? (
-                          <span data-testid={`rule-scope-${r.id}`}>
-                            <Text span c="dimmed" fz="0.75em">
-                              {t("securityPage.tagPrefix")}{" "}
-                            </Text>
-                            {r.tagId}
-                          </span>
-                        ) : r.actionName ? (
-                          <span data-testid={`rule-scope-${r.id}`}>
-                            <Text span c="dimmed" fz="0.75em">
-                              {t("securityPage.actionPrefix")}{" "}
-                            </Text>
-                            {r.actionName}
-                          </span>
-                        ) : r.domainId ? (
-                          <>
-                            <Text span c="dimmed" fz="0.75em">
-                              {t("securityPage.domainPrefix")}{" "}
-                            </Text>
-                            {entityName("domain", r.domainId)}
-                          </>
-                        ) : (
-                          <EntityLink kind="table" id={r.tableId!}>
-                            {tableLabelById[r.tableId!] ?? String(r.tableId)}
-                          </EntityLink>
-                        )}
-                      </Table.Td>
-                      <Table.Td>{entityName("role", r.roleId)}</Table.Td>
-                      <Table.Td data-testid={`rule-right-${r.id}`}>{rightsLabel(r)}</Table.Td>
-                      <Table.Td>
-                        <Text component="code">{r.filterExpr}</Text>
-                      </Table.Td>
-                      <Table.Td data-testid={`rule-description-${r.id}`}>{r.description}</Table.Td>
-                    </ListRow>
-                  </React.Fragment>
-                )}
+          <>
+            <ListTable minWidth={720} testId="rules-list">
+              <ListHead
+                sortGroup={ruleSortGroup}
+                columns={[
+                  { col: "id" },
+                  { col: "scope" },
+                  { col: "role" },
+                  { col: "right" },
+                  { col: "filter" },
+                  { col: "description" },
+                ]}
               />
-            </Table.Tbody>
-          </ListTable>
+              <Table.Tbody>
+                {filtered.length === 0 && (
+                  <ListEmpty colSpan={6} testId="rules-empty">
+                    {rules.length === 0
+                      ? t("securityPage.noRulesDefined")
+                      : t("securityPage.noRulesMatchFilter")}
+                  </ListEmpty>
+                )}
+                <ListItems
+                  state={ruleSortGroup}
+                  colSpan={6}
+                  rowKey={(r) => r.id}
+                  render={(r) => (
+                    <React.Fragment>
+                      <ListRow
+                        // The row whose detail the right-hand panel is showing.
+                        selected={expandedRule === r.id}
+                        onClick={() => {
+                          // The row opens its detail in the panel, swaps it, or closes it.
+                          setExpandedRule(expandedRule === r.id ? null : r.id);
+                          setEditingRuleInRow(null);
+                          setShowRuleForm(false);
+                        }}
+                      >
+                        <Table.Td>{r.id}</Table.Td>
+                        <Table.Td>
+                          {r.tagId ? (
+                            <span data-testid={`rule-scope-${r.id}`}>
+                              <Text span c="dimmed" fz="0.75em">
+                                {t("securityPage.tagPrefix")}{" "}
+                              </Text>
+                              {r.tagId}
+                            </span>
+                          ) : r.actionName ? (
+                            <span data-testid={`rule-scope-${r.id}`}>
+                              <Text span c="dimmed" fz="0.75em">
+                                {t("securityPage.actionPrefix")}{" "}
+                              </Text>
+                              {r.actionName}
+                            </span>
+                          ) : r.domainId ? (
+                            <>
+                              <Text span c="dimmed" fz="0.75em">
+                                {t("securityPage.domainPrefix")}{" "}
+                              </Text>
+                              {entityName("domain", r.domainId)}
+                            </>
+                          ) : (
+                            <EntityLink kind="table" id={r.tableId!}>
+                              {tableLabelById[r.tableId!] ?? String(r.tableId)}
+                            </EntityLink>
+                          )}
+                        </Table.Td>
+                        <Table.Td>{entityName("role", r.roleId)}</Table.Td>
+                        <Table.Td data-testid={`rule-right-${r.id}`}>{rightsLabel(r)}</Table.Td>
+                        <Table.Td>
+                          <Text component="code">{r.filterExpr}</Text>
+                        </Table.Td>
+                        <Table.Td data-testid={`rule-description-${r.id}`}>
+                          {r.description}
+                        </Table.Td>
+                      </ListRow>
+                    </React.Fragment>
+                  )}
+                />
+              </Table.Tbody>
+            </ListTable>
+            <ListPager state={ruleSortGroup} />
+          </>
         }
       >
         {rulePanelBody}

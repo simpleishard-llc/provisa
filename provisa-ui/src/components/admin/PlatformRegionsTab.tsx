@@ -62,7 +62,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { DetailFields } from "../detail/DetailFields";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { PanelActions, SplitPane } from "../list/SplitPane";
 import { PanelDelete } from "../list/PanelDelete";
 import { PanelDuplicate } from "../list/PanelDuplicate";
@@ -537,6 +537,7 @@ function RegionsSection({
                 />
               </Table.Tbody>
             </ListTable>
+            <ListPager state={sortGroup} />
             <PurposesLegend />
           </Stack>
         }

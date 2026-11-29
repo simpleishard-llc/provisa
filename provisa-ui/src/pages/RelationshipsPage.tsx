@@ -14,7 +14,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Code2, X, Link2 } from "lucide-react";
-import { ActionIcon, Alert, Button, Group, Pagination, Table, Text } from "@mantine/core";
+import { ActionIcon, Alert, Button, Table, Text } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import type { ColumnTagChange, TagLossResolution } from "../api/glossary";
 import { TagLossSummary } from "../components/admin/TagLossSummary";
@@ -62,8 +62,8 @@ import { RelationshipDetail } from "../components/relationships/RelationshipDeta
 import { SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, shownBy } from "../components/list/leftOut";
-import { ListTable, ListHead, ListEmpty, ListItems } from "../components/list/ListTable";
-import { useListSortGroup, pageItems, type ListColumn } from "../components/list/useListSortGroup";
+import { ListTable, ListHead, ListEmpty, ListItems, ListPager } from "../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import {
   ConflictModal,
   ReverseRelationshipForm,
@@ -71,7 +71,6 @@ import {
 import { PageLoading } from "../components/PageLoading";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
 import { domainToSqlName } from "../naming";
-import { Tip } from "../components/Tip";
 import { serverMessage } from "../i18n/serverMessage";
 
 import { useListSelection } from "../components/list/listSelection";
@@ -119,7 +118,6 @@ export function RelationshipsPage() {
   // REQ-2361, REQ-194: the aliases a reverse is offered are the naming authority's suggestion.
   const suggestReverseRelAlias = useSuggestReverseRelAlias();
   const [relSearch, setRelSearch] = useState(() => searchParams.get("search") ?? "");
-  const [relPage, setRelPage] = useState(0);
   // The link names the filter, also on a page already open: a tour step moving on within the page
   // searches for its own relationship's alias.
   const linkedSearch = searchParams.get("search") ?? "";
@@ -127,9 +125,7 @@ export function RelationshipsPage() {
   if (linkedSearch !== seededSearch) {
     setSeededSearch(linkedSearch);
     setRelSearch(linkedSearch);
-    setRelPage(0);
   }
-  const PAGE_SIZE = 50;
   const [showModelingModal, setShowModelingModal] = useState(false);
   const [conflictRel, setConflictRel] = useState<Relationship | null>(null);
 
@@ -146,7 +142,6 @@ export function RelationshipsPage() {
 
   const updateSearch = (v: string) => {
     setRelSearch(v);
-    setRelPage(0);
     // REQ-2187: on the ERD the filter box is not part of the link (a focus is what is shared).
     if (erd.on) return;
     setSearchParams(
@@ -745,8 +740,6 @@ export function RelationshipsPage() {
         ? String(selectedRel.id)
         : "";
 
-  const totalPages = Math.max(1, Math.ceil(filteredRels.length / PAGE_SIZE));
-
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
@@ -958,7 +951,6 @@ export function RelationshipsPage() {
                     return (
                       <ListItems
                         state={sortGroup}
-                        items={pageItems(sortGroup, relPage, PAGE_SIZE)}
                         colSpan={domainsEnabled ? 8 : 7}
                         rowKey={(r) => r.id}
                         render={(r) => {
@@ -985,40 +977,7 @@ export function RelationshipsPage() {
                   })()}
                 </Table.Tbody>
               </ListTable>
-              {totalPages > 1 && groupBy.length === 0 && (
-                <Group gap="sm" align="center" justify="flex-end" py="sm">
-                  <Tip text={t("relationshipsPage.firstPage")} named>
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={t("relationshipsPage.firstPage")}
-                      onClick={() => setRelPage(0)}
-                      disabled={relPage === 0}
-                    >
-                      «
-                    </ActionIcon>
-                  </Tip>
-                  <Pagination
-                    total={totalPages}
-                    value={relPage + 1}
-                    onChange={(p) => setRelPage(p - 1)}
-                    size="sm"
-                    data-testid="rels-pagination"
-                  />
-                  <Text fz="sm" data-testid="rels-page-label">
-                    {t("relationshipsPage.pageOf", { page: relPage + 1, totalPages })}
-                  </Text>
-                  <Tip text={t("relationshipsPage.lastPage")} named>
-                    <ActionIcon
-                      variant="subtle"
-                      aria-label={t("relationshipsPage.lastPage")}
-                      onClick={() => setRelPage(totalPages - 1)}
-                      disabled={relPage >= totalPages - 1}
-                    >
-                      »
-                    </ActionIcon>
-                  </Tip>
-                </Group>
-              )}
+              <ListPager state={sortGroup} />
             </>
           )
         }

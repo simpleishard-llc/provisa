@@ -30,7 +30,8 @@ import {
   FormIdentifiers,
   FormLayout,
 } from "../../components/form/FormLayout";
-import { ListRow } from "../../components/list/ListTable";
+import { ListItems, ListPager, ListRow } from "../../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
 import { useCapability } from "../../hooks/useCapability";
 import { PanelActions } from "../../components/list/SplitPane";
 import { PanelDelete } from "../../components/list/PanelDelete";
@@ -42,7 +43,12 @@ import { derivedRoleMatches } from "./roleRowTexts";
 /** A derived role's key in the roles list, apart from the plain roles' ids (REQ-2198). */
 const derivedRowKey = (attribute: string) => `derived:${attribute}`;
 
-/** The list rows of the derived roles that match ``search``: each parent, then its value roles. */
+type DerivedListRow = { d: DerivedRole; value: string | null };
+
+/**
+ * The list rows of the derived roles that match ``search``: each parent, then its value roles.
+ * REQ-2367: they page as one list, the pager in the last row.
+ */
 export function DerivedRoleRows({
   roles,
   search,
@@ -55,65 +61,83 @@ export function DerivedRoleRows({
   onPick: (pick: DerivedPick) => void;
 }) {
   const { t } = useTranslation();
+  const rows: DerivedListRow[] = roles
+    .filter((d) => derivedRoleMatches(d, search, t))
+    .flatMap((d) => [{ d, value: null }, ...d.values.map((value) => ({ d, value }))]);
+  const state = useListSortGroup(rows, NO_COLUMNS, "derived-roles");
   return (
     <>
-      {roles
-        .filter((d) => derivedRoleMatches(d, search, t))
-        .map((d) => (
-          <DerivedRowGroup key={d.attribute} d={d} picked={picked} onPick={onPick} />
-        ))}
+      <ListItems
+        state={state}
+        colSpan={4}
+        rowKey={({ d, value }) => `${d.attribute}\u0000${value ?? ""}`}
+        render={({ d, value }) =>
+          value === null ? (
+            <DerivedParentRow d={d} picked={picked} onPick={onPick} />
+          ) : (
+            <DerivedValueRow d={d} value={value} picked={picked} onPick={onPick} />
+          )
+        }
+      />
+      {state.pageCount > 1 && (
+        <Table.Tr>
+          <Table.Td colSpan={4}>
+            <ListPager state={state} />
+          </Table.Td>
+        </Table.Tr>
+      )}
     </>
   );
 }
 
-function DerivedRowGroup({
-  d,
-  picked,
-  onPick,
-}: {
+const NO_COLUMNS: ListColumn<DerivedListRow>[] = [];
+
+interface DerivedRowProps {
   d: DerivedRole;
   picked: DerivedPick | null;
   onPick: (pick: DerivedPick) => void;
-}) {
+}
+
+const isPickedBy = (picked: DerivedPick | null, d: DerivedRole, value: string | null) =>
+  picked !== null && picked.attribute === d.attribute && picked.value === value;
+
+function DerivedParentRow({ d, picked, onPick }: DerivedRowProps) {
   const { t } = useTranslation();
-  const isPicked = (value: string | null) =>
-    picked !== null && picked.attribute === d.attribute && picked.value === value;
   return (
-    <>
-      <ListRow
-        itemKey={derivedRowKey(d.attribute)}
-        testId={`derived-role-row-${d.attribute}`}
-        selected={isPicked(null)}
-        onClick={() => onPick({ attribute: d.attribute, value: null })}
-      >
-        <Table.Td>
-          <Group gap={6} wrap="nowrap">
-            <span>{d.attribute}</span>
-            <Badge size="xs" variant="light" data-testid={`derived-badge-${d.attribute}`}>
-              {t("securityPage.derivedBadge")}
-            </Badge>
-          </Group>
-        </Table.Td>
-        <Table.Td>{t("securityPage.derivedNoRights")}</Table.Td>
-        <Table.Td>{t("securityPage.derivedNoDomains")}</Table.Td>
-        <Table.Td>{d.description}</Table.Td>
-      </ListRow>
-      {d.values.map((v) => (
-        <ListRow
-          key={v}
-          testId={`derived-value-row-${d.attribute}${SEPARATOR}${v}`}
-          selected={isPicked(v)}
-          onClick={() => onPick({ attribute: d.attribute, value: v })}
-        >
-          <Table.Td className="derived-value-cell">{`${d.attribute}${SEPARATOR}${v}`}</Table.Td>
-          <Table.Td>{t("securityPage.derivedNoRights")}</Table.Td>
-          <Table.Td>{t("securityPage.derivedNoDomains")}</Table.Td>
-          <Table.Td>
-            {t("securityPage.valueRoleHeld", { attribute: d.attribute, value: v })}
-          </Table.Td>
-        </ListRow>
-      ))}
-    </>
+    <ListRow
+      itemKey={derivedRowKey(d.attribute)}
+      testId={`derived-role-row-${d.attribute}`}
+      selected={isPickedBy(picked, d, null)}
+      onClick={() => onPick({ attribute: d.attribute, value: null })}
+    >
+      <Table.Td>
+        <Group gap={6} wrap="nowrap">
+          <span>{d.attribute}</span>
+          <Badge size="xs" variant="light" data-testid={`derived-badge-${d.attribute}`}>
+            {t("securityPage.derivedBadge")}
+          </Badge>
+        </Group>
+      </Table.Td>
+      <Table.Td>{t("securityPage.derivedNoRights")}</Table.Td>
+      <Table.Td>{t("securityPage.derivedNoDomains")}</Table.Td>
+      <Table.Td>{d.description}</Table.Td>
+    </ListRow>
+  );
+}
+
+function DerivedValueRow({ d, value, picked, onPick }: DerivedRowProps & { value: string }) {
+  const { t } = useTranslation();
+  return (
+    <ListRow
+      testId={`derived-value-row-${d.attribute}${SEPARATOR}${value}`}
+      selected={isPickedBy(picked, d, value)}
+      onClick={() => onPick({ attribute: d.attribute, value })}
+    >
+      <Table.Td className="derived-value-cell">{`${d.attribute}${SEPARATOR}${value}`}</Table.Td>
+      <Table.Td>{t("securityPage.derivedNoRights")}</Table.Td>
+      <Table.Td>{t("securityPage.derivedNoDomains")}</Table.Td>
+      <Table.Td>{t("securityPage.valueRoleHeld", { attribute: d.attribute, value })}</Table.Td>
+    </ListRow>
   );
 }
 

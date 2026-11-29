@@ -18,7 +18,6 @@ import {
   Button,
   Card,
   Group,
-  Pagination,
   SimpleGrid,
   Stack,
   Table,
@@ -53,8 +52,6 @@ import { FormFooter } from "../form/FormLayout";
 import { Tip } from "../Tip";
 import { Power, PowerOff, RefreshCw } from "lucide-react";
 import { matchesQuery } from "../../lib/searchItems";
-
-const PAGE_SIZE = 50;
 
 function fmtBytes(n: number | null, unknown: string): string {
   if (n == null) return unknown;
@@ -131,8 +128,6 @@ function ResponseCacheTab() {
   const [purging, setPurging] = useState(false);
   const [msg, setMsg] = useState("");
   const [tableSearch, setTableSearch] = useState("");
-  const [tablePage, setTablePage] = useState(0);
-  const [tablesGrouped, setTablesGrouped] = useState(false);
   const handlePurgeAll = async () => {
     setPurging(true);
     setMsg("");
@@ -189,8 +184,6 @@ function ResponseCacheTab() {
       tableSearch,
     ),
   );
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(tablePage, totalPages - 1);
 
   return (
     <Stack gap="md">
@@ -238,7 +231,6 @@ function ResponseCacheTab() {
               value={tableSearch}
               onChange={(v) => {
                 setTableSearch(v);
-                setTablePage(0);
               }}
               placeholder={t("cacheManager.response.filterPlaceholder")}
             />
@@ -285,8 +277,6 @@ function ResponseCacheTab() {
             headers={[{ col: "table" }, { col: "domain" }, { col: "entries" }, ""]}
             colSpan={4}
             rowKey={(tbl) => tbl.id}
-            page={{ index: safePage, size: PAGE_SIZE }}
-            onGroupedChange={setTablesGrouped}
             render={(tbl) => (
               <ListRow key={tbl.id}>
                 <Table.Td>{tbl.alias || tbl.tableName}</Table.Td>
@@ -305,16 +295,6 @@ function ResponseCacheTab() {
               </ListRow>
             )}
           />
-          {totalPages > 1 && !tablesGrouped && (
-            <Group justify="flex-end">
-              <Pagination
-                total={totalPages}
-                value={safePage + 1}
-                onChange={(p) => setTablePage(p - 1)}
-                size="sm"
-              />
-            </Group>
-          )}
         </Stack>
       )}
     </Stack>
@@ -443,7 +423,6 @@ export function MaterializedStoreTab() {
   const { refreshMV } = useRefreshMV();
   const { toggleMV } = useToggleMV();
   const [refreshing, setRefreshing] = useState<string | null>(null);
-  const [mvPage, setMvPage] = useState(0);
 
   // Why the last refresh did not start: the server's refusal, or the error it raised.
   const [refreshMsg, setRefreshMsg] = useState("");
@@ -459,9 +438,6 @@ export function MaterializedStoreTab() {
       setRefreshing(null);
     }
   };
-
-  const [mvGrouped, setMvGrouped] = useState(false);
-  const totalPages = Math.max(1, Math.ceil(mvList.length / PAGE_SIZE));
 
   return (
     <Stack gap="md">
@@ -551,8 +527,6 @@ export function MaterializedStoreTab() {
             ]}
             colSpan={9}
             rowKey={(mv) => mv.id}
-            page={{ index: mvPage, size: PAGE_SIZE }}
-            onGroupedChange={setMvGrouped}
             render={(mv) => (
               <ListRow key={mv.id}>
                 <Table.Td>
@@ -634,16 +608,6 @@ export function MaterializedStoreTab() {
               </ListRow>
             )}
           />
-          {totalPages > 1 && !mvGrouped && (
-            <Group justify="flex-end">
-              <Pagination
-                total={totalPages}
-                value={mvPage + 1}
-                onChange={(p) => setMvPage(p - 1)}
-                size="sm"
-              />
-            </Group>
-          )}
         </>
       )}
     </Stack>

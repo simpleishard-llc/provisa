@@ -25,7 +25,6 @@ import {
   Badge,
   Button,
   Group,
-  Pagination,
   Stack,
   Table,
   Tabs,
@@ -36,15 +35,20 @@ import { Select } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { FilterInput } from "../components/admin/FilterInput";
 import { serverMessage, requestFailed, type ServerMessageShape } from "../i18n/serverMessage";
-import { ListTable, ListHead, ListRow, ListEmpty, ListItems } from "../components/list/ListTable";
-import { useListSortGroup, pageItems, type ListColumn } from "../components/list/useListSortGroup";
+import {
+  ListTable,
+  ListHead,
+  ListRow,
+  ListEmpty,
+  ListItems,
+  ListPager,
+} from "../components/list/ListTable";
+import { useListSortGroup, type ListColumn } from "../components/list/useListSortGroup";
 import { Tip } from "../components/Tip";
 import { useAuth } from "../context/AuthContext";
 import { RequestDeliverySetting } from "../components/admin/RequestDeliverySetting";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
-
-const PAGE_SIZE = 50;
 
 interface CreationRequest {
   id: number;
@@ -123,7 +127,6 @@ export function RequestsPage() {
   const [rejectReason, setRejectReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useUrlFilter();
-  const [page, setPage] = useState(1);
   const [loaded, setLoaded] = useState(false);
   // REQ-2277 rule 9: a request is open only while the list -- its tab's, under the search -- shows
   // its row.
@@ -238,8 +241,6 @@ export function RequestsPage() {
   };
 
   const filtered = shownBy(rows, narrowings);
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
   // REQ-1940: sort and group are the shared list mechanism.
   const requestColumns: ListColumn<CreationRequest>[] = [
     { key: "id", label: t("requestsPage.colId"), sortValue: (r) => r.id },
@@ -429,7 +430,6 @@ export function RequestsPage() {
           value={search}
           onChange={(v) => {
             setSearch(v);
-            setPage(1);
           }}
           placeholder={t("requestsPage.filterPlaceholder")}
         />
@@ -438,7 +438,6 @@ export function RequestsPage() {
         value={tab}
         onChange={(v) => {
           setTab((v as "pending" | "resolved") ?? "pending");
-          setPage(1);
         }}
       >
         <Tabs.List>
@@ -534,7 +533,6 @@ export function RequestsPage() {
                 {filtered.length > 0 && (
                   <ListItems
                     state={sortGroup}
-                    items={pageItems(sortGroup, safePage - 1, PAGE_SIZE)}
                     colSpan={8}
                     rowKey={(row) => row.id}
                     render={(row) => (
@@ -572,11 +570,7 @@ export function RequestsPage() {
                 )}
               </Table.Tbody>
             </ListTable>
-            {totalPages > 1 && sortGroup.groupBy.length === 0 && (
-              <Group justify="flex-end">
-                <Pagination total={totalPages} value={safePage} onChange={setPage} size="sm" />
-              </Group>
-            )}
+            <ListPager state={sortGroup} />
           </>
         }
       >
