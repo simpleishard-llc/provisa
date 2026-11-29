@@ -316,7 +316,11 @@ export function OrgsTab({ title }: { title: string }) {
   const orgForm = (
     <FormLayout data-testid="org-create-form">
       <FormIdentifiers>
-        <FormField help={t("orgsTab.orgIdDesc")} size="medium">
+        <FormField
+          docs="access-model/#three-layers-of-administration"
+          help={t("orgsTab.orgIdDesc")}
+          size="medium"
+        >
           <TextInput
             label={t("orgsTab.orgIdLabel")}
             placeholder={t("orgsTab.orgIdPlaceholder")}
@@ -364,7 +368,11 @@ export function OrgsTab({ title }: { title: string }) {
           {...inviteRequired.field("org")}
         />
       </FormField>
-      <FormField help={t("orgsTab.inviteRoleDescription")} size="medium">
+      <FormField
+        docs="access-model/#three-layers-of-administration"
+        help={t("orgsTab.inviteRoleDescription")}
+        size="medium"
+      >
         <Select
           label={t("orgsTab.inviteRoleLabel")}
           data={inviteRoles}

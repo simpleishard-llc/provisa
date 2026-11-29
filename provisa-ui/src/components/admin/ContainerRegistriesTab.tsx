@@ -187,7 +187,11 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
 
   const fields = (d: Draft, editable: boolean) => (
     <>
-      <FormField size="long" help={t("containerRegistries.addressHelp")}>
+      <FormField
+        size="long"
+        docs="code-sources/#running-on-a-remote-host"
+        help={t("containerRegistries.addressHelp")}
+      >
         <TextInput
           label={t("containerRegistries.address")}
           placeholder="ghcr.io/example"
@@ -208,7 +212,11 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
           {...(editable ? required.field("username") : {})}
         />
       </FormField>
-      <FormField size="long" help={t("containerRegistries.credentialHelp")}>
+      <FormField
+        size="long"
+        docs="code-sources/#running-on-a-remote-host"
+        help={t("containerRegistries.credentialHelp")}
+      >
         <PasswordInput
           label={t("containerRegistries.credential")}
           value={d.credential}
@@ -218,7 +226,11 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
           {...(editable ? required.field("credential") : {})}
         />
       </FormField>
-      <FormField size="long" help={t("containerRegistries.caBundleHelp")}>
+      <FormField
+        size="long"
+        docs="code-sources/#running-on-a-remote-host"
+        help={t("containerRegistries.caBundleHelp")}
+      >
         <Textarea
           label={t("containerRegistries.caBundle")}
           placeholder={"-----BEGIN CERTIFICATE-----"}
@@ -232,7 +244,11 @@ export function ContainerRegistriesTab({ title }: { title: string }) {
         />
       </FormField>
       <FormChecks>
-        <FormField size="short" help={t("containerRegistries.defaultHelp")}>
+        <FormField
+          size="short"
+          docs="code-sources/#running-on-a-remote-host"
+          help={t("containerRegistries.defaultHelp")}
+        >
           <Checkbox
             label={t("containerRegistries.default")}
             checked={d.isDefault}

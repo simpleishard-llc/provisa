@@ -106,7 +106,11 @@ export function TermPiiToggle({
         <div data-testid="glossary-pii-form">
           <FormLayout>
             {!on && (
-              <FormField size="long" help={t("glossaryTab.piiHelp")}>
+              <FormField
+                size="long"
+                docs="ontology/#pii-on-meanings"
+                help={t("glossaryTab.piiHelp")}
+              >
                 <TextInput
                   label={t("tagControl.reasonLabel")}
                   {...required.field("reason")}

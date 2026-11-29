@@ -30,7 +30,11 @@ export function TableQuerySection({
     <>
       <FormLayout className="form-card" data-testid="table-section-query-panel">
         <FormChecks>
-          <FormField size="short" help={t("tableEditForm.enableAggregatesDesc")}>
+          <FormField
+            size="short"
+            docs="modeling/#measures-and-aggregations"
+            help={t("tableEditForm.enableAggregatesDesc")}
+          >
             <Checkbox
               checked={editingTable.enableAggregates}
               onChange={(e) =>
@@ -42,7 +46,11 @@ export function TableQuerySection({
               label={t("tableEditForm.enableAggregatesLabel")}
             />
           </FormField>
-          <FormField size="short" help={t("tableEditForm.enableGroupByDesc")}>
+          <FormField
+            size="short"
+            docs="modeling/#measures-and-aggregations"
+            help={t("tableEditForm.enableGroupByDesc")}
+          >
             <Checkbox
               checked={editingTable.enableGroupBy}
               onChange={(e) =>

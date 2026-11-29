@@ -39,7 +39,11 @@ export function ResolverIncrementalFields({
     <>
       <FormChecks>
         {/* Where it cannot be turned on, its (?) says why in place of what it does. */}
-        <FormField size="medium" help={reason ?? t("addRelationshipForm.incrementalHelp")}>
+        <FormField
+          size="medium"
+          docs="code-sources/#code-resolver-change"
+          help={reason ?? t("addRelationshipForm.incrementalHelp")}
+        >
           <Checkbox
             label={t("addRelationshipForm.incrementalLabel")}
             checked={form.incremental}
@@ -51,7 +55,11 @@ export function ResolverIncrementalFields({
         </FormField>
       </FormChecks>
       {form.incremental && (
-        <FormField size="short" help={t("addRelationshipForm.rebuildEveryHelp")}>
+        <FormField
+          size="short"
+          docs="code-sources/#code-resolver-change"
+          help={t("addRelationshipForm.rebuildEveryHelp")}
+        >
           <NumberInput
             label={t("addRelationshipForm.rebuildEveryLabel")}
             required

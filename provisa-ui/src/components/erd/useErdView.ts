@@ -13,6 +13,7 @@
 
 import { useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { ERD_FILTER_PARAM } from "../../lib/entityHref";
 import { erdSearch, readErdFocus, writeErdFocus, type ErdFocus } from "./erd-focus";
 
 export function useErdView() {
@@ -47,6 +48,7 @@ export function useErdView() {
         next.delete("view");
         next.delete("collapsed");
         next.delete("layout");
+        next.delete(ERD_FILTER_PARAM);
         writeErdFocus(next, { domains: [], objects: [] });
       }),
     setFocus: (changed: ErdFocus) => write((next) => writeErdFocus(next, changed)),

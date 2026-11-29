@@ -156,3 +156,13 @@
   justify-content: center;
   pointer-events: none;
 }
+
+/* REQ-2368: a graph over the node cap draws nothing; the canvas says so in its middle. */
+.pg-over-cap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}

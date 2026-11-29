@@ -113,6 +113,7 @@ export function MailPlatformsSection() {
               <FormChecks>
                 <FormField
                   size="short"
+                  docs="sources/#google-workspace-and-microsoft-365"
                   help={
                     i18n.exists(`mailPlatforms.organisationGrant.${p.platform}`)
                       ? `${t("mailPlatforms.organisationMailboxesHelp")} ${t(`mailPlatforms.organisationGrant.${p.platform}`)}`
@@ -147,6 +148,7 @@ export function MailPlatformsSection() {
                       <FormField
                         size="medium"
                         key={field}
+                        docs="sources/#google-workspace-and-microsoft-365"
                         help={t(`mailPlatforms.settingHelp.${field}`)}
                       >
                         <TextInput
@@ -163,7 +165,11 @@ export function MailPlatformsSection() {
                       </FormField>
                     ))}
                     {p.organisation_key_field && (
-                      <FormField size="long" help={t("mailPlatforms.organisationKeyHelp")}>
+                      <FormField
+                        size="long"
+                        docs="sources/#google-workspace-and-microsoft-365"
+                        help={t("mailPlatforms.organisationKeyHelp")}
+                      >
                         <PasswordInput
                           label={t("mailPlatforms.organisationKey")}
                           required
@@ -209,7 +215,11 @@ export function MailPlatformsSection() {
                 (state.redirect_address ? (
                   <>
                     <FieldGroup row>
-                      <FormField size="long" help={t(`mailPlatforms.redirectHelp.${p.platform}`)}>
+                      <FormField
+                        size="long"
+                        docs="sources/#google-workspace-and-microsoft-365"
+                        help={t(`mailPlatforms.redirectHelp.${p.platform}`)}
+                      >
                         <TextInput
                           label={t("mailPlatforms.redirectAddress")}
                           value={state.redirect_address}
@@ -272,6 +282,7 @@ export function MailPlatformsSection() {
                   <FormField
                     size="medium"
                     key={field}
+                    docs="sources/#google-workspace-and-microsoft-365"
                     help={t(`mailPlatforms.settingHelp.${field}`)}
                   >
                     <TextInput

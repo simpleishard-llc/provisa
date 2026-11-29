@@ -62,7 +62,11 @@ export function MaterializedViewPanels({
           // On a view's Load and timeliness tab, open: the tab is its section.
           flat
         >
-          <FormField help={t("tableEditForm.refreshIntervalHelp")} size="short">
+          <FormField
+            docs="configuration/#materialized-views"
+            help={t("tableEditForm.refreshIntervalHelp")}
+            size="short"
+          >
             <NumberInput
               label={t("tableEditForm.refreshIntervalLabel")}
               min={30}
@@ -162,7 +166,11 @@ export function MaterializedViewPanels({
           keeping history appends its versions (REQ-965/1162/2109). Incremental is the separate
           compute optimization. */}
       {editingTable.materialize && !timeTravel && (
-        <FormField help={t("tableEditForm.persistHelp")} size="medium">
+        <FormField
+          docs="configuration/#materialized-views"
+          help={t("tableEditForm.persistHelp")}
+          size="medium"
+        >
           <Select
             label={t("tableEditForm.persistLabel")}
             aria-label={t("tableEditForm.persistAria")}
@@ -183,6 +191,7 @@ export function MaterializedViewPanels({
           <FormField
             // REQ-2249: a view calling a code command is kept incrementally only by its
             // resolver's @change function; without one the (?) says why in place of the help.
+            docs="configuration/#materialized-views"
             help={
               incrementalReason(editingTable.incrementalOption, {
                 table: editingTable.tableName,
@@ -205,7 +214,11 @@ export function MaterializedViewPanels({
         )}
       </FormChecks>
       {editingTable.materialize && !timeTravel && editingTable.mvIncremental && (
-        <FormField help={t("tableEditForm.mvRebuildEveryHelp")} size="short">
+        <FormField
+          docs="configuration/#materialized-views"
+          help={t("tableEditForm.mvRebuildEveryHelp")}
+          size="short"
+        >
           <NumberInput
             label={t("tableEditForm.mvRebuildEveryLabel")}
             min={1}
@@ -267,7 +280,11 @@ export function MaterializedViewPanels({
         </FormField>
       )}
       {editingTable.materialize && (
-        <FormField help={t("tableEditForm.preprocessHelp")} size="full">
+        <FormField
+          docs="configuration/#materialized-views"
+          help={t("tableEditForm.preprocessHelp")}
+          size="full"
+        >
           <Textarea
             label={t("tableEditForm.preprocessLabel")}
             aria-label={t("tableEditForm.preprocessAria")}
@@ -306,7 +323,11 @@ function HoldOnFailingChecks({
   return (
     <>
       <FormChecks>
-        <FormField help={t("tableEditForm.holdOnFailingChecksHelp")} size="medium">
+        <FormField
+          docs="configuration/#materialized-views"
+          help={t("tableEditForm.holdOnFailingChecksHelp")}
+          size="medium"
+        >
           <Checkbox
             data-testid="mv-hold-on-failing-checks"
             checked={editingTable.mvHoldOnFailingChecks}
@@ -363,6 +384,7 @@ export function ViewMaterializeTick({
     <FormChecks>
       <FormField
         size="short"
+        docs="configuration/#materialized-views"
         help={`${t("tableEditForm.materializedViewDesc")} ${t("tableEditForm.materializedViewHelp")}`}
       >
         <Checkbox

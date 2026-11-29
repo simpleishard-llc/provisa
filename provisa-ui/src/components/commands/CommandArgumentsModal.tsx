@@ -268,7 +268,11 @@ export function CommandArgumentsModal({
                 </FormField>
               )}
               {d.source === "rows" && (
-                <FormField size="full" help={t("commandQuery.rowsHint", { cap: RELATION_ROW_CAP })}>
+                <FormField
+                  size="full"
+                  docs="commands/#composing-a-query-as-a-dataset-argument"
+                  help={t("commandQuery.rowsHint", { cap: RELATION_ROW_CAP })}
+                >
                   <Textarea
                     label={a.name}
                     autosize

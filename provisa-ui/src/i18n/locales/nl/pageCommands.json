@@ -27,6 +27,11 @@
     "addSecret": "Sla een secret op waarnaar de configuratie verwijst met zijn naam.",
     "addTag": "Voeg een tag toe om tabellen, kolommen en termen te labelen.",
     "addEnvironment": "Maak een omgeving: een kopie van het model om te wijzigen en te testen voordat je die merget.",
-    "addSyncTarget": "Voeg een catalogus toe waarin het model wordt gepubliceerd."
+    "addSyncTarget": "Voeg een catalogus toe waarin het model wordt gepubliceerd.",
+    "addTerm": "Voeg handmatig een term toe, voor een concept dat geen enkele kolom alleen draagt.",
+    "termStewardship": "Sluit de open term en toon het stewardship-overzicht: wat agents zien en wat op een goedkeuring wacht.",
+    "ontologyView": "Teken de termen en hun relaties als een graaf in plaats van de lijst.",
+    "ontologyImports": "Importeer een ontologiebestand en beoordeel de termen en afstemmingen die het meebrengt.",
+    "ontologyGenerate": "Stel met AI termen op uit een document, of relaties en definities voor uw termen."
   }
 }

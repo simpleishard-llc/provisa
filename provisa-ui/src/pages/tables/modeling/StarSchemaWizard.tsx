@@ -116,6 +116,7 @@ function DimensionEntry({
       <FieldGroup row className="form-field-group--bare">
         <TextField
           label={t("modelingWizard.star.dimName")}
+          docs="modeling/#star-schema-wizard"
           help={t("modelingWizard.star.dimNameHelp")}
           required
           testId={`star-dim-name-${index}`}
@@ -125,6 +126,7 @@ function DimensionEntry({
         />
         <ChoiceField
           label={t("modelingWizard.star.via")}
+          docs="modeling/#conformed-dimensions"
           help={t("modelingWizard.star.viaHelp")}
           required
           testId={`star-dim-via-${index}`}
@@ -145,6 +147,7 @@ function DimensionEntry({
       <FieldGroup>
         <ChoiceField
           label={t("modelingWizard.star.conformed")}
+          docs="modeling/#conformed-dimensions"
           help={t("modelingWizard.star.conformedHelp")}
           size="long"
           testId={`star-dim-conformed-${index}`}
@@ -159,6 +162,7 @@ function DimensionEntry({
           <FieldGroup>
             <ChoiceField
               label={t("modelingWizard.star.dimSource")}
+              docs="modeling/#star-schema-wizard"
               help={t("modelingWizard.star.dimSourceHelp")}
               required
               size="long"
@@ -169,6 +173,7 @@ function DimensionEntry({
             />
             <ChoicesField
               label={t("tableEditForm.businessKeyLabel")}
+              docs="modeling/#star-schema-wizard"
               help={t("modelingWizard.star.dimKeyHelp")}
               required
               testId={`star-dim-key-${index}`}
@@ -180,6 +185,7 @@ function DimensionEntry({
             />
             <ChoicesField
               label={t("modelingForm.attributesLabel")}
+              docs="modeling/#star-schema-wizard"
               help={t("modelingWizard.star.dimAttributesHelp")}
               testId={`star-dim-attributes-${index}`}
               data={cols.all}
@@ -192,6 +198,7 @@ function DimensionEntry({
           <FieldGroup>
             <ChoiceField
               label={t("modelingWizard.star.scdLabel")}
+              docs="modeling/#choosing-scd-type"
               help={t("modelingWizard.star.scdHelp")}
               required
               testId={`star-dim-scd-${index}`}
@@ -203,6 +210,7 @@ function DimensionEntry({
               <>
                 <ChoiceField
                   label={t("modelingWizard.validTime")}
+                  docs="modeling/#history-modes"
                   help={t("modelingWizard.validTimeHelp")}
                   required
                   testId={`star-dim-valid-${index}`}
@@ -213,6 +221,7 @@ function DimensionEntry({
                 />
                 <ChoiceField
                   label={t("modelingWizard.recordedTime")}
+                  docs="modeling/#history-modes"
                   help={t("modelingWizard.recordedTimeHelp")}
                   required
                   testId={`star-dim-recorded-${index}`}
@@ -307,6 +316,7 @@ export function StarSchemaWizard({
             <>
               <TextField
                 label={t("modelingWizard.star.processLabel")}
+                docs="modeling/#star-schema-wizard"
                 help={t("modelingWizard.star.processHelp")}
                 required
                 testId="star-process"
@@ -322,6 +332,7 @@ export function StarSchemaWizard({
               />
               <ChoiceField
                 label={t("modelingWizard.star.sourceLabel")}
+                docs="modeling/#star-schema-wizard"
                 help={t("modelingWizard.star.sourceHelp")}
                 required
                 size="long"
@@ -339,6 +350,7 @@ export function StarSchemaWizard({
               />
               <ChoiceField
                 label={t("modelingWizard.star.factTypeLabel")}
+                docs="modeling/#star-schema-wizard"
                 help={t("modelingWizard.star.factTypeHelp")}
                 required
                 testId="star-fact-type"
@@ -355,6 +367,7 @@ export function StarSchemaWizard({
             <>
               <TextField
                 label={t("modelingWizard.star.grainStatement")}
+                docs="modeling/#grain-decision"
                 help={t("modelingWizard.star.grainStatementHelp")}
                 size="long"
                 testId="star-grain-statement"
@@ -364,6 +377,7 @@ export function StarSchemaWizard({
               />
               <ChoicesField
                 label={t("modelingForm.grainLabel")}
+                docs="modeling/#grain-decision"
                 help={t("modelingWizard.star.grainHelp")}
                 hint={t("modelingForm.keyHint")}
                 required
@@ -379,6 +393,7 @@ export function StarSchemaWizard({
             <>
               <ListHead
                 text={t("modelingForm.dimensionsLabel")}
+                docs="modeling/#star-schema-wizard"
                 help={t("modelingWizard.star.dimensionsHelp")}
               />
               {a.dimensions.map((d, i) => (
@@ -406,6 +421,7 @@ export function StarSchemaWizard({
             <>
               <ChoicesField
                 label={t("modelingForm.measuresLabel")}
+                docs="modeling/#measures-and-aggregations"
                 help={t("modelingWizard.star.measuresHelp")}
                 hint={t("modelingForm.measuresHint")}
                 testId="star-measures"
@@ -443,6 +459,7 @@ export function StarSchemaWizard({
                   />
                   <ChoiceField
                     label={t("modelingWizard.star.additivityLabel")}
+                    docs="modeling/#measures-and-aggregations"
                     help={t("modelingWizard.star.additivityHelp")}
                     testId={`star-measure-additivity-${m.column}`}
                     data={ADDITIVITY.map((v) => ({

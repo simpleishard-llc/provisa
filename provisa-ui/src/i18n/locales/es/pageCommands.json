@@ -27,6 +27,11 @@
     "addSecret": "Guarde un secreto al que la configuración hace referencia por su nombre.",
     "addTag": "Añada una etiqueta para marcar tablas, columnas y términos.",
     "addEnvironment": "Cree un entorno: una copia del modelo para cambiarla y probarla antes de hacer merge.",
-    "addSyncTarget": "Añada un catálogo en el que se publica el modelo."
+    "addSyncTarget": "Añada un catálogo en el que se publica el modelo.",
+    "addTerm": "Añada un término a mano, para un concepto que ninguna columna por sí sola contiene.",
+    "termStewardship": "Cierre el término abierto y muestre el resumen de administración: lo que ven los agentes y lo que espera una aprobación.",
+    "ontologyView": "Dibuje los términos y sus relaciones como un grafo en lugar de la lista.",
+    "ontologyImports": "Importe un archivo de ontología y revise los términos y las alineaciones que aporta.",
+    "ontologyGenerate": "Redacte con IA términos a partir de un documento, o relaciones y definiciones para sus términos."
   }
 }

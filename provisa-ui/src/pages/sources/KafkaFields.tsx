@@ -33,6 +33,7 @@ export function KafkaFields({ fields, setFields }: Props) {
       <FormField
         section="authentication"
         size="medium"
+        docs="sources/#kafka-sources"
         help={t("kafkaFields.securityProtocolHint")}
       >
         <Select
@@ -62,7 +63,12 @@ export function KafkaFields({ fields, setFields }: Props) {
             />
           </FormField>
           <FieldGroup>
-            <FormField section="authentication" size="medium" help={t("kafkaFields.usernameHint")}>
+            <FormField
+              section="authentication"
+              size="medium"
+              docs="sources/#kafka-sources"
+              help={t("kafkaFields.usernameHint")}
+            >
               <TextInput
                 required
                 label={t("kafkaFields.username")}
@@ -71,7 +77,12 @@ export function KafkaFields({ fields, setFields }: Props) {
                 data-testid="kafka-username-input"
               />
             </FormField>
-            <FormField section="authentication" size="medium" help={t("kafkaFields.passwordHint")}>
+            <FormField
+              section="authentication"
+              size="medium"
+              docs="sources/#kafka-sources"
+              help={t("kafkaFields.passwordHint")}
+            >
               <PasswordInput
                 required
                 label={t("kafkaFields.password")}
@@ -84,7 +95,12 @@ export function KafkaFields({ fields, setFields }: Props) {
         </>
       )}
       {kafkaUsesTls(fields) && (
-        <FormField section="authentication" size="full" help={t("kafkaFields.caCertificateHint")}>
+        <FormField
+          section="authentication"
+          size="full"
+          docs="sources/#kafka-sources"
+          help={t("kafkaFields.caCertificateHint")}
+        >
           <Textarea
             label={t("kafkaFields.caCertificate")}
             value={fields.kafka_ssl_ca ?? ""}

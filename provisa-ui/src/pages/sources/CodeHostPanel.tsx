@@ -210,7 +210,11 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                   data-testid="code-host-arch"
                 />
               </FormField>
-              <FormField size="medium" help={t("codeHost.destinationHelp")}>
+              <FormField
+                size="medium"
+                docs="code-sources/#running-on-a-remote-host"
+                help={t("codeHost.destinationHelp")}
+              >
                 <Select
                   label={t("codeHost.destination")}
                   data={[
@@ -238,7 +242,11 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
               {t("codeHost.connectTitle")}
             </Text>
             <FieldGroup>
-              <FormField size="medium" help={t("codeHost.hostHelp")}>
+              <FormField
+                size="medium"
+                docs="code-sources/#running-on-a-remote-host"
+                help={t("codeHost.hostHelp")}
+              >
                 <TextInput
                   label={t("codeHost.host")}
                   placeholder="gpu-box.example.com"
@@ -247,7 +255,11 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                   data-testid="code-host-host"
                 />
               </FormField>
-              <FormField size="short" help={t("codeHost.portHelp")}>
+              <FormField
+                size="short"
+                docs="code-sources/#running-on-a-remote-host"
+                help={t("codeHost.portHelp")}
+              >
                 <TextInput
                   label={t("codeHost.port")}
                   placeholder="7443"
@@ -257,7 +269,11 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                   data-testid="code-host-port"
                 />
               </FormField>
-              <FormField size="long" help={t("codeHost.pairingHelp")}>
+              <FormField
+                size="long"
+                docs="code-sources/#running-on-a-remote-host"
+                help={t("codeHost.pairingHelp")}
+              >
                 <PasswordInput
                   label={t("codeHost.pairing")}
                   value={pairing}

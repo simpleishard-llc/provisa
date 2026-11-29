@@ -120,7 +120,11 @@ export function OrgEncryptionTab() {
 
       <FormLayout>
         {mode === "supply" && (
-          <FormField help={t("orgEncryptionTab.keyHelp")} size="long">
+          <FormField
+            docs="security/#encryption-at-rest-and-the-organizations-own-keys"
+            help={t("orgEncryptionTab.keyHelp")}
+            size="long"
+          >
             <PasswordInput
               label={t("orgEncryptionTab.keyLabel")}
               value={keyB64}

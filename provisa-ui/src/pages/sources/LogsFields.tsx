@@ -94,7 +94,7 @@ export function LogsFields({ fields, setFields }: Props) {
   return (
     <>
       <FieldGroup>
-        <FormField size="long" help={t("logsFields.globHelp")}>
+        <FormField size="long" docs="sources/#logs" help={t("logsFields.globHelp")}>
           <TextInput
             required
             label={t("logsFields.glob")}
@@ -104,7 +104,7 @@ export function LogsFields({ fields, setFields }: Props) {
             data-testid="logs-glob"
           />
         </FormField>
-        <FormField size="medium" help={t("logsFields.formatHelp")}>
+        <FormField size="medium" docs="sources/#logs" help={t("logsFields.formatHelp")}>
           <Select
             required
             label={t("logsFields.format")}
@@ -134,7 +134,7 @@ export function LogsFields({ fields, setFields }: Props) {
               data-testid="logs-pattern"
             />
           </FormField>
-          <FormField size="long" help={t("logsFields.recordStartHelp")}>
+          <FormField size="long" docs="sources/#logs" help={t("logsFields.recordStartHelp")}>
             <TextInput
               label={t("logsFields.recordStart")}
               placeholder="\d{4}-\d{2}-\d{2} "

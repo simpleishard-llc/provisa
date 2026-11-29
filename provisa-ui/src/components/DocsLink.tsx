@@ -17,7 +17,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { Anchor, type MantineSize } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { docsHref, isDocsHref, type DocsTarget } from "./docsTarget";
+import { docsAnchorProps, docsHref, isDocsHref, type DocsTarget } from "./docsTarget";
 
 type DocsLinkProps = {
   testId: string;
@@ -37,9 +37,7 @@ export function DocsLink(props: DocsLinkProps) {
   const { t } = useTranslation();
   return (
     <Anchor
-      href={props.target === undefined ? props.href : docsHref(props.target)}
-      target="_blank"
-      rel="noopener noreferrer"
+      {...docsAnchorProps(props.target === undefined ? props.href : docsHref(props.target))}
       size={props.size ?? "xs"}
       data-testid={props.testId}
     >
