@@ -291,6 +291,11 @@ def model_inputs(config_path: Path, *, parameters: bool = False) -> tuple[Any, l
     raw = read_config_with_includes(config_path)
     config = views_as_tables(copy.deepcopy(raw))
     tables, column_types = [], {}
+    # The source's GraphQL naming convention, set on each of its tables as the server's build sets
+    # it (api/app.py: source_gql_naming_convention).
+    source_conventions = {
+        s["id"]: s.get("gql_naming_convention") for s in config.get("sources") or []
+    }
     for i, t in enumerate(config.get("tables") or [], start=1):
         columns = [c for c in t.get("columns") or [] if c.get("data_type")]
         tables.append(
@@ -301,6 +306,9 @@ def model_inputs(config_path: Path, *, parameters: bool = False) -> tuple[Any, l
                 "schema_name": t.get("schema", "default"),
                 "table_name": config_table_name(t),
                 "alias": t.get("alias"),
+                "root_fields": t.get("root_fields") or {},  # REQ-194, REQ-627
+                "gql_naming_convention": t.get("gql_naming_convention"),
+                "source_gql_naming_convention": source_conventions.get(t["source_id"]),
                 **({"view_sql": t["view_sql"]} if "view_sql" in t else {}),
                 "enable_aggregates": bool(t.get("enable_aggregates", False)),
                 "enable_group_by": bool(t.get("enable_group_by", False)),
