@@ -186,7 +186,7 @@ describe("a table's Identity section query links", () => {
     const unserved = { ...CUSTOMERS, id: 99, tableName: "ledger" } as RegisteredTable;
     routed(<IdentityRead table={unserved} source={PG} actingRole={role} />);
     await waitFor(() => expect(vi.mocked(metaReader)).toHaveBeenCalled());
-    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3));
     expect(screen.queryByTestId("table-identity-query-links")).toBeNull();
     expect(screen.queryByText("Query it")).toBeNull();
   });
