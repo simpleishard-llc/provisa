@@ -29,6 +29,8 @@ const proposal: RunProposal = {
   target_column: "id",
   cardinality: "many-to-one",
   score: 0.9,
+  key_match: null,
+  likely_coincidence: false,
   measured: false,
   measure: null,
   confidence: 0.8,

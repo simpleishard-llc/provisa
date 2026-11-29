@@ -393,7 +393,18 @@ def _row(**over: Any) -> SimpleNamespace:
         "target_column": "id",
         "cardinality": "many-to-one",
         "score": KEY_SCORE,
-        "measure": json.dumps({"bound": 10_000}),
+        # A stored measure as Measure.as_dict writes it: the target a key, the source repeating.
+        "measure": json.dumps(
+            {
+                "bound": 10_000,
+                "source": {"values": 30, "more": False, "distinct": False, "unmeasured": None},
+                "target": {"values": 100, "more": False, "distinct": True, "unmeasured": None},
+                "source_in_target": 30,
+                "target_in_source": 30,
+                "unreadable": None,
+                "surrogate_keys": False,
+            }
+        ),
         "confidence": 0.45,
         "scored": None,
         "reasoning": "names match",

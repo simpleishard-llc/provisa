@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from provisa.discovery.columns import ColumnFacts, TableFacts
+from provisa.discovery.context import singulars
 from provisa.discovery.direction import Proposal, from_answer
 
 #: The confidence a name and type match is proposed at: below a declared foreign key's 1.0.
@@ -34,24 +35,12 @@ CONFIDENCE = 0.9
 _GENERIC = "id"
 
 
-def _singulars(name: str) -> set[str]:
-    """``name`` and the singular forms an English plural table name may take."""
-    out = {name}
-    if name.endswith("ies") and len(name) > 3:
-        out.add(name[:-3] + "y")
-    if name.endswith("es") and len(name) > 2:
-        out.add(name[:-2])
-    if name.endswith("s") and len(name) > 1:
-        out.add(name[:-1])
-    return out
-
-
 def _referring_names(table: TableFacts, key: ColumnFacts) -> set[str]:
     """The column names that name ``table``'s key ``key``."""
     k = key.name.lower()
     names = set() if k == _GENERIC else {k}
     for tname in {table.table_name.lower(), (table.alias or table.table_name).lower()}:
-        for stem in _singulars(tname):
+        for stem in singulars(tname):
             names.add(f"{stem}_{k}")
             names.add(f"{stem}{k}")
     return names

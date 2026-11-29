@@ -172,10 +172,26 @@ export const applyMock = vi.mocked(applyRunDecisions);
 export const saveThresholdMock = vi.mocked(saveDiscoveryThreshold);
 export const saveScoreFilterMock = vi.mocked(saveDiscoveryScoreFilter);
 export const settingsMock = vi.mocked(fetchDiscoverySettings);
-/** A proposal as a run lists it. Unless given, its score is the model's (no values compared)
- *  and it can be accepted where it can be decided. */
+/** The server's Score (REQ-413, amended 2026-11-28): the geometric mean of the key match, the
+ *  confidence and Jev's, of those present; zero with none. */
+export const hybridScore = (...numbers: (number | null)[]): number => {
+  const present = numbers.filter((n): n is number => n !== null);
+  if (present.length === 0) return 0;
+  const mean = present.reduce((a, b) => a * b, 1) ** (1 / present.length);
+  return Math.round(mean * 10000) / 10000;
+};
+
+/** A proposal as a run lists it. Unless given, its Score is the hybrid of its key match,
+ *  confidence and Jev's (no values compared: no key match), and it can be accepted where it can
+ *  be decided. */
 export const proposal = (over: Partial<RunProposal>): RunProposal => ({
-  score: over.confidence === undefined ? 0.95 : over.confidence,
+  score: hybridScore(
+    over.key_match ?? null,
+    over.confidence === undefined ? 0.95 : over.confidence,
+    over.scored ?? null,
+  ),
+  key_match: null,
+  likely_coincidence: false,
   measured: false,
   measure: null,
   acceptable: over.decidable ?? true,
@@ -213,7 +229,7 @@ export const PROPOSALS: RunProposal[] = [
     suggested_name: "order-store",
   }),
   proposal({}),
-  // The model gave it 92% and Jev 31%: a suggestion, the model's score deciding.
+  // The model gave it 92% and Jev 31%: Jev's strong no pulls its Score down to 53%.
   proposal({
     id: 504,
     source_column: "ref",

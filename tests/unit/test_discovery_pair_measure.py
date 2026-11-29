@@ -28,7 +28,7 @@ import pytest
 
 from provisa.discovery import gather, measure
 from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, type_groups
-from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring
+from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring, hybrid
 
 from provisa.discovery.threshold import DEFAULT as THRESHOLD
 from provisa.discovery.direction import from_answer
@@ -131,7 +131,10 @@ async def test_permit_id_contained_in_a_distinct_target_scores_as_a_key_relation
     assert (m.source_in_target, m.source.values) == (30, 30)
     assert (m.target_in_source, m.target.values) == (30, 100)
     assert m.target.distinct is True and m.source.distinct is False
-    assert got.score == KEY_SCORE and got.rank >= THRESHOLD
+    # A key relationship whatever the model rated it: admitted on its key match; its Score is
+    # the hybrid with the model's 0.45 (REQ-413, amended 2026-11-28).
+    assert got.score == KEY_SCORE and got.admitted_by >= THRESHOLD
+    assert got.rank == hybrid(KEY_SCORE, 0.45, None)
     assert got.confidence == 0.45
 
 

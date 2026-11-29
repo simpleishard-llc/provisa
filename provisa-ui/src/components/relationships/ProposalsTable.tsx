@@ -15,8 +15,11 @@
 // the actions column pinned at its end. A proposal that
 // cannot be decided (it names no two compared columns, or repeats what is already there) is
 // listed with why and has no box. One Apply says what it will do, with the counts. Each row
-// shows its pair's values measured against each other; the Score is the measure's where values
-// were compared, the model's own beside it. The threshold rows start ticked from is the
+// shows its pair's values measured against each other and four numbers (REQ-413, amended
+// 2026-11-28): Score, the hybrid of the other three, which orders the rows and ticks them; Key
+// match, the measured value overlap; Confidence, the model's, empty where it gave none; Jev, empty
+// where Jev gave none. A row scored by its key match alone, or a likely coincidence of two
+// surrogate ids, never starts ticked. The threshold rows start ticked from is the
 // person's own, set here. The run's actions (New run, Apply) sit in one row above the table;
 // the table scrolls under its pinned header row in the room the dialog leaves it (REQ-1587's
 // pinned list header). A many-to-many pair (neither column a key) is accepted as a shared
@@ -61,7 +64,7 @@ import { ProposalEditDialog } from "./ProposalEditDialog";
 import { candidateName, SHAPE_CODE } from "./relationship-types";
 import { RelShapeBadge } from "./RelShape";
 import type { RelationshipShape } from "../../types/admin";
-import { scorePercent, type RunProposalsState } from "./useRunProposals";
+import { keyMatchOnly, scorePercent, type RunProposalsState } from "./useRunProposals";
 
 interface ProposalsTableProps {
   state: RunProposalsState;
@@ -166,6 +169,9 @@ export function ProposalsTable({
           }),
       p.reduced_information ? t("candidatesTable.reducedInformation") : "",
       p.admitted_on_key_values ? t("proposalsTable.admittedOnKeyValues") : "",
+      // REQ-413 (amended 2026-11-28): why a row at the threshold is not ticked.
+      p.likely_coincidence ? t("proposalsTable.likelyCoincidence") : "",
+      !p.likely_coincidence && keyMatchOnly(p) ? t("proposalsTable.keyMatchOnly") : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -182,27 +188,28 @@ export function ProposalsTable({
       : (p.reasoning ?? "");
   const whole = (v: number | null) => (v === null ? null : Number(percent(v)));
 
-  // Jev's column is shown where Jev scored a proposal of the run: its score beside the model's,
-  // which is the row's (REQ-1789).
-  const jevScored = proposals.some((p) => p.scored !== null);
+  // REQ-413 (amended 2026-11-28): the Score and the three numbers it combines; an empty cell is
+  // a number not given, never 0.
   const filterCols: FilterCol[] = [
     { key: "score", label: t("proposalsTable.colScore"), kind: "number", cell: scorePercent },
+    {
+      key: "key_match",
+      label: t("proposalsTable.colKeyMatch"),
+      kind: "number",
+      cell: (p) => whole(p.key_match),
+    },
     {
       key: "confidence",
       label: t("proposalsTable.colConfidence"),
       kind: "number",
       cell: (p) => whole(p.confidence),
     },
-    ...(jevScored
-      ? [
-          {
-            key: "jev",
-            label: t("proposalsTable.colJev"),
-            kind: "number" as const,
-            cell: (p: RunProposal) => whole(p.scored),
-          },
-        ]
-      : []),
+    {
+      key: "jev",
+      label: t("proposalsTable.colJev"),
+      kind: "number",
+      cell: (p) => whole(p.scored),
+    },
     {
       key: "source",
       label: t("candidatesTable.colSource"),
@@ -467,14 +474,15 @@ export function ProposalsTable({
                     <Table.Td data-testid={`proposal-score-${p.id}`}>
                       {p.score === null ? "" : `${percent(p.score)}%`}
                     </Table.Td>
+                    <Table.Td data-testid={`proposal-key-match-${p.id}`}>
+                      {p.key_match === null ? "" : `${percent(p.key_match)}%`}
+                    </Table.Td>
                     <Table.Td data-testid={`proposal-model-${p.id}`}>
                       {p.confidence === null ? "" : `${percent(p.confidence)}%`}
                     </Table.Td>
-                    {jevScored && (
-                      <Table.Td data-testid={`proposal-jev-${p.id}`}>
-                        {p.scored === null ? "" : `${percent(p.scored)}%`}
-                      </Table.Td>
-                    )}
+                    <Table.Td data-testid={`proposal-jev-${p.id}`}>
+                      {p.scored === null ? "" : `${percent(p.scored)}%`}
+                    </Table.Td>
                     <Table.Td>
                       <BreakableName name={label(p.source_table_id, p.source_column)} />
                     </Table.Td>

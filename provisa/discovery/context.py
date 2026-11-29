@@ -39,6 +39,8 @@ A sample value is sent in at most :data:`SAMPLE_VALUE_CHARS` characters as the r
 from __future__ import annotations
 
 import json
+import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -246,6 +248,59 @@ def measured_score(contained: float, back: float, target_distinct: bool, scoring
             return KEY_SCORE
         return round(KEY_SCORE * contained, 4)
     return round(scoring.shared_ceiling * max(contained, back), 4)
+
+
+def hybrid(key_match: float | None, confidence: float | None, jev: float | None) -> float:
+    """A pair's Score (REQ-413, amended 2026-11-28): the geometric mean of those of its three
+    numbers it has, its Key match (:func:`measured_score`), the model's Confidence and Jev's
+    re-score. A strong no from any of them pulls the Score down; one number alone is the Score.
+    It alone orders a run's list and decides which rows start ticked."""
+    present = [v for v in (key_match, confidence, jev) if v is not None]
+    if not present:
+        # REQ-413 (amended 2026-11-18): an answered table pair's column pair the model did not
+        # name, and whose values were not compared, scores zero.
+        return 0.0
+    return round(math.prod(present) ** (1 / len(present)), 4)
+
+
+def own_surrogate_key(table: TableFacts, column: str) -> bool:
+    """Whether ``column`` is ``table``'s own surrogate key by name and type (REQ-413, amended
+    2026-11-28): an integer column named ``id``, or ``<table>_id`` after the table's own name or
+    its singular."""
+    facts = next((c for c in table.columns if c.name == column), None)
+    if facts is None or not _INTEGER.search(facts.data_type.lower()):
+        return False
+    name = column.lower()
+    if name == "id":
+        return True
+    stems = {table.table_name.lower(), (table.alias or table.table_name).lower()}
+    return any(name == f"{s}_id" for t in stems for s in singulars(t))
+
+
+#: The integer types a surrogate key is stored as, as the registration names them.
+_INTEGER = re.compile(r"int|serial|long")
+
+
+def singulars(name: str) -> set[str]:
+    """``name`` and the singular forms an English plural table name may take."""
+    out = {name}
+    if name.endswith("ies") and len(name) > 3:
+        out.add(name[:-3] + "y")
+    if name.endswith("es") and len(name) > 2:
+        out.add(name[:-2])
+    if name.endswith("s") and len(name) > 1:
+        out.add(name[:-1])
+    return out
+
+
+def likely_coincidence(
+    surrogate_keys: bool, source_distinct: bool | None, target_distinct: bool | None, named: bool
+) -> bool:
+    """A pair whose values likely only coincide (REQ-413, amended 2026-11-28): both columns are
+    their own tables' surrogate keys (:func:`own_surrogate_key`), the measure read each one's
+    values all distinct, and the model did not name the pair. It is marked and never starts
+    ticked."""
+    return surrogate_keys and bool(source_distinct) and bool(target_distinct) and not named
 
 
 def instructions(

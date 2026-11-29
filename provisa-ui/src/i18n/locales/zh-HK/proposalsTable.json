@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "勾選一行的第一個方塊即會在套用時接受該行，勾選「不再建議」則以後不會再建議該行。分數達到門檻的行預設勾選為接受。兩個方塊都未勾選的行會保持未決定。",
+    "intro": "勾選一行的第一個方塊即會在套用時接受該行，勾選「不再建議」則以後不會再建議該行。評分達到門檻的行預設勾選為接受，但僅憑鍵匹配得分或可能只是巧合的行除外。兩個方塊都未勾選的行會保持未決定。",
     "colScore": "評分",
+    "colKeyMatch": "鍵匹配",
     "colConfidence": "信賴度",
     "colJev": "Jev",
     "colKind": "類型",
@@ -63,6 +64,8 @@
     "through": "經由 {{table}}。",
     "twoDimensions": "其欄位已關聯到兩個不同的共用維度，因此無法接受。",
     "admittedOnKeyValues": "因數據中鍵值相符而採納；測量結果顯示於模型置信度旁邊。",
+    "likelyCoincidence": "可能只是巧合：兩欄都是各自表格的代理 ID，而且模型沒有提出這對欄位，因此預設不勾選。",
+    "keyMatchOnly": "僅憑鍵匹配得分，因此預設不勾選。",
     "hiddenByFilter_one": "篩選器隱藏了 {{count}} 行。",
     "hiddenByFilter_other": "篩選器隱藏了 {{count}} 行。",
     "editAria": "編輯 {{name}}"

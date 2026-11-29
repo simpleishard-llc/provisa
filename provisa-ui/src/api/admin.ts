@@ -871,11 +871,20 @@ export interface RunProposal {
   target_table_id: number | null;
   target_column: string | null;
   cardinality: string | null;
+  /** REQ-413 (amended 2026-11-28): the hybrid of the key match, the confidence and Jev's, of
+   *  those present; it alone orders the rows and ticks them. Null for an element naming no pair. */
   score: number | null;
+  /** The measured value overlap; null where no values were compared. */
+  key_match: number | null;
   measured: boolean;
   measure: PairMeasure | null;
+  /** The model's confidence (a rule's, for a constraint or name match); null where none was
+   *  stated, never shown as 0. */
   confidence: number | null;
+  /** Jev's re-score; null where Jev gave none. */
   scored: number | null;
+  /** Two surrogate ids whose values only coincide: marked, and never ticked to start. */
+  likely_coincidence: boolean;
   reasoning: string | null;
   suggested_name: string | null;
   reason: ProposalReason | null;

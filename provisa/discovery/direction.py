@@ -41,6 +41,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from provisa.discovery.columns import TableFacts
+from provisa.discovery.context import hybrid
 
 if TYPE_CHECKING:
     from provisa.discovery.measure import Measure
@@ -83,12 +84,35 @@ class Proposal:
     #: Both columns repeated their values in a sample (:func:`decide`): many-to-many unless a
     #: measure says otherwise.
     repeating: bool = False
+    #: Whether its proposer stated its confidence. False: a column pair the model was asked about
+    #: and did not name, which scores zero (REQ-413, amended 2026-11-18) and whose Confidence is
+    #: shown empty, never 0 (amended 2026-11-28).
+    named: bool = True
+
+    @property
+    def stated(self) -> float | None:
+        """Its confidence as its proposer stated it; None where it stated none."""
+        return self.confidence if self.named else None
+
+    @property
+    def admitted_by(self) -> float:
+        """The number a key value overlap band pair is admitted by (REQ-413, amended 2026-11-16):
+        its key match where values were compared, else the model's confidence. Admission only
+        says why a listed pair is there; its Score (:attr:`rank`) orders it and ticks it."""
+        return self.confidence if self.score is None else self.score
 
     @property
     def rank(self) -> float:
-        """The score it is judged by: the measure's where values were compared, else the
-        model's confidence."""
-        return self.confidence if self.score is None else self.score
+        """The score it is judged by (REQ-413, amended 2026-11-28): the hybrid of its key match
+        (the measure's score), its stated confidence and Jev's re-score
+        (:func:`provisa.discovery.context.hybrid`)."""
+        return hybrid(self.score, self.stated, self.scored)
+
+    @property
+    def likely_coincidence(self) -> bool:
+        """Its values likely only coincide: two surrogate ids the model did not name (REQ-413,
+        amended 2026-11-28). It never starts ticked."""
+        return self.measure is not None and self.measure.likely_coincidence(self.named)
 
     @property
     def cardinality(self) -> str:
@@ -368,7 +392,8 @@ async def settle(
         # is shown once, as the foreign key, its note joining the key's.
         if chosen.kind == "foreign_keys":
             for p in group:
-                if p.kind == "semantics":
+                # A pair the model did not name was not proposed by it.
+                if p.kind == "semantics" and p.named:
                     shown_as = _noted(shown_as, _also_proposed(p))
         kept.append(shown_as)
 

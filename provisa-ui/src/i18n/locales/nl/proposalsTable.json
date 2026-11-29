@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Vink het eerste vakje van een rij aan om die bij toepassen te accepteren, of 'Nooit voorstellen' zodat die nooit meer wordt voorgesteld. Rijen met een score van minstens de drempel beginnen aangevinkt om te accepteren. Een rij zonder aangevinkt vakje blijft onbeslist.",
+    "intro": "Vink het eerste vakje van een rij aan om die bij toepassen te accepteren, of 'Nooit voorstellen' zodat die nooit meer wordt voorgesteld. Rijen met een score van minstens de drempel beginnen aangevinkt om te accepteren, tenzij alleen een sleutelovereenkomst ze scoort of ze waarschijnlijk toeval zijn. Een rij zonder aangevinkt vakje blijft onbeslist.",
     "colScore": "Score",
+    "colKeyMatch": "Sleutelovereenkomst",
     "colConfidence": "Betrouwbaarheid",
     "colJev": "Jev",
     "colKind": "Soort",
@@ -63,6 +64,8 @@
     "through": "Via {{table}}.",
     "twoDimensions": "De kolommen zijn al gekoppeld aan twee verschillende gedeelde dimensies, dus deze kan niet worden geaccepteerd.",
     "admittedOnKeyValues": "Toegelaten omdat de sleutelwaarden in de gegevens overeenkomen; de meting staat naast de betrouwbaarheid van het model.",
+    "likelyCoincidence": "Waarschijnlijk toeval: beide kolommen zijn de surrogaat-id's van hun eigen tabellen en het model stelde het paar niet voor, dus begint het niet aangevinkt.",
+    "keyMatchOnly": "Alleen op de sleutelovereenkomst gescoord, dus begint het niet aangevinkt.",
     "hiddenByFilter_one": "{{count}} rij wordt verborgen door het filter.",
     "hiddenByFilter_other": "{{count}} rijen worden verborgen door het filter.",
     "editAria": "{{name}} bewerken"

@@ -35,6 +35,7 @@ from provisa.core.schema_org import discovery_run_proposals as rows_t
 from provisa.core.schema_org import relationship_candidates as candidates_t
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery.analyzer import RelationshipCandidate
+from provisa.discovery.context import hybrid, likely_coincidence
 from provisa.discovery.direction import ColumnRef, Kind, Proposal
 
 if TYPE_CHECKING:
@@ -106,7 +107,7 @@ def _values(run_id: int, r: Recorded) -> dict[str, Any]:
         "source_column": None if p is None else p.start[1],
         "target_table_id": None if p is None else p.end[0],
         "target_column": None if p is None else p.end[1],
-        "confidence": None if p is None else p.confidence,
+        "confidence": None if p is None else p.stated,
         "scored": None if p is None else p.scored,
         "score": None if p is None else p.score,
         "cardinality": None if p is None else p.cardinality,
@@ -330,8 +331,31 @@ def acceptable(left_out: str | None, shared: Shared | None) -> bool:
     return decidable(left_out) and (shared is None or shared.name is not None)
 
 
+def score_of(row: Any) -> float | None:
+    """A stored proposal's Score (REQ-413, amended 2026-11-28): the hybrid of its key match, its
+    stated confidence and Jev's (:func:`provisa.discovery.context.hybrid`). None for an element
+    that named no two compared columns: it is no pair to score."""
+    if row.source_table_id is None:
+        return None
+    return hybrid(row.score, row.confidence, row.scored)
+
+
+def _likely_coincidence(row: Any, measure: dict[str, Any] | None) -> bool:
+    """A stored proposal's values likely only coincide (REQ-413, amended 2026-11-28): its
+    measure found two surrogate ids and no confidence was stated (the model did not name it)."""
+    if measure is None:
+        return False
+    return likely_coincidence(
+        bool(measure.get("surrogate_keys")),
+        measure["source"]["distinct"],
+        measure["target"]["distinct"],
+        row.confidence is not None,
+    )
+
+
 def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, Any]:
     ends = {row.source_table_id, row.target_table_id} - {None}
+    measure = None if row.measure is None else json.loads(row.measure)
     return {
         "id": int(row.id),
         "run_id": int(row.run_id),
@@ -341,13 +365,17 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
         "target_table_id": row.target_table_id,
         "target_column": row.target_column,
         "cardinality": row.cardinality,
-        # The score the row is judged by: the measure's where values were compared, else the
-        # model's confidence, which is shown beside it.
-        "score": row.confidence if row.score is None else row.score,
+        # REQ-413 (amended 2026-11-28): the Score the row is judged by, the hybrid of the three
+        # numbers beside it; Key match is the measured value overlap; Confidence the model's, None
+        # where it stated none; Jev's (``scored``) None where Jev gave none.
+        "score": score_of(row),
+        "key_match": row.score,
         "measured": row.score is not None,
-        "measure": None if row.measure is None else json.loads(row.measure),
+        "measure": measure,
         "confidence": row.confidence,
         "scored": row.scored,
+        # Two surrogate ids whose values only coincide: marked, and never ticked to start.
+        "likely_coincidence": _likely_coincidence(row, measure),
         "reasoning": row.reasoning,
         "suggested_name": row.suggested_name,
         "reason": row.left_out,
@@ -377,9 +405,8 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
 
 async def listed(conn: "Connection", state: Any, run_id: int) -> list[dict[str, Any]]:
     """Every proposal of the run no reviewer has decided, but those already registered or marked
-    not to be recommended again (:data:`NOT_LISTED`), the highest score first (the measure's, else
-    the model's), those with none last. A second scorer's score is shown beside it and does not
-    order (REQ-1789)."""
+    not to be recommended again (:data:`NOT_LISTED`), the highest Score first (:func:`score_of`,
+    REQ-413 amended 2026-11-28), those with none last."""
     from provisa.discovery.gather import tables_never_read
 
     found = (
@@ -466,7 +493,7 @@ async def _candidate_of(conn: "Connection", run_id: int, proposal_id: int) -> in
                 target_table_id=int(row.target_table_id),
                 target_column=str(row.target_column),
                 cardinality=str(row.cardinality),
-                confidence=float(row.confidence if row.score is None else row.score),
+                confidence=hybrid(row.score, row.confidence, row.scored),
                 reasoning=row.reasoning or "",
                 suggested_name=row.suggested_name or "",
             )

@@ -1,7 +1,8 @@
 {
   "proposalsTable": {
-    "intro": "Marque a primeira caixa de uma linha para aceitá-la quando você aplicar, ou \"Nunca sugerir\" para que ela nunca mais seja sugerida. Linhas com pontuação igual ou acima do limite começam marcadas para aceitar. Uma linha sem nenhuma caixa marcada fica indefinida.",
+    "intro": "Marque a primeira caixa de uma linha para aceitá-la quando você aplicar, ou \"Nunca sugerir\" para que ela nunca mais seja sugerida. Linhas com pontuação igual ou acima do limite começam marcadas para aceitar, a menos que só uma correspondência de chaves as pontue ou que sejam provavelmente uma coincidência. Uma linha sem nenhuma caixa marcada fica indefinida.",
     "colScore": "Pontuação",
+    "colKeyMatch": "Correspondência de chaves",
     "colConfidence": "Confiança",
     "colJev": "Jev",
     "colKind": "Tipo",
@@ -63,6 +64,8 @@
     "through": "Através de {{table}}.",
     "twoDimensions": "Suas colunas já se juntam a duas dimensões compartilhadas diferentes, então não pode ser aceita.",
     "admittedOnKeyValues": "Admitido porque os valores-chave correspondem nos dados; a medida é exibida ao lado da confiança do modelo.",
+    "likelyCoincidence": "Provavelmente uma coincidência: ambas as colunas são os IDs substitutos das próprias tabelas e o modelo não propôs o par, por isso não começa marcada.",
+    "keyMatchOnly": "Pontuada apenas pela correspondência de chaves, por isso não começa marcada.",
     "hiddenByFilter_one": "{{count}} linha está oculta pelo filtro.",
     "hiddenByFilter_other": "{{count}} linhas estão ocultas pelo filtro.",
     "editAria": "Editar {{name}}"

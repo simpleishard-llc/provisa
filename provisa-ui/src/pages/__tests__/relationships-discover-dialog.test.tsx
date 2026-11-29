@@ -548,9 +548,11 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     expect(screen.getByTestId("proposal-503")).toHaveTextContent(
       "Scored under the 70% a suggestion is kept at.",
     );
-    // The model's score is the row's; Jev's is shown beside it, in its own column.
+    // REQ-413 (amended 2026-11-28): the Score combines the model's and Jev's, each shown in its
+    // own column; Jev's strong no pulls the model's 92% down to 53%.
     expect(screen.getByTestId("discover-proposals")).toHaveTextContent("Jev");
-    expect(screen.getByTestId("proposal-504")).toHaveTextContent("92%");
+    expect(screen.getByTestId("proposal-model-504")).toHaveTextContent("92%");
+    expect(screen.getByTestId("proposal-score-504")).toHaveTextContent("53%");
     expect(screen.getByTestId("proposal-jev-504")).toHaveTextContent("31%");
     expect(screen.getByTestId("proposal-jev-501")).toHaveTextContent(/^$/);
     expect(screen.getByTestId("proposal-504")).not.toHaveTextContent("threshold");
@@ -562,10 +564,11 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     expect(acceptBox(501).checked).toBe(true);
     expect(acceptBox(502).checked).toBe(true);
     expect(acceptBox(503).checked).toBe(false);
-    // The model's score decides: Jev's 31% beside its 92% does not untick it.
-    expect(acceptBox(504).checked).toBe(true);
+    // The Score decides (REQ-413, amended 2026-11-28): Jev's 31% beside the model's 92% puts it
+    // at 53%, under the threshold.
+    expect(acceptBox(504).checked).toBe(false);
     for (const id of [500, 501, 502, 503, 504]) expect(notAgainBox(id).checked).toBe(false);
-    expect(applyButton()).toHaveTextContent("Accept 4");
+    expect(applyButton()).toHaveTextContent("Accept 3");
     expect(applyButton()).toBeEnabled();
   });
 
@@ -590,11 +593,11 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     fireEvent.click(notAgainBox(501));
     expect(notAgainBox(501).checked).toBe(true);
     expect(acceptBox(501).checked).toBe(false);
-    expect(applyButton()).toHaveTextContent("Accept 3, never suggest 1");
+    expect(applyButton()).toHaveTextContent("Accept 2, never suggest 1");
     fireEvent.click(acceptBox(501));
     expect(acceptBox(501).checked).toBe(true);
     expect(notAgainBox(501).checked).toBe(false);
-    expect(applyButton()).toHaveTextContent("Accept 4");
+    expect(applyButton()).toHaveTextContent("Accept 3");
   });
 
   it("puts the two decisions side by side first and Edit alone in the trailing actions column", async () => {
@@ -624,7 +627,7 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     fireEvent.click(notAgainBox(503));
     expect(acceptBox(503).checked).toBe(false);
     expect(notAgainBox(503).checked).toBe(false);
-    expect(applyButton()).toHaveTextContent("Accept 4");
+    expect(applyButton()).toHaveTextContent("Accept 3");
   });
 
   it("the header's box ticks every row that can be decided, or none", async () => {
@@ -644,7 +647,7 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
 
   it("with nothing ticked Apply is disabled, and with only marks it says so", async () => {
     await endedRun();
-    for (const id of [500, 501, 502, 504]) fireEvent.click(acceptBox(id));
+    for (const id of [500, 501, 502]) fireEvent.click(acceptBox(id));
     expect(applyButton()).toBeDisabled();
     expect(applyButton()).toHaveTextContent("Apply");
     fireEvent.click(notAgainBox(503));
@@ -700,8 +703,9 @@ describe("Discovery dialog: the run's proposals, in one table", () => {
     const rows = within(screen.getByTestId("discover-proposals"))
       .getAllByTestId(/^proposal-\d+$/)
       .map((row) => row.getAttribute("data-testid"));
-    // Ascending by the model's score: the one with no score, then the lowest.
-    expect(rows.slice(0, 2)).toEqual(["proposal-506", "proposal-503"]);
+    // Ascending by the Score: the one with no score, then the lowest, Jev's no pulling 504's
+    // under 503's.
+    expect(rows.slice(0, 2)).toEqual(["proposal-506", "proposal-504"]);
     fireEvent.click(screen.getByTestId("discover-proposals-sort-jev"));
     const byJev = within(screen.getByTestId("discover-proposals"))
       .getAllByTestId(/^proposal-\d+$/)
