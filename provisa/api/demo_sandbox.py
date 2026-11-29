@@ -462,7 +462,13 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     from provisa.core.demo_bundles import SANDBOX_DEMO_DIRECTORY
 
     (org_files.folder(org_id) / SANDBOX_DEMO_DIRECTORY).write_text(str(demo.directory))
-    from provisa.api.demo_replicas import bitemporal_view_tables, copy_views_to_sandbox
+    from provisa.api.demo_replicas import (
+        bitemporal_view_tables,
+        built_view_tables,
+        carry_view_freshness,
+        copy_built_views_to_sandbox,
+        copy_views_to_sandbox,
+    )
     from provisa.api.demo_templates import template_seed
 
     seed = template_seed(demo.template_org)
@@ -471,10 +477,17 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     if views := bitemporal_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's views"):
             await copy_views_to_sandbox(demo.template_org, org_id, views, demo.directory)
+    # REQ-2006: and its other views' built rows with their records, as its replicas are carried.
+    built: list[dict] = []
+    if views := built_view_tables(seed):
+        async with _stage(org_id, demo.name, "the template's built views"):
+            built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
 
     async with _stage(org_id, demo.name, "its runtime"):
         rt = await state.org_registry.rebuild(org_id, partial(_sandbox_runtime, cloned=True))
     assert rt.model_db is not None
+    # Its runtime registers every view stale: those carried are fresh, read from their rows.
+    carry_view_freshness(rt.mv_registry, built)
     async with _stage(org_id, demo.name, "its person's membership and roles"):
         # Each plane written once, in one checkout and one transaction: every statement is a round
         # trip to a control plane on another machine.
