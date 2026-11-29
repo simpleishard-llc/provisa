@@ -17,6 +17,7 @@ release deploy runs the node's own installer for a tag and carries no source at 
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -164,12 +165,17 @@ def test_the_render_plans_the_tags_module_and_applies_nothing():
         '"github_repo=$GITHUB_REPO"',
     ):
         assert flag in plan, flag
-    # The plan is the render. Nothing changes the deployment's state or the instance's metadata.
+    # The plan is the render. Nothing in it changes the deployment's state or the coordinator's
+    # metadata; the one apply is the sandbox instance's (pin_sandbox_release).
+    assert "terraform apply" not in body
     text = re.sub(r"^\s*#.*$", "", _SCRIPT.read_text(), flags=re.M)
-    assert "terraform apply" not in text
     assert "add-metadata" not in text
-    # The deployment's state is copied, never used in place.
-    assert 'cd "$CLOUD_TF_DIR"' not in text
+    applies = re.findall(r"terraform apply -[^\n]*", text)
+    assert applies == ['terraform apply -input=false -no-color "$STAGE/sandbox.tfplan" ) \\'], (
+        applies
+    )
+    # The deployment's state is copied for the render, never used in place.
+    assert 'cd "$CLOUD_TF_DIR"' not in body
     assert 'install -m 600 "$f" "$tf/"' in body
     # Only an in-place update renders known values.
     assert "update | no-op) ;;" in body
@@ -474,3 +480,279 @@ def test_an_unexpected_failure_names_the_command_and_line(tmp_path):
     assert "unreachable" not in done.stdout
     assert "/nonexistent/.env" in done.stderr, done.stderr
     assert "line" in done.stderr, done.stderr
+
+
+# --- the steps the 515 deploy needed by hand (2026-11-29) ----------------------------------------
+#
+# The install failed on the apt lock a fresh boot's own apt run held; the coordinator's 97G disk
+# filled with older releases' images; the sandbox VM kept serving alpha.509 (terraform.tfvars was
+# never pinned, and a resume never reruns its startup script) under a hot-patch overlay.
+
+
+def _run(body: str, tmp_path: Path, env: dict[str, str] | None = None):
+    return subprocess.run(
+        ["bash", "-c", "set -Eeuo pipefail\n" + body],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", **(env or {})},
+    )
+
+
+def test_each_hand_step_of_the_515_deploy_is_a_step_in_order():
+    steps = _steps()
+    # (1) apt idle after the node's own startup script, before the install.
+    assert (
+        steps.index("wait_for_stack") < steps.index("wait_for_apt") < steps.index("install_release")
+    )
+    # (2) the replaced stack's images recorded before the install, the older ones pruned once the
+    # new release is verified.
+    assert steps.index("record_running_images") < steps.index("install_release")
+    assert steps.index("verify_commerce") < steps.index("prune_old_images")
+    # (3) and (4) the sandbox VM: pinned and applied, its overlay removed while it runs, then a
+    # boot reinstalls it, then it is proven to serve the release.
+    sandbox = [
+        "prune_old_images",
+        "pin_sandbox_release",
+        "wake_sandbox",
+        "remove_sandbox_overlay",
+        "reinstall_sandbox",
+        "verify_sandbox",
+    ]
+    assert [s for s in steps if s in sandbox] == sandbox, steps
+    assert steps[-len(sandbox) - 1 : -1] == sandbox, steps
+    # The tfvars the pin rewrites are checked before the node is touched, and by --check-only.
+    assert steps.index("check_sandbox_tfvars") < steps.index("wake_node")
+    text = _SCRIPT.read_text()
+    check_only = text.index('if [ -n "$CHECK_ONLY" ]')
+    assert text.index("\ncheck_sandbox_tfvars\n") < check_only
+
+
+def _wait_for_apt(tmp_path: Path, codes: list[int]):
+    probes = tmp_path / "probes"
+    probes.write_text("\n".join(map(str, codes)) + "\n")
+    stubs = (
+        "NODE=n\nsleep() { :; }\n"
+        f'ssh_node() {{ local rc; rc="$(head -1 {probes})"; sed -i.bak 1d {probes}; return "$rc"; }}\n'
+    )
+    apt_locks = re.search(r'^APT_LOCKS="[^"]*"$', _SCRIPT.read_text(), re.M)
+    assert apt_locks is not None
+    return _run(f"{stubs}{apt_locks.group(0)}\n{_function('wait_for_apt')}wait_for_apt\n", tmp_path)
+
+
+def test_the_install_waits_for_apt_to_release_its_locks(tmp_path):
+    done = _wait_for_apt(tmp_path, [0, 0, 255, 1])
+    assert done.returncode == 0, done.stderr
+    assert "apt idle after 45s" in done.stdout
+    body = _function("wait_for_apt")
+    for lock in ("/var/lib/apt/lists/lock", "/var/lib/dpkg/lock-frontend"):
+        assert lock in _SCRIPT.read_text()
+    assert "sudo fuser $APT_LOCKS" in body
+
+
+def test_a_node_without_fuser_is_refused_by_name(tmp_path):
+    done = _wait_for_apt(tmp_path, [127])
+    assert done.returncode == 1
+    assert "no fuser on n" in done.stderr
+
+
+def test_the_nodes_startup_script_waits_for_apt_before_every_apt_get():
+    main = (_REPO / "terraform" / "gcp-saas" / "main.tf").read_text()
+    base = main[main.index("base_startup = <<-SHELL") :]
+    base = base[: base.index("\n  SHELL\n")]
+    assert 'DPkg::Lock::Timeout "900";' in base
+    assert "apt_get() { apt_idle && apt-get" in base
+    calls = re.findall(r"^\s*(apt-get|apt_get) ", base, re.M)
+    assert calls and set(calls) == {"apt_get"}, calls
+    idle = base[base.index("apt_idle() {") : base.index("apt_get() {")]
+    assert "/var/lib/apt/lists/lock" in idle
+    assert base.index("apt_get() {") < base.index("apt_get update")
+
+
+def test_the_nodes_apt_wait_runs_until_the_locks_are_free(tmp_path):
+    main = (_REPO / "terraform" / "gcp-saas" / "main.tf").read_text()
+    base = main[main.index("    apt_idle() {") :]
+    funcs = base[: base.index("    apt_get update")]
+    funcs = "\n".join(line[4:] for line in funcs.splitlines())
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    count = tmp_path / "count"
+    count.write_text("")
+    # Busy twice, then free; apt-get records that it ran.
+    (bindir / "fuser").write_text(f'#!/bin/sh\necho x >> {count}\n[ "$(wc -l < {count})" -le 2 ]\n')
+    (bindir / "apt-get").write_text(f'#!/bin/sh\necho "apt-get $*" >> {count}\n')
+    for f in ("fuser", "apt-get"):
+        (bindir / f).chmod(0o755)
+    done = _run(
+        f"sleep() {{ :; }}\n{funcs}\napt_get update -qq\n",
+        tmp_path,
+        {"PATH": f"{bindir}:/usr/bin:/bin"},
+    )
+    assert done.returncode == 0, done.stderr
+    assert count.read_text().splitlines() == ["x", "x", "x", "apt-get update -qq"]
+
+
+def _prune(tmp_path: Path, prior: list[str], current: list[str], images: list[str], loaded: str):
+    log = tmp_path / "ssh.log"
+    (tmp_path / "prior").write_text("".join(f"{i}\n" for i in prior))
+    stubs = (
+        f"NODE=n\nAPP_IMAGE=provisa/provisa:local\nPRIOR_IMAGES={tmp_path}/prior\n"
+        "ssh_node() {\n"
+        f'  echo "$1" >> {log}\n'
+        '  case "$1" in\n'
+        f"    *'docker ps -aq'*) printf '%s\\n' {' '.join(current)} ;;\n"
+        f"    *'docker image inspect'*) echo {loaded} ;;\n"
+        f"    *'docker images -q'*) printf '%s\\n' {' '.join(images)} ;;\n"
+        "  esac\n"
+        "}\n"
+    )
+    done = _run(
+        stubs
+        + _function("container_images")
+        + _function("prune_old_images")
+        + "prune_old_images\n",
+        tmp_path,
+    )
+    removed = [
+        line.split("rm -f ", 1)[1].split(" >")[0].split()
+        for line in (log.read_text().splitlines() if log.exists() else [])
+        if "docker image rm" in line
+    ]
+    return done, removed
+
+
+def test_older_releases_images_are_removed_and_the_replaced_and_new_kept(tmp_path):
+    done, removed = _prune(
+        tmp_path,
+        prior=["sha256:old514", "sha256:pg"],
+        current=["sha256:new515", "sha256:pg"],
+        images=["sha256:new515", "sha256:old514", "sha256:pg", "sha256:r509", "sha256:r511"],
+        loaded="sha256:new515",
+    )
+    assert done.returncode == 0, done.stderr
+    assert removed == [["sha256:r509", "sha256:r511"]]
+
+
+def test_nothing_older_removes_nothing(tmp_path):
+    done, removed = _prune(
+        tmp_path, ["sha256:a"], ["sha256:b"], ["sha256:a", "sha256:b"], "sha256:b"
+    )
+    assert done.returncode == 0, done.stderr
+    assert removed == []
+    assert "nothing older" in done.stdout
+
+
+def test_a_listing_without_the_new_image_prunes_nothing(tmp_path):
+    # An empty or failed container listing would otherwise remove every image on the node.
+    done, removed = _prune(tmp_path, ["sha256:a"], [], ["sha256:a", "sha256:b"], "sha256:b")
+    assert done.returncode == 1
+    assert removed == []
+    assert "is not among the images" in done.stderr
+
+
+def test_the_recreate_no_longer_drops_the_replaced_release():
+    assert "image prune" not in _function("recreate_stack")
+
+
+def _pin(tmp_path: Path, actions: str):
+    tf = tmp_path / "tf"
+    tf.mkdir()
+    tfvars = tf / "terraform.tfvars"
+    tfvars.write_text(
+        'project = "p"\n'
+        'provisa_version = "v0.1.0-alpha.509"\n'
+        'engine_image    = "ghcr.io/kenstott/provisa-trino-engine:alpha.391"\n'
+        'zaychik_image = "ghcr.io/kenstott/provisa-zaychik:alpha.344"\n'
+        "sandbox_vm = true\n"
+    )
+    tfvars.chmod(0o600)
+    log = tmp_path / "tf.log"
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    show = (
+        '{"resource_changes":[{"address":"google_compute_instance.sandbox[0]",'
+        f'"change":{{"actions":{actions},'
+        '"after":{"metadata":{"startup-script":"#!/bin/bash\\necho sandbox"}}}}]}'
+    )
+    stubs = (
+        f"TAG={_TAG}\nIMAGE_REGISTRY=ghcr.io/simpleishard-llc\nCLOUD_TF_DIR={tf}\n"
+        f"TFVARS={tfvars}\nSTAGE={stage}\nSANDBOX_NODE=s\n"
+        f"SANDBOX_STARTUP_SHA={stage}/sandbox-startup.sha256\n"
+        "terraform() {\n"
+        f'  echo "$PWD $*" >> {log}\n'
+        f"  [ \"$1\" = show ] && echo '{show}'\n"
+        "  return 0\n"
+        "}\n"
+    )
+    done = _run(
+        stubs
+        + _function("check_sandbox_tfvars")
+        + _function("pin_sandbox_release")
+        + "check_sandbox_tfvars\npin_sandbox_release\n",
+        tmp_path,
+    )
+    return done, tfvars, (log.read_text() if log.exists() else "")
+
+
+def test_the_sandbox_release_is_pinned_and_its_instance_alone_applied(tmp_path):
+    done, tfvars, log = _pin(tmp_path, '["update"]')
+    assert done.returncode == 0, done.stderr
+    assert tfvars.read_text() == (
+        'project = "p"\n'
+        f'provisa_version = "{_TAG}"\n'
+        f'engine_image = "{_ENGINE}"\n'
+        f'zaychik_image = "{_ZAYCHIK}"\n'
+        "sandbox_vm = true\n"
+    )
+    assert oct(tfvars.stat().st_mode & 0o777) == "0o600"
+    calls = log.splitlines()
+    assert [c.split()[1] for c in calls] == ["plan", "show", "apply"], calls
+    assert all(c.startswith(str(tmp_path / "tf") + " ") for c in calls), calls
+    assert "-target=google_compute_instance.sandbox[0]" in calls[0]
+    assert calls[2].endswith("sandbox.tfplan")
+    # What the VM's run records once complete: the sha256 of the metadata value, no newline added.
+    want = hashlib.sha256(b"#!/bin/bash\necho sandbox").hexdigest()
+    assert (tmp_path / "stage" / "sandbox-startup.sha256").read_text().strip() == want
+
+
+def test_a_sandbox_plan_that_would_replace_the_vm_is_not_applied(tmp_path):
+    done, _, log = _pin(tmp_path, '["delete","create"]')
+    assert done.returncode == 1
+    assert "not update it in place" in done.stderr
+    assert " apply " not in log
+
+
+def test_tfvars_that_do_not_set_a_pin_exactly_once_are_refused(tmp_path):
+    tfvars = tmp_path / "terraform.tfvars"
+    tfvars.write_text('provisa_version = "a"\nengine_image = "b"\n')
+    done = _run(
+        f"TFVARS={tfvars}\n{_function('check_sandbox_tfvars')}check_sandbox_tfvars\n", tmp_path
+    )
+    assert done.returncode == 1
+    assert "sets zaychik_image 0 times, not once" in done.stderr
+
+
+def test_the_sandbox_overlay_goes_before_the_boot_that_reinstalls_it():
+    remove = _function("remove_sandbox_overlay")
+    assert 'ssh_sandbox "sudo rm -f $OVERLAY_EXT"' in remove
+    assert 'ssh_sandbox "sudo test -e $OVERLAY_EXT"' in remove
+    reinstall = _function("reinstall_sandbox")
+    # A resume never reruns the startup script: only a stop and a start do.
+    assert "instances resume" not in reinstall
+    assert reinstall.index("instances stop") < reinstall.index("instances start")
+    assert "/var/lib/provisa-startup.sha256" in reinstall
+    assert 'want="$(cat "$SANDBOX_STARTUP_SHA")"' in reinstall
+    assert 'ssh_sandbox() { NODE="$SANDBOX_NODE" ssh_node "$1"; }' in _SCRIPT.read_text()
+
+
+def test_the_sandbox_is_proven_to_serve_the_release():
+    body = _function("verify_sandbox")
+    for check in (
+        '[ "$sentinel" = "$TAG" ]',
+        '[ "$staged" = "$TAG" ]',
+        '[ "$running" = "$loaded" ]',
+        'grep -qF "$OVERLAY_DIR"',
+        ":8000/health",
+    ):
+        assert check in body, check
