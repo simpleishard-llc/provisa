@@ -8,23 +8,24 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Table } from "@mantine/core";
 import {
   ListEmpty,
   ListHead,
   ListItems,
+  ListPager,
   ListTable,
   type ListLabelCol,
   type ListSortCol,
 } from "./ListTable";
 import type { ListSelection } from "./listSelection";
-import { pageItems, useListSortGroup, type ListColumn } from "./useListSortGroup";
+import { useListSortGroup, type ListColumn } from "./useListSortGroup";
 
 /**
  * REQ-1940: a complete list — header with sort/group controls, grouped rows, empty state — for
  * pages that hand over their rows and per-row markup and own nothing else. It holds the sort and
- * group state, so it can sit anywhere in a page's JSX.
+ * group state, so it can sit anywhere in a page's JSX. REQ-2367: it draws one page of rows and its pager.
  */
 export interface SortGroupTableProps<T> {
   rows: T[];
@@ -40,11 +41,7 @@ export interface SortGroupTableProps<T> {
   minWidth?: number;
   empty?: ReactNode;
   emptyTestId?: string;
-  /** Zero-based page and its size; paging applies only while ungrouped. */
-  page?: { index: number; size: number };
   initialSortCol?: string;
-  /** Lets the page hide its pager while grouped. */
-  onGroupedChange?: (grouped: boolean) => void;
   /** REQ-2240: the rows can be selected (`useListSelection`). */
   selection?: ListSelection;
 }
@@ -61,33 +58,24 @@ export function SortGroupTable<T>({
   minWidth,
   empty,
   emptyTestId,
-  page,
   initialSortCol,
-  onGroupedChange,
   selection,
 }: SortGroupTableProps<T>) {
   const state = useListSortGroup(rows, columns, testPrefix, initialSortCol ?? null);
-  const grouped = state.groupBy.length > 0;
-  useEffect(() => {
-    onGroupedChange?.(grouped);
-  }, [grouped, onGroupedChange]);
   return (
-    <ListTable testId={testId} minWidth={minWidth} selection={selection}>
-      <ListHead sortGroup={state} columns={headers} />
-      <Table.Tbody>
-        {rows.length === 0 && empty !== undefined && (
-          <ListEmpty colSpan={colSpan} testId={emptyTestId}>
-            {empty}
-          </ListEmpty>
-        )}
-        <ListItems
-          state={state}
-          items={page ? pageItems(state, page.index, page.size) : undefined}
-          colSpan={colSpan}
-          rowKey={rowKey}
-          render={render}
-        />
-      </Table.Tbody>
-    </ListTable>
+    <>
+      <ListTable testId={testId} minWidth={minWidth} selection={selection}>
+        <ListHead sortGroup={state} columns={headers} />
+        <Table.Tbody>
+          {rows.length === 0 && empty !== undefined && (
+            <ListEmpty colSpan={colSpan} testId={emptyTestId}>
+              {empty}
+            </ListEmpty>
+          )}
+          <ListItems state={state} colSpan={colSpan} rowKey={rowKey} render={render} />
+        </Table.Tbody>
+      </ListTable>
+      <ListPager state={state} />
+    </>
   );
 }

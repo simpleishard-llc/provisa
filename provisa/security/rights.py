@@ -256,7 +256,9 @@ def public_read_only_refusal(role_id: str, capabilities: Iterable[str]) -> str |
 
 def public_write_grant_message(operation: str) -> str:  # REQ-1058
     """Why a write grant naming the public role is refused."""
-    return f"Role {PUBLIC_ROLE!r} is read-only: it cannot be given a write grant ({operation})"
+    return (
+        f"Role {PUBLIC_ROLE!r} is read-only: it cannot be given a write restriction ({operation})"
+    )
 
 
 #: A meta-role's id: this prefix, then its members joined by ``+`` (security/meta_role.py).

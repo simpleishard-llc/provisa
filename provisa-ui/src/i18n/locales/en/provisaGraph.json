@@ -28,6 +28,9 @@
       "tag": "Tag",
       "more": "More",
       "role": "Role"
-    }
+    },
+    "overCap": "This view holds {{count}} nodes, over the {{cap}} the graph draws. Select fewer domains, or use the filter.",
+    "overCapDomains": "Select domains",
+    "overCapFilter": "Filter"
   }
 }

@@ -223,7 +223,7 @@ def _write(effective: dict[str, Any], target: str) -> dict[str, Any]:
     )
     operations = sorted({op for c in columns for op in c.get("write", [])})
     if not operations:
-        return {"allowed": False, "reason": f"role {role} has no write grant on {target}"}
+        return {"allowed": False, "reason": f"role {role} is not permitted to write {target}"}
     return {"allowed": True, "operations": operations}
 
 

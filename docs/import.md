@@ -102,7 +102,7 @@ The preview returns the three parts as lists. The command-line converter prints 
 | Object and array relationship | carried | An approved relationship (`many-to-one` for object, `one-to-many` for array) whose GraphQL field is the Hasura relationship name. See below for the cases that differ. |
 | Select permission | carried | Column restrictions (`visible_to`) and a row rule. A session-variable term (`X-Hasura-User-Id`) becomes `current_setting('provisa.hasura_user_id')`, which the request binds at query time from the identity's claims or the member's attributes. A Hasura session variable keeps its own name; `provisa.user_id` stays the signed-in identity. |
 | Row rule through a relationship | carried | An `EXISTS` subquery over the related table. |
-| Insert, update and delete permission | carried | Write grants on the table, one per role and operation. `columns` become the grant's columns, `filter` its `rows`, `check` its `check`, and `set` its presets. |
+| Insert, update and delete permission | carried | Write restrictions on the table, one per role and operation. `columns` become the grant's columns, `filter` its `rows`, `check` its `check`, and `set` its presets. |
 | Inherited role of one role | carried | That role in `parents`. |
 | Inherited role of several roles | mapped | A role holding the union of their grants, written out, because a Provisa role has one parent. |
 | Computed field | redo | A column of a view over the table. |
@@ -119,7 +119,7 @@ Relationship cases:
 - **Several column pairs.** A Provisa relationship joins on one column pair. A relationship joining on several is warned and not created, but row rules through it are carried.
 - **Foreign key column only.** An object relationship declared by `foreign_key_constraint_on: artist_id` names no target in the export. The converter resolves it through the inverse array relationship and warns when there is none.
 
-Write grant details:
+Write restriction details:
 
 - An empty `filter` or `check` is every row, written `TRUE`.
 - A `set` value that is a session variable (`X-Hasura-User-Id`) becomes a `session` preset of the matching session variable (`X-Hasura-User-Id` becomes `hasura_user_id`). Any other value becomes a `literal` preset. A preset column is not also in the grant's columns.

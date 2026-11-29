@@ -738,7 +738,7 @@ A role names the roles it inherits from in `parents`, in order. At runtime build
 
 **Grants.** A column's `visible_to`, a metric's, function's or webhook's `visible_to` holds for a child role when any entry names that child role or any ancestor role in the child's chain. `expand_grants` appends the child role to every grant list that names an ancestor. Mask entry resolution is handled separately by `security/masking.resolve`, which walks the same chain.
 
-**Row filters.** RLS resolves per table: the child role's own rule (its table rule before its domain rule) AND the rules its parent roles resolve, combined with OR. A parent role with no rule stands for every row. Write grants resolve per operation the same way: their columns are unioned and their row and check conditions combined with OR.
+**Row filters.** RLS resolves per table: the child role's own rule (its table rule before its domain rule) AND the rules its parent roles resolve, combined with OR. A parent role with no rule stands for every row. Write restrictions resolve per operation the same way: their columns are unioned and their row and check conditions combined with OR.
 
 **Properties.** A property (rate limit, `max_rows`, a session value) comes from the role itself, or else from the first ancestor that sets it, searched depth-first in declared parent order.
 
@@ -792,7 +792,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 The response cache is opt-in per request: GraphQL uses the `@cached(ttl: Int)` directive, SQL and Cypher use the `cache`/`cache_ttl` comment, gRPC uses the `x-provisa-cache` / `x-provisa-cache-ttl` call metadata. The hint applies on every transport that carries the language (Cypher over HTTP, Bolt and Arrow Flight; GraphQL over HTTP and Arrow Flight). A request without one never reads or writes the cache, and neither form reads fresher data than the operator's source and table settings allow. See [Cache](configuration.md#per-request-opt-in).
 
-## Write Grants and Presets in Mutations
+## Write Restrictions and Presets in Mutations
 
 A table's `write_grants` state, per role and operation, which columns a write may name, which rows it may touch, and which values the grant sets itself. `compiler/write_admission.py` admits every write in the governance stage, so GraphQL, SQL, Cypher and the other surfaces get the same answer: the `write` right, the role's grant for the operation, the columns, the presets added to the statement, the `rows` predicate ANDed into the `WHERE`, and the `check` evaluated on the new rows before anything reaches a source. Presets come from a session variable, a literal or the time of the write. The statement may not supply a preset column, so presets are not in the generated GraphQL mutation input type.
 

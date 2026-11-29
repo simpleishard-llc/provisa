@@ -16,6 +16,7 @@
     "expandAll": "展开所有数据集",
     "collapseAll": "折叠所有数据集",
     "enlarge": "放大",
-    "stats": "{{columns}} 列 · {{edges}} 条边"
+    "stats": "{{columns}} 列 · {{edges}} 条边",
+    "filterPlaceholder": "按关系或列筛选"
   }
 }

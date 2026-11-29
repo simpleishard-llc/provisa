@@ -101,6 +101,8 @@ import { Tip } from "../Tip";
 import { DetailOutOfList } from "../list/DetailOutOfList";
 import { domainNarrowing, filterNarrowing, leftOutOf, type Narrowing } from "../list/leftOut";
 import { usePanelDeleting } from "../list/panelActions";
+import { ListPager } from "../list/ListTable";
+import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import {
   readStoredBool,
   readStoredString,
@@ -111,6 +113,8 @@ import {
 } from "./useGlossaryPanel";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { termLabel, termOptions } from "./termLabel";
+
+const NO_TERM_COLUMNS: ListColumn<GlossaryTermSummary>[] = [];
 
 export function GlossaryTab() {
   const { t } = useTranslation();
@@ -216,6 +220,8 @@ export function GlossaryTab() {
   // REQ-2277 rule 9: a term is open only while it is a row of the list shown -- read for the search
   // and the domains in view, then narrowed by the filters.
   const displayedTerms = terms.filter((term) => matchesTermFilters(term, filters));
+  // REQ-2367: the term list pages like every list; filters act on every term, not the page shown.
+  const termList = useListSortGroup(displayedTerms, NO_TERM_COLUMNS, "glossary-terms");
   const listScope = JSON.stringify([query, viewDomains && [...viewDomains]]);
   // An enterprise term is in every domain's view.
   const domainNarrowed = domainNarrowing<GlossaryTermSummary>(
@@ -800,7 +806,9 @@ export function GlossaryTab() {
                     {t("glossaryTab.empty")}
                   </Text>
                 ) : (
-                  displayedTerms.map((term) => {
+                  termList.paged.map((item) => {
+                    if (item.type !== "row") return null;
+                    const term = item.row;
                     // REQ-2198: a term being deleted is offered for nothing.
                     const termDeleting = deleting.deleting.has(String(term.id));
                     return (
@@ -823,6 +831,7 @@ export function GlossaryTab() {
                     );
                   })
                 )}
+                <ListPager state={termList} />
               </div>
             </div>
 

@@ -268,7 +268,7 @@
       "naming": "Nommage",
       "type": "Type et clés",
       "access": "Accès en lecture",
-      "writeGrants": "Droits d’écriture",
+      "writeGrants": "Écritures",
       "testing": "Tests",
       "errors": "{{count}} à corriger"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "Cette requête retire des colonnes utilisées : {{columns}}. L'enregistrer les supprime avec ce qui les utilise.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "un masquage",
-    "sparqlQueryUse_grant": "un droit d'écriture",
+    "sparqlQueryUse_grant": "une restriction d'écriture",
     "sparqlQueryUse_relationship": "une relation",
     "sparqlQueryDropAgree": "Retirer ces colonnes"
   }

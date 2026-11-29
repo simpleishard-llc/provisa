@@ -47,7 +47,14 @@ import { Pencil, X } from "lucide-react";
 import type { DiscoveryKind, RunProposal } from "../../api/admin";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { BreakableName } from "../list/BreakableName";
-import { ListActions, ListActionsHead, ListHead, ListRow, ListTable } from "../list/ListTable";
+import {
+  ListActions,
+  ListActionsHead,
+  ListHead,
+  ListPager,
+  ListRow,
+  ListTable,
+} from "../list/ListTable";
 import type { ListSelection } from "../list/listSelection";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { ColumnFilterMenu } from "../../pages/sql/ColumnFilterMenu";
@@ -450,7 +457,7 @@ export function ProposalsTable({
               ]}
             />
             <Table.Tbody>
-              {sort.items.map((item) => {
+              {sort.paged.map((item) => {
                 if (item.type !== "row") return null;
                 const p = item.row;
                 const name = nameOf(p);
@@ -520,6 +527,7 @@ export function ProposalsTable({
               })}
             </Table.Tbody>
           </ListTable>
+          <ListPager state={sort} />
         </div>
       )}
       {editing && (

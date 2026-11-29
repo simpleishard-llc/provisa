@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "One import, and it works",
-        "description": "Admin › Import read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and write grants. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
+        "description": "Admin › Import read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and writes. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
       },
       "hasuramigrationTables": {
         "title": "The tables, as the app knew them",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "The daily trigger",
-        "description": "Each morning a scheduled trigger runs the review and writes the day's rows to the review history. It writes through the same governed pipeline as any statement, under its role's write grant."
+        "description": "Each morning a scheduled trigger runs the review and writes the day's rows to the review history. It writes through the same governed pipeline as any statement, under its role's write restriction."
       },
       "cloudpolicyTrend": {
         "title": "Fourteen days of history",

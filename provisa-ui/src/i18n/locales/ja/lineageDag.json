@@ -16,6 +16,7 @@
     "expandAll": "すべてのデータセットを展開",
     "collapseAll": "すべてのデータセットを折りたたむ",
     "enlarge": "拡大",
-    "stats": "{{columns}} 列 · {{edges}} エッジ"
+    "stats": "{{columns}} 列 · {{edges}} エッジ",
+    "filterPlaceholder": "リレーションまたは列で絞り込む"
   }
 }

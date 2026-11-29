@@ -16,6 +16,7 @@
     "expandAll": "展開所有資料集",
     "collapseAll": "摺疊所有資料集",
     "enlarge": "放大",
-    "stats": "{{columns}} 個欄位 · {{edges}} 條邊"
+    "stats": "{{columns}} 個欄位 · {{edges}} 條邊",
+    "filterPlaceholder": "按關係或欄篩選"
   }
 }

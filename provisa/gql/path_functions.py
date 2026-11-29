@@ -269,6 +269,24 @@ class _FreeEnd:
     bound: bool
 
 
+def _one_key_type(nms: list[NodeMapping]) -> bool:
+    """Whether the key columns of ``nms``'s tables are of one type, as each registers it
+    (integers of any width one type, as translator_union's union_type takes them). A label map
+    built from the model registers every column's type (label_map: property_types, the key
+    included); a table that registers none -- a label map built by hand -- states no other type,
+    so its key is carried as it is."""
+    from provisa.core.ir_types import to_ir
+    from provisa.gql.translator_union import _INTEGERS
+
+    kinds: set[str] = set()
+    for nm in {nm.type_name: nm for nm in nms}.values():
+        key = next((p for p, c in nm.properties.items() if c == nm.id_column), None)
+        registered = dict(nm.property_types).get(key) if key is not None else None
+        if registered is not None:
+            kinds.add(to_ir(str(registered)))
+    return len(kinds) <= 1 or kinds <= _INTEGERS
+
+
 def _free_id(var: str) -> exp.Column:
     """The identity column of a free end's union (``label|key``)."""
     return exp.Column(this=exp.Identifier(this="__id"), table=exp.Identifier(this=var))
@@ -794,11 +812,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         return result
 
     @staticmethod
-    def _reached_identity(free_end: _FreeEnd) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    def _reached_identity(free_end: _FreeEnd, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The identity (``label|key``) of the node the walk's row reached: its traversal type
-        read as its label, then its key text."""
+        read as its label, then its key text. ``walk``: the alias the walk is joined under."""
         label = exp.Case(
-            this=exp.Column(this=exp.Identifier(this="cur_type"), table=exp.Identifier(this="_t")),
+            this=exp.Column(this=exp.Identifier(this="cur_type"), table=exp.Identifier(this=walk)),
             ifs=[
                 exp.If(this=exp.Literal.string(t), true=exp.Literal.string(label))
                 for t, label in free_end.types
@@ -807,7 +825,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         return exp.DPipe(
             this=exp.DPipe(this=label, expression=exp.Literal.string("|")),
             expression=exp.Column(
-                this=exp.Identifier(this="cur_id"), table=exp.Identifier(this="_t")
+                this=exp.Identifier(this="cur_id"), table=exp.Identifier(this=walk)
             ),
         )
 
@@ -1156,11 +1174,14 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     ) -> bool:
         """Whether a traversal carries each node's key as text: where a node it can reach has a
         compound key, a node is told apart by every key column (node_key_text), and the one
-        frontier column holds keys of every type the walk meets."""
+        frontier column holds keys of every type the walk meets. So too where the walk meets
+        keys of several types (an integer term id and a text domain id): the walk's UNION takes
+        each key column as one type, as a free end's walk does."""
         reached = [src_nm, tgt_nm]
         for rel in allowed_rels:
             reached += [self._lm.nodes.get(rel.source_label), self._lm.nodes.get(rel.target_label)]
-        return any(nm is not None and len(nm.key_columns) > 1 for nm in reached)
+        met = [nm for nm in reached if nm is not None]
+        return any(len(nm.key_columns) > 1 for nm in met) or not _one_key_type(met)
 
     @staticmethod
     def _path_key(nm: NodeMapping, alias: str, textual: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1209,6 +1230,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         rows within it: a row past it means the walk was cut there (REQ-2135).
         """
         cte_name = f"_traverse_{src_var or src_type.lower()}"
+        # Each walk of the statement is joined under its own alias: a statement of two walks
+        # (an OPTIONAL MATCH walking on from the first walk's end) reads each one's rows apart.
+        walks = sum(1 for name, _ in self._recursive_ctes if name.startswith("_traverse_"))
+        walk = "_t" if walks == 0 else f"_t{walks + 1}"
         textual = free_end is not None or self._textual_keys(src_nm, tgt_nm, allowed_rels)
         trail: Trail | None = None
         if clause.variable is not None:
@@ -1244,7 +1269,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         traverse_join_on: exp.Expression = exp.EQ(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             this=exp.Column(
                 this=exp.Identifier(this="src_id"),
-                table=exp.Identifier(this="_t"),
+                table=exp.Identifier(this=walk),
             ),
             expression=self._path_key(src_nm, src_alias, textual),
         )
@@ -1254,7 +1279,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 expression=exp.EQ(
                     this=exp.Column(
                         this=exp.Identifier(this="cur_type"),
-                        table=exp.Identifier(this="_t"),
+                        table=exp.Identifier(this=walk),
                     ),
                     expression=exp.Literal.string(tgt_type),
                 ),
@@ -1264,7 +1289,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 this=traverse_join_on,
                 expression=exp.LTE(
                     this=exp.Column(
-                        this=exp.Identifier(this="hops"), table=exp.Identifier(this="_t")
+                        this=exp.Identifier(this="hops"), table=exp.Identifier(this=walk)
                     ),
                     expression=exp.Literal.number(max_hops),
                 ),
@@ -1286,7 +1311,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 this=traverse_join_on,
                 expression=exp.GTE(
                     this=exp.Column(
-                        this=exp.Identifier(this="hops"), table=exp.Identifier(this="_t")
+                        this=exp.Identifier(this="hops"), table=exp.Identifier(this=walk)
                     ),
                     expression=exp.Literal.number(min_hops),
                 ),
@@ -1297,7 +1322,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             this=self._path_key(tgt_nm, tgt_alias, textual),
             expression=exp.Column(
                 this=exp.Identifier(this="cur_id"),
-                table=exp.Identifier(this="_t"),
+                table=exp.Identifier(this=walk),
             ),
         )
 
@@ -1315,7 +1340,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         }
         if free_end is not None:
             tgt_join = None
-            reached = self._reached_identity(free_end)
+            reached = self._reached_identity(free_end, walk)
             if free_end.var is not None and free_end.bound:
                 traverse_join_on = exp.And(
                     this=traverse_join_on,
@@ -1331,7 +1356,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             {
                 "table": exp.alias_(
                     exp.Table(this=exp.Identifier(this=cte_name)),
-                    alias="_t",
+                    alias=walk,
                 ),
                 "on": traverse_join_on,
                 "join_type": join_type,
@@ -1344,10 +1369,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             # The path: every node and relationship of the walk's trail (REQ-348).
             self._walk_trails[clause.variable] = (  # type: ignore[attr-defined]
                 exp.Column(
-                    this=exp.Identifier(this="nodes", quoted=True), table=exp.Identifier(this="_t")
+                    this=exp.Identifier(this="nodes", quoted=True), table=exp.Identifier(this=walk)
                 ),
                 exp.Column(
-                    this=exp.Identifier(this="rels", quoted=True), table=exp.Identifier(this="_t")
+                    this=exp.Identifier(this="rels", quoted=True), table=exp.Identifier(this=walk)
                 ),
             )
 
@@ -1355,7 +1380,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         if not suppress_hops_order:
             self._shortestpath_hops_col = exp.Column(
                 this=exp.Identifier(this="hops"),
-                table=exp.Identifier(this="_t"),
+                table=exp.Identifier(this=walk),
             )
         self._shortestpath_is_all = is_all
         return cast(exp.Expression, from_expr), joins  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

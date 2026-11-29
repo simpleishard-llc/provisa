@@ -21,7 +21,7 @@ import { Plus } from "lucide-react";
 import { endList, fetchPending, type AccessView, type PendingGrant } from "../../api/entitlements";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { useRequiredFields } from "../form/useRequiredFields";
-import { ListEmpty, ListHead, ListItems, ListRow, ListTable } from "../list/ListTable";
+import { ListEmpty, ListHead, ListItems, ListPager, ListRow, ListTable } from "../list/ListTable";
 import { useListSortGroup, type ListColumn } from "../list/useListSortGroup";
 import { EntitlementListForm } from "./EntitlementListForm";
 
@@ -237,6 +237,7 @@ export function EntitlementGrants({ roleIds }: { roleIds: string[] }) {
             />
           </Table.Tbody>
         </ListTable>
+        <ListPager state={sortGroup} />
       </div>
     </Stack>
   );

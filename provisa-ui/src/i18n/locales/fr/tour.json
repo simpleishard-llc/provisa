@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Un import, et ça fonctionne",
-        "description": "Admin › Import a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, de restrictions de colonne et d'autorisations d'écriture. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
+        "description": "Admin › Import a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, de restrictions de colonne et d'écritures. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
       },
       "hasuramigrationTables": {
         "title": "Les tables, telles que l'application les connaissait",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "Le trigger quotidien",
-        "description": "Chaque matin, un trigger planifié lance la revue et écrit les lignes du jour dans l'historique des revues. Il écrit par le même pipeline gouverné que toute instruction, avec le droit d'écriture de son rôle."
+        "description": "Chaque matin, un trigger planifié lance la revue et écrit les lignes du jour dans l'historique des revues. Il écrit par le même pipeline gouverné que toute instruction, avec la restriction d'écriture de son rôle."
       },
       "cloudpolicyTrend": {
         "title": "Quatorze jours d'historique",

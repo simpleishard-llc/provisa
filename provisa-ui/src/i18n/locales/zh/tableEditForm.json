@@ -268,7 +268,7 @@
       "naming": "命名",
       "type": "类型与键",
       "access": "读取访问",
-      "writeGrants": "写入授权",
+      "writeGrants": "写入",
       "testing": "测试",
       "errors": "{{count}} 项待修正"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "此查询会删除正在使用的列：{{columns}}。保存后，这些列将连同使用它们的内容一起删除。",
     "sparqlQueryDropUse": "{{column}}（{{uses}}）",
     "sparqlQueryUse_mask": "一项脱敏",
-    "sparqlQueryUse_grant": "一项写入授权",
+    "sparqlQueryUse_grant": "一项写入限制",
     "sparqlQueryUse_relationship": "一个关系",
     "sparqlQueryDropAgree": "删除这些列"
   }

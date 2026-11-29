@@ -16,6 +16,7 @@
     "expandAll": "Espandi tutti i dataset",
     "collapseAll": "Comprimi tutti i dataset",
     "enlarge": "Ingrandisci",
-    "stats": "{{columns}} colonne · {{edges}} archi"
+    "stats": "{{columns}} colonne · {{edges}} archi",
+    "filterPlaceholder": "Filtra per relazione o colonna"
   }
 }

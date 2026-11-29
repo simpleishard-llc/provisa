@@ -16,6 +16,7 @@
     "expandAll": "הרחבת כל מערכי הנתונים",
     "collapseAll": "כיווץ כל מערכי הנתונים",
     "enlarge": "הגדלה",
-    "stats": "{{columns}} עמודות · {{edges}} קשתות"
+    "stats": "{{columns}} עמודות · {{edges}} קשתות",
+    "filterPlaceholder": "סינון לפי יחס או עמודה"
   }
 }

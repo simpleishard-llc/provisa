@@ -16,6 +16,7 @@
     "expandAll": "सभी डेटासेट विस्तृत करें",
     "collapseAll": "सभी डेटासेट संक्षिप्त करें",
     "enlarge": "बड़ा करें",
-    "stats": "{{columns}} कॉलम · {{edges}} किनारे"
+    "stats": "{{columns}} कॉलम · {{edges}} किनारे",
+    "filterPlaceholder": "रिलेशन या कॉलम के अनुसार फ़िल्टर करें"
   }
 }

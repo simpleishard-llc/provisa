@@ -28,6 +28,9 @@
       "tag": "Tag",
       "more": "Mais",
       "role": "Papel"
-    }
+    },
+    "overCap": "Esta visualização contém {{count}} nós, acima dos {{cap}} que o grafo desenha. Selecione menos domínios ou use o filtro.",
+    "overCapDomains": "Selecionar domínios",
+    "overCapFilter": "Filtrar"
   }
 }

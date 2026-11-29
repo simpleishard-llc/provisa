@@ -57,6 +57,11 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
   termsCypherGraph: async () => ({
     label: "Ontology:Terms",
     links: ["KIND_OF", "PART_OF", "RELATED_TO"],
+    columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
+    columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
+    tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
+    products: { type: "PRODUCT", label: "Meta:DataProducts" },
+    domains: { type: "IN_DOMAIN", label: "Meta:Domains" },
   }),
 }));
 vi.mock("../../../api/lineage", () => ({
@@ -122,11 +127,20 @@ describe("a product's graph with the rest of the model and a node focused, at Al
     expect(nav.went.at(-1)?.to).toBe("/graph");
     const query = (nav.went.at(-1)?.state as { query: string }).query;
     // From the focus's terms -- the product's own (species, breed) and breed -- over the term
-    // links to the end of the connected part: habitat, one step from species.
+    // links to the end of the connected part: habitat, one step from species; and from each
+    // term a single hop to the meta elements the graph's layers draw (Ontology, Columns, Data):
+    // its columns and their tables, its class tables, and those tables' products (REQ-2136).
     expect(query).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..1]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        "OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)" +
+        "<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) " +
+        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
+        "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp",
     );
   });
 

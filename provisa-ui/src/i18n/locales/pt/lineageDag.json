@@ -16,6 +16,7 @@
     "expandAll": "Expandir todos os conjuntos de dados",
     "collapseAll": "Recolher todos os conjuntos de dados",
     "enlarge": "Ampliar",
-    "stats": "{{columns}} colunas · {{edges}} arestas"
+    "stats": "{{columns}} colunas · {{edges}} arestas",
+    "filterPlaceholder": "Filtrar por relação ou coluna"
   }
 }

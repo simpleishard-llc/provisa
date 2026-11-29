@@ -113,11 +113,14 @@ describe("useListSortGroup", () => {
     expect(ids(result.current.items)).toEqual(["[Kind: x]", "b", "c", "[Kind: y]", "d", "a"]);
   });
 
-  it("pages only while ungrouped", () => {
+  it("pages the whole list, within its groups once grouped (REQ-2367)", () => {
     const { result } = renderHook(() => useListSortGroup(ROWS, COLUMNS, "p"));
     expect(pageItems(result.current, 1, 3)).toHaveLength(1);
     act(() => result.current.toggleGroup("kind"));
-    expect(pageItems(result.current, 1, 3)).toHaveLength(6);
+    // [Kind: x] b c | [Kind: y] d a
+    expect(ids(pageItems(result.current, 1, 3))).toEqual(["[Kind: y]", "a", "d"]);
+    // A page that starts inside a group is led by the group's heading.
+    expect(ids(pageItems(result.current, 2, 2))).toEqual(["[Kind: y]", "a", "d"]);
   });
 
   it("refuses to sort or group a column that does not declare it", () => {

@@ -523,7 +523,7 @@
       "trigger_refused": "{{reason}}",
       "scheduled_task_updated": "Tarea programada '{{task}}' actualizada",
       "write_grant_invalid": "Esta concesión no se ajusta a la tabla: {{reason}}",
-      "write_grants_saved": "Concesiones de escritura de la tabla {{id}} guardadas",
+      "write_grants_saved": "Escrituras de la tabla {{id}} guardadas",
       "role_session_var_name_missing": "Un valor de sesión necesita un nombre",
       "role_session_var_name_reserved": "'{{name}}' lo vincula la solicitud o el nodo y no puede ser un valor de sesión de un rol",
       "role_session_var_name_invalid": "El nombre del valor de sesión '{{name}}' debe contener letras, dígitos y guiones bajos, y no debe empezar por un dígito",

@@ -118,7 +118,7 @@ The command-line converter prints the report to stderr as `Carried as`, `Mapped 
 - A relationship joining on several column pairs is warned and not created, since a Provisa relationship joins on one. Row rules through it still convert.
 - An object relationship declared by foreign key column alone is resolved through the inverse array relationship; without one, it is warned.
 
-### Write grants
+### Write restrictions
 
 A grant states what one role may write to one table by one operation. An empty `filter` or `check` is every row (`TRUE`). A `set` value of `X-Hasura-User-Id` becomes a `session` preset of `hasura_user_id`; any other value becomes a `literal` preset. A preset column is not also in the grant's columns.
 

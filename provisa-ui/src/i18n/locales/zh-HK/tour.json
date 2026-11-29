@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "一次匯入，即可運作",
-        "description": "Admin › Import 讀取了應用程式的 Hasura 元數據匯出，並在套用任何內容之前顯示它變成了什麼。<strong>原樣沿用</strong>：表、它們的自訂名稱、每一個關係，以及 select、insert、update 和 delete 權限，分別成為行規則、欄位限制和寫入授權。<strong>對應到更好的 Provisa 功能</strong>，每項都說明原因：繼承的角色、作為命令的 action、作為表變更觸發器的事件觸發器、工作階段變數及提供它的 claim。<strong>需手動重做</strong>，每項都說明該做什麼：計算欄位和觸發器重試。"
+        "description": "Admin › Import 讀取了應用程式的 Hasura 元數據匯出，並在套用任何內容之前顯示它變成了什麼。<strong>原樣沿用</strong>：表、它們的自訂名稱、每一個關係，以及 select、insert、update 和 delete 權限，分別成為行規則、欄位限制和寫入限制。<strong>對應到更好的 Provisa 功能</strong>，每項都說明原因：繼承的角色、作為命令的 action、作為表變更觸發器的事件觸發器、工作階段變數及提供它的 claim。<strong>需手動重做</strong>，每項都說明該做什麼：計算欄位和觸發器重試。"
       },
       "hasuramigrationTables": {
         "title": "應用程式所認識的表",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "每日觸發器",
-        "description": "每天早上，一個定時觸發器執行審查，把當天的行寫入審查歷史。它像任何語句一樣經過同一條受治理的管道寫入，使用其角色的寫入授權。"
+        "description": "每天早上，一個定時觸發器執行審查，把當天的行寫入審查歷史。它像任何語句一樣經過同一條受治理的管道寫入，使用其角色的寫入限制。"
       },
       "cloudpolicyTrend": {
         "title": "十四天的歷史",

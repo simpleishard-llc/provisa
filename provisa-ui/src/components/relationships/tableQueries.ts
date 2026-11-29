@@ -226,8 +226,10 @@ export function tableQueryLinks(
     cypher: graph ? run("/graph", "query", tableCypher(tb, graph)) : null,
     sql: reader ? run("/sql", "sql", tableSql(tb, reader)) : null,
     // tableSparql writes no parameter placeholders, so nothing holds it.
+    // SPARQL is offered wherever Cypher is (REQ-2252, amended 2026-11-29): a table the graph does
+    // not serve gets neither.
     sparql:
-      reader && vocabulary
+      graph && labelOf(tb, graph) !== null && reader && vocabulary
         ? run("/sparql", "query", tableSparql(tb, reader, vocabulary), null)
         : null,
     graphql: reader ? run("/query", "query", tableGraphql(tb, reader)) : null,

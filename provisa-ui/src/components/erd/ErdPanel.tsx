@@ -196,7 +196,7 @@ export function ErdPanel({
         onArrange={arrange}
         overlay={overlay}
         hint={t("provisaGraph.hint")}
-        overCap={overCap}
+        capped={overCap === undefined ? undefined : { kind: "erd", hint: overCap }}
         header={
           <GraphOptionsBar
             testId="erd"
