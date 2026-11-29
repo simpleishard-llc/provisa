@@ -83,7 +83,7 @@ describe("the capability grid", () => {
     await open();
     await userEvent.hover(tick("write"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Write data, where the role has a write grant.",
+      "Write data, where a write restriction names the role.",
     );
   });
 });
