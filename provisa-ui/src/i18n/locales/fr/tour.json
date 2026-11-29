@@ -1197,12 +1197,12 @@
         "description": "Les quatre tables sont arrivées avec les noms qu'utilise l'application. <strong>customers</strong> garde les noms personnalisés de Hasura <strong>givenName</strong> et <strong>familyName</strong>, la table des produits garde son nom racine <strong>catalog</strong>, et chaque colonne porte les rôles autorisés à la lire, d'après les permissions select."
       },
       "hasuramigrationMyOrders": {
-        "title": "L'historique des commandes, remodelé",
-        "description": "Ana est cliente. Son jeton portait <strong>x-hasura-user-id: 1</strong>, et Provisa lit ce claim comme la valeur de session <strong>hasura_user_id</strong>, à laquelle se comparent les règles de lignes importées. Le sélecteur de rôle est maintenant sur <strong>ana</strong>. La requête d'historique des commandes de la boutique, remodelée une fois pour Provisa : le champ racine porte son domaine, les noms de colonnes suivent la convention de Provisa et order_by est une liste. Les relations <strong>items</strong> et <strong>product</strong> ont gardé leurs noms Hasura. Exécutée en tant qu'Ana, elle répond avec ses quatre commandes et celles de personne d'autre."
+        "title": "L'historique des commandes, inchangé",
+        "description": "Ana est cliente. Son jeton portait <strong>x-hasura-user-id: 1</strong>, et Provisa lit ce claim comme la valeur de session <strong>hasura_user_id</strong>, à laquelle se comparent les règles de lignes importées. Le sélecteur de rôle est maintenant sur <strong>ana</strong>. La requête d'historique des commandes de la boutique s'exécute telle que l'application l'envoyait à Hasura : le champ racine <strong>orders</strong>, les noms de colonnes de Hasura, son order_by et les relations <strong>items</strong> et <strong>product</strong>. Exécutée en tant qu'Ana, elle répond avec ses quatre commandes et celles de personne d'autre."
       },
       "hasuramigrationProfile": {
         "title": "Une lecture par clé",
-        "description": "<strong>customers_by_pk</strong> de Hasura devient un filtre sur la table. Le champ calculé <strong>full_name</strong> correspond aux deux noms que l'écran assemble, et l'import l'a listé parmi ceux à refaire à la main. La règle de ligne limite toujours Ana à sa propre ligne."
+        "description": "<strong>customers_by_pk</strong> de Hasura s'exécute comme avant, avec les noms personnalisés <strong>givenName</strong> et <strong>familyName</strong>. Seul le champ calculé <strong>full_name</strong> est omis : il correspond aux deux noms que l'écran assemble, et l'import l'a listé parmi ceux à refaire à la main. La règle de ligne limite toujours Ana à sa propre ligne."
       },
       "hasuramigrationSalesforce": {
         "title": "Joindre Salesforce",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "Les commandes avec leurs comptes",
-        "description": "Le personnel du support peut lire toutes les commandes et tous les clients, comme le permettaient ses droits Hasura. Le sélecteur de rôle est maintenant sur <strong>support</strong>. L'écran des commandes du support, remodelé, avec du nouveau : à côté du client de chaque commande, le compte Salesforce, son secteur et sa ville, dans la même requête. Les clients sans compte n'en montrent aucun."
+        "description": "Le personnel du support peut lire toutes les commandes et tous les clients, comme le permettaient ses droits Hasura. Le sélecteur de rôle est maintenant sur <strong>support</strong>. La requête de commandes du support garde les noms Hasura de l'application et ajoute un champ : à côté du client de chaque commande, le compte Salesforce, son secteur et sa ville, dans la même requête. Les clients sans compte n'en montrent aucun."
       },
       "hasuramigrationByIndustry": {
         "title": "Chiffre d'affaires par secteur",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "Ce que vous avez vu",
-        "description": "L'application Hasura a été importée en une étape et a fonctionné immédiatement, avec ses tables, noms, relations, rôles, règles de ligne, autorisations d'écriture, l'action et les déclencheurs. Les requêtes ont changé de forme une fois et les règles pas du tout. Une relation plus tard, l'application lit ses comptes Salesforce à côté de ses commandes, sans rien à synchroniser."
+        "description": "L'application Hasura a été importée en une étape et a fonctionné immédiatement, avec ses tables, noms, relations, rôles, règles de ligne, autorisations d'écriture, l'action et les déclencheurs. Ses requêtes ont tourné sans changement, et ses règles aussi. Une relation plus tard, l'application lit ses comptes Salesforce à côté de ses commandes, sans rien à synchroniser."
       },
       "reproduceScenario": {
         "title": "De quoi parle cette démo",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Migrer une application Hasura",
-        "summary": "Une boutique Hasura v2 importée en une étape, ses requêtes remodelées une fois, puis reliée aux comptes Salesforce de l'équipe commerciale sous les mêmes règles."
+        "summary": "Une boutique Hasura v2 importée en une étape, ses requêtes exécutées sans changement, puis reliée aux comptes Salesforce de l'équipe commerciale sous les mêmes règles."
       },
       "reproduce": {
         "title": "Reproduire un rapport",

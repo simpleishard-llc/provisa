@@ -1197,12 +1197,12 @@
         "description": "De vier tabellen kwamen over met de namen die de app gebruikt. <strong>customers</strong> behoudt Hasura's aangepaste namen <strong>givenName</strong> en <strong>familyName</strong>, de producttabel behoudt zijn rootnaam <strong>catalog</strong>, en elke kolom draagt de rollen die haar mogen lezen, uit de select-rechten."
       },
       "hasuramigrationMyOrders": {
-        "title": "De bestelgeschiedenis, hervormd",
-        "description": "Ana is klant. Haar token bevatte <strong>x-hasura-user-id: 1</strong>, en Provisa leest die claim als de sessiewaarde <strong>hasura_user_id</strong>, waarmee de geïmporteerde rijregels vergelijken. De rolkiezer staat nu op <strong>ana</strong>. De bestelgeschiedenis-query van de webwinkel, eenmaal hervormd voor Provisa: het rootveld draagt zijn domein, de kolomnamen volgen de conventie van Provisa en order_by is een lijst. De relaties <strong>items</strong> en <strong>product</strong> behielden hun Hasura-namen. Als Ana uitgevoerd antwoordt hij met haar vier bestellingen en die van niemand anders."
+        "title": "De bestelgeschiedenis, ongewijzigd",
+        "description": "Ana is klant. Haar token bevatte <strong>x-hasura-user-id: 1</strong>, en Provisa leest die claim als de sessiewaarde <strong>hasura_user_id</strong>, waarmee de geïmporteerde rijregels vergelijken. De rolkiezer staat nu op <strong>ana</strong>. De bestelgeschiedenis-query van de webwinkel draait precies zoals de app hem naar Hasura stuurde: het rootveld <strong>orders</strong>, de kolomnamen van Hasura, zijn order_by en de relaties <strong>items</strong> en <strong>product</strong>. Als Ana uitgevoerd antwoordt hij met haar vier bestellingen en die van niemand anders."
       },
       "hasuramigrationProfile": {
         "title": "Een lezing op sleutel",
-        "description": "Hasura's <strong>customers_by_pk</strong> wordt een filter op de tabel. Het berekende veld <strong>full_name</strong> is de twee namen die het scherm samenvoegt, en de import noemde het als iets om met de hand opnieuw te doen. De rijregel beperkt Ana nog steeds tot de eigen rij."
+        "description": "Hasura's <strong>customers_by_pk</strong> draait zoals voorheen, met de eigen namen <strong>givenName</strong> en <strong>familyName</strong>. Alleen het berekende veld <strong>full_name</strong> ontbreekt: het is de twee namen die het scherm samenvoegt, en de import noemde het als iets om met de hand opnieuw te doen. De rijregel beperkt Ana nog steeds tot de eigen rij."
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce koppelen",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "Bestellingen met hun accounts",
-        "description": "Supportmedewerkers kunnen elke bestelling en elke klant lezen, zoals hun Hasura-rechten toestonden. De rolkiezer staat nu op <strong>support</strong>. Het bestelscherm van de helpdesk, hervormd, met iets nieuws: naast de klant van elke bestelling het account uit Salesforce, de branche en de stad, in hetzelfde verzoek. Klanten zonder account tonen er geen."
+        "description": "Supportmedewerkers kunnen elke bestelling en elke klant lezen, zoals hun Hasura-rechten toestonden. De rolkiezer staat nu op <strong>support</strong>. De bestelquery van de helpdesk houdt de Hasura-namen van de app en voegt één veld toe: naast de klant van elke bestelling het account uit Salesforce, de branche en de stad, in hetzelfde verzoek. Klanten zonder account tonen er geen."
       },
       "hasuramigrationByIndustry": {
         "title": "Omzet per branche",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "Wat je zag",
-        "description": "De Hasura-app werd in één stap geïmporteerd en werkte meteen, met de tabellen, namen, relaties, rollen, rijregels, schrijfrechten, de actie en de triggers. De query's veranderden één keer van vorm en de regels helemaal niet. Eén relatie later leest de app de Salesforce-accounts naast de bestellingen, zonder iets synchroon te hoeven houden."
+        "description": "De Hasura-app werd in één stap geïmporteerd en werkte meteen, met de tabellen, namen, relaties, rollen, rijregels, schrijfrechten, de actie en de triggers. De query's draaiden ongewijzigd, en de regels ook. Eén relatie later leest de app de Salesforce-accounts naast de bestellingen, zonder iets synchroon te hoeven houden."
       },
       "reproduceScenario": {
         "title": "Waar deze demo over gaat",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Een Hasura-app verhuizen",
-        "summary": "Een Hasura v2-webwinkel in één stap geïmporteerd, de query's eenmaal hervormd, daarna gekoppeld aan de Salesforce-accounts van het verkoopteam onder dezelfde regels."
+        "summary": "Een Hasura v2-webwinkel in één stap geïmporteerd, de query's ongewijzigd uitgevoerd, daarna gekoppeld aan de Salesforce-accounts van het verkoopteam onder dezelfde regels."
       },
       "reproduce": {
         "title": "Een rapport reproduceren",

@@ -1197,12 +1197,12 @@
         "description": "4つのテーブルは、アプリが使う名前のまま移行されました。<strong>customers</strong>はHasuraのカスタム名<strong>givenName</strong>と<strong>familyName</strong>を保ち、商品テーブルはルート名<strong>catalog</strong>を保ち、各列にはselect権限に基づいて、その列を読めるロールが付きます。"
       },
       "hasuramigrationMyOrders": {
-        "title": "形を変えた注文履歴",
-        "description": "Ana は顧客です。彼女のトークンには <strong>x-hasura-user-id: 1</strong> が含まれていて、Provisa はこのクレームをセッション値 <strong>hasura_user_id</strong> として読み、インポートした行ルールがこれと比較します。ロール選択は <strong>ana</strong> になりました。ストアの注文履歴クエリを、Provisa向けに一度だけ形を変えました。ルートフィールドにドメインが付き、列名はProvisaの規則に従い、order_byはリストになります。リレーションシップ<strong>items</strong>と<strong>product</strong>はHasuraでの名前のままです。Anaとして実行すると、彼女の4件の注文だけが返り、他の人の注文は返りません。"
+        "title": "変更なしの注文履歴",
+        "description": "Ana は顧客です。彼女のトークンには <strong>x-hasura-user-id: 1</strong> が含まれていて、Provisa はこのクレームをセッション値 <strong>hasura_user_id</strong> として読み、インポートした行ルールがこれと比較します。ロール選択は <strong>ana</strong> になりました。ストアの注文履歴クエリは、アプリが Hasura に送っていたとおりに実行されます。ルートフィールド <strong>orders</strong>、Hasura の列名、order_by、リレーションシップ <strong>items</strong> と <strong>product</strong> もそのままです。Anaとして実行すると、彼女の4件の注文だけが返り、他の人の注文は返りません。"
       },
       "hasuramigrationProfile": {
         "title": "キーによる読み取り",
-        "description": "Hasura の <strong>customers_by_pk</strong> はテーブルに対するフィルターになります。計算フィールド <strong>full_name</strong> は画面が組み合わせる 2 つの名前で、インポートでは手作業で作り直す項目として挙げられました。行ルールは引き続き Ana を自分の行に限定します。"
+        "description": "Hasura の <strong>customers_by_pk</strong> は、カスタム名 <strong>givenName</strong> と <strong>familyName</strong> とともに以前と同じように実行されます。省いたのは計算フィールド <strong>full_name</strong> だけです。これは画面が組み合わせる 2 つの名前で、インポートでは手作業で作り直す項目として挙げられました。行ルールは引き続き Ana を自分の行に限定します。"
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce の結合",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "アカウント付きの注文",
-        "description": "サポート担当者は、Hasura の権限で許されていたとおり、すべての注文とすべての顧客を読めます。ロール選択は <strong>support</strong> になりました。サポート窓口の注文画面を形を変えて、新しいものを加えました。各注文の顧客の隣に、Salesforceのアカウント、その業種と所在地が、同じリクエストで表示されます。アカウントのない顧客には何も表示されません。"
+        "description": "サポート担当者は、Hasura の権限で許されていたとおり、すべての注文とすべての顧客を読めます。ロール選択は <strong>support</strong> になりました。サポート窓口の注文クエリはアプリの Hasura の名前をそのまま使い、フィールドを 1 つ加えます。各注文の顧客の隣に、Salesforceのアカウント、その業種と所在地が、同じリクエストで表示されます。アカウントのない顧客には何も表示されません。"
       },
       "hasuramigrationByIndustry": {
         "title": "業種別の売上",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "ここまでの内容",
-        "description": "Hasura アプリは 1 ステップでインポートされ、テーブル、名前、リレーションシップ、ロール、行ルール、書き込み権限、アクション、トリガーとともにすぐに動作しました。クエリは一度形が変わっただけで、ルールはまったく変わっていません。リレーションシップを 1 つ追加しただけで、アプリは同期を保つ必要なく、Salesforce アカウントを注文と並べて読み取ります。"
+        "description": "Hasura アプリは 1 ステップでインポートされ、テーブル、名前、リレーションシップ、ロール、行ルール、書き込み権限、アクション、トリガーとともにすぐに動作しました。クエリは変更なしで動き、ルールも同様です。リレーションシップを 1 つ追加しただけで、アプリは同期を保つ必要なく、Salesforce アカウントを注文と並べて読み取ります。"
       },
       "reproduceScenario": {
         "title": "このデモの内容",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Hasuraアプリの移行",
-        "summary": "Hasura v2のストアを1ステップでインポートし、クエリを一度だけ形を変えたうえで、営業チームのSalesforceアカウントに同じルールのもとで結び付けます。"
+        "summary": "Hasura v2のストアを1ステップでインポートし、クエリを変更なしで実行したうえで、営業チームのSalesforceアカウントに同じルールのもとで結び付けます。"
       },
       "reproduce": {
         "title": "報告書を再現する",

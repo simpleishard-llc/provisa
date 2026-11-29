@@ -1197,12 +1197,12 @@
         "description": "The four tables came over with the names the app uses. <strong>customers</strong> keeps Hasura's custom names <strong>givenName</strong> and <strong>familyName</strong>, the products table keeps its root name <strong>catalog</strong>, and each column carries the roles that may read it, from the select permissions."
       },
       "hasuramigrationMyOrders": {
-        "title": "The order history, reshaped",
-        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the imported row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query, reshaped once for Provisa. The root field carries its domain, the column names follow Provisa's convention, and order_by is a list. The relationships <strong>items</strong> and <strong>product</strong> kept their Hasura names. Run as Ana, it answers her four orders and no one else's."
+        "title": "The order history, unchanged",
+        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the imported row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query runs exactly as the app sent it to Hasura: the root field <strong>orders</strong>, Hasura's column names, its order_by, and the relationships <strong>items</strong> and <strong>product</strong>. Run as Ana, it answers her four orders and no one else's."
       },
       "hasuramigrationProfile": {
         "title": "A read by key",
-        "description": "Hasura's <strong>customers_by_pk</strong> becomes a filter on the table. The <strong>full_name</strong> computed field is the two names the screen puts together, and the import listed it as one to redo by hand. The row rule still limits Ana to her own row."
+        "description": "Hasura's <strong>customers_by_pk</strong> runs as it did, with the custom names <strong>givenName</strong> and <strong>familyName</strong>. Only the <strong>full_name</strong> computed field is left out: it is the two names the screen puts together, and the import listed it as one to redo by hand. The row rule still limits Ana to her own row."
       },
       "hasuramigrationSalesforce": {
         "title": "Joining Salesforce",
@@ -1214,7 +1214,7 @@
       },
       "hasuramigrationSupportScreen": {
         "title": "Orders with their accounts",
-        "description": "Support staff can read every order and every customer, as their Hasura permissions allowed. The role picker is now on <strong>support</strong>. The support desk's order screen, reshaped, now shows the Salesforce account beside each order's customer, with its industry and city, in the same request. Customers without an account show none."
+        "description": "Support staff can read every order and every customer, as their Hasura permissions allowed. The role picker is now on <strong>support</strong>. The support desk's order query keeps the app's Hasura names and adds one field: beside each order's customer, the Salesforce account, with its industry and city, in the same request. Customers without an account show none."
       },
       "hasuramigrationByIndustry": {
         "title": "Revenue by industry",
@@ -1222,7 +1222,7 @@
       },
       "hasuramigrationRecap": {
         "title": "What you saw",
-        "description": "The Hasura app imported in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. The queries changed shape once and the rules not at all. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
+        "description": "The Hasura app imported in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. Its queries ran unchanged, and so did its rules. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
       },
       "reproduceScenario": {
         "title": "What this demo is",
@@ -2148,7 +2148,7 @@
       },
       "hasuramigration": {
         "title": "Moving a Hasura app",
-        "summary": "A Hasura v2 storefront imported in one step, its queries reshaped once, then joined to the sales team's Salesforce accounts under the same rules."
+        "summary": "A Hasura v2 storefront imported in one step, its queries running unchanged, then joined to the sales team's Salesforce accounts under the same rules."
       },
       "reproduce": {
         "title": "Reproduce a report",
