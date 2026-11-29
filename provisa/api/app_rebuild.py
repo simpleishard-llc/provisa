@@ -181,6 +181,9 @@ async def _register_user_views_in_state(
                     ).where(
                         _registered_tables_t.c.source_id == DERIVED_SOURCE_ID,
                         _registered_tables_t.c.view_sql.is_not(None),
+                        # REQ-2248, REQ-1918: a deleted view is retired, not removed; its read
+                        # and its build go with it, as a removed view's do.
+                        _registered_tables_t.c.retired.is_(False),
                     )
                 )
             ).fetchall()

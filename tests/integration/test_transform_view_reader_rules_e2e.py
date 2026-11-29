@@ -265,13 +265,13 @@ def view(server):
     for name, sql, columns in (
         (
             "ranked_suppliers",
-            "SELECT s.id, r.score FROM rank_suppliers('suppliers') AS r "
+            "SELECT s.id, r.score FROM rank_suppliers('fx.suppliers') AS r "
             "JOIN suppliers AS s ON s.id = r.supplier_id",
             (("id", "bigint"), ("score", "text")),
         ),
         (
             "ranks",
-            "SELECT r.supplier_id, r.score FROM rank_suppliers('suppliers') AS r",
+            "SELECT r.supplier_id, r.score FROM rank_suppliers('fx.suppliers') AS r",
             (("supplier_id", "bigint"), ("score", "text")),
         ),
     ):
