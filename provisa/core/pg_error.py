@@ -39,9 +39,10 @@ def raising(sqlstate: str, message_sql: str) -> str:
     return f"error('{MARK} {sqlstate}: ' || {message_sql})"
 
 
-#: Where ClickHouse's message of an error starts writing the statement it ran: a mark past it is
-#: the statement's text, not what was raised (run 43410717058 read one as a refusal).
-_STATEMENT_ECHOED = re.compile(r":? In scope ")
+#: Where ClickHouse's message of an error starts writing the statement it ran, and where DuckDB's
+#: conversion error starts writing the expression it cast: a mark past it is the statement's text,
+#: not what was raised (run 43410717058 read one as a refusal, run 46215941437 another).
+_STATEMENT_ECHOED = re.compile(r":? In scope | when casting from source column ")
 #: What ClickHouse writes after the message it raised, and what Trino writes after its quoted one
 #: (message="...", query_id=...): a mark with no end runs to it.
 _RAISED_BY = re.compile(r": while executing '|\"?, query_id=")

@@ -24,8 +24,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import duckdb
 import pytest
 from psycopg import pq
+
+from provisa.core.pg_error import from_engine
 
 from provisa.transpiler.polyfill.duckdb_literals import INFINITE_AGE, INFINITE_EXTRACT
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
@@ -36,6 +39,10 @@ _TS_INF = "'infinity'::timestamp without time zone"
 _TS_NINF = "'-infinity'::timestamp without time zone"
 _TZ_INF = "'infinity'::timestamp with time zone"
 _TZ_NINF = "'-infinity'::timestamp with time zone"
+
+
+#: sum of an interval column of the rows given.
+_SUM_OF = 'SELECT pg_catalog."sum"(c1) AS v FROM (VALUES {}) AS t(c1)'
 
 
 def _call(name: str, *args: str) -> str:
@@ -73,6 +80,8 @@ ANSWERED: dict[str, str | None] = {
     _call("age", _AT, "'2020-01-01 00:00:00'::timestamp without time zone"): (
         "4 years 5 mons 14 days 12:30:45"
     ),
+    _SUM_OF.format("('178956970 years'::interval), ('-1 year'::interval)"): "178956969 years",
+    _SUM_OF.format("('1 day'::interval), ('25:00:00'::interval)"): "1 day 25:00:00",
 }
 
 #: statement -> the SQLSTATE and message it raises.
@@ -121,3 +130,55 @@ def test_an_infinite_instant_raises_its_stated_error(conn: Any, sql: str, raised
         _field(res, pq.DiagnosticField.MESSAGE_PRIMARY),
     )
     assert said == raised
+
+
+#: statement -> the SQLSTATE and message PostgreSQL 17 raises: a sum past an interval's fields
+#: (finite_interval_pl), and an infinite factor's product, PostgreSQL 17's infinite interval, which
+#: DuckDB holds none of (refused by name).
+OUT_OF_RANGE: dict[str, tuple[str, str]] = {
+    _SUM_OF.format("('178956970 years'::interval), ('178956970 years'::interval)"): (
+        "22008",
+        "interval out of range",
+    ),
+    _SUM_OF.format("('-178956970 years'::interval), ('-178956970 years'::interval)"): (
+        "22008",
+        "interval out of range",
+    ),
+    _SUM_OF.format("('2147483647 days'::interval), ('1 day'::interval)"): (
+        "22008",
+        "interval out of range",
+    ),
+    _call("interval_mul", "'1 day 02:03:04'::interval", "'-Infinity'::double precision"): (
+        "0A000",
+        "interval_mul does not read this value",
+    ),
+    _call("mul_d_interval", "'-Infinity'::double precision", "'1 day 02:03:04'::interval"): (
+        "0A000",
+        "interval_mul does not read this value",
+    ),
+}
+
+
+@pytest.mark.parametrize(("sql", "raised"), list(OUT_OF_RANGE.items()), ids=list(OUT_OF_RANGE))
+def test_an_interval_past_its_fields_raises_as_postgresql_does(
+    conn: Any, sql: str, raised: tuple[str, str]
+):
+    res = _result(conn, sql)
+    assert res.status == pq.ExecStatus.FATAL_ERROR, "answered where it raises"
+    said = (
+        _field(res, pq.DiagnosticField.SQLSTATE),
+        _field(res, pq.DiagnosticField.MESSAGE_PRIMARY),
+    )
+    assert said == raised
+
+
+def test_a_mark_in_the_column_duckdb_echoes_is_no_raise():
+    """DuckDB's conversion error writes the expression it cast after "when casting from source
+    column": a raising call inside that expression is its text, not what was raised."""
+    echoed = duckdb.ConversionException(
+        "Conversion Error: Type INT128 with value 4294967280 can't be cast because the value is "
+        "out of range for the destination type INT32 when casting from source column "
+        'sum((CASE WHEN (c1 IS NULL) THEN (CAST("error"(\'postgresql-error 0A000: extract() of '
+        "an infinite value that is no literal has no form on duckdb') AS BIGINT)) ELSE 1 END))"
+    )
+    assert from_engine(echoed) is None

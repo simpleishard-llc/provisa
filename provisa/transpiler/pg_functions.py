@@ -1077,16 +1077,33 @@ def _time_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 
             return f"TIMEZONE({written[0]}, {written[1]})"
         return f"(CAST({written[1]} - {written[0]} AS TIMESTAMP) AT TIME ZONE 'UTC')"
     if name == "sum" and len(args) == 1 and _is_interval(args[0]):
-        # Field by field, as interval_accum adds: a day does not become 24 hours.
-        value = written[0]
-        return (
-            f"TO_MONTHS(CAST(SUM(EXTRACT(YEAR FROM {value}) * 12 + EXTRACT(MONTH FROM {value})) "
-            f"AS INT)) + TO_DAYS(CAST(SUM(EXTRACT(DAY FROM {value})) AS INT)) + "
-            f"TO_MICROSECONDS(CAST(SUM(EXTRACT(HOUR FROM {value}) * 3600000000 + "
-            f"EXTRACT(MINUTE FROM {value}) * 60000000 + EXTRACT(MICROSECOND FROM {value})) "
-            "AS BIGINT))"
-        )
+        return _interval_sum(written[0])
     return None
+
+
+#: The range of an interval's months and days (int32) and of its microseconds (int64).
+_INT32 = (-2147483648, 2147483647)
+_INT64 = (-9223372036854775808, 9223372036854775807)
+
+
+def _interval_sum(value: str) -> str:
+    """sum of an interval on DuckDB, field by field as interval_accum adds (a day does not become
+    24 hours); a sum past a field's range raises finite_interval_pl's 22008, as PostgreSQL does."""
+    months = f"SUM(EXTRACT(YEAR FROM {value}) * 12 + EXTRACT(MONTH FROM {value}))"
+    days = f"SUM(EXTRACT(DAY FROM {value}))"
+    micros = (
+        f"SUM(EXTRACT(HOUR FROM {value}) * 3600000000 + EXTRACT(MINUTE FROM {value}) * 60000000 "
+        f"+ EXTRACT(MICROSECOND FROM {value}))"
+    )
+    past = " OR ".join(
+        f"NOT {total} BETWEEN {low} AND {high}"
+        for total, (low, high) in ((months, _INT32), (days, _INT32), (micros, _INT64))
+    )
+    return (
+        f"CASE WHEN {past} THEN {raising('22008', "'interval out of range'")} "
+        f"ELSE TO_MONTHS(CAST({months} AS INT)) + TO_DAYS(CAST({days} AS INT)) + "
+        f"TO_MICROSECONDS(CAST({micros} AS BIGINT)) END"
+    )
 
 
 def _named(node: exp.Expr) -> tuple[str, list[exp.Expr]] | None:
