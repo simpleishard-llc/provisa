@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Tip } from "../Tip";
@@ -26,6 +26,7 @@ const SIDE_PANELS = "side-panels";
 export function SidePanel({
   view,
   onToggle,
+  reveal = 0,
   testId,
   children,
 }: {
@@ -33,18 +34,30 @@ export function SidePanel({
   view: string;
   /** Told when the panel is hidden or shown: the canvas beside it has changed width. */
   onToggle?: (open: boolean) => void;
+  /** Counts the view's asks to show the panel (a node picked): each one shows it, if hidden. */
+  reveal?: number;
   testId: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   // REQ-2239: shown until this viewer hides it in this view.
   const [open, setOpen] = useState(() => readCollapsibleStates()[SIDE_PANELS]?.[view] ?? true);
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    writeCollapsibleState(SIDE_PANELS, { [view]: next });
-    onToggle?.(next);
-  };
+  // The choice is kept and the canvas told once it has changed, whoever changed it.
+  const kept = useRef(open);
+  useEffect(() => {
+    if (kept.current === open) return;
+    kept.current = open;
+    writeCollapsibleState(SIDE_PANELS, { [view]: open });
+    onToggle?.(open);
+  }, [open, view, onToggle]);
+  // A pick shows a hidden panel: what is picked is told there. The first value is the view's
+  // opening, not an ask.
+  const [asked, setAsked] = useState(reveal);
+  if (reveal !== asked) {
+    setAsked(reveal);
+    if (!open) setOpen(true);
+  }
+  const toggle = () => setOpen(!open);
   const label = t(open ? "collapsible.hidePanel" : "collapsible.showPanel");
   return (
     <div
