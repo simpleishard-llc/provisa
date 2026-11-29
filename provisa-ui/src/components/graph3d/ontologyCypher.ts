@@ -179,6 +179,24 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   };
 }
 
+/** ``text`` as a Cypher string literal. */
+const quoted = (text: string) => `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
+/** REQ-1593: a term in every domain, the org's shared vocabulary (ontologyData's
+ * ENTERPRISE_DOMAIN). */
+const ENTERPRISE = "*";
+
+/** The terms ``v`` the view keeps by their domains (``within``; every term, when none), as its
+ * read keeps them (ontologyData's termKept): a term's domains are its ``term_domains``,
+ * ``|a|b|``, and an enterprise-wide term is in every domain. Null when it keeps every term. */
+function inDomains(v: string, within: readonly string[]): string | null {
+  if (within.length === 0) return null;
+  const domains = [...new Set(within)].sort();
+  return `(${[...domains, ENTERPRISE]
+    .map((d) => `${v}.term_domains CONTAINS ${quoted(`|${d}|`)}`)
+    .join(" OR ")})`;
+}
+
 /** A hop the view draws, or why it cannot be written: the role's graph does not serve it. */
 function served(hop: Hop | null, what: string): Hop {
   if (hop === null) throw new Error(`the role's graph serves no hop to ${what}`);
@@ -195,10 +213,7 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   const within = (v: string, key: string) =>
     shown.within.length === 0
       ? ""
-      : ` WHERE ${v}.${key} IN [${[...shown.within]
-          .sort()
-          .map((d) => `'${d.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`)
-          .join(", ")}]`;
+      : ` WHERE ${v}.${key} IN [${[...shown.within].sort().map(quoted).join(", ")}]`;
   if (shown.columns) {
     const col = served(graph.columns, "a term's columns");
     const tab = served(graph.columnTable, "a column's table");
@@ -262,8 +277,10 @@ function statement(
 /** The view's terms read as one Cypher query: from ``roots`` (the terms the view's root reads -- a
  * search's matches, a focus's terms, or with neither every term its filters keep), each walked
  * ``depth`` steps over the term links (a fixed Hops value, or All's: as far as the view's walk went
- * to reach the end of the connected part), the terms reached each once and the links between them,
- * and from each term reached single hops to the meta elements the view draws (``shown``). Typed,
+ * to reach the end of the connected part), the terms reached each once and the links between them
+ * -- a link only to a term the walk reached too, never one a step past its depth -- each term in the
+ * domains the view keeps (``shown.within``, as its read keeps them), and from each term reached
+ * single hops to the meta elements the view draws (``shown``). Typed,
  * its ends labelled and bounded as the view is, it runs as it is opened, never every path through
  * the whole graph (REQ-2174, amended 2026-11-26). With no root, it answers no term, as the view
  * draws none. */
@@ -297,13 +314,23 @@ export function allHopsCypher(
       `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among}`,
       true,
     );
-  const start = one ? `(t:${label} {id: ${ids[0]}})` : `(t:${label})`;
-  const where = one ? "" : ` WHERE t.id IN ${among}`;
+  // The terms the walk reaches, ``end``, from the roots (bound to ``from``), in the domains the
+  // view keeps.
+  const walked = (from: string, end: string) => {
+    const kept = [...(one ? [] : [`${from}.id IN ${among}`]), inDomains(end, shown.within)];
+    const conds = kept.filter((c): c is string => c !== null);
+    const root = one ? `(${from}:${label} {id: ${ids[0]}})` : `(${from}:${label})`;
+    return (
+      `MATCH ${root}-[:${types}*0..${depth}]-(${end}${end === "a" ? `:${label}` : ""})` +
+      (conds.length === 0 ? "" : ` WHERE ${conds.join(" AND ")}`)
+    );
+  };
+  // A link to a term the walk reached too, never one a step past its depth.
   return statement(
-    `MATCH ${start}-[:${types}*0..${depth}]-(a:${label})${where}`,
+    walked("t", "a"),
     graph,
     shown,
-    `OPTIONAL MATCH (a)-[r:${types}]->(b:${label})`,
+    `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE EXISTS { ${walked("u", "b")} }`,
     true,
   );
 }

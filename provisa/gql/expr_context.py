@@ -210,6 +210,52 @@ def _cut_refused(inner: exp.Expression) -> None:  # REQ-348
     inner.set("expressions", guarded)
 
 
+def _walk_ends(body: CypherAST) -> set[str]:
+    """The node variables at the ends of ``body``'s own variable-length patterns (its MATCH
+    steps', not a statement nested deeper in it)."""
+    from provisa.gql.ir import MatchStep, PathFunction, PathPattern
+
+    ends: set[str] = set()
+    for step in body.pipeline:
+        if not isinstance(step, MatchStep):
+            continue
+        for m in step.matches:
+            pattern = m.pattern.pattern if isinstance(m.pattern, PathFunction) else m.pattern
+            if not isinstance(pattern, PathPattern):
+                continue
+            if isinstance(m.pattern, PathFunction) or any(r.variable_length for r in pattern.rels):
+                ends |= {n.variable for n in (pattern.nodes[0], pattern.nodes[-1]) if n.variable}
+    return ends
+
+
+def _label_bare_nodes(
+    node: object,  # object-ok: any IR value walked (dataclass, list, dict, scalar)
+    labels: dict[str, str],
+) -> None:
+    """Each node pattern of ``node`` (an IR tree) written with no label whose variable
+    ``labels`` holds given that label."""
+    from dataclasses import fields, is_dataclass
+
+    from provisa.gql.ir import NodePattern
+
+    if not labels:
+        return
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _label_bare_nodes(item, labels)
+        return
+    if isinstance(node, dict):
+        for item in node.values():
+            _label_bare_nodes(item, labels)
+        return
+    if not is_dataclass(node) or isinstance(node, type):
+        return
+    if isinstance(node, NodePattern) and not node.labels and node.variable in labels:
+        node.labels = [labels[node.variable]]
+    for f in fields(node):
+        _label_bare_nodes(getattr(node, f.name), labels)
+
+
 def _rename_variables(
     node: object,  # object-ok: any IR value walked (dataclass, list, dict, scalar)
     names: dict[str, str],
@@ -1804,13 +1850,37 @@ class TranslatorExprContext:
         # there as a node drawn from several tables is: under a name of its own, tied to the
         # outer row by its identity -- never every node of the read, nor its own name, which
         # the read's column of that name would hide.
+        # So too an outer node an end of the inner statement's variable-length walk: the walk reads
+        # its ends' table rows itself (its start from the walk's seed, its end joined to where the
+        # walk reached), so under the outer name it would read every row of the table again, not
+        # the outer row's node.
+        walked = _walk_ends(body)
         reread = {
             v: f"__outer_{v}"
             for v, (_, nm) in outer._var_table.items()
-            if nm is not None and v not in drawn and v in inner_tr._all_rels_node_vars
+            if nm is not None
+            and v not in drawn
+            and (v in inner_tr._all_rels_node_vars or v in walked)
         }
         if reread:
             drawn |= reread
+            # A walk's end matched under its new name is still the outer node's table: written
+            # bare, it keeps that table's label (REQ-347), so the walk reads that table's rows.
+            body = copy.deepcopy(body)
+            _label_bare_nodes(
+                body,
+                {
+                    v: key
+                    for v in walked & set(reread)
+                    for key in [
+                        next(
+                            (k for k, m in outer._lm.nodes.items() if m is outer._var_table[v][1]),
+                            None,
+                        )
+                    ]
+                    if key is not None
+                },
+            )
             inner_tr, inner_select, inner_params, inner_kinds = self._embedded(body, drawn)
         same = [
             exp.EQ(this=inner_id, expression=e.copy())

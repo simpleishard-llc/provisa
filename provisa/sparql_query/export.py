@@ -39,6 +39,13 @@ The SELECT answers what the statement does when the SPARQL front end reads it ba
   node within the bound has a shortest one, which repeats no relationship.
 - ORDER BY is the statement's own: the front end orders by the same keys, so nulls fall where
   the statement's own engine puts them.
+- ``EXISTS { MATCH ... }``, a conjunct of a WHERE in a statement whose rows are DISTINCT, is its
+  patterns and its WHERE in the group the WHERE filters, each node it alone names under a name
+  of its own: under DISTINCT the rows it multiplies are one row, and a row it has no match for
+  none, as the EXISTS keeps them. A variable-length relationship in it is a property path.
+- An OR in an OPTIONAL MATCH's WHERE or an EXISTS's, whose properties are bound in the group
+  itself, is exact when each of its alternatives reads the same properties: where one is null
+  every alternative is, so the group holds of no row either way.
 
 Anything else -- a nested list, a map, CASE, a function, arithmetic, a path variable, an
 undirected fixed relationship, WITH, UNWIND, UNION, a parameter -- is refused, naming it.
@@ -51,6 +58,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from dataclasses import dataclass, field
+from typing import TypeVar, cast
 
 from provisa.gql.expr_ast import (
     Binary,
@@ -61,11 +69,15 @@ from provisa.gql.expr_ast import (
     Literal,
     Paren,
     Property,
+    SubqueryExpr,
     Unary,
     Variable,
 )
 from provisa.gql.ir import CypherAST, MatchStep, NodePattern, PathPattern, RelPattern
 from provisa.sparql_query.vocabulary import Vocabulary, edge_iri, table_class_iri
+
+
+_T = TypeVar("_T")
 
 
 class SparqlExportRefused(ValueError):
@@ -357,7 +369,7 @@ class _Printer:
         if isinstance(e, Binary):
             op = e.op.upper()
             if op in ("AND", "OR"):
-                if op == "OR" and required_in is not None:
+                if op == "OR" and required_in is not None and not _same_properties(e):
                     raise SparqlExportRefused("OR in an OPTIONAL MATCH's WHERE")
                 joint = " && " if op == "AND" else " || "
                 return f"({self.expr(e.left, required_in)}{joint}{self.expr(e.right, required_in)})"
@@ -375,7 +387,57 @@ class _Printer:
             raise SparqlExportRefused(f"The operator {e.op} has no exact SPARQL form")
         if isinstance(e, FunctionCall):
             raise SparqlExportRefused(f"The function {e.name}() has no exact SPARQL form")
+        if isinstance(e, SubqueryExpr):
+            raise SparqlExportRefused(f"{e.kind} {{ }} other than an EXISTS conjunct of a WHERE")
         raise SparqlExportRefused(f"{type(e).__name__} has no SPARQL form here")
+
+    def where(self, e: CypherExpr, group: _Group, required_in: _Group | None = None) -> None:
+        """The WHERE ``e`` filtering ``group``: each EXISTS conjunct its patterns in the group
+        (:meth:`exists`), the rest its FILTER."""
+        conjuncts = _and_conjuncts(e)
+        if not any(isinstance(c, SubqueryExpr) for c in conjuncts):
+            group.filters.append(self.expr(e, required_in))
+            return
+        rest: list[CypherExpr] = []
+        for conjunct in conjuncts:
+            if isinstance(conjunct, SubqueryExpr) and conjunct.kind == "EXISTS":
+                self.exists(conjunct.body, group, required_in)
+            else:
+                rest.append(conjunct)
+        if rest:
+            joint = rest[0]
+            for more in rest[1:]:
+                joint = Binary("AND", joint, more)
+            group.filters.append(self.expr(joint, required_in))
+
+    def exists(self, body: CypherAST, group: _Group, required_in: _Group | None) -> None:
+        """``EXISTS { MATCH ... }`` as its patterns and WHERE in ``group``: exact under DISTINCT,
+        where the rows it multiplies are one row. Each node only it names is matched under a name
+        of its own, so no other part of the statement is joined to it."""
+        if not self.distinct:
+            raise SparqlExportRefused("An EXISTS in a statement whose rows are not DISTINCT")
+        if body.union_parts or body.call_subqueries or body.order_by:
+            raise SparqlExportRefused("An EXISTS of more than its patterns and their WHERE")
+        if body.skip is not None or body.limit is not None:
+            raise SparqlExportRefused("An EXISTS of more than its patterns and their WHERE")
+        if len(body.pipeline) != 1 or not isinstance(body.pipeline[0], MatchStep):
+            raise SparqlExportRefused("An EXISTS of more than one MATCH")
+        step = body.pipeline[0]
+        if any(m.optional or m.variable is not None for m in step.matches):
+            raise SparqlExportRefused("An OPTIONAL MATCH or a path variable in an EXISTS")
+        own = {
+            n.variable
+            for m in step.matches
+            if isinstance(m.pattern, PathPattern)
+            for n in m.pattern.nodes
+            if n.variable is not None and n.variable not in self.label
+        }
+        renamed = {v: self._fresh(v) for v in sorted(own)}
+        step = _renamed(step, renamed)
+        for m in step.matches:
+            self.pattern(m.pattern, group)
+        if step.where is not None:
+            self.where(step.where.expression, group, required_in)
 
     def literal(self, e: CypherExpr) -> str:
         if not isinstance(e, Literal):
@@ -387,6 +449,61 @@ class _Printer:
         if e.kind == "number" and isinstance(e.value, (int, float)):
             return repr(e.value)
         raise SparqlExportRefused(f"The literal {e.value!r} has no SPARQL form here")
+
+
+def _and_conjuncts(e: CypherExpr) -> list[CypherExpr]:
+    """``e``'s top-level AND operands, each in turn."""
+    if isinstance(e, Paren):
+        return _and_conjuncts(e.inner)
+    if isinstance(e, Binary) and e.op.upper() == "AND":
+        return _and_conjuncts(e.left) + _and_conjuncts(e.right)
+    return [e]
+
+
+def _renamed(e: _T, names: dict[str, str]) -> _T:
+    """A copy of ``e`` (an IR tree) with each node variable ``names`` holds named its new name."""
+    if not names:
+        return e
+    if isinstance(e, list):
+        return cast(_T, [_renamed(x, names) for x in e])
+    if isinstance(e, tuple):
+        return cast(_T, tuple(_renamed(x, names) for x in e))
+    if isinstance(e, dict):
+        return cast(_T, {k: _renamed(v, names) for k, v in e.items()})
+    if not dataclasses.is_dataclass(e) or isinstance(e, type):
+        return e
+    changes = {f.name: _renamed(getattr(e, f.name), names) for f in dataclasses.fields(e)}
+    if isinstance(e, NodePattern) and e.variable in names:
+        changes["variable"] = names[e.variable]
+    elif isinstance(e, Variable) and e.name in names:
+        changes["name"] = names[e.name]
+    return dataclasses.replace(e, **changes)
+
+
+def _properties_read(e: object) -> set[tuple[str, str]]:
+    """The node properties ``e`` reads, each (variable, name)."""
+    if isinstance(e, Property) and isinstance(e.obj, Variable):
+        return {(e.obj.name, e.name)}
+    if isinstance(e, (list, tuple)):
+        return set().union(*(_properties_read(x) for x in e))
+    if dataclasses.is_dataclass(e) and not isinstance(e, type):
+        return set().union(*(_properties_read(getattr(e, f.name)) for f in dataclasses.fields(e)))
+    return set()
+
+
+def _same_properties(e: Binary) -> bool:
+    """Whether every alternative of the OR ``e`` reads the same properties, at least one: where
+    one is null each alternative is, so binding them in its group keeps the rows it keeps."""
+
+    def alternatives(x: CypherExpr) -> list[CypherExpr]:
+        if isinstance(x, Paren):
+            return alternatives(x.inner)
+        if isinstance(x, Binary) and x.op.upper() == "OR":
+            return alternatives(x.left) + alternatives(x.right)
+        return [x]
+
+    read = [_properties_read(a) for a in alternatives(e)]
+    return bool(read[0]) and all(r == read[0] for r in read)
 
 
 def _holds_map(e: object) -> bool:
@@ -445,7 +562,7 @@ def _branches(p: _Printer, step: MatchStep, rel: RelPattern) -> _Branches:
             group,
         )
         if step.where is not None:
-            group.filters.append(p.expr(step.where.expression, required_in=group))
+            p.where(step.where.expression, group, required_in=group)
         groups.append(group)
     own = set(p.label) - set(before[0])
     if optional:
@@ -528,7 +645,7 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
             for m in step.matches:
                 p.pattern(m.pattern, group)
             if step.where is not None:
-                group.filters.append(p.expr(step.where.expression, required_in=group))
+                p.where(step.where.expression, group, required_in=group)
             p.main.optionals.append(group)
         else:
             if seen_optional and step.matches:
@@ -537,7 +654,8 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
                 p.pattern(m.pattern, p.main)
             if step.where is not None:
                 required_where.append(step.where.expression)
-    p.main.filters += [p.expr(w) for w in required_where]
+    for w in required_where:
+        p.where(w, p.main)
     branches = _branches(p, *branched) if branched is not None else None
 
     select: list[str] = []

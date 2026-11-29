@@ -121,23 +121,32 @@ def _label_map() -> CypherLabelMap:
 
 
 def _all_hops(roots: list[int], depth: int) -> str:
-    """The view's query as ontologyCypher.allHopsCypher writes it, for every Hops value."""
+    """The view's query as ontologyCypher.allHopsCypher writes it, for every Hops value: a link
+    is answered to a term the walk reached too (EXISTS, a second walk from the roots)."""
     typed = "|".join(_LINKS)
-    links = f"OPTIONAL MATCH (a)-[r:{typed}]->(b:Terms) RETURN DISTINCT a, r, b"
     among = f"[{', '.join(map(str, roots))}]"
     if depth == 0:
+        links = f"OPTIONAL MATCH (a)-[r:{typed}]->(b:Terms) RETURN DISTINCT a, r, b"
         start = (
             f"MATCH (a:Terms {{id: {roots[0]}}})"
             if len(roots) == 1
             else f"MATCH (a:Terms) WHERE a.id IN {among}"
         )
         return f"{start} {links}"
-    start, where = (
-        (f"(t:Terms {{id: {roots[0]}}})", "")
-        if len(roots) == 1
-        else ("(t:Terms)", f" WHERE t.id IN {among}")
+
+    def walked(start: str, end: str) -> str:
+        root, where = (
+            (f"({start}:Terms {{id: {roots[0]}}})", "")
+            if len(roots) == 1
+            else (f"({start}:Terms)", f" WHERE {start}.id IN {among}")
+        )
+        labelled = f"{end}:Terms" if end == "a" else end
+        return f"MATCH {root}-[:{typed}*0..{depth}]-({labelled}){where}"
+
+    return (
+        f"{walked('t', 'a')} OPTIONAL MATCH (a)-[r:{typed}]->(b:Terms) "
+        f"WHERE EXISTS {{ {walked('u', 'b')} }} RETURN DISTINCT a, r, b"
     )
-    return f"MATCH {start}-[:{typed}*0..{depth}]-(a:Terms){where} {links}"
 
 
 def _drawn(terms: list[int]) -> str:
@@ -392,7 +401,8 @@ def _answer(con: duckdb.DuckDBPyConnection, query: str) -> tuple[list, set[tuple
         ([3], 0, {3}, {(3, 1)}),
         ([3], 1, {1, 2, 3, 4}, {(2, 1), (3, 1), (2, 3), (4, 3)}),
         ([3], 2, {1, 2, 3, 4, 5}, {(2, 1), (3, 1), (2, 3), (4, 3), (5, 4)}),
-        ([6, 7], 1, {5, 6, 7, 8}, {(5, 4), (6, 5), (7, 8)}),
+        # 5 is one step from 6, and its link to 4, a step past the walk, is not answered.
+        ([6, 7], 1, {5, 6, 7, 8}, {(6, 5), (7, 8)}),
     ],
 )
 def test_every_hops_value_answers_as_it_opens(
@@ -404,6 +414,43 @@ def test_every_hops_value_answers_as_it_opens(
     assert len(keys) == len(set(keys))
     assert {k[0] for k in keys} == terms
     assert got == links
+
+
+@pytest.mark.parametrize("roots", [[1], [3], [6, 7], [2, 5]])
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_no_term_past_the_walk_is_answered(roots: list[int], depth: int) -> None:
+    # A link leaving a term at the walk's edge reaches a term a step past it: the link and that
+    # term are not answered, only the terms the walk reached and the links between them.
+    con = duckdb.connect()
+    _world(con)
+    rel = con.execute(_physical(_all_hops(roots, depth), "duckdb"))
+    cols = [d[0] for d in rel.description]
+    rows = [dict(zip(cols, row)) for row in rel.fetchall()]
+    import json
+
+    reached = {json.loads(row["a"])["properties"]["id"] for row in rows}
+    ends = {json.loads(row["b"])["properties"]["id"] for row in rows if row["b"] is not None}
+    assert ends <= reached, (reached, ends)
+    linked = {
+        (link["start"], link["end"])
+        for link in (json.loads(row["r"]) for row in rows if row["r"] is not None)
+    }
+    assert all(s in reached and e in reached for s, e in linked), linked
+
+
+def test_a_second_walk_from_a_walk_s_start_is_a_walk_of_its_own() -> None:
+    # Two walks from one bound node: each its own recursive CTE, never one name twice.
+    con = duckdb.connect()
+    _world(con)
+    typed = "|".join(_LINKS)
+    got = con.execute(
+        _physical(
+            f"MATCH (t:Terms {{id: 6}})-[:{typed}*0..1]-(a:Terms) "
+            f"MATCH (t)-[:{typed}*0..1]-(b:Terms) RETURN DISTINCT a.id AS a, b.id AS b",
+            "duckdb",
+        )
+    ).fetchall()
+    assert set(got) == {(5, 5), (5, 6), (6, 5), (6, 6)}
 
 
 def test_a_focus_opens_as_the_terms_it_draws() -> None:
