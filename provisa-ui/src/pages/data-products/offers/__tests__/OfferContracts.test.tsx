@@ -29,6 +29,11 @@ import { lifecycleProps } from "../../__tests__/lifecycleProps";
 vi.mock("../../../../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["access_config"] }),
 }));
+// REQ-2365: the org default read roles, which a role list equal to shows nothing.
+vi.mock("../../../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 vi.mock("../../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../../components/graph3d/OntologyGraph", () => ({ OntologySnippet: () => null }));
 vi.mock("../../../tables/ColumnGlossaryHover", () => ({

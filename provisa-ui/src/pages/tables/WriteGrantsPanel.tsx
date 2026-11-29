@@ -185,7 +185,7 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
               {g.operation !== "insert" && (
                 <FormField
                   size="long"
-                  docs="security/#write-grants"
+                  docs="security/#write-restrictions"
                   help={t("writeGrants.rowsHelp")}
                 >
                   <TextInput
@@ -200,7 +200,7 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
               {g.operation !== "delete" && (
                 <FormField
                   size="long"
-                  docs="security/#write-grants"
+                  docs="security/#write-restrictions"
                   help={t("writeGrants.checkHelp")}
                 >
                   <TextInput
