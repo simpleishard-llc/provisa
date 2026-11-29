@@ -14,8 +14,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { Table } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { render, screen } from "../../../test-utils/render";
-import { DerivedRoleRows } from "../DerivedRoles";
+import { DerivedRoleRow } from "../DerivedRoles";
+import { derivedListRows } from "../derivedItems";
 import type { DeclaredDerivedRole } from "../../../api/admin";
 
 const role = (attribute: string, values: string[]): DeclaredDerivedRole => ({
@@ -26,11 +28,27 @@ const role = (attribute: string, values: string[]): DeclaredDerivedRole => ({
 });
 const ROLES = [role("region", ["emea", "apac"]), role("tier", ["gold"]), role("team", ["ops"])];
 
+function Rows({ search }: { search: string }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {derivedListRows(ROLES, search, t).map((row) => (
+        <DerivedRoleRow
+          key={`${row.d.attribute}\u0000${row.value ?? ""}`}
+          row={row}
+          picked={null}
+          onPick={vi.fn()}
+        />
+      ))}
+    </>
+  );
+}
+
 function rows(search: string) {
   render(
     <Table>
       <Table.Tbody>
-        <DerivedRoleRows roles={ROLES} search={search} picked={null} onPick={vi.fn()} />
+        <Rows search={search} />
       </Table.Tbody>
     </Table>,
   );

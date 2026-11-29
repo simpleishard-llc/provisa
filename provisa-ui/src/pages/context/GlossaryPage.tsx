@@ -48,10 +48,15 @@ import {
   type GlossarySort,
   type TermRef,
 } from "./glossaryBook";
+import { ListPager } from "../../components/list/ListTable";
+import { LIST_PAGE_SIZE, useListPage } from "../../components/list/useListSortGroup";
 import { PageActions } from "../../components/PageActions";
 import { PageCommand } from "../../components/PageCommand";
 
 const SORTS: readonly GlossarySort[] = ["name", "recent"];
+
+/** The page of the book the entry at `index` is on. */
+const pageOf = (index: number) => Math.floor(index / LIST_PAGE_SIZE);
 
 function scrollTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -64,8 +69,9 @@ export function GlossaryPage() {
   const [search, setSearch] = useUrlFilter();
   const [domains, setDomains] = useState<string[]>([]);
   const [sort, setSort] = useUrlTab<GlossarySort>("sort", SORTS);
-  // A related term the filters hide: they are cleared, and the page scrolls to it once drawn.
-  const pending = useRef<number | null>(null);
+  // A place to scroll to once it is drawn: a related term the filters hid (they are cleared), or an
+  // entry on another page of the book (that page is turned to).
+  const pending = useRef<{ find: (e: GlossaryEntry) => boolean; anchor: string } | null>(null);
 
   useEffect(() => {
     fetchGlossaryEntries().then(
@@ -80,19 +86,39 @@ export function GlossaryPage() {
   );
   const domainOptions = useMemo(() => (entries === null ? [] : domainsOf(entries)), [entries]);
   const lettersShown = useMemo(() => new Set(shown.map((e) => e.letter)), [shown]);
+  // REQ-2367: the book draws one page of its entries; the letters and the count cover them all.
+  const page = useListPage(shown, "glossary");
+  const { page: pageShown, setPage } = page.state;
 
   useEffect(() => {
-    if (pending.current === null) return;
-    scrollTo(senseAnchor(pending.current));
-    pending.current = null;
-  }, [shown]);
-
-  const goToTerm = (id: number) => {
-    if (shown.some((e) => e.senses.some((s) => s.id === id))) {
-      scrollTo(senseAnchor(id));
+    const target = pending.current;
+    if (target === null) return;
+    const index = shown.findIndex(target.find);
+    if (index >= 0 && pageOf(index) !== pageShown) {
+      setPage(pageOf(index));
       return;
     }
-    pending.current = id;
+    if (index >= 0) scrollTo(target.anchor);
+    pending.current = null;
+  }, [shown, pageShown, setPage]);
+
+  /** Scrolls to the entry `find` picks, turning to its page first. False when none is shown. */
+  const reveal = (find: (e: GlossaryEntry) => boolean, anchor: string): boolean => {
+    const index = shown.findIndex(find);
+    if (index < 0) return false;
+    if (pageOf(index) === pageShown) {
+      scrollTo(anchor);
+    } else {
+      pending.current = { find, anchor };
+      setPage(pageOf(index));
+    }
+    return true;
+  };
+
+  const goToTerm = (id: number) => {
+    const find = (e: GlossaryEntry) => e.senses.some((s) => s.id === id);
+    if (reveal(find, senseAnchor(id))) return;
+    pending.current = { find, anchor: senseAnchor(id) };
     setSearch("");
     setDomains([]);
   };
@@ -149,13 +175,15 @@ export function GlossaryPage() {
     );
   }
 
+  // The page's entries under their letters: a letter whose entries run across pages heads each.
+  const onPage = new Set(page.rows.map((e) => e.letter));
   const sections: { letter: string | null; entries: GlossaryEntry[] }[] =
     sort === "name"
-      ? LETTERS.filter((l) => lettersShown.has(l)).map((l) => ({
+      ? LETTERS.filter((l) => onPage.has(l)).map((l) => ({
           letter: l,
-          entries: shown.filter((e) => e.letter === l),
+          entries: page.rows.filter((e) => e.letter === l),
         }))
-      : [{ letter: null, entries: shown }];
+      : [{ letter: null, entries: page.rows }];
 
   return (
     <div className="page" data-testid="glossary-page">
@@ -184,7 +212,7 @@ export function GlossaryPage() {
               <UnstyledButton
                 key={l}
                 disabled={!lettersShown.has(l)}
-                onClick={() => scrollTo(letterAnchor(l))}
+                onClick={() => reveal((e) => e.letter === l, letterAnchor(l))}
                 aria-label={l === "#" ? t("glossaryPage.otherLetter") : l}
                 data-testid={`glossary-letter-${l}`}
                 px={6}
@@ -225,6 +253,7 @@ export function GlossaryPage() {
             ))}
           </Stack>
         ))}
+        <ListPager state={page.state} />
       </Stack>
     </div>
   );

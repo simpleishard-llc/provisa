@@ -30,67 +30,34 @@ import {
   FormIdentifiers,
   FormLayout,
 } from "../../components/form/FormLayout";
-import { ListItems, ListPager, ListRow } from "../../components/list/ListTable";
-import { useListSortGroup, type ListColumn } from "../../components/list/useListSortGroup";
+import { ListRow } from "../../components/list/ListTable";
 import { useCapability } from "../../hooks/useCapability";
 import { PanelActions } from "../../components/list/SplitPane";
 import { PanelDelete } from "../../components/list/PanelDelete";
 import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { Tip } from "../../components/Tip";
 import { SEPARATOR, type DerivedPick } from "../../hooks/useDerivedRoles";
-import { derivedRoleMatches } from "./roleRowTexts";
+import type { DerivedListRow } from "./derivedItems";
 
 /** A derived role's key in the roles list, apart from the plain roles' ids (REQ-2198). */
 const derivedRowKey = (attribute: string) => `derived:${attribute}`;
 
-type DerivedListRow = { d: DerivedRole; value: string | null };
-
-/**
- * The list rows of the derived roles that match ``search``: each parent, then its value roles.
- * REQ-2367: they page as one list, the pager in the last row.
- */
-export function DerivedRoleRows({
-  roles,
-  search,
+/** One derived role's row in the Roles list: its parent row, or one of its value roles. */
+export function DerivedRoleRow({
+  row,
   picked,
   onPick,
 }: {
-  roles: DerivedRole[];
-  search: string;
+  row: DerivedListRow;
   picked: DerivedPick | null;
   onPick: (pick: DerivedPick) => void;
 }) {
-  const { t } = useTranslation();
-  const rows: DerivedListRow[] = roles
-    .filter((d) => derivedRoleMatches(d, search, t))
-    .flatMap((d) => [{ d, value: null }, ...d.values.map((value) => ({ d, value }))]);
-  const state = useListSortGroup(rows, NO_COLUMNS, "derived-roles");
-  return (
-    <>
-      <ListItems
-        state={state}
-        colSpan={4}
-        rowKey={({ d, value }) => `${d.attribute}\u0000${value ?? ""}`}
-        render={({ d, value }) =>
-          value === null ? (
-            <DerivedParentRow d={d} picked={picked} onPick={onPick} />
-          ) : (
-            <DerivedValueRow d={d} value={value} picked={picked} onPick={onPick} />
-          )
-        }
-      />
-      {state.pageCount > 1 && (
-        <Table.Tr>
-          <Table.Td colSpan={4}>
-            <ListPager state={state} />
-          </Table.Td>
-        </Table.Tr>
-      )}
-    </>
+  return row.value === null ? (
+    <DerivedParentRow d={row.d} picked={picked} onPick={onPick} />
+  ) : (
+    <DerivedValueRow d={row.d} value={row.value} picked={picked} onPick={onPick} />
   );
 }
-
-const NO_COLUMNS: ListColumn<DerivedListRow>[] = [];
 
 interface DerivedRowProps {
   d: DerivedRole;

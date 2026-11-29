@@ -38,6 +38,8 @@ import { TextField } from "./pickers";
 import type { Step } from "../../../components/StepStrip";
 import { PanelBody } from "../../../components/list/PanelBody";
 import { WizardStep, WizardFooter } from "./WizardFrame";
+import { ListPager } from "../../../components/list/ListTable";
+import { useListPage } from "../../../components/list/useListSortGroup";
 
 /** The plan's tables under their final names, ready to create. */
 function initialNames(plan: ModelPlan): Names {
@@ -127,6 +129,8 @@ function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => voi
   const failed = rows.find((r) => r.status === "failed");
   // The title counts tables; the relationships made between them are listed below it.
   const made = rows.filter((r) => r.status === "created" && r.primitive !== "relationship");
+  // REQ-2367: what was made pages through the shared list paging.
+  const page = useListPage(rows, "wizard-created");
   return (
     <PanelBody data-testid="wizard-created">
       <Alert
@@ -143,7 +147,7 @@ function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => voi
           <Text size="sm">{t("modelingWizard.result.oneWay")}</Text>
         </Stack>
       </Alert>
-      {rows.map((r) => (
+      {page.rows.map((r) => (
         <Group key={r.id} gap="xs" wrap="nowrap" data-testid={`wizard-created-${r.id}`}>
           <Badge
             variant="light"
@@ -162,6 +166,7 @@ function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => voi
           </Text>
         </Group>
       ))}
+      <ListPager state={page.state} />
       {/* The wizard is over: Done is the one choice in the panel's command bar. */}
       <FormFooter
         panel
@@ -206,6 +211,8 @@ export function ModelReview({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [rows, setRows] = useState<CreatedTable[] | null>(null);
+  // REQ-2367: the plan's tables page through the shared list paging; Create makes every one.
+  const review = useListPage(plan.tables, "wizard-review");
 
   if (rows) return <CreatedView rows={rows} onDone={onDone} />;
 
@@ -259,7 +266,7 @@ export function ModelReview({
       intro={t("modelingWizard.review.intro")}
       testId="wizard-step-review"
     >
-      {plan.tables.map((table) => (
+      {review.rows.map((table) => (
         <FormEntry key={table.id} data-testid={`wizard-review-${table.id}`}>
           <FieldGroup>
             <TextField
@@ -296,6 +303,7 @@ export function ModelReview({
           </FieldGroup>
         </FormEntry>
       ))}
+      <ListPager state={review.state} />
       {plan.notCreated.length > 0 && (
         <FormField size="full">
           <Alert color="gray" title={t("modelingWizard.review.notCreatedTitle")}>

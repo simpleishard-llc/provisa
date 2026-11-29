@@ -13,7 +13,9 @@
 
 import type { DeclaredDerivedRole as DerivedRole } from "../../api/admin";
 import { derivedId } from "../../components/list/useDetailParam";
+import type { TFunction } from "i18next";
 import { SEPARATOR } from "../../hooks/useDerivedRoles";
+import { derivedRoleMatches } from "./roleRowTexts";
 
 /** A row of the derived roles in the roles list: a parent, or one of its value roles. */
 export interface DerivedItem {
@@ -34,4 +36,21 @@ export function derivedItems(roles: readonly DerivedRole[]): DerivedItem[] {
       role: d,
     })),
   ]);
+}
+
+/** A row of the derived roles in the roles list: a parent (value null), or one of its value roles. */
+export type DerivedListRow = { d: DerivedRole; value: string | null };
+
+/**
+ * The list rows of the derived roles that match ``search``: each parent, then its value roles.
+ * REQ-2367: the Roles list pages them with its plain roles, as one list under one pager.
+ */
+export function derivedListRows(
+  roles: readonly DerivedRole[],
+  search: string,
+  t: TFunction,
+): DerivedListRow[] {
+  return roles
+    .filter((d) => derivedRoleMatches(d, search, t))
+    .flatMap((d) => [{ d, value: null }, ...d.values.map((value) => ({ d, value }))]);
 }

@@ -23,6 +23,8 @@ import type { RepoCommit } from "../../api/environments";
 import { ConfigDiffView } from "./ConfigDiffView";
 import { CodeEditorField } from "../CodeEditorField";
 import { languageForPath } from "../codeLanguage";
+import { ListPager } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
 
 function shortSha(sha: string): string {
   return sha.slice(0, 8);
@@ -114,6 +116,9 @@ export function RepoBrowser({ orgId }: { orgId: string }) {
     // A commit is a ref too, and picking one is how an earlier state is read.
     commits.map((c) => c.sha),
   );
+  // REQ-2367: the commits and the files page through the shared list paging.
+  const commitPage = useListPage(commits, "repo-commits");
+  const pathPage = useListPage(tree === null ? [] : tree.paths, "repo-paths");
 
   return (
     <Stack gap="sm" data-testid="repo-browser">
@@ -150,7 +155,7 @@ export function RepoBrowser({ orgId }: { orgId: string }) {
             {t("environmentsTab.commits")}
           </Text>
           <ScrollArea h={160}>
-            {commits.map((c) => (
+            {commitPage.rows.map((c) => (
               <NavLink
                 key={c.sha}
                 active={ref === c.sha}
@@ -165,11 +170,12 @@ export function RepoBrowser({ orgId }: { orgId: string }) {
               />
             ))}
           </ScrollArea>
+          <ListPager state={commitPage.state} />
           <Text size="sm" fw={600} mt="sm">
             {t("environmentsTab.files")}
           </Text>
           <ScrollArea h={240}>
-            {(tree === null ? [] : tree.paths).map((p) => (
+            {pathPage.rows.map((p) => (
               <NavLink
                 key={p}
                 active={p === path}
@@ -179,6 +185,7 @@ export function RepoBrowser({ orgId }: { orgId: string }) {
               />
             ))}
           </ScrollArea>
+          <ListPager state={pathPage.state} />
         </Grid.Col>
         <Grid.Col span={8}>
           {path === null ? (
