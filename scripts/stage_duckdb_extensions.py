@@ -15,26 +15,16 @@ from the package index. Exit code is non-zero if any probe failed, so a build ca
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import sys
-import tempfile
-from pathlib import Path
 
 from provisa.federation.duckdb_extensions import (
     CORE_EXTENSION_WHEELS,
     EXTENSION_REPOSITORIES,
-    PATCHED_EXTENSIONS,
     connect,
     duckdb_extension_connectors,
-    extension_config,
     extension_directory,
     probe_extensions,
-    running_version_platform,
 )
-
-#: DuckDB's own defaults where no directory is named: its per-user extension directory and the
-#: directory it keeps user-provided repositories' trust anchors in (DuckDB 2.0).
-_DUCKDB_HOME = Path.home() / ".duckdb"
 
 
 #: REQ-1177: the core extensions a checkout's custom connectors name in their config (the examples
@@ -58,50 +48,14 @@ def install_statements(extension: str, *, from_community: bool) -> list[str]:
 
 
 def wanted() -> dict[str, bool]:
-    """name -> from the community registry: the core wheels' extensions, what the connectors declare.
-    The extensions Provisa builds patched are not among them: install_patched stages those."""
+    """name -> from the community registry: the core wheels' extensions, what the connectors declare."""
     extensions = dict.fromkeys(CORE_EXTENSION_WHEELS, False)
     extensions.update(dict.fromkeys(EXTENSION_REPOSITORIES, False))
     extensions.update(dict.fromkeys(CUSTOM_CONNECTOR_EXTENSIONS, False))
     for connector in duckdb_extension_connectors():
         name = connector.extension or ""
         extensions[name] = extensions.get(name, False) or bool(connector.install_from_community)
-    return {name: c for name, c in extensions.items() if name not in PATCHED_EXTENSIONS}
-
-
-def _patched():
-    """packaging/duckdb-ext/patched_extensions.py."""
-    path = (
-        Path(__file__).resolve().parent.parent
-        / "packaging"
-        / "duckdb-ext"
-        / "patched_extensions.py"
-    )
-    spec = importlib.util.spec_from_file_location("patched_extensions", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # Registered before it runs: its dataclass looks its own module up by name.
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def install_patched() -> None:
-    """INSTALL each extension Provisa builds patched from the release its pin names, from the
-    ``provisa`` repository, into the extension directory a connection reads, with the repository's
-    trust anchor where the connection reads anchors. A connection cannot reach a PostgreSQL without
-    it, so one that cannot be fetched or does not load stops the staging."""
-    patched = _patched()
-    _, platform = running_version_platform()
-    ext_dir = Path(extension_directory() or _DUCKDB_HOME / "extensions")
-    anchors = extension_config().get("extension_repository_directory")
-    repositories = Path(str(anchors)) if anchors else _DUCKDB_HOME / "extension_repositories"
-    for name in patched.patched_names():
-        with tempfile.TemporaryDirectory(prefix="provisa-patched-") as scratch:
-            pin = patched.load_pin(name)
-            extension, anchor = patched.fetch(pin, platform, Path(scratch))
-            patched.install(name, extension, anchor, ext_dir, repositories)
-            print(f"  [OK  ] {name} from {pin.release_tag()}")
+    return extensions
 
 
 def install() -> dict[str, str]:
@@ -125,7 +79,6 @@ def install() -> dict[str, str]:
 
 async def _main() -> int:
     print(f"Staging DuckDB extensions into: {extension_directory() or 'DuckDB per-user directory'}")
-    install_patched()
     unavailable = install()
     for name, why in unavailable.items():
         print(f"  [SKIP] {name}: {why}")

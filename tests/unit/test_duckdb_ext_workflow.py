@@ -137,15 +137,14 @@ def test_the_wheels_are_attached_to_the_release_not_published_to_pypi():
     assert "provisa-duckdb-ext" in (REPO / "packaging/duckdb-ext/pyproject.toml").read_text()
 
 
-def test_the_mirror_carries_crypto_community_and_the_patched_postgres_scanner():
+def test_the_mirror_carries_crypto_and_community_only():
     # The core extensions come from the third-party duckdb-extension-* wheels (REQ-1142 amendment,
-    # TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0): nothing here installs or packs them. Provisa's
-    # patched postgres_scanner replaces that wheel's build and rides in the last part.
+    # TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0): nothing here installs or packs them.
     steps = _steps("mirror")
     run = steps["Mirror + prove-load DuckDB extensions"]["run"]
     assert run.startswith("uv run --no-sync python scripts/ci/mirror_duckdb_extensions.py ")
     assert "duckdb-extension-" not in WORKFLOW.read_text()
-    assert _collect().PRIORITY[0] == "crypto" and _collect().PRIORITY[-1] == "postgres_scanner"
+    assert _collect().PRIORITY[0] == "crypto" and _collect().PRIORITY[-1] == "firebird"
 
 
 def test_the_release_and_its_locator_name_the_same_version_and_nothing_pins_a_part():

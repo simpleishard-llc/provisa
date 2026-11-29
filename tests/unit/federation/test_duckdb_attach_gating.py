@@ -40,8 +40,7 @@ from provisa.federation.duckdb_extensions import (
 )
 from provisa.federation.engine import UnreachableSource, build_engine
 
-#: What the embedded extra stages, by platform (provisa-duckdb-ext's parts, Provisa's patched
-#: postgres_scanner among them, and the core wheels).
+#: What the embedded extra stages, by platform (provisa-duckdb-ext 0.2.0 + the core wheels).
 _CORE = ("postgres_scanner", "httpfs", "sqlite_scanner", "iceberg", "azure", "delta", "avro")
 _LINUX = (*_CORE, "bigquery", "mongo", "mssql", "snowflake", "crypto")
 _MACOS = (*_LINUX, "firebird")
@@ -97,10 +96,6 @@ def _fake_bundle(tmp_path, names) -> list[Path]:
             wheel.writestr(f"{qf}/{name}.duckdb_extension", "X")
             wheel.writestr(f"{qf}/{name}.duckdb_extension.info", "I")
         wheel.writestr(f"{qf}/query_farm.duckdb_extension.repo.json", "{}")
-        provisa = f"provisa_duckdb_ext/_ext/{ver}/{plat}/repositories/provisa"
-        wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension", "X")
-        wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension.info", "I")
-        wheel.writestr(f"{provisa}/provisa.duckdb_extension.repo.json", "{}")
     found = [part]
     for extension, package in CORE_EXTENSION_WHEELS.items():
         path = wheels / f"{package}-2.0.0-py3-none-any.whl"
@@ -117,9 +112,7 @@ def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
     assert manifest == {
         "duckdb": ver,
         "platform": plat,
-        "extensions": sorted(
-            {*CORE_EXTENSION_WHEELS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
-        ),
+        "extensions": sorted({*CORE_EXTENSION_WHEELS, "mssql", "mongo", "crypto", "airport"}),
     }
 
 
