@@ -264,6 +264,11 @@ print_query_surfaces() {
 > "$LOG_DIR/server.log"
 
 _start_backend() {
+  # The DuckDB connection to the control plane loads postgres from the 'provisa' repository
+  # (provisa/federation/duckdb_extensions.py PATCHED_EXTENSIONS); a checkout stages it here, before
+  # the backend starts, and again only when its pin moves. One that cannot be staged ends the start.
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --patched \
+    || { echo "ERROR: staging the patched DuckDB extensions failed (above)."; exit 1; }
   if [ "$OBSERVABILITY" = true ]; then
     export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4317}"
     export OTEL_SERVICE_NAME="${OTEL_SERVICE_NAME:-provisa}"

@@ -23,6 +23,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from provisa.core.engine_memory import ExtensionNotStaged
 from provisa.federation import duckdb_extensions, stage_duckdb_extensions
 from provisa.federation.duckdb_extensions import (
     CORE_EXTENSION_WHEELS,
@@ -38,6 +39,7 @@ from provisa.federation.duckdb_extensions import (
 )
 
 QF = "repositories/query_farm"
+PV = "repositories/provisa"
 
 
 def _version_platform() -> tuple[str, str]:
@@ -80,13 +82,17 @@ def _part_wheel(where: Path, ver: str, plat: str, part: int, files: dict[str, st
 
 
 def _required_mirrored() -> dict[str, str]:
-    """What every staging needs from the parts: crypto and airport, in their repository's layout."""
+    """What every staging needs from the parts: crypto and airport, and Provisa's patched
+    postgres_scanner, each in its repository's layout beside the repository's trust anchor."""
     return {
         f"{QF}/crypto.duckdb_extension": "CRYPTO",
         f"{QF}/crypto.duckdb_extension.info": "INFO",
         f"{QF}/airport.duckdb_extension": "AIRPORT",
         f"{QF}/airport.duckdb_extension.info": "INFO",
         f"{QF}/query_farm.duckdb_extension.repo.json": '{"name": "query_farm"}',
+        f"{PV}/postgres_scanner.duckdb_extension": "POSTGRES",
+        f"{PV}/postgres_scanner.duckdb_extension.info": "INFO",
+        f"{PV}/provisa.duckdb_extension.repo.json": '{"name": "provisa"}',
     }
 
 
@@ -99,8 +105,8 @@ def _full(tmp_path: Path, ver: str, plat: str, **part1: str) -> list[Path]:
 
 
 def test_the_core_extensions_are_the_third_party_wheels():
+    # postgres_scanner is not one: Provisa builds it patched and a part carries it.
     assert CORE_EXTENSION_WHEELS == {
-        "postgres_scanner": "duckdb_extension_postgres_scanner",
         "httpfs": "duckdb_extension_httpfs",
         "sqlite_scanner": "duckdb_extension_sqlite_scanner",
         "iceberg": "duckdb_extension_iceberg",
@@ -379,19 +385,38 @@ def test_a_staged_directory_is_connected_to_with_its_trust_anchors(tmp_path, mon
 
 
 class _LoadingCon:
-    def __init__(self):
-        self.statements: list[str] = []
+    """Records each statement; knows the named repositories in ``known``."""
 
-    def execute(self, statement):
+    def __init__(self, known: tuple[str, ...] = ()):
+        self.statements: list[str] = []
+        self.known = known
+
+    def execute(self, statement, params=None):
         self.statements.append(statement)
+        known = self.known
+
+        class _Result:
+            def fetchall(self):
+                return [(int(params[0] in known),)] if params else []
+
+        return _Result()
 
 
 def test_load_extension_loads_airport_from_query_farms_repository_and_installs_nothing():
     # DuckDB 2.0's community airport throws at LOAD; Query.Farm's staged copy loads only with
     # LOAD airport FROM query_farm (a plain LOAD looks for the community copy).
-    con = _LoadingCon()
+    con = _LoadingCon(known=("query_farm",))
     duckdb_extensions.load_extension(con, "airport")  # type: ignore[arg-type]
-    assert con.statements == ["LOAD airport FROM query_farm"]
+    # The repository is checked as known before the LOAD names it.
+    assert con.statements[0].startswith("SELECT count(*) FROM duckdb_extension_repositories()")
+    assert con.statements[1:] == ["LOAD airport FROM query_farm"]
+
+
+def test_load_extension_refuses_a_repository_the_connection_does_not_know_and_loads_nothing():
+    con = _LoadingCon()
+    with pytest.raises(ExtensionNotStaged, match="'query_farm' repository"):
+        duckdb_extensions.load_extension(con, "airport")  # type: ignore[arg-type]
+    assert not any(s.startswith("LOAD") for s in con.statements)
 
 
 def test_load_extension_loads_a_community_extension_and_installs_nothing():

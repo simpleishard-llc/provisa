@@ -892,6 +892,11 @@ start_backend() {
   # not listed. Nothing never staged here is fetched; a bundle that cannot be staged ends the start.
   "$SCRIPT_DIR/.venv/bin/python" -m provisa.runtime_deps.stage_pgwire_bundles --moved \
     || { echo "ERROR: staging the moved pgwire bundles failed (above)."; exit 1; }
+  # The DuckDB connection to the control plane loads postgres from the 'provisa' repository
+  # (provisa/federation/duckdb_extensions.py PATCHED_EXTENSIONS); a checkout stages it here, before
+  # the backend starts, and again only when its pin moves. One that cannot be staged ends the start.
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --patched \
+    || { echo "ERROR: staging the patched DuckDB extensions failed (above)."; exit 1; }
   # The Docker path's redis requires its password (scripts/dev-store-credentials.sh); a native
   # start's redis is the one it always dialled.
   if [ "$NATIVE" = false ]; then

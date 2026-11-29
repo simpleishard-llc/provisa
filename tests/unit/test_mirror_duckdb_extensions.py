@@ -12,6 +12,7 @@ EXTENSION SOURCES FOR DUCKDB 2.0), so this mirror no longer carries them."""
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ci" / "mirror_duckdb_extensions.py"
@@ -90,8 +91,9 @@ def test_the_wheel_fill_order_names_crypto_and_every_mirrored_community_extensio
     sys.modules["duckdb_ext_collect_mirror"] = collect
     spec.loader.exec_module(collect)
 
-    # Every extension the mirror carries is in exactly one part.
-    assert sorted(collect.PRIORITY) == sorted(_mirror()._sources())
+    # Every extension the mirror carries is in exactly one part, the patched ones among them.
+    patched = _mirror()._patched().patched_names()
+    assert sorted(collect.PRIORITY) == sorted([*_mirror()._sources(), *patched])
     assert "airport" in collect.PRIORITY
     # gsheets has no DuckDB 2.0 build (REQ-1998: the engine no longer attaches it, a sheet lands
     # through the Sheets API), and the wheel pins DuckDB 2.0, so there is nothing to mirror.
@@ -107,6 +109,40 @@ class _FakeResult:
 
     def fetchone(self):
         return self._rows[0] if self._rows else None
+
+
+class _FakePatched:
+    """packaging/duckdb-ext/patched_extensions.py as the mirror drives it: the release's build
+    and anchor fetched, then INSTALLed from the provisa repository, which writes the .info."""
+
+    REPOSITORY = "provisa"
+
+    class _Pin:
+        def release_tag(self):
+            return "TAG"
+
+    def patched_names(self):
+        return ["postgres_scanner"]
+
+    def load_pin(self, name):
+        return self._Pin()
+
+    def fetch(self, pin, platform, dest):
+        assert platform == "windows_amd64"
+        dest.mkdir(parents=True)
+        (dest / "postgres_scanner.duckdb_extension").write_bytes(b"PATCHED")
+        (dest / "provisa.duckdb_extension.repo.json").write_text('{"name": "provisa"}')
+        return (
+            dest / "postgres_scanner.duckdb_extension",
+            dest / "provisa.duckdb_extension.repo.json",
+        )
+
+    def install(self, name, extension, anchor, extension_directory, repositories):
+        where = extension_directory / "v2.0.0" / "windows_amd64" / "repositories" / "provisa"
+        where.mkdir(parents=True)
+        (where / extension.name).write_bytes(extension.read_bytes())
+        (where / f"{extension.name}.info").write_bytes(b"INFO")
+        return where / extension.name, where / f"{extension.name}.info"
 
 
 class _FakeDuckDB:
@@ -162,6 +198,7 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
 
     monkeypatch.setattr(mirror.duckdb, "connect", connect)
     monkeypatch.setattr(mirror, "_sources", lambda: {"mssql": "community", "crypto": "query_farm"})
+    monkeypatch.setattr(mirror, "_patched", lambda: _FakePatched())
     real_rmtree = mirror.shutil.rmtree
 
     def locked_rmtree(path, ignore_errors=False):  # Windows: the loaded files cannot be removed
@@ -178,10 +215,17 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
         "manifest.json",
         "v2.0.0/windows_amd64/mssql.duckdb_extension",
         "v2.0.0/windows_amd64/mssql.duckdb_extension.info",
+        "v2.0.0/windows_amd64/repositories/provisa/postgres_scanner.duckdb_extension",
+        "v2.0.0/windows_amd64/repositories/provisa/postgres_scanner.duckdb_extension.info",
+        "v2.0.0/windows_amd64/repositories/provisa/provisa.duckdb_extension.repo.json",
         "v2.0.0/windows_amd64/repositories/query_farm/crypto.duckdb_extension",
         "v2.0.0/windows_amd64/repositories/query_farm/crypto.duckdb_extension.info",
         "v2.0.0/windows_amd64/repositories/query_farm/query_farm.duckdb_extension.repo.json",
     ]
+    # The patched build is the release's, installed from the provisa repository outside the mirror.
+    manifest = json.loads((out / "manifest.json").read_text())
+    (patched,) = [r for r in manifest["extensions"] if r["name"] == "postgres_scanner"]
+    assert patched["repo"] == "provisa" and patched["required"] and patched["release"] == "TAG"
 
 
 def test_every_mirrored_extension_keeps_the_info_duckdb_trusts_it_by(tmp_path):
