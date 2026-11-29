@@ -25,7 +25,6 @@
     "sortNone": "nicht sortiert",
     "ungroupLevel": "Gruppierung aufheben (Ebene {{level}})",
     "groupBy": "Nach {{label}} gruppieren",
-    "tooManyRelationships": "{{count}} Beziehungen. Verwenden Sie den Filter oben zum Durchsuchen.",
     "materialized": "Materialisiert",
     "notMaterialized": "Nicht materialisiert",
     "none": "(keine)",

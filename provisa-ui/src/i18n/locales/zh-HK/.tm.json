@@ -6555,7 +6555,6 @@
   "zh-HK/relationshipsPage.json::relationshipsPage.suggestWithAi": "Suggest with AI",
   "zh-HK/relationshipsPage.json::relationshipsPage.target": "Target",
   "zh-HK/relationshipsPage.json::relationshipsPage.title": "Relationships",
-  "zh-HK/relationshipsPage.json::relationshipsPage.tooManyRelationships": "{{count}} relationships. Use the filter above to browse.",
   "zh-HK/relationshipsPage.json::relationshipsPage.ungroupLevel": "Ungroup (level {{level}})",
   "zh-HK/relationshipsPage.json::relationshipsPage.viewErd": "View ERD",
   "zh-HK/replicaBuild.json::replicaBuild.building": "Replica building: {{rows}} rows copied, {{rate}} rows/s ({{how}}).",

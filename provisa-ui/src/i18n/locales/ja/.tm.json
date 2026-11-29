@@ -6555,7 +6555,6 @@
   "ja/relationshipsPage.json::relationshipsPage.suggestWithAi": "Suggest with AI",
   "ja/relationshipsPage.json::relationshipsPage.target": "Target",
   "ja/relationshipsPage.json::relationshipsPage.title": "Relationships",
-  "ja/relationshipsPage.json::relationshipsPage.tooManyRelationships": "{{count}} relationships. Use the filter above to browse.",
   "ja/relationshipsPage.json::relationshipsPage.ungroupLevel": "Ungroup (level {{level}})",
   "ja/relationshipsPage.json::relationshipsPage.viewErd": "View ERD",
   "ja/replicaBuild.json::replicaBuild.building": "Replica building: {{rows}} rows copied, {{rate}} rows/s ({{how}}).",

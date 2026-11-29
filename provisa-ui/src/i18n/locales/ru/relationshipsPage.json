@@ -25,7 +25,6 @@
     "sortNone": "без сортировки",
     "ungroupLevel": "Разгруппировать (уровень {{level}})",
     "groupBy": "Группировать по {{label}}",
-    "tooManyRelationships": "Связей: {{count}}. Используйте фильтр выше для просмотра.",
     "materialized": "Материализована",
     "notMaterialized": "Не материализована",
     "none": "(нет)",

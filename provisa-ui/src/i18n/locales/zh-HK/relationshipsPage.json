@@ -25,7 +25,6 @@
     "sortNone": "未排序",
     "ungroupLevel": "取消分組（第 {{level}} 層）",
     "groupBy": "按 {{label}} 分組",
-    "tooManyRelationships": "{{count}} 個關係。請使用上方的篩選器瀏覽。",
     "materialized": "已具體化",
     "notMaterialized": "未具體化",
     "none": "（無）",
