@@ -63,6 +63,7 @@ export function SourceLoadManagementPanel({
         info={{
           label: t("sourceFormFieldsExtended.loadManagementInfoLabel"),
           text: t("sourceFormFieldsExtended.loadManagementInfo"),
+          docs: "configuration/#freshness-and-load-who-decides",
         }}
       >
         {/* The operator's load and recency controls for this source, grouped: caching, the
@@ -118,7 +119,11 @@ export function SourceLoadManagementPanel({
               data-testid="cache-ttl-input"
             />
           </FormField>
-          <FormField help={t("sourceFormFieldsExtended.changeSignalTooltip")} size="medium">
+          <FormField
+            docs="configuration/#freshness-and-load-who-decides"
+            help={t("sourceFormFieldsExtended.changeSignalTooltip")}
+            size="medium"
+          >
             <Select
               label={t("sourceFormFieldsExtended.changeSignal")}
               value={form.changeSignal}
@@ -136,7 +141,11 @@ export function SourceLoadManagementPanel({
             />
           </FormField>
           {sentinelApplies && (
-            <FormField help={t("sourceFormFieldsExtended.sentinelPathTooltip")} size="long">
+            <FormField
+              docs="configuration/#freshness-and-load-who-decides"
+              help={t("sourceFormFieldsExtended.sentinelPathTooltip")}
+              size="long"
+            >
               <TextInput
                 label={t("sourceFormFieldsExtended.sentinelPath")}
                 value={form.sentinelPath}
@@ -153,7 +162,11 @@ export function SourceLoadManagementPanel({
             </FormField>
           )}
           {/* Medium, not short: its placeholder is a word, cut in a short box in some languages. */}
-          <FormField help={t("sourceFormFieldsExtended.maxLiveConcurrencyHelp")} size="medium">
+          <FormField
+            docs="configuration/#freshness-and-load-who-decides"
+            help={t("sourceFormFieldsExtended.maxLiveConcurrencyHelp")}
+            size="medium"
+          >
             <NumberInput
               label={t("sourceFormFieldsExtended.maxLiveConcurrency")}
               min={1}
@@ -185,7 +198,11 @@ export function SourceLoadManagementPanel({
           )}
           {/* The ticks sit together beneath the fields: caching, the freshness gate. */}
           <FormChecks>
-            <FormField size="short" help={t("sourceFormFieldsExtended.cacheEnabledHelp")}>
+            <FormField
+              size="short"
+              docs="configuration/#cache"
+              help={t("sourceFormFieldsExtended.cacheEnabledHelp")}
+            >
               <Checkbox
                 label={t("sourceFormFieldsExtended.cacheEnabled")}
                 checked={form.cacheEnabled}
@@ -194,7 +211,11 @@ export function SourceLoadManagementPanel({
                 data-testid="cache-enabled-checkbox"
               />
             </FormField>
-            <FormField help={t("sourceFormFieldsExtended.freshnessGateTooltip")} size="short">
+            <FormField
+              docs="configuration/#freshness-and-load-who-decides"
+              help={t("sourceFormFieldsExtended.freshnessGateTooltip")}
+              size="short"
+            >
               <Checkbox
                 label={t("sourceFormFieldsExtended.freshnessGate")}
                 checked={form.freshnessGate}

@@ -35,6 +35,10 @@
     "focusTables": "テーブル: {{names}}",
     "focusMissing": "見つかりません: {{names}}",
     "showAll": "すべて表示",
-    "showWithdrawn": "取り下げ中を表示"
+    "showWithdrawn": "取り下げ中を表示",
+    "filterPlaceholder": "名前、ドメイン、ソース、タグでテーブルを絞り込む",
+    "overCap": "選択には {{tables}} 個のテーブルが含まれており、図に描画できる {{cap}} 個を超えています。ドメインを減らすか、テーブルを絞り込んでください。",
+    "overCapDomains": "ドメインを選択",
+    "overCapFilter": "テーブルを絞り込む"
   }
 }

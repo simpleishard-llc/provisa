@@ -13,10 +13,10 @@
 
 import { ActionIcon, Button, Group, Switch, Table, Text, TextInput, Textarea } from "@mantine/core";
 import { Select } from "../../components/Select";
-import { CircleHelp, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FormField } from "../../components/form/FormLayout";
-import { Tip } from "../../components/Tip";
+import { FieldHelp } from "../../components/form/FieldHelp";
 import { QueryPreviewRows } from "./QueryPreviewRows";
 import { ARGUMENT_TYPES, argumentName, pipelineArgument } from "./queryTables";
 import type { ColumnForm } from "./types";
@@ -69,19 +69,11 @@ function PipelineArguments({
         <Text size="sm" fw={600}>
           {t("registerTableForm.pipelineArguments")}
         </Text>
-        <Tip text={t("registerTableForm.pipelineArgumentsHelp")} named>
-          <ActionIcon
-            component="span"
-            variant="subtle"
-            color="gray"
-            size="xs"
-            role="button"
-            tabIndex={0}
-            aria-label={t("registerTableForm.pipelineArgumentsHelp")}
-          >
-            <CircleHelp size={14} />
-          </ActionIcon>
-        </Tip>
+        <FieldHelp
+          text={t("registerTableForm.pipelineArgumentsHelp")}
+          docs="sources/#nosql"
+          testId="register-table-pipeline-args-help"
+        />
       </Group>
       {args.length > 0 && (
         <Table className="data-table" data-testid="register-table-pipeline-args">

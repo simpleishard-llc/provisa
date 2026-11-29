@@ -62,7 +62,11 @@ export function LandingScopeFields({
 
   return (
     <>
-      <FormField size="long" help={t("landingScope.filterHelp")}>
+      <FormField
+        size="long"
+        docs="configuration/#freshness-and-load-who-decides"
+        help={t("landingScope.filterHelp")}
+      >
         <Textarea
           label={t("landingScope.filterLabel")}
           placeholder={t("landingScope.filterPlaceholder")}
@@ -78,7 +82,11 @@ export function LandingScopeFields({
         />
       </FormField>
       {takesArguments && (
-        <FormField size="long" help={t("landingScope.argumentsHelp")}>
+        <FormField
+          size="long"
+          docs="configuration/#freshness-and-load-who-decides"
+          help={t("landingScope.argumentsHelp")}
+        >
           <Textarea
             label={t("landingScope.argumentsLabel")}
             placeholder={'{"owner": "acme"}'}

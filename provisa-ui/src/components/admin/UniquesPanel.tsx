@@ -14,11 +14,11 @@
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Button, Group, Text, TextInput } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../Select";
-import { CircleHelp, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import type { UniqueConstraint } from "../../types/admin";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { FieldGroup, FormField, FormLayout } from "../form/FormLayout";
-import { Tip } from "../Tip";
+import { FieldHelp } from "../form/FieldHelp";
 
 interface Props {
   uniques: UniqueConstraint[];
@@ -48,20 +48,11 @@ export function UniquesPanel({ uniques, columns, onChange, flat = false }: Props
           {t("uniquesPanel.summary", { count: uniques.length })}
         </Text>
       )}
-      <Tip text={t("uniquesPanel.infoTooltip")} named>
-        <ActionIcon
-          component="span"
-          variant="subtle"
-          color="gray"
-          size="xs"
-          role="button"
-          tabIndex={0}
-          aria-label={t("uniquesPanel.infoTooltip")}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <CircleHelp size={14} />
-        </ActionIcon>
-      </Tip>
+      <FieldHelp
+        text={t("uniquesPanel.infoTooltip")}
+        docs="configuration/#tables"
+        testId="uniques-panel-help"
+      />
     </Group>
   );
   const editor = (

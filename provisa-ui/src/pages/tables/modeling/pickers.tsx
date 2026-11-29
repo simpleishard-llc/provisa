@@ -15,6 +15,7 @@
 import { useTranslation } from "react-i18next";
 import { TextInput } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select } from "../../../components/Select";
+import type { DocsTarget } from "../../../components/docsTarget";
 import type { Domain } from "../../../types/admin";
 import { FormField, type FormFieldSize } from "../../../components/form/FormLayout";
 import { assignableDomainIds } from "../../../lib/internalDomains";
@@ -22,6 +23,8 @@ import { assignableDomainIds } from "../../../lib/internalDomains";
 interface Common {
   label: string;
   help?: string;
+  /** The docs section that explains the field, linked from its (?). */
+  docs?: DocsTarget;
   hint?: string;
   required?: boolean;
   size?: FormFieldSize;
@@ -31,6 +34,7 @@ interface Common {
 export function TextField({
   label,
   help,
+  docs,
   hint,
   required,
   size = "medium",
@@ -40,7 +44,7 @@ export function TextField({
   placeholder,
 }: Common & { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
-    <FormField size={size} help={help} hint={hint}>
+    <FormField size={size} help={help} docs={docs} hint={hint}>
       <TextInput
         label={label}
         required={required}
@@ -56,6 +60,7 @@ export function TextField({
 export function ChoiceField({
   label,
   help,
+  docs,
   hint,
   required,
   size = "medium",
@@ -73,7 +78,7 @@ export function ChoiceField({
   disabled?: boolean;
 }) {
   return (
-    <FormField size={size} help={help} hint={hint}>
+    <FormField size={size} help={help} docs={docs} hint={hint}>
       <Select
         label={label}
         required={required}
@@ -93,6 +98,7 @@ export function ChoiceField({
 export function ChoicesField({
   label,
   help,
+  docs,
   hint,
   required,
   size = "long",
@@ -110,7 +116,7 @@ export function ChoicesField({
   disabled?: boolean;
 }) {
   return (
-    <FormField size={size} help={help} hint={hint}>
+    <FormField size={size} help={help} docs={docs} hint={hint}>
       <MultiSelect
         label={label}
         required={required}
@@ -142,6 +148,7 @@ export function DomainField({
   return (
     <ChoiceField
       label={t("modelingForm.domainLabel")}
+      docs="modeling/#the-modeling-wizards"
       help={t("modelingWizard.domainHelp")}
       required
       testId={testId}

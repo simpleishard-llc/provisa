@@ -45,6 +45,7 @@ export function TimeTravelSection({
       info={{
         label: t("tableEditForm.timeTravelPanel"),
         text: t("tableEditForm.timeTravelSectionHelp"),
+        docs: "configuration/#views-with-history-time-travel",
       }}
       flat
     >

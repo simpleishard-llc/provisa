@@ -366,7 +366,7 @@ function DraftCard({
                 data-testid="find-terms-edit-definition"
               />
             </FormField>
-            <FormField size="long" help={t("findTerms.synonymsHelp")}>
+            <FormField size="long" docs="ontology/#to-review" help={t("findTerms.synonymsHelp")}>
               <TagsInput
                 label={t("findTerms.synonyms")}
                 value={synonyms}

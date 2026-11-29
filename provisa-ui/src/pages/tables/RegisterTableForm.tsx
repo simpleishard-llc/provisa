@@ -986,6 +986,7 @@ export function RegisterTableForm({
             {needsCacheTtl && (
               <FormField
                 hint={cacheTtlHint(cacheTtl, t)}
+                docs="configuration/#cache"
                 help={t("registerTableForm.cacheTtlHint")}
                 size="short"
               >
@@ -1100,6 +1101,7 @@ export function RegisterTableForm({
                 <DiscoverColumnsField
                   checked={discover}
                   onChange={setDiscover}
+                  docs="configuration/#tables"
                   help={t("registerTableForm.discoverHint")}
                 />
               </FormChecks>

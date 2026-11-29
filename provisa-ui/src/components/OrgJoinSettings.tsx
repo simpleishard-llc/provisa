@@ -84,7 +84,7 @@ export function OrgJoinSettings({
       <Text c="dimmed" size="sm">
         {t("orgJoin.help")}
       </Text>
-      <FormField size="long" help={t("orgJoin.emailRuleDesc")}>
+      <FormField size="long" docs="features/#organizations" help={t("orgJoin.emailRuleDesc")}>
         <TextInput
           label={t("orgJoin.emailRuleLabel")}
           placeholder="@acme\\.com$"
@@ -95,7 +95,7 @@ export function OrgJoinSettings({
       </FormField>
       {/* The tick decides the field that follows it. */}
       <FormChecks>
-        <FormField size="long" help={t("orgJoin.autoJoinDesc")}>
+        <FormField size="long" docs="features/#organizations" help={t("orgJoin.autoJoinDesc")}>
           <Checkbox
             label={t("orgJoin.autoJoinLabel")}
             checked={autoJoin}

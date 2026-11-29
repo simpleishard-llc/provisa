@@ -116,7 +116,11 @@ export function OrgBrandingSettings({
           {...field("display_name")}
         />
       </FormField>
-      <FormField size="short" help={t("orgBranding.primaryColorDesc")}>
+      <FormField
+        size="short"
+        docs="features/#organizations"
+        help={t("orgBranding.primaryColorDesc")}
+      >
         <ColorInput
           label={t("orgBranding.primaryColorLabel")}
           format="hex"
@@ -125,7 +129,11 @@ export function OrgBrandingSettings({
           data-testid="branding-primary-color"
         />
       </FormField>
-      <FormField size="short" help={t("orgBranding.accentColorDesc")}>
+      <FormField
+        size="short"
+        docs="features/#organizations"
+        help={t("orgBranding.accentColorDesc")}
+      >
         <ColorInput
           label={t("orgBranding.accentColorLabel")}
           format="hex"

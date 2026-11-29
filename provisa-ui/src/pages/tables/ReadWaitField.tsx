@@ -41,7 +41,11 @@ export function ReadWaitField({
   };
   return (
     <>
-      <FormField size="medium" help={t("landingScope.readWaitHelp")}>
+      <FormField
+        size="medium"
+        docs="configuration/#freshness-and-load-who-decides"
+        help={t("landingScope.readWaitHelp")}
+      >
         <Select
           label={t("landingScope.readWaitLabel")}
           data={[

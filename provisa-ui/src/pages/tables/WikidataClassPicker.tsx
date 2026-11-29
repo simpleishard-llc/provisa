@@ -199,7 +199,7 @@ export function WikidataClassPicker({ language, onUse, onChange }: Props) {
 
   return (
     <>
-      <FormField size="long" help={t("wikidataTable.classHint")}>
+      <FormField size="long" docs="sources/#wikidata" help={t("wikidataTable.classHint")}>
         <Select
           label={t("wikidataTable.class")}
           searchable

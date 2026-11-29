@@ -167,7 +167,11 @@ export function ConnectorSetupFields({ connector, fields, setFields, builtin = f
               />
             </FormField>
           </FieldGroup>
-          <FormField size="long" help={t("connectorSetup.pairingHint")}>
+          <FormField
+            size="long"
+            docs="sources/#custom-connectors"
+            help={t("connectorSetup.pairingHint")}
+          >
             <PasswordInput
               required
               label={t("connectorSetup.pairing")}

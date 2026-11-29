@@ -150,7 +150,11 @@ export function DerivedRoleNewForm({
         {t("securityPage.derivedRolesHelp")}
       </Text>
       <FormIdentifiers>
-        <FormField size="medium" help={t("securityPage.derivedAttributeHelp")}>
+        <FormField
+          size="medium"
+          docs="security/#derived-roles"
+          help={t("securityPage.derivedAttributeHelp")}
+        >
           <TextInput
             label={t("securityPage.derivedAttribute")}
             placeholder={t("securityPage.attributesPlaceholder")}
@@ -161,7 +165,11 @@ export function DerivedRoleNewForm({
           />
         </FormField>
       </FormIdentifiers>
-      <FormField size="full" help={t("securityPage.roleDescriptionHelp")}>
+      <FormField
+        size="full"
+        docs="security/#descriptions"
+        help={t("securityPage.roleDescriptionHelp")}
+      >
         <Textarea
           label={t("securityPage.roleDescription")}
           required
@@ -247,7 +255,11 @@ export function DerivedRoleDetail({
   if (editing) {
     return (
       <FormLayout data-testid={`derived-role-edit-${role.attribute}`}>
-        <FormField size="full" help={t("securityPage.roleDescriptionHelp")}>
+        <FormField
+          size="full"
+          docs="security/#descriptions"
+          help={t("securityPage.roleDescriptionHelp")}
+        >
           <Textarea
             label={t("securityPage.roleDescription")}
             required

@@ -88,7 +88,11 @@ export function QuickBooksFields<F extends ConnectionForm>({
   return (
     <>
       <FieldGroup>
-        <FormField help={t("sourceFormFieldsExtended.qbRealmIdHint")} size="medium">
+        <FormField
+          docs="sources/#quickbooks"
+          help={t("sourceFormFieldsExtended.qbRealmIdHint")}
+          size="medium"
+        >
           <TextInput
             required
             label={t("sourceFormFieldsExtended.qbRealmId")}
@@ -150,6 +154,7 @@ export function QuickBooksFields<F extends ConnectionForm>({
       <FieldGroup>
         <FormField
           section="authentication"
+          docs="sources/#quickbooks"
           help={t("sourceFormFieldsExtended.qbRefreshTokenHint")}
           size="medium"
         >

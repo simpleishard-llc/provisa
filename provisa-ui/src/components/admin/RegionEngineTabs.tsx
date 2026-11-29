@@ -221,6 +221,7 @@ function EngineForm({
       <FormIdentifiers>
         <FormField
           size="medium"
+          docs="regions/#admin-federation"
           help={t("federationRegions.storeHelp")}
           hint={
             sharedWith.length
@@ -231,7 +232,11 @@ function EngineForm({
           <TextInput label={t("federationRegions.store")} value={storeId} disabled />
         </FormField>
       </FormIdentifiers>
-      <FormField size="medium" help={t("federationRegions.kindHelp")}>
+      <FormField
+        size="medium"
+        docs="regions/#admin-federation"
+        help={t("federationRegions.kindHelp")}
+      >
         <Select
           label={t("federationRegions.kind")}
           required
@@ -244,7 +249,7 @@ function EngineForm({
           data-testid={`${testId}-kind-input`}
         />
       </FormField>
-      <FormField size="long" help={t("federationRegions.urlHelp")}>
+      <FormField size="long" docs="regions/#admin-federation" help={t("federationRegions.urlHelp")}>
         <TextInput
           label={t("federationRegions.url")}
           required

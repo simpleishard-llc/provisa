@@ -82,7 +82,11 @@ export function LibraryAddForm({
         />
       </FormField>
       {mode === "file" ? (
-        <FormField help={t("referenceLibrary.fileHelp")} size="long">
+        <FormField
+          docs="admin/#tags-library-sections-and-objects"
+          help={t("referenceLibrary.fileHelp")}
+          size="long"
+        >
           <FileInput
             label={t("referenceLibrary.file")}
             data-testid="reflib-add-file"
@@ -93,7 +97,11 @@ export function LibraryAddForm({
           />
         </FormField>
       ) : (
-        <FormField help={t("referenceLibrary.urlBackgroundHelp")} size="long">
+        <FormField
+          docs="admin/#tags-library-sections-and-objects"
+          help={t("referenceLibrary.urlBackgroundHelp")}
+          size="long"
+        >
           <TextInput
             label={t("referenceLibrary.url")}
             data-testid="reflib-add-url"
@@ -103,7 +111,11 @@ export function LibraryAddForm({
           />
         </FormField>
       )}
-      <FormField help={t("referenceLibrary.readersHelp")} size="long">
+      <FormField
+        docs="admin/#tags-library-sections-and-objects"
+        help={t("referenceLibrary.readersHelp")}
+        size="long"
+      >
         <MultiSelect
           label={t("referenceLibrary.fieldReaders")}
           data-testid="reflib-add-domains"

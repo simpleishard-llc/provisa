@@ -9,7 +9,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, type Ref } from "react";
 import { X } from "lucide-react";
 import { ActionIcon, Group, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -42,6 +42,7 @@ export function FilterInput({
   placeholder,
   testId = "filter-input",
   remember,
+  inputRef,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -51,6 +52,8 @@ export function FilterInput({
   /** The name it is remembered under on its page, where two of a page's boxes share a test id;
    * false where the page keeps its own search. */
   remember?: string | false;
+  /** The box itself, for a page that moves the focus to it (the ERD over its node cap). */
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const { t } = useTranslation();
   const key =
@@ -73,6 +76,7 @@ export function FilterInput({
       {/* REQ-2143: every page search reads the web-search syntax (lib/searchItems.ts). */}
       <Tip text={t("filterInput.syntaxHint")} position="bottom-start">
         <TextInput
+          ref={inputRef}
           type="search"
           aria-label={placeholder ?? t("filterInput.filter")}
           placeholder={placeholder}

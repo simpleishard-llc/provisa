@@ -192,7 +192,11 @@ export function CalendarCreateModal({
         </FormField>
         {baseSystem === "fiscal" && (
           <>
-            <FormField size="medium" help={t("tableEditForm.calFiscalAnchorHelp")}>
+            <FormField
+              size="medium"
+              docs="configuration/#views-on-a-calendar"
+              help={t("tableEditForm.calFiscalAnchorHelp")}
+            >
               <Select
                 label={t("tableEditForm.calFiscalAnchorMonthLabel")}
                 data-testid="calendar-fiscal-month"
@@ -216,7 +220,11 @@ export function CalendarCreateModal({
           </>
         )}
         {baseSystem === "retail_445" && (
-          <FormField size="medium" help={t("tableEditForm.calRetailAnchorHelp")}>
+          <FormField
+            size="medium"
+            docs="configuration/#views-on-a-calendar"
+            help={t("tableEditForm.calRetailAnchorHelp")}
+          >
             <DateInput
               label={t("tableEditForm.calRetailAnchorLabel")}
               required
@@ -239,7 +247,11 @@ export function CalendarCreateModal({
             comboboxProps={{ withinPortal: true }}
           />
         </FormField>
-        <FormField size="short" help={t("tableEditForm.calDayCloseHelp")}>
+        <FormField
+          size="short"
+          docs="configuration/#views-on-a-calendar"
+          help={t("tableEditForm.calDayCloseHelp")}
+        >
           <TimeInput
             label={t("tableEditForm.calDayCloseLabel")}
             data-testid="calendar-day-close"
@@ -258,7 +270,11 @@ export function CalendarCreateModal({
             allowDeselect={false}
           />
         </FormField>
-        <FormField size="long" help={t("tableEditForm.calWeekendHelp")}>
+        <FormField
+          size="long"
+          docs="configuration/#views-on-a-calendar"
+          help={t("tableEditForm.calWeekendHelp")}
+        >
           <MultiSelect
             label={t("tableEditForm.calWeekendLabel")}
             data-testid="calendar-weekend"
@@ -269,7 +285,11 @@ export function CalendarCreateModal({
             clearable
           />
         </FormField>
-        <FormField size="long" help={t("tableEditForm.calHolidaysHelp")}>
+        <FormField
+          size="long"
+          docs="configuration/#views-on-a-calendar"
+          help={t("tableEditForm.calHolidaysHelp")}
+        >
           <DatePickerInput
             type="multiple"
             label={t("tableEditForm.calHolidaysLabel")}

@@ -199,7 +199,7 @@ export function JdbcSourceFields({
           />
         </FormField>
       </FieldGroup>
-      <FormField size="medium" help={t("jdbcSourceFields.dialectHelp")}>
+      <FormField size="medium" docs="sources/#jdbc" help={t("jdbcSourceFields.dialectHelp")}>
         <Select
           required
           searchable

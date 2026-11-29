@@ -245,7 +245,11 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
     <PanelBody>
       <FormLayout>
         {/* What is being modelled decides the fields that follow, so it comes first. */}
-        <FormField size="medium" help={t("modelingForm.kindHelp")}>
+        <FormField
+          size="medium"
+          docs="modeling/#what-entities-and-facts-are"
+          help={t("modelingForm.kindHelp")}
+        >
           <Input.Wrapper label={t("modelingForm.kindLabel")}>
             <SegmentedControl
               // The width of its field, so its label stands above it as a box's does.
@@ -267,7 +271,11 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
             </Alert>
           </FormField>
         )}
-        <FormField size="medium" help={t("modelingForm.nameHelp")}>
+        <FormField
+          size="medium"
+          docs="modeling/#the-model-form-admin-ui"
+          help={t("modelingForm.nameHelp")}
+        >
           <TextInput
             label={t("modelingForm.nameLabel")}
             required
@@ -277,7 +285,11 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
             data-testid="modeling-name"
           />
         </FormField>
-        <FormField size="long" help={t("modelingForm.sourceHelp")}>
+        <FormField
+          size="long"
+          docs="modeling/#the-model-form-admin-ui"
+          help={t("modelingForm.sourceHelp")}
+        >
           <Select
             label={t("modelingForm.sourceLabel")}
             required
@@ -290,7 +302,11 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
             data-testid="modeling-source"
           />
         </FormField>
-        <FormField size="medium" help={t("modelingForm.domainHelp")}>
+        <FormField
+          size="medium"
+          docs="modeling/#the-model-form-admin-ui"
+          help={t("modelingForm.domainHelp")}
+        >
           <Select
             label={t("modelingForm.domainLabel")}
             required
@@ -305,6 +321,7 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
           <>
             <FormField
               size="long"
+              docs="modeling/#entity-fields"
               help={t("modelingForm.keyHelp")}
               hint={t("modelingForm.keyHint")}
             >
@@ -321,7 +338,11 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
                 data-testid="modeling-key"
               />
             </FormField>
-            <FormField size="long" help={t("modelingForm.attributesHelp")}>
+            <FormField
+              size="long"
+              docs="modeling/#entity-fields"
+              help={t("modelingForm.attributesHelp")}
+            >
               <MultiSelect
                 label={t("modelingForm.attributesLabel")}
                 searchable
@@ -363,6 +384,7 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
           <>
             <FormField
               size="long"
+              docs="modeling/#fact-fields"
               help={t("modelingForm.grainHelp")}
               hint={t("modelingForm.keyHint")}
             >
@@ -381,6 +403,7 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
             </FormField>
             <FormField
               size="long"
+              docs="modeling/#measures-and-aggregations"
               help={t("modelingForm.measuresHelp")}
               hint={t("modelingForm.measuresHint")}
             >
@@ -421,6 +444,7 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
               <Input.Label component="div">
                 <FieldLabel
                   text={t("modelingForm.dimensionsLabel")}
+                  docs="modeling/#fact-fields"
                   help={t("modelingForm.dimensionsHelp")}
                 />
               </Input.Label>

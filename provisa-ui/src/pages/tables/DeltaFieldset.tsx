@@ -44,7 +44,11 @@ export function DeltaFieldset({ editingTable, setEditingTable, part }: DeltaFiel
   // The tick sits with the form's other ticks; its settings are a section that shows once it is
   // ticked. `part` lets a form place the two; without it both render together.
   const tick = (
-    <FormField size="short" help={t("tableEditForm.delta.enableHelp")}>
+    <FormField
+      size="short"
+      docs="configuration/#materialized-views"
+      help={t("tableEditForm.delta.enableHelp")}
+    >
       <Checkbox
         label={t("tableEditForm.delta.enable")}
         checked={delta !== null}
@@ -107,7 +111,11 @@ export function DeltaFieldset({ editingTable, setEditingTable, part }: DeltaFiel
                 />
               </FormField>
             )}
-            <FormField help={t("tableEditForm.delta.rebuildEveryHelp")} size="short">
+            <FormField
+              docs="configuration/#materialized-views"
+              help={t("tableEditForm.delta.rebuildEveryHelp")}
+              size="short"
+            >
               <NumberInput
                 label={t("tableEditForm.delta.rebuildEvery")}
                 value={delta.rebuildEvery ?? undefined}
@@ -116,7 +124,11 @@ export function DeltaFieldset({ editingTable, setEditingTable, part }: DeltaFiel
                 data-testid="delta-rebuild-every"
               />
             </FormField>
-            <FormField help={t("tableEditForm.delta.queryHelp")} size="full">
+            <FormField
+              docs="configuration/#materialized-views"
+              help={t("tableEditForm.delta.queryHelp")}
+              size="full"
+            >
               <Textarea
                 label={t("tableEditForm.delta.query")}
                 value={delta.query ?? ""}

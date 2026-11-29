@@ -657,7 +657,11 @@ export function DiscoverScopeForm({
           />
         </FormField>
         <FormChecks>
-          <FormField size="long" help={t("discoverDialog.sameAsSourceHelp")}>
+          <FormField
+            size="long"
+            docs="admin/#relationship-discovery"
+            help={t("discoverDialog.sameAsSourceHelp")}
+          >
             <Checkbox
               label={t("discoverDialog.sameAsSource")}
               checked={sameAsSource}

@@ -148,7 +148,11 @@ export function AddRelationshipForm({
                 data-testid="rel-form-target-column"
               />
             </FormField>
-            <FormField size="medium" help={t("addRelationshipForm.resolverHelp")}>
+            <FormField
+              size="medium"
+              docs="code-sources/#code-resolvers"
+              help={t("addRelationshipForm.resolverHelp")}
+            >
               <Select
                 label={t("addRelationshipForm.resolverLabel")}
                 placeholder={t("addRelationshipForm.selectPlaceholder")}

@@ -446,7 +446,11 @@ export function TeamPage() {
       </FormField>
       {/* REQ-1594/REQ-1595: who the link admits, and what it gives them: both are answered
                   about the invitation as a whole, not per invitee. */}
-      <FormField size="short" help={t("teamPage.expiresDesc")}>
+      <FormField
+        size="short"
+        docs="security/#expiring-and-unused-grants"
+        help={t("teamPage.expiresDesc")}
+      >
         <NumberInput
           label={t("teamPage.expiresLabel")}
           min={1}
@@ -457,7 +461,11 @@ export function TeamPage() {
           data-testid="team-invite-expires-days"
         />
       </FormField>
-      <FormField size="medium" help={t("teamPage.envPolicyDesc")}>
+      <FormField
+        size="medium"
+        docs="access-model/#roles-per-environment"
+        help={t("teamPage.envPolicyDesc")}
+      >
         <Select
           label={t("teamPage.envPolicyLabel")}
           data={[
@@ -483,7 +491,11 @@ export function TeamPage() {
         </FormField>
       )}
       <FormChecks>
-        <FormField size="long" help={t("teamPage.openLinkDesc")}>
+        <FormField
+          size="long"
+          docs="security/#grants-by-email-address"
+          help={t("teamPage.openLinkDesc")}
+        >
           <Switch
             label={t("teamPage.openLinkLabel")}
             checked={openLink}

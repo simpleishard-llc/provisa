@@ -72,7 +72,7 @@ export function ImportOntologyDialog({
       data-testid="ontology-import-dialog"
     >
       <FormLayout>
-        <FormField size="long" help={t("ontologyImport.fileHelp")}>
+        <FormField size="long" docs="integrations/#import" help={t("ontologyImport.fileHelp")}>
           <FileInput
             label={t("ontologyImport.file")}
             accept={ONTOLOGY_ACCEPT}
@@ -83,7 +83,7 @@ export function ImportOntologyDialog({
             data-testid="ontology-import-file"
           />
         </FormField>
-        <FormField size="medium" help={t("ontologyImport.formatHelp")}>
+        <FormField size="medium" docs="integrations/#import" help={t("ontologyImport.formatHelp")}>
           <Select
             label={t("ontologyImport.format")}
             placeholder={t("ontologyImport.formatFromName")}
@@ -99,7 +99,7 @@ export function ImportOntologyDialog({
           />
         </FormField>
         {domainsEnabled && (
-          <FormField size="long" help={t("ontologyImport.domainsHelp")}>
+          <FormField size="long" docs="integrations/#import" help={t("ontologyImport.domainsHelp")}>
             <MultiSelect
               label={t("ontologyImport.domains")}
               options={domainOptions}

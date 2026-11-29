@@ -203,7 +203,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
               />
             </FormField>
           )}
-          <FormField size="medium" help={t("codeSourceFields.originHint")}>
+          <FormField
+            size="medium"
+            docs="code-sources/#where-the-code-comes-from"
+            help={t("codeSourceFields.originHint")}
+          >
             <Select
               label={t("codeSourceFields.origin")}
               data={[
@@ -363,7 +367,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
 
         {origin === "directory" && (
           <FieldGroup>
-            <FormField size="long" help={t("codeSourceFields.directoryHint")}>
+            <FormField
+              size="long"
+              docs="code-sources/#where-the-code-comes-from"
+              help={t("codeSourceFields.directoryHint")}
+            >
               <TextInput
                 required
                 label={t("codeSourceFields.directory")}
@@ -379,7 +387,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
         {origin === "entered" && (
           // The code takes a row of its own, its dependency list beneath it.
           <FieldGroup row>
-            <FormField size="full" help={t("codeSourceFields.codeHint")}>
+            <FormField
+              size="full"
+              docs="code-sources/#where-the-code-comes-from"
+              help={t("codeSourceFields.codeHint")}
+            >
               <CodeEditorField
                 required
                 label={t("codeSourceFields.code")}
@@ -389,7 +401,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
                 data-testid="code-source"
               />
             </FormField>
-            <FormField size="long" help={t(`codeSourceFields.dependenciesHint_${type}`)}>
+            <FormField
+              size="long"
+              docs="code-sources/#installing-dependencies"
+              help={t(`codeSourceFields.dependenciesHint_${type}`)}
+            >
               <Textarea
                 label={t("codeSourceFields.dependencies")}
                 placeholder={t(`codeSourceFields.dependenciesPlaceholder_${type}`)}
@@ -420,6 +436,7 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
         <FieldGroup>
           <FormField
             size="medium"
+            docs="code-sources/#installing-dependencies"
             help={t("codeSourceFields.lockfileHint", { names: LOCKFILES[type].join(", ") })}
           >
             <FileInput
@@ -444,7 +461,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
         </FieldGroup>
 
         <FieldGroup>
-          <FormField size="long" help={t("codeSourceFields.secretsHint")}>
+          <FormField
+            size="long"
+            docs="code-sources/#secrets"
+            help={t("codeSourceFields.secretsHint")}
+          >
             <MultiSelect
               label={t("codeSourceFields.secrets")}
               placeholder={declared.length ? undefined : t("codeSourceFields.secretsPlaceholder")}
@@ -457,7 +478,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
               data-testid="code-secrets"
             />
           </FormField>
-          <FormField size="short" help={t("codeSourceFields.llmCapHint")}>
+          <FormField
+            size="short"
+            docs="code-sources/#metering"
+            help={t("codeSourceFields.llmCapHint")}
+          >
             <NumberInput
               label={t("codeSourceFields.llmCap")}
               placeholder={t("codeSourceFields.llmCapPlaceholder")}
@@ -469,7 +494,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
               data-testid="code-llm-cap"
             />
           </FormField>
-          <FormField size="short" help={t("codeSourceFields.workersHint")}>
+          <FormField
+            size="short"
+            docs="code-sources/#workers"
+            help={t("codeSourceFields.workersHint")}
+          >
             <NumberInput
               label={t("codeSourceFields.workers")}
               min={1}
@@ -484,7 +513,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
         {/* A connector's source shows each value its code requires instead. */}
         {!fields.code_connector && (
           <FieldGroup>
-            <FormField size="long" help={t("codeSourceFields.settingsHint")}>
+            <FormField
+              size="long"
+              docs="code-sources/#build"
+              help={t("codeSourceFields.settingsHint")}
+            >
               <Textarea
                 label={t("codeSourceFields.settings")}
                 placeholder={"region = eu-west\nthreshold = 0.8"}
@@ -504,6 +537,7 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
           <FieldGroup>
             <FormField
               size="medium"
+              docs="code-sources/#where-the-code-comes-from"
               help={t(
                 go
                   ? "codeSourceFields.entryGoHint"

@@ -529,7 +529,11 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         />
       </FormField>
       <FormChecks>
-        <FormField help={t("tagCitations.requiresCitationDesc")} size="medium">
+        <FormField
+          docs="admin/#tags-library-sections-and-objects"
+          help={t("tagCitations.requiresCitationDesc")}
+          size="medium"
+        >
           <Switch
             label={t("tagCitations.requiresCitationLabel")}
             checked={formRequiresCitation}
@@ -537,7 +541,11 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
             data-testid="tags-requires-citation"
           />
         </FormField>
-        <FormField help={t("tagsTab.requiredDesc")} size="medium">
+        <FormField
+          docs="admin/#tags-library-sections-and-objects"
+          help={t("tagsTab.requiredDesc")}
+          size="medium"
+        >
           <Switch
             label={t("tagsTab.requiredLabel")}
             checked={formRequired}

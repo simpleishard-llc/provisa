@@ -1012,7 +1012,7 @@ export function GlossaryTab() {
             />
           </FormField>
           {domainsEnabled && (
-            <FormField size="long" help={t("glossaryTab.domainsHint")}>
+            <FormField size="long" docs="ontology/#concepts" help={t("glossaryTab.domainsHint")}>
               <MultiSelect
                 label={t("glossaryTab.domainsLabel")}
                 data={addDomainOptions}

@@ -237,7 +237,7 @@ export function ServerLimitsCard() {
       </Text>
       <Stack gap="sm">
         <FormLayout>
-          <FormField help={t("adminPage.rowLimitHint")} size="short">
+          <FormField docs="admin/#runtime-settings" help={t("adminPage.rowLimitHint")} size="short">
             <TextInput
               label={t("adminPage.rowLimit")}
               value={rowLimit}
@@ -250,7 +250,11 @@ export function ServerLimitsCard() {
               data-testid="limit-default-row-limit"
             />
           </FormField>
-          <FormField help={t("adminPage.requestTimeoutDefaultHint")} size="short">
+          <FormField
+            docs="admin/#runtime-settings"
+            help={t("adminPage.requestTimeoutDefaultHint")}
+            size="short"
+          >
             <TextInput
               label={t("adminPage.requestTimeoutDefault")}
               value={def}
@@ -332,7 +336,11 @@ export function RedirectSettingsCard() {
         {t("adminPage.redirect")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.defaultThresholdHint")} size="short">
+        <FormField
+          docs="admin/#runtime-settings"
+          help={t("adminPage.defaultThresholdHint")}
+          size="short"
+        >
           <NumberInput
             label={t("adminPage.defaultThreshold")}
             value={settings.redirect.threshold}
@@ -348,7 +356,11 @@ export function RedirectSettingsCard() {
             allowDeselect={false}
           />
         </FormField>
-        <FormField help={t("adminPage.presignedUrlTtlHint")} size="short">
+        <FormField
+          docs="admin/#object-storage"
+          help={t("adminPage.presignedUrlTtlHint")}
+          size="short"
+        >
           <NumberInput
             label={t("adminPage.presignedUrlTtl")}
             value={settings.redirect.ttl}
@@ -356,7 +368,7 @@ export function RedirectSettingsCard() {
           />
         </FormField>
         <FormChecks>
-          <FormField help={t("adminPage.enabledHint")} size="short">
+          <FormField docs="admin/#object-storage" help={t("adminPage.enabledHint")} size="short">
             <Checkbox
               label={t("adminPage.enabled")}
               checked={settings.redirect.enabled}
@@ -388,7 +400,11 @@ export function ApolloSubgraphCard() {
         {t("adminPage.apolloSubgraph")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.apolloSubgraphRoleHint")} size="medium">
+        <FormField
+          docs="integrations/#apollo-federation"
+          help={t("adminPage.apolloSubgraphRoleHint")}
+          size="medium"
+        >
           <Select
             label={t("adminPage.apolloSubgraphRole")}
             data={roles.map((r) => r.id)}
@@ -398,7 +414,11 @@ export function ApolloSubgraphCard() {
             data-testid="apollo-subgraph-role"
           />
         </FormField>
-        <FormField help={t("adminPage.apolloSubgraphNameHint")} size="medium">
+        <FormField
+          docs="integrations/#apollo-federation"
+          help={t("adminPage.apolloSubgraphNameHint")}
+          size="medium"
+        >
           <TextInput
             label={t("adminPage.apolloSubgraphName")}
             value={settings.federation.subgraph_name}
@@ -406,7 +426,11 @@ export function ApolloSubgraphCard() {
           />
         </FormField>
         <FormChecks>
-          <FormField help={t("adminPage.apolloSubgraphEnabledHint")} size="long">
+          <FormField
+            docs="integrations/#apollo-federation"
+            help={t("adminPage.apolloSubgraphEnabledHint")}
+            size="long"
+          >
             <Checkbox
               label={t("adminPage.apolloSubgraphEnabled")}
               checked={settings.federation.enabled}
@@ -441,7 +465,11 @@ export function NameClashPolicyCard() {
         {t("adminPage.nameClashPolicyTitle")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.nameClashPolicyHint")} size="medium">
+        <FormField
+          docs="configuration/#naming-rules"
+          help={t("adminPage.nameClashPolicyHint")}
+          size="medium"
+        >
           <Select
             label={t("adminPage.nameClashPolicy")}
             data={policies}
@@ -478,7 +506,11 @@ export function NamingConventionsCard() {
         {t("adminPage.naming")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.namingConventionHint")} size="medium">
+        <FormField
+          docs="configuration/#naming-convention"
+          help={t("adminPage.namingConventionHint")}
+          size="medium"
+        >
           <Select
             label={t("adminPage.namingConvention")}
             data={conventionData}
@@ -489,7 +521,11 @@ export function NamingConventionsCard() {
             allowDeselect={false}
           />
         </FormField>
-        <FormField help={t("adminPage.sqlNamingConventionHint")} size="medium">
+        <FormField
+          docs="configuration/#naming-convention"
+          help={t("adminPage.sqlNamingConventionHint")}
+          size="medium"
+        >
           <Select
             label={t("adminPage.sqlNamingConvention")}
             data={conventionData}
@@ -501,7 +537,11 @@ export function NamingConventionsCard() {
           />
         </FormField>
         <FormChecks>
-          <FormField help={t("adminPage.domainPrefixHint")} size="long">
+          <FormField
+            docs="configuration/#domain-prefix"
+            help={t("adminPage.domainPrefixHint")}
+            size="long"
+          >
             <Checkbox
               label={t("adminPage.domainPrefix")}
               checked={settings.naming.domain_prefix ?? false}
@@ -569,7 +609,11 @@ export function DomainModeCard({ onApplied }: { onApplied?: () => void }) {
           {t("adminPage.domainMode")}
         </Title>
         <FormLayout>
-          <FormField help={t("adminPage.domainModeHint")} size="medium">
+          <FormField
+            docs="configuration/#domains"
+            help={t("adminPage.domainModeHint")}
+            size="medium"
+          >
             <Select
               label={t("adminPage.domainMode")}
               // Two states, because there are only two: every table carries a domain, or none does.
@@ -627,7 +671,11 @@ export function OrgProcessingCards() {
         {t("adminPage.sampling")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.defaultSampleSizeHint")} size="short">
+        <FormField
+          docs="sources/#data-profiler"
+          help={t("adminPage.defaultSampleSizeHint")}
+          size="short"
+        >
           <NumberInput
             label={t("adminPage.defaultSampleSize")}
             data-testid="org-sample-size"
@@ -646,7 +694,7 @@ export function OrgProcessingCards() {
         {t("adminPage.graphqlRemote")}
       </Title>
       <FormLayout>
-        <FormField help={t("adminPage.maxRowsHint")} size="short">
+        <FormField docs="sources/#data-profiler" help={t("adminPage.maxRowsHint")} size="short">
           <NumberInput
             label={t("adminPage.maxRows")}
             data-testid="org-remote-max-rows"
@@ -688,7 +736,11 @@ export function FederationSettingsCards() {
               {t("adminPage.cdc")}
             </Title>
             <FormLayout>
-              <FormField help={t("adminPage.consumerGroupIdHint")} size="medium">
+              <FormField
+                docs="sources/#kafka-sources"
+                help={t("adminPage.consumerGroupIdHint")}
+                size="medium"
+              >
                 <TextInput
                   label={t("adminPage.consumerGroupId")}
                   placeholder={t("adminPage.consumerGroupIdPlaceholder")}
@@ -709,7 +761,11 @@ export function FederationSettingsCards() {
               {t("adminPage.graphqlRemote")}
             </Title>
             <FormLayout>
-              <FormField help={t("adminPage.maxObjectDepthHint")} size="short">
+              <FormField
+                docs="admin/#runtime-settings"
+                help={t("adminPage.maxObjectDepthHint")}
+                size="short"
+              >
                 <NumberInput
                   label={t("adminPage.maxObjectDepth")}
                   min={1}
@@ -725,7 +781,11 @@ export function FederationSettingsCards() {
                   }
                 />
               </FormField>
-              <FormField help={t("adminPage.maxListDepthHint")} size="short">
+              <FormField
+                docs="admin/#runtime-settings"
+                help={t("adminPage.maxListDepthHint")}
+                size="short"
+              >
                 <NumberInput
                   label={t("adminPage.maxListDepth")}
                   min={1}
@@ -741,7 +801,11 @@ export function FederationSettingsCards() {
                   }
                 />
               </FormField>
-              <FormField help={t("adminPage.maxListItemsHint")} size="short">
+              <FormField
+                docs="admin/#runtime-settings"
+                help={t("adminPage.maxListItemsHint")}
+                size="short"
+              >
                 <NumberInput
                   label={t("adminPage.maxListItems")}
                   min={1}

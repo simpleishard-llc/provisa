@@ -24,7 +24,14 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Group, Loader, Text, useComputedColorScheme, type FloatingPosition } from "@mantine/core";
+import {
+  Group,
+  Loader,
+  Stack,
+  Text,
+  useComputedColorScheme,
+  type FloatingPosition,
+} from "@mantine/core";
 import type { CyInstance } from "../graph/cytoscape-types";
 import { TIP_MAX_WIDTH, TipSurface } from "../Tip";
 import { arrangeLayered, nodesWithEdges, placeIsolatedGrid } from "./arrange";
@@ -50,6 +57,7 @@ import {
   type GraphFilter,
   type Neighbourhood,
 } from "./marks";
+import { GRAPH_NODE_CAP, graphNodeCount } from "./cap";
 import { graphElements, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
 import { GROUPED_ELK_LAYOUT } from "./presets";
@@ -158,6 +166,9 @@ export interface ProvisaGraphProps {
   overlay?: ReactNode;
   /** One line of help under the canvas. */
   hint?: string;
+  /** REQ-2368: caps the graph at GRAPH_NODE_CAP nodes. Holding more, it is not drawn and the canvas
+   * shows this instead: the view's words, from the count and the cap, and its ways down. */
+  overCap?: (count: number, cap: number) => ReactNode;
 }
 
 /** How long a card stays once the pointer leaves its node: time to reach the card's links. */
@@ -205,7 +216,45 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
 const NO_IDS: string[] = [];
 const NO_GROUPS: ReadonlySet<string> = new Set();
 
-export function ProvisaGraph({
+/** REQ-2368: the graph, or -- capped and holding more nodes than GRAPH_NODE_CAP -- its header over
+ * a canvas that draws nothing and says so. The library is never started for a graph over the cap. */
+export function ProvisaGraph({ overCap, ...props }: ProvisaGraphProps) {
+  const count = graphNodeCount(props.graph);
+  if (overCap === undefined || count <= GRAPH_NODE_CAP) return <GraphCanvas {...props} />;
+  return (
+    <OverCap testId={props.testId} header={props.header} count={count}>
+      {overCap(count, GRAPH_NODE_CAP)}
+    </OverCap>
+  );
+}
+
+function OverCap({
+  testId,
+  header,
+  count,
+  children,
+}: Pick<ProvisaGraphProps, "testId" | "header"> & { count: number; children: ReactNode }) {
+  const isDark = useComputedColorScheme("dark") === "dark";
+  return (
+    <div className="pg-root" data-testid={testId}>
+      {header && <div className="pg-header">{header}</div>}
+      <div className="pg-stage" style={{ ["--pg-canvas" as string]: graphTokens(isDark).canvas }}>
+        <div
+          className="pg-over-cap"
+          role="status"
+          data-testid={`${testId}-over-cap`}
+          data-count={count}
+        >
+          <Stack gap="sm" maw={480}>
+            {children}
+          </Stack>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GraphCanvas({
   graph,
   preset,
   lanes,
@@ -240,7 +289,7 @@ export function ProvisaGraph({
   header,
   overlay,
   hint,
-}: ProvisaGraphProps) {
+}: Omit<ProvisaGraphProps, "overCap">) {
   const { t } = useTranslation();
   const isDark = useComputedColorScheme("dark") === "dark";
   const tokens = graphTokens(isDark);

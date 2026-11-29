@@ -160,7 +160,11 @@ function DiscoverHints({
             data-testid="discover-kafka-registry-url"
           />
         </FormField>
-        <FormField size="long" help={t("schemaDiscovery.kafkaBootstrapServersDescription")}>
+        <FormField
+          size="long"
+          docs="sources/#kafka-sources"
+          help={t("schemaDiscovery.kafkaBootstrapServersDescription")}
+        >
           <TextInput
             label={t("schemaDiscovery.kafkaBootstrapServers")}
             value={hints.bootstrap_servers ?? ""}

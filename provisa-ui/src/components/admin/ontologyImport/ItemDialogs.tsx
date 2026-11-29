@@ -70,7 +70,11 @@ export function EditItemDialog({
     >
       <FormLayout>
         <FormIdentifiers>
-          <FormField size="medium" help={t("ontologyImport.renameHelp")}>
+          <FormField
+            size="medium"
+            docs="integrations/#the-review-screen"
+            help={t("ontologyImport.renameHelp")}
+          >
             <TextInput
               label={t("ontologyImport.name")}
               value={name}
@@ -215,7 +219,11 @@ export function AddAlignmentDialog({
           />
         </FormField>
         {relType !== "SAME_AS" && (
-          <FormField size="long" help={t("ontologyImport.directionHelp")}>
+          <FormField
+            size="long"
+            docs="integrations/#the-review-screen"
+            help={t("ontologyImport.directionHelp")}
+          >
             <Select
               label={t("ontologyImport.direction")}
               data={[

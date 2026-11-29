@@ -88,6 +88,7 @@ function DownloadFields({ form, setForm }: Omit<Props, "creating">) {
   return (
     <FormField
       size="long"
+      docs="sources/#file-based"
       help={t(
         multitenancy
           ? "sourceFormFields.downloadFromHintRemote"
@@ -115,7 +116,7 @@ function DraftTableFields({ form, setForm }: Omit<Props, "creating">) {
     .map((d) => ({ value: d.id, label: d.id }));
   return (
     <>
-      <FormField size="long" help={t("sourceFormFields.draftTableHint")}>
+      <FormField size="long" docs="sources/#file-based" help={t("sourceFormFields.draftTableHint")}>
         <Checkbox
           label={t("sourceFormFields.draftTable")}
           checked={draft}

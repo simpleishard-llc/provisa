@@ -55,6 +55,7 @@ export function OffPeakWindowFields({
           as they are for a single box. */}
       <FormField
         size="medium"
+        docs="replicas/#freshness"
         help={windowHelp ?? t("tableEditForm.offPeakWindowHelp")}
         hint={windowHint ?? t("sourceFormFieldsExtended.offPeakWindowHint")}
         data-testid="off-peak-window"
@@ -80,7 +81,7 @@ export function OffPeakWindowFields({
           </Group>
         </Input.Wrapper>
       </FormField>
-      <FormField help={t("tableEditForm.offPeakTzHelp")} size="medium">
+      <FormField docs="replicas/#freshness" help={t("tableEditForm.offPeakTzHelp")} size="medium">
         <Select
           label={t("tableEditForm.offPeakTzLabel")}
           data={IANA_TIME_ZONES}

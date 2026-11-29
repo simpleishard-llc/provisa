@@ -349,7 +349,11 @@ function ReadersTab({
 
   return (
     <FormLayout>
-      <FormField help={t("referenceLibrary.readersHelp")} size="long">
+      <FormField
+        docs="admin/#tags-library-sections-and-objects"
+        help={t("referenceLibrary.readersHelp")}
+        size="long"
+      >
         <MultiSelect
           label={t("referenceLibrary.fieldReaders")}
           data-testid="reflib-domains"

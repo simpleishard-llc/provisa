@@ -33,7 +33,11 @@ export function SessionValuesField({
   return (
     <FormLayout data-testid="role-session-values">
       <FormField size="full">
-        <FieldLabel text={t("roleSessionValues.label")} help={t("roleSessionValues.help")} />
+        <FieldLabel
+          text={t("roleSessionValues.label")}
+          docs="security/#how-a-request-names-roles"
+          help={t("roleSessionValues.help")}
+        />
       </FormField>
       {rows.map((row, i) => (
         // One entry of the list: its boxes keep their widths and carry no label of their own, so

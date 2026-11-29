@@ -406,7 +406,11 @@ export function ClassificationKindsTab({
         </FormField>
       )}
       <FormChecks>
-        <FormField help={t("classificationKinds.sensitiveHint")} size="medium">
+        <FormField
+          docs="security/#sensitive-column-coverage"
+          help={t("classificationKinds.sensitiveHint")}
+          size="medium"
+        >
           <Switch
             label={t("classificationKinds.sensitive")}
             checked={draft.sensitive}

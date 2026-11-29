@@ -124,6 +124,7 @@ function TableFields({ value, onChange }: { value: TablePick; onChange: (v: Tabl
       </FormField>
       <ChoiceField
         label={t("findTerms.tableDomain")}
+        docs="ontology/#finding-terms-in-documents-and-tables"
         help={t("findTerms.tableDomainHelp")}
         required
         testId="find-terms-table-domain"
@@ -133,6 +134,7 @@ function TableFields({ value, onChange }: { value: TablePick; onChange: (v: Tabl
       />
       <ChoiceField
         label={t("findTerms.table")}
+        docs="ontology/#finding-terms-in-documents-and-tables"
         help={t("findTerms.tableHelp")}
         required
         testId="find-terms-table"
@@ -146,6 +148,7 @@ function TableFields({ value, onChange }: { value: TablePick; onChange: (v: Tabl
       />
       <ChoiceField
         label={t(terms ? "findTerms.termColumn" : "findTerms.idColumn")}
+        docs="ontology/#finding-terms-in-documents-and-tables"
         help={t(terms ? "findTerms.termColumnHelp" : "findTerms.idColumnHelp")}
         required
         testId={terms ? "find-terms-term-column" : "find-terms-id-column"}
@@ -156,6 +159,7 @@ function TableFields({ value, onChange }: { value: TablePick; onChange: (v: Tabl
       />
       <ChoiceField
         label={t(terms ? "findTerms.definitionColumn" : "findTerms.textColumn")}
+        docs="ontology/#finding-terms-in-documents-and-tables"
         help={t(terms ? "findTerms.definitionColumnHelp" : "findTerms.textColumnHelp")}
         required
         testId={terms ? "find-terms-definition-column" : "find-terms-text-column"}
@@ -293,7 +297,11 @@ function ScanForm({
         </FormField>
       )}
       {origin === "document" && mode === "library" && (
-        <FormField size="long" help={t("findTerms.documentHelp")}>
+        <FormField
+          size="long"
+          docs="ontology/#finding-terms-in-documents-and-tables"
+          help={t("findTerms.documentHelp")}
+        >
           {documents.length ? (
             <Select
               label={t("findTerms.document")}
@@ -312,7 +320,11 @@ function ScanForm({
         </FormField>
       )}
       {origin === "document" && mode === "file" && (
-        <FormField size="long" help={t("findTerms.fileHelp")}>
+        <FormField
+          size="long"
+          docs="ontology/#finding-terms-in-documents-and-tables"
+          help={t("findTerms.fileHelp")}
+        >
           <FileInput
             label={t("findTerms.file")}
             data-testid="find-terms-file"
@@ -324,7 +336,11 @@ function ScanForm({
         </FormField>
       )}
       {origin === "document" && mode === "url" && (
-        <FormField size="long" help={t("findTerms.urlHelp")}>
+        <FormField
+          size="long"
+          docs="ontology/#finding-terms-in-documents-and-tables"
+          help={t("findTerms.urlHelp")}
+        >
           <TextInput
             label={t("findTerms.url")}
             data-testid="find-terms-url"
@@ -342,7 +358,11 @@ function ScanForm({
         </FormField>
       )}
       {domainsEnabled && (
-        <FormField size="long" help={t("findTerms.domainsHelp")}>
+        <FormField
+          size="long"
+          docs="ontology/#finding-terms-in-documents-and-tables"
+          help={t("findTerms.domainsHelp")}
+        >
           <MultiSelect
             label={t("findTerms.domains")}
             data-testid="find-terms-domains"

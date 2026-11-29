@@ -160,7 +160,12 @@ export function DiscoverModelField({
           />
         </FormField>
       ) : (
-        <FormField size="long" help={t("discoverDialog.modelHelp")} hint={limitsText}>
+        <FormField
+          size="long"
+          docs="admin/#relationship-discovery"
+          help={t("discoverDialog.modelHelp")}
+          hint={limitsText}
+        >
           <Select
             label={t("discoverDialog.model")}
             data={offered}

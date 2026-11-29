@@ -154,7 +154,11 @@ export function EntitlementListForm({
         </FormField>
       )}
       {info !== undefined && (
-        <FormField size="long" help={t("entitlements.form.entriesHelp")}>
+        <FormField
+          size="long"
+          docs="access-model/#grants"
+          help={t("entitlements.form.entriesHelp")}
+        >
           <EntitlementPicker
             label={t("entitlements.form.entriesLabel")}
             kind={info}

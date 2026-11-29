@@ -163,7 +163,11 @@ export function LiveDeliveryFieldset({
           {!isPushSignal && (
             <>
               {wmCols.length > 0 && (
-                <FormField size="medium" help={t("liveDeliveryFieldset.watermarkColumnTooltip")}>
+                <FormField
+                  size="medium"
+                  docs="subscriptions/#polling"
+                  help={t("liveDeliveryFieldset.watermarkColumnTooltip")}
+                >
                   <Select
                     label={t("liveDeliveryFieldset.watermarkColumnLabel")}
                     id="live-delivery-watermark-column"
@@ -185,7 +189,11 @@ export function LiveDeliveryFieldset({
                   />
                 </FormField>
               )}
-              <FormField size="short" help={t("liveDeliveryFieldset.pollIntervalTooltip")}>
+              <FormField
+                size="short"
+                docs="subscriptions/#polling"
+                help={t("liveDeliveryFieldset.pollIntervalTooltip")}
+              >
                 <NumberInput
                   label={t("liveDeliveryFieldset.pollIntervalLabel")}
                   id="live-delivery-poll-interval"

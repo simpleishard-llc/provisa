@@ -107,7 +107,7 @@ export function TableIdentitySection({
             data-testid="table-edit-table"
           />
         </FormField>
-        <FormField help={t("tableEditForm.domainHelp")} size="medium">
+        <FormField docs="configuration/#domains" help={t("tableEditForm.domainHelp")} size="medium">
           {/* REQ-1531: a table's domain is changed here, among the domains the member may
               change; the save needs the right on both the old and the new domain. */}
           <Select
@@ -121,7 +121,11 @@ export function TableIdentitySection({
             data-testid="table-edit-domain"
           />
         </FormField>
-        <FormField help={t("tableEditForm.sqlAliasHelp")} size="medium">
+        <FormField
+          docs="configuration/#aliases"
+          help={t("tableEditForm.sqlAliasHelp")}
+          size="medium"
+        >
           <TextInput
             label={t("tableEditForm.sqlAliasLabel")}
             value={editingTable.alias || ""}
@@ -135,7 +139,11 @@ export function TableIdentitySection({
           />
         </FormField>
       </FormIdentifiers>
-      <FormField help={t("tableEditForm.namingConventionHelp")} size="medium">
+      <FormField
+        docs="configuration/#naming-convention"
+        help={t("tableEditForm.namingConventionHelp")}
+        size="medium"
+      >
         <Select
           label={t("tableEditForm.namingConventionLabel")}
           // REQ-416: the server's conventions; none of its own is the source's.
@@ -219,6 +227,7 @@ export function TableIdentitySection({
         <div>
           <FieldLabel
             text={t("tableEditForm.descriptionLabel")}
+            docs="configuration/#descriptions"
             help={t("tableEditForm.descriptionHelp")}
           />
           <DescriptionField
