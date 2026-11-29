@@ -191,7 +191,7 @@ variable "coordinator_machine_type" {
   default     = "e2-standard-2"
 }
 
-# ── Front door (always-free e2-micro: wake-on-hit + idle-stop) ──────────────────
+# ── Front door (always-free e2-micro: wake-on-hit + idle-suspend) ───────────────
 variable "front_door_machine_type" {
   description = <<-EOT
     Machine type for the front-door proxy VM. e2-micro in us-central1/us-west1/
@@ -204,9 +204,10 @@ variable "front_door_machine_type" {
 
 variable "idle_stop_minutes" {
   description = <<-EOT
-    Minutes of zero traffic across every protocol port before the front door stops
-    the coordinator. The next hit on any port starts it again (~2 min boot); HTTPS
-    surfaces get a waking page, raw TCP clients are held until the listener is up.
+    Minutes of zero traffic across every protocol port before the front door suspends
+    the coordinator (REQ-2006). The next hit on any port resumes it with its servers as
+    they were (a stopped one, after a deploy, is started: a full boot); HTTPS surfaces
+    get a waking page, raw TCP clients are held until the listener is up.
   EOT
   type        = number
   default     = 60

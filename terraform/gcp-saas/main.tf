@@ -597,8 +597,10 @@ resource "google_compute_instance" "coordinator" {
   # Its certificate is read from Secret Manager at boot (secrets.tf).
   depends_on = [google_secret_manager_secret_iam_member.tls_reader]
 
-  # The front door stops/starts this instance; terraform must not "fix" the
-  # resulting TERMINATED state (or flag it as drift) on the next apply.
+  # The front door suspends/resumes this instance (and starts it after a deploy's stop);
+  # terraform must not "fix" the resulting SUSPENDED or TERMINATED state (or flag it as drift)
+  # on the next apply. Suspended it never reboots, so a change to this startup script reaches it
+  # only through a stop and start (REQ-2006).
   desired_status = null
 
   lifecycle {
@@ -658,9 +660,9 @@ resource "google_compute_instance" "coordinator" {
 # ── Front door — always-free e2-micro owning the shared IP ──────────────────────
 # Replaces the passthrough NLB (which cost ~$18/mo in forwarding-rule hours and
 # could never wake a stopped backend). A single-file TCP proxy splices every
-# protocol port to the coordinator, starts it on a hit while it is stopped
-# (HTTPS gets a "waking" page, raw TCP is held until the listener is up), and
-# stops it after idle_stop_minutes of zero traffic. cloud.provisa.dev keeps
+# protocol port to the coordinator, resumes it on a hit while it is suspended (starts it
+# while it is stopped) (HTTPS gets a "waking" page, raw TCP is held until the listener is
+# up), and suspends it after idle_stop_minutes of zero traffic (REQ-2006). cloud.provisa.dev keeps
 # pointing at this same static IP.
 
 resource "google_compute_address" "shared" {
@@ -696,12 +698,14 @@ resource "google_compute_firewall" "front_door_status" {
 resource "google_project_iam_custom_role" "front_door" {
   role_id     = "provisaSaasFrontDoor"
   title       = "Provisa SaaS Front Door"
-  description = "Start/resume/stop/get on compute instances for wake-on-hit and idle-stop."
+  description = "Start/resume/suspend/get on compute instances for wake-on-hit and idle-suspend."
   permissions = [
+    # A coordinator a deploy or an operator stopped is started.
     "compute.instances.start",
-    # The sandbox VM suspends itself when idle; a suspended instance is resumed, never started.
+    # The idle coordinator is suspended (front-door/proxy.py reap_idle), and the sandbox VM
+    # suspends itself; a suspended instance is resumed, never started (REQ-2006).
     "compute.instances.resume",
-    "compute.instances.stop",
+    "compute.instances.suspend",
     "compute.instances.get",
   ]
 }
