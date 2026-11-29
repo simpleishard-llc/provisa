@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: 520081dd-6c74-4018-a75c-29b4baa97a4a
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -35,13 +36,13 @@ const DATA: GlossaryEntries = {
   edges: [{ from_term_id: 1, to_term_id: COUNT, rel_type: "RELATED_TO" }],
 };
 
-let scrolled: ReturnType<typeof vi.fn>;
+let scrolled: ReturnType<typeof vi.fn<(arg?: boolean | ScrollIntoViewOptions) => void>>;
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(JSON.stringify(DATA), { status: 200 })),
   );
-  scrolled = vi.fn();
+  scrolled = vi.fn<(arg?: boolean | ScrollIntoViewOptions) => void>();
   Element.prototype.scrollIntoView = scrolled;
 });
 afterEach(() => vi.unstubAllGlobals());

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: f6a8ff6c-2887-4d78-a1c3-6b8e6e318410
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -57,6 +58,11 @@ const INVITES: OrgInvite[] = Array.from({ length: COUNT }, (_, i) => ({
   expires_at: "2099-01-01T00:00:00Z",
   used_at: null,
   used_by: null,
+  uses: 0,
+  max_uses: 1,
+  env_policy: "none",
+  env_ttl_seconds: null,
+  env_name: null,
 }));
 
 vi.mock("../../../api/admin", async (importOriginal) => ({
