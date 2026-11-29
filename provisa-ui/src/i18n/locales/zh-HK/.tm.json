@@ -5329,7 +5329,6 @@
   "zh-HK/orgsTab.json::orgsTab.empty": "No organizations",
   "zh-HK/orgsTab.json::orgsTab.generateInvite": "Generate Invite Link",
   "zh-HK/orgsTab.json::orgsTab.inviteCreated": "Invite created and copied: {{url}}",
-  "zh-HK/orgsTab.json::orgsTab.invitePagination": "Invite links pagination",
   "zh-HK/orgsTab.json::orgsTab.inviteRoleDescription": "org_admin hands the organization to the invitee; other roles admit them as a regular member.",
   "zh-HK/orgsTab.json::orgsTab.inviteRoleLabel": "Role granted on sign-up",
   "zh-HK/orgsTab.json::orgsTab.invitesFilterPlaceholder": "Filter by org, token, or creator…",
@@ -5345,7 +5344,6 @@
   "zh-HK/orgsTab.json::orgsTab.orgIdPlaceholder": "my-org",
   "zh-HK/orgsTab.json::orgsTab.orgNameLabel": "Name",
   "zh-HK/orgsTab.json::orgsTab.orgNamePlaceholder": "My Org",
-  "zh-HK/orgsTab.json::orgsTab.orgPagination": "Organizations pagination",
   "zh-HK/orgsTab.json::orgsTab.orgSelectLabel": "Organization",
   "zh-HK/orgsTab.json::orgsTab.orgSelectPlaceholder": "Select org…",
   "zh-HK/orgsTab.json::orgsTab.orgsFilterPlaceholder": "Filter by ID or name…",
@@ -6557,7 +6555,6 @@
   "zh-HK/relationshipsPage.json::relationshipsPage.suggestWithAi": "Suggest with AI",
   "zh-HK/relationshipsPage.json::relationshipsPage.target": "Target",
   "zh-HK/relationshipsPage.json::relationshipsPage.title": "Relationships",
-  "zh-HK/relationshipsPage.json::relationshipsPage.tooManyRelationships": "{{count}} relationships. Use the filter above to browse.",
   "zh-HK/relationshipsPage.json::relationshipsPage.ungroupLevel": "Ungroup (level {{level}})",
   "zh-HK/relationshipsPage.json::relationshipsPage.viewErd": "View ERD",
   "zh-HK/replicaBuild.json::replicaBuild.building": "Replica building: {{rows}} rows copied, {{rate}} rows/s ({{how}}).",
@@ -10433,6 +10430,7 @@
   "zh-HK/tour.json::tour.status.resuming": "Working on resuming. Please wait…",
   "zh-HK/tour.json::tour.status.retry": "Retry",
   "zh-HK/tour.json::tour.status.skip": "Skip this step",
+  "zh-HK/tour.json::tour.status.startFailed": "The tour could not start: {{error}}",
   "zh-HK/tour.json::tour.status.starting": "Starting the tour. Please wait…",
   "zh-HK/tour.json::tour.status.stuck": "This step is taking longer than expected. The page may still be loading.",
   "zh-HK/tour.json::tour.status.waiting": "Waiting for this page to finish loading…",
@@ -11631,6 +11629,5 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data",
-  "zh-HK/tour.json::tour.status.startFailed": "The tour could not start: {{error}}"
+  "zh-HK/yourData.json::yourData.title": "Your data"
 }

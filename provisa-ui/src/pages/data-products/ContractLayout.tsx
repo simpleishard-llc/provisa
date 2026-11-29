@@ -18,7 +18,8 @@ import { useTranslation } from "react-i18next";
 import { Table, Text } from "@mantine/core";
 import type { OdcsRecord } from "../../api/dataProductContracts";
 import { DetailFields } from "../../components/detail/DetailFields";
-import { ListHead, ListRow, ListTable } from "../../components/list/ListTable";
+import { ListHead, ListPager, ListRow, ListTable } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { DetailCard } from "./DetailCard";
 import "./ContractLayout.css";
 
@@ -92,6 +93,8 @@ const columnDeclared = (column: PanelColumn, rows: readonly OdcsRecord[]) =>
 function RecordTable({ table, named }: { table: PanelTable; named: boolean }) {
   const columns = allColumns(table).filter((c) => columnDeclared(c, table.rows));
   const { t } = useTranslation();
+  // REQ-2367: a preview's rows page through the shared list paging.
+  const page = useListPage([...table.rows], `contract-${table.name}`);
   return (
     <div className="contract-panel-table">
       {named && (
@@ -103,7 +106,7 @@ function RecordTable({ table, named }: { table: PanelTable; named: boolean }) {
       <ListTable testId={table.testId} style={TABLE_STYLE}>
         <ListHead columns={columns.map((c) => c.label ?? c.name)} />
         <Table.Tbody>
-          {table.rows.map((row, i) => (
+          {page.rows.map((row, i) => (
             <ListRow key={i} testId={table.rowTestId?.(row)}>
               {columns.map((c) => {
                 const value = columnValue(c, row);
@@ -124,6 +127,7 @@ function RecordTable({ table, named }: { table: PanelTable; named: boolean }) {
           ))}
         </Table.Tbody>
       </ListTable>
+      <ListPager state={page.state} />
     </div>
   );
 }

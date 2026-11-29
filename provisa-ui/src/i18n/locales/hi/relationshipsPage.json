@@ -25,7 +25,6 @@
     "sortNone": "क्रमबद्ध नहीं",
     "ungroupLevel": "समूह हटाएँ (स्तर {{level}})",
     "groupBy": "{{label}} के अनुसार समूहित करें",
-    "tooManyRelationships": "{{count}} रिलेशनशिप। ब्राउज़ करने के लिए ऊपर फ़िल्टर का उपयोग करें।",
     "materialized": "मटीरियलाइज़्ड",
     "notMaterialized": "मटीरियलाइज़्ड नहीं",
     "none": "(कोई नहीं)",

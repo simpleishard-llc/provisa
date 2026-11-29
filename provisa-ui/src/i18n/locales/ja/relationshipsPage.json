@@ -25,7 +25,6 @@
     "sortNone": "未ソート",
     "ungroupLevel": "グループ解除（レベル {{level}}）",
     "groupBy": "{{label}} でグループ化",
-    "tooManyRelationships": "{{count}} 件のリレーションシップ。上のフィルターで絞り込んでください。",
     "materialized": "マテリアライズ済み",
     "notMaterialized": "未マテリアライズ",
     "none": "（なし）",

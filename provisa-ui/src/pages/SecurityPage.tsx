@@ -76,9 +76,14 @@ import { PanelDelete } from "../components/list/PanelDelete";
 import { PanelDuplicate } from "../components/list/PanelDuplicate";
 import { serverMessage } from "../i18n/serverMessage";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
-import { DerivedRoleDetail, DerivedRoleNewForm, DerivedRoleRows } from "./security/DerivedRoles";
-import { derivedItems, type DerivedItem } from "./security/derivedItems";
-import { useDerivedRoles, type DerivedPick } from "../hooks/useDerivedRoles";
+import { DerivedRoleDetail, DerivedRoleNewForm, DerivedRoleRow } from "./security/DerivedRoles";
+import {
+  derivedItems,
+  derivedListRows,
+  type DerivedItem,
+  type DerivedListRow,
+} from "./security/derivedItems";
+import { SEPARATOR, useDerivedRoles, type DerivedPick } from "../hooks/useDerivedRoles";
 import { derivedRoleMatches, roleRowTexts } from "./security/roleRowTexts";
 
 import { useListSelection } from "../components/list/listSelection";
@@ -86,6 +91,9 @@ import { ListBulkBar } from "../components/list/ListBulkBar";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
 /** A role may be saved once it lists a domain, or holds no capability to apply in one (REQ-2155). */
+/** REQ-2367: a row of the Roles list: a plain role, or a derived role's parent or value row. */
+type RoleListRow = { kind: "role"; role: Role } | { kind: "derived"; row: DerivedListRow };
+
 function listsADomain(form: { domainAccess: string[]; capabilities: Capability[] }): boolean {
   return form.domainAccess.length > 0 || form.capabilities.length === 0;
 }
@@ -338,28 +346,56 @@ export function SecurityRolesPage() {
 
   // REQ-1940: sort and group are the shared list mechanism.
   const filteredRoles = shownBy(roles, roleNarrowings);
-  const roleColumns: ListColumn<Role>[] = [
-    { key: "id", label: t("securityPage.colId"), sortValue: (r) => r.id },
+  // REQ-2367: plain and derived roles are one list, paged under one pager.
+  const listRows = useMemo(
+    (): RoleListRow[] => [
+      ...filteredRoles.map((role): RoleListRow => ({ kind: "role", role })),
+      // The derived roles join the list once they are read.
+      ...(derived === null ? [] : derivedListRows(derived.roles, roleSearch, t)).map(
+        (row): RoleListRow => ({ kind: "derived", row }),
+      ),
+    ],
+    [filteredRoles, derived, roleSearch, t],
+  );
+  // A derived role's cells: it holds no rights and no domains, and says what it is.
+  const derivedRowName = ({ d, value }: DerivedListRow) =>
+    value === null ? d.attribute : `${d.attribute}${SEPARATOR}${value}`;
+  const derivedText = ({ d, value }: DerivedListRow) =>
+    value === null
+      ? d.description
+      : t("securityPage.valueRoleHeld", { attribute: d.attribute, value });
+  const roleColumns: ListColumn<RoleListRow>[] = [
+    {
+      key: "id",
+      label: t("securityPage.colId"),
+      sortValue: (r) => (r.kind === "role" ? r.role.id : derivedRowName(r.row)),
+    },
     {
       key: "capabilities",
       label: t("securityPage.colCapabilities"),
-      sortValue: (r) => r.capabilities.join(", "),
-      groupValue: (r) => r.capabilities.join(", "),
+      sortValue: (r) =>
+        r.kind === "role" ? r.role.capabilities.join(", ") : t("securityPage.derivedNoRights"),
+      groupValue: (r) =>
+        r.kind === "role" ? r.role.capabilities.join(", ") : t("securityPage.derivedNoRights"),
     },
     {
       key: "domains",
       label: t("securityPage.colDomainAccess"),
-      sortValue: (r) => r.domain_access.join(", "),
-      groupValue: (r) => r.domain_access.join(", ") || t("securityPage.noDomains"),
+      sortValue: (r) =>
+        r.kind === "role" ? r.role.domain_access.join(", ") : t("securityPage.derivedNoDomains"),
+      groupValue: (r) =>
+        r.kind === "role"
+          ? r.role.domain_access.join(", ") || t("securityPage.noDomains")
+          : t("securityPage.derivedNoDomains"),
     },
     // REQ-2080: what each role is for.
     {
       key: "description",
       label: t("securityPage.colDescription"),
-      sortValue: (r) => r.description,
+      sortValue: (r) => (r.kind === "role" ? r.role.description : derivedText(r.row)),
     },
   ];
-  const roleSortGroup = useListSortGroup(filteredRoles, roleColumns, "roles");
+  const roleSortGroup = useListSortGroup(listRows, roleColumns, "roles");
   // REQ-2240: roles selected and deleted together.
   const shownRoleIds = useMemo(() => filteredRoles.map((r) => r.id), [filteredRoles]);
   const selection = useListSelection(shownRoleIds);
@@ -800,73 +836,74 @@ export function SecurityRolesPage() {
                 <ListItems
                   state={roleSortGroup}
                   colSpan={4}
-                  rowKey={(r) => r.id}
-                  render={(r) => (
-                    <React.Fragment>
-                      <ListRow
-                        // The row whose detail the right-hand panel is showing.
-                        selected={selectedRole?.id === r.id}
-                        onClick={() => {
-                          // The row opens its detail in the panel, swaps it, or closes it.
-                          setExpandedRole(expandedRole === r.id ? null : r.id);
+                  rowKey={(r) =>
+                    r.kind === "role" ? r.role.id : `${r.row.d.attribute}\u0000${r.row.value ?? ""}`
+                  }
+                  render={(r) =>
+                    r.kind === "derived" ? (
+                      <DerivedRoleRow
+                        row={r.row}
+                        picked={derivedPick}
+                        onPick={(pick) => {
+                          const same =
+                            derivedPick?.attribute === pick.attribute &&
+                            derivedPick.value === pick.value;
+                          setDerivedPick(same ? null : pick);
+                          setExpandedRole(null);
                           setEditingRoleInRow(null);
                           setShowRoleForm(false);
                           setShowDerivedForm(false);
-                          setDerivedPick(null);
                         }}
-                      >
-                        <Table.Td>{r.id}</Table.Td>
-                        {r.detailsHidden ? (
-                          <Table.Td
-                            colSpan={2}
-                            c="dimmed"
-                            data-testid={`role-details-hidden-${r.id}`}
-                          >
-                            {t("securityPage.detailsHidden")}
+                      />
+                    ) : (
+                      <React.Fragment>
+                        <ListRow
+                          // The row whose detail the right-hand panel is showing.
+                          selected={selectedRole?.id === r.role.id}
+                          onClick={() => {
+                            // The row opens its detail in the panel, swaps it, or closes it.
+                            setExpandedRole(expandedRole === r.role.id ? null : r.role.id);
+                            setEditingRoleInRow(null);
+                            setShowRoleForm(false);
+                            setShowDerivedForm(false);
+                            setDerivedPick(null);
+                          }}
+                        >
+                          <Table.Td>{r.role.id}</Table.Td>
+                          {r.role.detailsHidden ? (
+                            <Table.Td
+                              colSpan={2}
+                              c="dimmed"
+                              data-testid={`role-details-hidden-${r.role.id}`}
+                            >
+                              {t("securityPage.detailsHidden")}
+                            </Table.Td>
+                          ) : (
+                            <>
+                              <Table.Td>
+                                <CapabilityNames
+                                  capabilities={r.role.capabilities}
+                                  regions={r.role.residencyValues}
+                                />
+                              </Table.Td>
+                              <Table.Td data-testid={`role-domains-${r.role.id}`}>
+                                {r.role.domain_access.join(", ") || t("securityPage.noDomains")}
+                              </Table.Td>
+                            </>
+                          )}
+                          <Table.Td data-testid={`role-description-${r.role.id}`}>
+                            {r.role.description}
                           </Table.Td>
-                        ) : (
-                          <>
-                            <Table.Td>
-                              <CapabilityNames
-                                capabilities={r.capabilities}
-                                regions={r.residencyValues}
-                              />
-                            </Table.Td>
-                            <Table.Td data-testid={`role-domains-${r.id}`}>
-                              {r.domain_access.join(", ") || t("securityPage.noDomains")}
-                            </Table.Td>
-                          </>
-                        )}
-                        <Table.Td data-testid={`role-description-${r.id}`}>
-                          {r.description}
-                        </Table.Td>
-                      </ListRow>
-                    </React.Fragment>
-                  )}
+                        </ListRow>
+                      </React.Fragment>
+                    )
+                  }
                 />
                 {/* A list a filter emptied says so. */}
-                {filteredRoles.length === 0 &&
-                  !(derived?.roles ?? []).some((d) => derivedRoleMatches(d, roleSearch, t)) && (
-                    <ListEmpty colSpan={4} testId="roles-empty">
-                      {t("securityPage.noRolesMatch")}
-                    </ListEmpty>
-                  )}
-                {derived && (
-                  <DerivedRoleRows
-                    roles={derived.roles}
-                    search={roleSearch}
-                    picked={derivedPick}
-                    onPick={(pick) => {
-                      const same =
-                        derivedPick?.attribute === pick.attribute &&
-                        derivedPick.value === pick.value;
-                      setDerivedPick(same ? null : pick);
-                      setExpandedRole(null);
-                      setEditingRoleInRow(null);
-                      setShowRoleForm(false);
-                      setShowDerivedForm(false);
-                    }}
-                  />
+                {listRows.length === 0 && (
+                  <ListEmpty colSpan={4} testId="roles-empty">
+                    {t("securityPage.noRolesMatch")}
+                  </ListEmpty>
                 )}
               </Table.Tbody>
             </ListTable>

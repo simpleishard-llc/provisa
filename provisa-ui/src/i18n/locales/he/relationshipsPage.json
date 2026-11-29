@@ -25,7 +25,6 @@
     "sortNone": "לא ממוין",
     "ungroupLevel": "ביטול קיבוץ (רמה {{level}})",
     "groupBy": "קיבוץ לפי {{label}}",
-    "tooManyRelationships": "{{count}} קשרים. אפשר להשתמש במסנן למעלה כדי לעיין.",
     "materialized": "עבר מטריאליזציה",
     "notMaterialized": "ללא מטריאליזציה",
     "none": "(ללא)",

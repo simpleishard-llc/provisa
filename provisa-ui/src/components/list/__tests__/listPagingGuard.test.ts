@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2367: every list draws one page of rows through the one shared list paging. A file that
-// builds a list from `useListSortGroup` or `ListItems` must draw the shared `ListPager` with it,
+// builds a list from `useListSortGroup`, `useListPage` or `ListItems` must draw the shared `ListPager` with it,
 // and a list is never paged by a page's own state or slice of `items`.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -40,7 +40,8 @@ const LIST_PARTS = new Set([
 
 describe("REQ-2367 every list pages through the shared list paging", () => {
   const listFiles = sources.filter(
-    (s) => !LIST_PARTS.has(s.rel) && /\b(useListSortGroup\(|<ListItems\b)/.test(s.text),
+    (s) =>
+      !LIST_PARTS.has(s.rel) && /\b(useListSortGroup\(|useListPage\(|<ListItems\b)/.test(s.text),
   );
 
   it("finds the list files", () => {

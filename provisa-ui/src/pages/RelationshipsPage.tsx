@@ -607,7 +607,6 @@ export function RelationshipsPage() {
   const shownRelIds = useMemo(() => filteredRels.map((r) => String(r.id)), [filteredRels]);
   const selection = useListSelection(shownRelIds);
   const deleteRelationships = useDeleteRelationships();
-  const groupBy = sortGroup.groupBy;
 
   // REQ-2115: Polly's read_screen reads the page's view from here. A relationship is named only
   // once the list holds it, so a link to one that does not exist reads as none.
@@ -928,15 +927,9 @@ export function RelationshipsPage() {
                 />
                 <Table.Tbody>
                   {(() => {
+                    // REQ-2367: a long list pages; it is never withheld behind the filter.
                     const filtered = filteredRels;
 
-                    if (filtered.length > 75 && !relSearch.trim() && groupBy.length === 0) {
-                      return (
-                        <ListEmpty colSpan={domainsEnabled ? 8 : 7}>
-                          {t("relationshipsPage.tooManyRelationships", { count: filtered.length })}
-                        </ListEmpty>
-                      );
-                    }
                     if (filtered.length === 0) {
                       return (
                         <ListEmpty colSpan={domainsEnabled ? 8 : 7} testId="relationships-empty">

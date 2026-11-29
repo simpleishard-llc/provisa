@@ -25,7 +25,6 @@
     "sortNone": "niet gesorteerd",
     "ungroupLevel": "Groepering opheffen (niveau {{level}})",
     "groupBy": "Groeperen op {{label}}",
-    "tooManyRelationships": "{{count}} relaties. Gebruik het filter hierboven om te bladeren.",
     "materialized": "Gematerialiseerd",
     "notMaterialized": "Niet gematerialiseerd",
     "none": "(geen)",

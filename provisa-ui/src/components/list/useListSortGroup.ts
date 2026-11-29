@@ -200,3 +200,19 @@ export function useListSortGroup<T>(
   state.paged = pageItems(state, safePage, LIST_PAGE_SIZE);
   return state;
 }
+
+/** The columns of a list that neither sorts nor groups (`useListPage`). */
+const NO_COLUMNS: ListColumn<unknown>[] = [];
+
+/**
+ * REQ-2367: a list that is not a sorted table -- a book of terms, a file tree, a preview's rows --
+ * pages its rows through the same shared paging. Draw `rows` (the one page), then
+ * `<ListPager state={state} />` under them.
+ */
+export function useListPage<T>(
+  rows: T[],
+  testPrefix: string,
+): { state: ListSortGroup<T>; rows: T[] } {
+  const state = useListSortGroup(rows, NO_COLUMNS as ListColumn<T>[], testPrefix);
+  return { state, rows: state.paged.flatMap((item) => (item.type === "row" ? [item.row] : [])) };
+}

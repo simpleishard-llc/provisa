@@ -5329,7 +5329,6 @@
   "ja/orgsTab.json::orgsTab.empty": "No organizations",
   "ja/orgsTab.json::orgsTab.generateInvite": "Generate Invite Link",
   "ja/orgsTab.json::orgsTab.inviteCreated": "Invite created and copied: {{url}}",
-  "ja/orgsTab.json::orgsTab.invitePagination": "Invite links pagination",
   "ja/orgsTab.json::orgsTab.inviteRoleDescription": "org_admin hands the organization to the invitee; other roles admit them as a regular member.",
   "ja/orgsTab.json::orgsTab.inviteRoleLabel": "Role granted on sign-up",
   "ja/orgsTab.json::orgsTab.invitesFilterPlaceholder": "Filter by org, token, or creator…",
@@ -5345,7 +5344,6 @@
   "ja/orgsTab.json::orgsTab.orgIdPlaceholder": "my-org",
   "ja/orgsTab.json::orgsTab.orgNameLabel": "Name",
   "ja/orgsTab.json::orgsTab.orgNamePlaceholder": "My Org",
-  "ja/orgsTab.json::orgsTab.orgPagination": "Organizations pagination",
   "ja/orgsTab.json::orgsTab.orgSelectLabel": "Organization",
   "ja/orgsTab.json::orgsTab.orgSelectPlaceholder": "Select org…",
   "ja/orgsTab.json::orgsTab.orgsFilterPlaceholder": "Filter by ID or name…",
@@ -6557,7 +6555,6 @@
   "ja/relationshipsPage.json::relationshipsPage.suggestWithAi": "Suggest with AI",
   "ja/relationshipsPage.json::relationshipsPage.target": "Target",
   "ja/relationshipsPage.json::relationshipsPage.title": "Relationships",
-  "ja/relationshipsPage.json::relationshipsPage.tooManyRelationships": "{{count}} relationships. Use the filter above to browse.",
   "ja/relationshipsPage.json::relationshipsPage.ungroupLevel": "Ungroup (level {{level}})",
   "ja/relationshipsPage.json::relationshipsPage.viewErd": "View ERD",
   "ja/replicaBuild.json::replicaBuild.building": "Replica building: {{rows}} rows copied, {{rate}} rows/s ({{how}}).",
@@ -10433,6 +10430,7 @@
   "ja/tour.json::tour.status.resuming": "Working on resuming. Please wait…",
   "ja/tour.json::tour.status.retry": "Retry",
   "ja/tour.json::tour.status.skip": "Skip this step",
+  "ja/tour.json::tour.status.startFailed": "The tour could not start: {{error}}",
   "ja/tour.json::tour.status.starting": "Starting the tour. Please wait…",
   "ja/tour.json::tour.status.stuck": "This step is taking longer than expected. The page may still be loading.",
   "ja/tour.json::tour.status.waiting": "Waiting for this page to finish loading…",
@@ -11631,6 +11629,5 @@
   "ja/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
-  "ja/yourData.json::yourData.title": "Your data",
-  "ja/tour.json::tour.status.startFailed": "The tour could not start: {{error}}"
+  "ja/yourData.json::yourData.title": "Your data"
 }
