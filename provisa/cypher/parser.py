@@ -33,6 +33,7 @@ from provisa.gql.mistakes import (
     expression_misuse,
     projection_misuse,
     projection_scope_misuse,
+    type_name_label,
     undefined_variable,
     variable_misuse,
     yield_rebinding,
@@ -1577,8 +1578,10 @@ def parse_cypher(  # REQ-345, REQ-346, REQ-571
     statement inside it (EXISTS { }, COUNT { }, COLLECT { }) reads its outer variables, so it is
     checked as part of the whole, never on its own."""
     ast = _parse_statement(query)
-    # With the role's label map, an unbound name that is a bound variable's property is offered.
+    # With the role's label map, an unbound name that is a bound variable's property is offered,
+    # and a label that is a table's internal type name is refused naming its served label.
     mistakes = (
+        type_name_label(ast, label_map) if label_map is not None else None,
         undefined_variable(ast, label_map),
         variable_misuse(ast),
         yield_rebinding(ast),
