@@ -15,7 +15,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import type { RowEdit } from "./useRunProposals";

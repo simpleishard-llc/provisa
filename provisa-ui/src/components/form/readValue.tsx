@@ -11,16 +11,8 @@
 // A form's control read as a value: what a read-only form shows beside the control's label.
 
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import {
-  Checkbox,
-  FileInput,
-  MultiSelect,
-  PasswordInput,
-  Radio,
-  SegmentedControl,
-  Select,
-  Switch,
-} from "@mantine/core";
+import { Checkbox, FileInput, PasswordInput, Radio, SegmentedControl, Switch } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import type { TFunction } from "i18next";
 
 /** A control of its own making says how it reads: `Control.readValue = (props, t) => value`. */

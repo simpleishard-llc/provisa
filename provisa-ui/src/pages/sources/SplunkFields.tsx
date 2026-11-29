@@ -10,7 +10,8 @@
 
 // The Splunk connection fields of the source form.
 
-import { Checkbox, NumberInput, PasswordInput, Select, TextInput } from "@mantine/core";
+import { Checkbox, NumberInput, PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";
 import type { SourceFormFieldsProps } from "./SourceFormFields";

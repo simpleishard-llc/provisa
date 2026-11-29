@@ -15,7 +15,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
-import { ActionIcon, Checkbox, Group, Select, Text, TextInput, NumberInput } from "@mantine/core";
+import { ActionIcon, Checkbox, Group, Text, TextInput, NumberInput } from "@mantine/core";
+import { Select } from "../Select";
 import { Pencil, ArrowLeftRight } from "lucide-react";
 import type { Relationship, ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";

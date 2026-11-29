@@ -26,13 +26,13 @@ import {
   Divider,
   Loader,
   NumberInput,
-  Select,
   Stack,
   Table,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../../components/Select";
 import {
   addOffer,
   fetchGrantableRoles,

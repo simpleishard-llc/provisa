@@ -18,10 +18,10 @@ import {
   Group,
   NumberInput,
   PasswordInput,
-  Select,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
 import { cdcTransportApplicable } from "../../liveCapability";
 import { SchemaRegistryAuthFields } from "./SchemaRegistryAuthFields";

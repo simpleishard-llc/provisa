@@ -25,17 +25,8 @@ import {
 import React, { useCallback, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Select,
-  Table,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, Table, Text, TextInput } from "@mantine/core";
+import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
 import { RefreshCw, Database } from "lucide-react";

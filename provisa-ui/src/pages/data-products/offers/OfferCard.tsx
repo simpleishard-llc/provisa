@@ -30,11 +30,11 @@ import {
   Group,
   Loader,
   Paper,
-  Select,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
+import { Select } from "../../../components/Select";
 import { Trash2 } from "lucide-react";
 import {
   bidForOffer,

@@ -14,7 +14,8 @@
 
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../components/Select";
 import { render, screen, waitFor } from "../test-utils/render";
 import { FormFooter } from "../components/form/FormLayout";
 import { parseUiActions, runUiActions, type UiAction } from "../mcp/uiActions";

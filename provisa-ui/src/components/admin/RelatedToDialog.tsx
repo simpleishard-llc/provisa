@@ -16,17 +16,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Group,
-  Loader,
-  MultiSelect,
-  Stack,
-  Text,
-  TextInput,
-  Textarea,
-} from "@mantine/core";
+import { Alert, Button, Group, Loader, Stack, Text, TextInput, Textarea } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import {
   RESOLVE_SHAPES,

@@ -24,13 +24,13 @@ import {
   Loader,
   NumberInput,
   SegmentedControl,
-  Select,
   Switch,
   Tabs,
   Text,
   TextInput,
   useComputedColorScheme,
 } from "@mantine/core";
+import { Select } from "./Select";
 import { ModalLayout } from "./modal/ModalLayout";
 import { runSql, nlToSql } from "../api/admin";
 import { useViewDomains } from "../lib/viewDomains";

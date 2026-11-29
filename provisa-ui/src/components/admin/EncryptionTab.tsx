@@ -10,7 +10,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Code, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { missingRequired, secretPlaceholder, seedFields } from "./secretFields";
 import { PlatformRequired } from "./PlatformRequired";
 import { isForbidden } from "./isForbidden";

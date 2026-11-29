@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Alert, Checkbox, Fieldset, NumberInput, Select, Text, TextInput } from "@mantine/core";
+import { Alert, Checkbox, Fieldset, NumberInput, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import type {
   RegisteredTable,

@@ -23,7 +23,6 @@ import {
   Button,
   Group,
   NumberInput,
-  Select,
   Stack,
   Switch,
   Table,
@@ -31,6 +30,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
 import {

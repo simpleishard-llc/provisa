@@ -23,11 +23,11 @@ import {
   Group,
   Popover,
   ScrollArea,
-  Select,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Filter } from "lucide-react";
 import {
   EMPTY_VALUE,

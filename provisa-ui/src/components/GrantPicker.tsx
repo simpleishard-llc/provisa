@@ -13,7 +13,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Button, Group, Popover, Stack, TagsInput, Text } from "@mantine/core";
+import { ActionIcon, Button, Group, Popover, Stack, Text } from "@mantine/core";
+import { TagsInput } from "./Select";
 import { Combine } from "lucide-react";
 import { MultiSelect } from "./MultiSelect";
 import { Tip } from "./Tip";

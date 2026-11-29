@@ -10,16 +10,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Checkbox,
-  NumberInput,
-  PasswordInput,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Checkbox, NumberInput, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import {
   fetchFederationEngine,
   setFederationEngine,

@@ -15,6 +15,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckIcon, Combobox, Group, InputBase, useCombobox } from "@mantine/core";
+import { limitList } from "../dropdownLimit";
+import { MoreMatch } from "../Select";
 import { Tip } from "../Tip";
 
 export interface SummaryOption {
@@ -79,9 +81,9 @@ export function SummaryMultiSelect({
           ? value.map(labelOf).join(", ")
           : someText(value.length, options.length);
   const summary = said !== null && prefix ? `${prefix}: ${said}` : said;
-  const listed = search
-    ? options.filter((o) => o.label.toLowerCase().includes(search.toLowerCase()))
-    : options;
+  const listed = limitList(
+    search ? options.filter((o) => o.label.toLowerCase().includes(search.toLowerCase())) : options,
+  );
   return (
     // The list is as wide as its longest option (a served relationship type can outrun the
     // input), so no option's mark is squeezed out.
@@ -125,7 +127,7 @@ export function SummaryMultiSelect({
           />
         )}
         <Combobox.Options mah={260} style={{ overflowY: "auto" }}>
-          {listed.map((o) => (
+          {listed.shown.map((o) => (
             <Combobox.Option
               value={o.value}
               key={o.value}
@@ -146,6 +148,11 @@ export function SummaryMultiSelect({
             </Combobox.Option>
           ))}
         </Combobox.Options>
+        {listed.more > 0 && (
+          <Combobox.Footer>
+            <MoreMatch count={listed.more} />
+          </Combobox.Footer>
+        )}
       </Combobox.Dropdown>
     </Combobox>
   );

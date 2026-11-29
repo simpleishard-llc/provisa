@@ -10,7 +10,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, NumberInput, Radio, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, NumberInput, Radio, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { Link } from "react-router-dom";
 import {
   fetchOrgEngine,

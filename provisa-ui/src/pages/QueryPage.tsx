@@ -18,10 +18,10 @@ import {
   Checkbox,
   Group,
   NumberInput,
-  Select,
   Text,
   useMantineColorScheme,
 } from "@mantine/core";
+import { Select } from "../components/Select";
 import { X } from "lucide-react";
 import * as monaco from "monaco-editor";
 import { GraphiQL } from "graphiql";

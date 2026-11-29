@@ -13,7 +13,7 @@
 // only the region the form starts that source's new tables in.
 
 import { useTranslation } from "react-i18next";
-import { Select } from "@mantine/core";
+import { Select } from "../Select";
 import { FieldLabel } from "../../pages/tables/FieldLabel";
 import { ReadRow } from "../form/FormLayout";
 import { useFormRead } from "../form/formRead";

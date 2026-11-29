@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
   Alert,
-  Autocomplete,
   Badge,
   Button,
   Checkbox,
@@ -21,12 +20,12 @@ import {
   Loader,
   NumberInput,
   PasswordInput,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Autocomplete, Select } from "../Select";
 import { Plus, Trash2, TriangleAlert } from "lucide-react";
 import {
   fetchAiModels,

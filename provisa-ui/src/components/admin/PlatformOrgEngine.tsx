@@ -17,13 +17,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Select, Stack, Text } from "@mantine/core";
+import { Alert, Stack, Text } from "@mantine/core";
+import { Select } from "../Select";
 import { TriangleAlert } from "lucide-react";
-import {
-  fetchPlatformOrgEngine,
-  setPlatformOrgEngine,
-  type OrgEngineSave,
-} from "../../api/admin";
+import { fetchPlatformOrgEngine, setPlatformOrgEngine, type OrgEngineSave } from "../../api/admin";
 import { fetchOrgGrants, problemOf, type OrgGrantSummary } from "../../api/regions";
 import { FormField, FormLayout } from "../form/FormLayout";
 import { PageLoading } from "../PageLoading";

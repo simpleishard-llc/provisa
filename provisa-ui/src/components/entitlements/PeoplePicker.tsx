@@ -15,7 +15,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MultiSelect, Select } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { useDebouncedValue } from "@mantine/hooks";
 import { searchPeople, type Grantee, type PersonMatch } from "../../api/entitlements";
 

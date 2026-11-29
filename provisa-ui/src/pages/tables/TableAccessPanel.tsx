@@ -15,7 +15,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Loader, Select, Table, Text } from "@mantine/core";
+import { Alert, Badge, Loader, Table, Text } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { FormField, FormLayout } from "../../components/form/FormLayout";
 import { fetchTableAccess, type TableAccess } from "../../api/roleRights";
 import { AccessCells, AccessHeads } from "../security/AccessCells";

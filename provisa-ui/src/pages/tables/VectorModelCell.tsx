@@ -12,7 +12,8 @@
 // -- what a similarity search over it and a text written to it are embedded by. The choices are
 // the models whose dimensions are the vector's size.
 
-import { Select, Text } from "@mantine/core";
+import { Text } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { vectorOf } from "./useVectorModels";
 

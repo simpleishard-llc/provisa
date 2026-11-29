@@ -31,11 +31,11 @@ import {
   Pill,
   ScrollArea,
   Stack,
-  TagsInput,
   Text,
   TextInput,
   useCombobox,
 } from "@mantine/core";
+import { DROPDOWN_LIMIT, TagsInput } from "../Select";
 import { TriangleAlert, X } from "lucide-react";
 import type { KindInfo } from "../../api/entitlements";
 import { Tip } from "../Tip";
@@ -56,7 +56,7 @@ import { WILDCARD } from "./kinds";
 import { toDepth, type NamesNode } from "./namesTree";
 
 /** The most choices a picker's list draws at once; a search narrows to the rest. */
-export const PICKER_LIMIT = 200;
+export const PICKER_LIMIT = DROPDOWN_LIMIT;
 
 const LEVELS = ["domains", "tables", "columns"] as const;
 

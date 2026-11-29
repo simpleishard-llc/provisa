@@ -15,7 +15,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, MultiSelect, Stack, Text } from "@mantine/core";
+import { Alert, Stack, Text } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../Select";
 import {
   groundTermTable,
   listTermTables,

@@ -14,7 +14,8 @@
 
 import { NEVER_EXPIRES } from "../../components/form/cacheTtl";
 import { useTranslation } from "react-i18next";
-import { Button, NumberInput, Select, Text } from "@mantine/core";
+import { Button, NumberInput, Text } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { X } from "lucide-react";
 import type { RoleTtl } from "../../types/admin";
 import type { Role } from "../../types/auth";

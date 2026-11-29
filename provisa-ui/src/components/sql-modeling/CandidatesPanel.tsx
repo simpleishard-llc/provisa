@@ -10,7 +10,8 @@
 
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Button, Select, Table, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Table, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { Check } from "lucide-react";
 import type { ModelingCandidate } from "./types";
 

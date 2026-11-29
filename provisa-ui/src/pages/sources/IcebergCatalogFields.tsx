@@ -11,7 +11,8 @@
 // REQ-990: an Iceberg source's catalog, read when a SingleStore store lands the table by pipeline
 // (a workspace with enable_iceberg_ingest). Each value may be a ${secret:…} reference.
 
-import { Alert, PasswordInput, Select, TextInput } from "@mantine/core";
+import { Alert, PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import {
   CATALOG_PASSWORD_IN_CONFIG,

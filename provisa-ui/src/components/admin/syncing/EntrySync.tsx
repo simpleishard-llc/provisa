@@ -22,7 +22,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Group, Select, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Button, Group, Stack, Table, Text, Title } from "@mantine/core";
+import { Select } from "../../Select";
 import { TriangleAlert } from "lucide-react";
 import {
   applyReview,

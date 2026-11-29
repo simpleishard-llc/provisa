@@ -37,13 +37,13 @@ import {
   Button,
   Group,
   NumberInput,
-  Select,
   Stack,
   Table,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { useDqContract, useTables } from "../../hooks/useAdminQueries";
 import type { DqCheck, DqCheckCatalog, DqCheckKind, DqDryRun } from "../../types/admin";

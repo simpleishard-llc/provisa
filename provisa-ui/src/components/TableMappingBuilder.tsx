@@ -18,12 +18,12 @@ import {
   Checkbox,
   Group,
   Pill,
-  Select,
   Stack,
   Table,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select } from "./Select";
 import { Plus, Trash2, X } from "lucide-react";
 
 const TRINO_TYPES = [

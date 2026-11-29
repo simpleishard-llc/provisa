@@ -17,16 +17,8 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ActionIcon,
-  Button,
-  Group,
-  Select,
-  Stack,
-  TagsInput,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { ActionIcon, Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Select, TagsInput } from "./Select";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { GrantPicker } from "./GrantPicker";
 import { RegexMaskFields } from "./RegexMaskFields";

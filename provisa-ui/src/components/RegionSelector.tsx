@@ -13,7 +13,8 @@
 // region, and each other region by name, and says how many objects the selection hides. It is absent
 // when the deployment declares no regions.
 
-import { Group, Select, Text } from "@mantine/core";
+import { Group, Text } from "@mantine/core";
+import { Select } from "./Select";
 import { useTranslation } from "react-i18next";
 import {
   REGION_ALL,

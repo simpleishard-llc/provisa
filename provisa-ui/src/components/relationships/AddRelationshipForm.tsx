@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Select, Text, TextInput } from "@mantine/core";
+import { Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import type { ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
 import { isCodeResolver, tableRef, type RelForm } from "./relationship-types";

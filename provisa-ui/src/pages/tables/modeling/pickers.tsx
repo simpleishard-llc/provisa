@@ -13,7 +13,8 @@
 // measure), and the domain the model is put into. Each is one field of the shared form layout.
 
 import { useTranslation } from "react-i18next";
-import { MultiSelect, Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../../components/Select";
 import type { Domain } from "../../../types/admin";
 import { FormField, type FormFieldSize } from "../../../components/form/FormLayout";
 import { assignableDomainIds } from "../../../lib/internalDomains";

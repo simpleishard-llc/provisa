@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Checkbox, MultiSelect, Paper, Select, Stack, TextInput } from "@mantine/core";
+import { Checkbox, Paper, Stack, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { keyList } from "../../naming";
 import type { ListedTable } from "../../types/admin";
 import { tableRef, type RelForm } from "./relationship-types";

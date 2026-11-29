@@ -32,14 +32,13 @@ import {
   Checkbox,
   FileButton,
   Group,
-  MultiSelect,
   NumberInput,
-  Select,
   Stack,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import {
   MODEL_SECTIONS,
   downloadConfig,

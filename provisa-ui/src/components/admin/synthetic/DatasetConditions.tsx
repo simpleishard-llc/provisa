@@ -15,12 +15,12 @@ import {
   Input,
   NumberInput,
   SegmentedControl,
-  Select,
   Stack,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select } from "../../Select";
 import type { DatasetRelationship, FanoutCondition, FanoutCount } from "../../../api/synthetic";
 import { FieldGroup, FormField, FormLayout } from "../../form/FormLayout";
 

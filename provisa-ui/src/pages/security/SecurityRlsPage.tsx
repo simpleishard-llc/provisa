@@ -25,13 +25,13 @@ import {
   Checkbox,
   Group,
   ActionIcon,
-  Select,
   Stack,
   Table,
   Text,
   Textarea,
   Title,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { HelpBubble } from "../../components/HelpBubble";
 import { EntityLink } from "../../components/EntityLink";

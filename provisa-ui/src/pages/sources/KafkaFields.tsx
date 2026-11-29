@@ -10,7 +10,8 @@
 
 // REQ-147: a Kafka source's TLS and SASL settings. Each protocol shows exactly the fields it uses.
 
-import { PasswordInput, Select, Textarea, TextInput } from "@mantine/core";
+import { PasswordInput, Textarea, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import {

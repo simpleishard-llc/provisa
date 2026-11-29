@@ -12,7 +12,8 @@
 // constraint with a Name field and a multi-select checkbox of the table's columns.
 
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Button, Group, MultiSelect, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Button, Group, Text, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../Select";
 import { CircleHelp, Plus, X } from "lucide-react";
 import type { UniqueConstraint } from "../../types/admin";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";

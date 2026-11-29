@@ -14,7 +14,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, SegmentedControl, Select, TextInput, Textarea } from "@mantine/core";
+import { Alert, Button, SegmentedControl, TextInput, Textarea } from "@mantine/core";
+import { Select } from "../../Select";
 import { ModalLayout } from "../../modal/ModalLayout";
 import { Plus } from "lucide-react";
 import {

@@ -16,7 +16,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { DateInput } from "@mantine/dates";
 import { setList, type AccessView, type Grantee, type PendingGrant } from "../../api/entitlements";
 import { tomorrow, untilEndOf } from "../../lib/grantUntil";

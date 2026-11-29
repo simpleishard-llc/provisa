@@ -27,13 +27,12 @@ import {
   Loader,
   Menu,
   NavLink,
-  MultiSelect,
-  Select,
   Stack,
   Text,
   TextInput,
   Textarea,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";

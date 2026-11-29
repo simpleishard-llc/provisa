@@ -12,17 +12,8 @@ import { Gauge } from "lucide-react";
 import { PageTitle } from "../components/PageTitle";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Select,
-  Table,
-  Text,
-  Textarea,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Badge, Button, Group, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { Select } from "../components/Select";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
 import {
   useMetrics,

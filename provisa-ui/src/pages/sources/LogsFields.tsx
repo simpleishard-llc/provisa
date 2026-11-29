@@ -8,7 +8,8 @@
 // the first rows as they would land.
 
 import { useEffect, useState } from "react";
-import { Alert, Button, ScrollArea, Select, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Button, ScrollArea, Table, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";

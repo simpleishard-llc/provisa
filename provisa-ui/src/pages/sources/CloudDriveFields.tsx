@@ -10,7 +10,8 @@
 
 // REQ-2280: the sign-in fields of a files source on the onedrive:// or gdrive:// transport.
 
-import { PasswordInput, Select, TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import {

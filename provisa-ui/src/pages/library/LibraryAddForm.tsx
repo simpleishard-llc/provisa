@@ -13,7 +13,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileInput, MultiSelect, SegmentedControl, TextInput } from "@mantine/core";
+import { FileInput, SegmentedControl, TextInput } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { addLibraryDocument, type LibraryDocument } from "../../api/referenceLibrary";
 import { scopeChange } from "../../components/admin/referenceScope";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";

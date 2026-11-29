@@ -15,7 +15,8 @@
 import { GrantRolesCell } from "../../components/GrantRolesCell";
 import { Tip } from "../../components/Tip";
 import { Fragment, useState } from "react";
-import { Button, Checkbox, Select, Table, Text, TextInput } from "@mantine/core";
+import { Button, Checkbox, Table, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
 import { useTranslation } from "react-i18next";
 

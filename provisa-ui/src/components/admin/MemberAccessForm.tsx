@@ -10,7 +10,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Select, TextInput } from "@mantine/core";
+import { Button, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { DateInput } from "@mantine/dates";
 import { Plus, X } from "lucide-react";
 import { grantMemberAccess } from "../../api/admin";

@@ -13,7 +13,8 @@
 // tag loss) takes the dialog's place until the reader resolves it or goes back.
 
 import { useState, type ReactNode } from "react";
-import { Alert, Button, Select, Textarea } from "@mantine/core";
+import { Alert, Button, Textarea } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 

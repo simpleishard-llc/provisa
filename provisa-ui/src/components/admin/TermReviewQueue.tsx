@@ -27,15 +27,14 @@ import {
   Group,
   Loader,
   SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
-  TagsInput,
   Text,
   Textarea,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select, TagsInput } from "../Select";
 import { notifications } from "@mantine/notifications";
 import { ArrowLeft, Check, GitMerge, Pencil, Share2, X } from "lucide-react";
 import {

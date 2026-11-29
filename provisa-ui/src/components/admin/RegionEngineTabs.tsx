@@ -15,9 +15,16 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Code, Select, Stack, Tabs, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Code, Stack, Tabs, Text, TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import { Info, Pencil } from "lucide-react";
-import { problemOf, type Grant, type GrantView, type OrgRegion, type Problem } from "../../api/regions";
+import {
+  problemOf,
+  type Grant,
+  type GrantView,
+  type OrgRegion,
+  type Problem,
+} from "../../api/regions";
 import { DetailFields } from "../detail/DetailFields";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { PanelActions } from "../list/SplitPane";

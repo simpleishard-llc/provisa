@@ -14,7 +14,8 @@
 // dialect Provisa writes, and the capabilities turned on for the active engine, which Detect ticks
 // from checks against the real connection. Nothing is saved until the form is.
 
-import { Alert, Button, Checkbox, List, PasswordInput, Select, TextInput } from "@mantine/core";
+import { Alert, Button, Checkbox, List, PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";

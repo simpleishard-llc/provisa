@@ -25,14 +25,13 @@ import {
   Box,
   Button,
   Group,
-  MultiSelect,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Trash2 } from "lucide-react";
 import {
@@ -535,7 +534,6 @@ export function TermEditForm({
                 );
               }}
               searchable
-              limit={200}
               data-testid="glossary-claim-columns"
             />
           </FormField>

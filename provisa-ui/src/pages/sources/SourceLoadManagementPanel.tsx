@@ -15,7 +15,8 @@
 import { NEVER_EXPIRES, cacheTtlHint } from "../../components/form/cacheTtl";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Checkbox, NumberInput, Select, Text, TextInput } from "@mantine/core";
+import { Checkbox, NumberInput, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { SOURCE_PROBE_SOURCE_TYPES, sourceChangeSignals } from "../../liveCapability";
 import { CHANGE_SIGNAL_LABELS } from "./constants";
 import { CollapsibleSection } from "../tables/CollapsibleSection";

@@ -15,7 +15,8 @@ import { useMemo, useState } from "react";
 import { ResetSettingsButton } from "../ResetSettingsButton";
 import { useGraphSettings } from "../graphSettings";
 import { useTranslation } from "react-i18next";
-import { Chip, Group, SegmentedControl, Select, Text } from "@mantine/core";
+import { Chip, Group, SegmentedControl, Text } from "@mantine/core";
+import { Select } from "../../../../components/Select";
 import type { ProfileRunResults } from "../../../../api/profiler";
 import { ExpandButton, Expandable3D } from "../Expandable3D";
 import {

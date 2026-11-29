@@ -8,7 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../../../components/Select";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { FakeCatalog } from "../../../api/fakes";

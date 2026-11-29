@@ -16,7 +16,6 @@ import {
   Button,
   Checkbox,
   Group,
-  Select,
   Stack,
   Text,
   Textarea,
@@ -24,6 +23,7 @@ import {
   Title,
   useComputedColorScheme,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { FormFooter } from "../../components/form/FormLayout";
 import CodeMirror from "@uiw/react-codemirror";

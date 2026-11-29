@@ -10,18 +10,8 @@
 
 import React, { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Badge,
-  Group,
-  MultiSelect,
-  Paper,
-  Select,
-  Stack,
-  Textarea,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { Alert, Badge, Group, Paper, Stack, Textarea, TextInput, Title } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import type { ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
 import { CustomPropertiesEditor } from "./CustomPropertiesEditor";

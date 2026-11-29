@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { MultiSelect, Select } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FormField } from "../../components/form/FormLayout";
 

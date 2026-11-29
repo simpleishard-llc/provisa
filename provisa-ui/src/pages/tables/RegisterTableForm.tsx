@@ -49,10 +49,10 @@ import {
   Loader,
   NumberInput,
   SegmentedControl,
-  Select,
   Text,
   TextInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { domainToSqlName, toSnakeCase } from "../../naming";
 import { useAvailableSchemas, useAvailableTables } from "../../hooks/useAdminQueries";
 import {

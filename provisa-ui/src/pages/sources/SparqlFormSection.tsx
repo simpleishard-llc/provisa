@@ -12,7 +12,8 @@
 // Extracted out of SourceFormFieldsExtended.tsx to keep that file under the eslint max-lines gate
 // (same pattern as PushFeedFormSection.tsx).
 
-import { PasswordInput, Select, TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { AuthUserPass } from "./AuthUserPass";
 import type { SourceFormState } from "./SourceFormFields";

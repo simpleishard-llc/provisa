@@ -17,7 +17,8 @@
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Button, Group, Radio, Select, TextInput, Textarea } from "@mantine/core";
+import { Button, Group, Radio, TextInput, Textarea } from "@mantine/core";
+import { Select } from "../Select";
 import type { ActionArg } from "../../api/actions";
 import { toIrType } from "../../irTypes";
 import { catalogTableName, type SqlNamedTable } from "../../naming";

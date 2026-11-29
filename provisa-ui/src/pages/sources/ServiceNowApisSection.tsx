@@ -16,7 +16,8 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
-import { ActionIcon, Alert, Button, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Button, Loader, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {

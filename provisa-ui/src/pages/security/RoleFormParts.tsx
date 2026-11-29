@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { MultiSelect, Text } from "@mantine/core";
+import { Text } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { alsoReached } from "../../lib/domainTree";
 import type { TreeDomain } from "../../lib/domainTree";
 import { FormField } from "../../components/form/FormLayout";

@@ -16,11 +16,11 @@ import {
   Group,
   PasswordInput,
   Radio,
-  Select,
   Text,
   TextInput,
   NumberInput,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { API_AUTH_TYPES } from "./constants";
 import { AuthUserPass } from "./AuthUserPass";
 import { FormField } from "../../components/form/FormLayout";

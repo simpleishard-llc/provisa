@@ -11,11 +11,11 @@ import {
   Code,
   Group,
   NumberInput,
-  Select,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../../components/CopyButton";

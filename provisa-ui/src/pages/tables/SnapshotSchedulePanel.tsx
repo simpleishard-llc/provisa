@@ -4,16 +4,8 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-import {
-  ActionIcon,
-  Badge,
-  Checkbox,
-  Group,
-  NumberInput,
-  Select,
-  TagsInput,
-  Text,
-} from "@mantine/core";
+import { ActionIcon, Badge, Checkbox, Group, NumberInput, Text } from "@mantine/core";
+import { Select, TagsInput } from "../../components/Select";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil } from "lucide-react";

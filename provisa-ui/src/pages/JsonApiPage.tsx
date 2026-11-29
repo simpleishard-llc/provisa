@@ -22,14 +22,13 @@ import {
   Checkbox,
   Collapse,
   Group,
-  MultiSelect,
   NumberInput,
   Pill,
-  Select,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { DataMultiSelect as MultiSelect, Select } from "../components/Select";
 import {
   AlertCircle,
   Check,

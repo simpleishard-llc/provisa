@@ -15,7 +15,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, MultiSelect, Text, Textarea } from "@mantine/core";
+import { Button, Text, Textarea } from "@mantine/core";
+import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";

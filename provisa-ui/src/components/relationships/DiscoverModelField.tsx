@@ -15,7 +15,8 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Select, TextInput } from "@mantine/core";
+import { TextInput } from "@mantine/core";
+import { Select } from "../Select";
 import {
   DiscoveryError,
   fetchModelLimits,

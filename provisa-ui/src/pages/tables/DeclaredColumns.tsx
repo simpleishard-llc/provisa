@@ -15,7 +15,8 @@
 
 import { useState } from "react";
 import { useLazyQuery } from "@apollo/client/react";
-import { ActionIcon, Alert, Button, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SampleOpenapiColumns } from "../../hooks/admin.graphql";

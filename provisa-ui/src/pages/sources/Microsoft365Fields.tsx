@@ -14,7 +14,8 @@
 // Microsoft: the client is the organisation's, entered once under Admin › Email.
 
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Anchor, Button, Select, Text, TextInput, Textarea } from "@mantine/core";
+import { Alert, Anchor, Button, Text, TextInput, Textarea } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { serverMessage } from "../../i18n/serverMessage";

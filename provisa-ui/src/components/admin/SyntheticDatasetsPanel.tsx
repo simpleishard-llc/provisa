@@ -17,13 +17,13 @@ import {
   Checkbox,
   Group,
   NumberInput,
-  Select,
   Stack,
   Table,
   Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { Select } from "../Select";
 import {
   defineDataset,
   dropDataset,

@@ -14,13 +14,13 @@ import {
   Group,
   NumberInput,
   SegmentedControl,
-  Select,
   Slider,
   Stack,
   Text,
   TextInput,
   UnstyledButton,
 } from "@mantine/core";
+import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { useTranslation } from "react-i18next";
 import { labelColor, PALETTE } from "./graph-model";

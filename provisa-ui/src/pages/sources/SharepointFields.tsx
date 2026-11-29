@@ -10,7 +10,8 @@
 
 // The SharePoint connection fields of the source form.
 
-import { PasswordInput, Select, TextInput } from "@mantine/core";
+import { PasswordInput, TextInput } from "@mantine/core";
+import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import type { SourceFormFieldsProps } from "./SourceFormFields";
