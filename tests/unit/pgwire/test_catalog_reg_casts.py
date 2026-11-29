@@ -395,7 +395,7 @@ async def test_metabase_select_1_reaches_the_engine_named_question_column():
         tables=[],
     )
     exec_sql, _decision, _optimized, sources, _labels = await _optimize_and_route(
-        "SELECT 1", "SELECT 1", gov_ctx, ctx, state, table_ids=()
+        "SELECT 1", "SELECT 1", gov_ctx, ctx, state, table_ids=(), views_read=()
     )
     assert not sources
     assert exec_sql == 'SELECT 1 AS "?column?"'

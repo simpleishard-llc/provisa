@@ -57,6 +57,7 @@ def _governed(sql: str = _UPSERT, table_ids=(1, 2), embed=None):
         parsed=sqlglot.parse_one(sql, read="postgres"),
         metric_semantic_sql=None,
         table_ids=table_ids,
+        views_read=(),
         governed_semantic=sql,
         schema_generation=(None, None),
         stamp="governed",
