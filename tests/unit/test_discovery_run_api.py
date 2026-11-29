@@ -1949,8 +1949,11 @@ async def test_applying_accepts_what_is_ticked_marks_what_is_not_wanted_and_leav
     }
     assert by_edge[(1, "customer_id", 2)]["status"] == "accepted"
     assert by_edge[(1, "customer_id", 3)]["status"] == "accepted"
-    # Stored with the score its measure gave it, the model's 0.55 kept on the run's row.
-    assert by_edge[(1, "customer_id", 3)]["confidence"] == _HALF_IN_A_KEY
+    # Stored with its Score, the hybrid of its key match and the model's 0.55 (REQ-413,
+    # amended 2026-11-28); the model's own is kept on the run's row.
+    assert by_edge[(1, "customer_id", 3)]["confidence"] == context.hybrid(
+        _HALF_IN_A_KEY, 0.55, None
+    )
     assert by_edge[(3, "region_id", 1)]["status"] == "rejected"
     assert by_edge[(3, "region_id", 1)]["rejection_reason"] == "Not to be recommended again"
     # Left alone, it is undecided: still waiting as the run's suggestion, nothing recorded against it.
@@ -2249,24 +2252,28 @@ async def test_each_proposed_pair_is_measured_as_the_runs_person_and_its_row_sho
     by_source = {(r["source_column"], r["source_table_id"]): r for r in listed}
     permit = by_source[("permit_id", 2)]
     assert permit["cardinality"] == "many-to-one"
-    assert permit["score"] == context.KEY_SCORE and permit["confidence"] == 0.45
+    # REQ-413 (amended 2026-11-28): Key match is the measure's; Score the hybrid with the model's.
+    assert permit["key_match"] == context.KEY_SCORE and permit["confidence"] == 0.45
+    assert permit["score"] == context.hybrid(context.KEY_SCORE, 0.45, None)
     assert permit["measured"] is True and permit["reason"] is None and permit["acceptable"]
     assert permit["measure"]["source_in_target"] == 30
     assert permit["measure"]["source"]["values"] == 30
     assert permit["measure"]["target"]["distinct"] is True
     hood = by_source[("hood", 3)]
     assert hood["cardinality"] == "many-to-many"
-    assert hood["score"] == context.SHARED_CEILING and hood["confidence"] == 0.5
+    assert hood["key_match"] == context.SHARED_CEILING and hood["confidence"] == 0.5
+    assert hood["score"] == context.hybrid(context.SHARED_CEILING, 0.5, None)
     assert hood["reason"] == "below_threshold"
     assert hood["decidable"] is True and hood["acceptable"] is True
     assert hood["dimension"] == {"name": "purchase_history", "reused": False}
     assert hood["measure"]["source_in_target"] == hood["measure"]["source"]["values"] == 3
-    # The highest score first: the measure's, not the model's.
+    # The highest Score first: the hybrid.
     assert [r["source_column"] for r in listed] == ["permit_id", "hood"]
-    # The pair the measure keyed is stored as a suggestion with its measured cardinality.
+    # The pair the measure keyed is stored as a suggestion with its measured cardinality and its
+    # Score.
     assert [
         (c["source_table_id"], c["cardinality"], c["confidence"]) for c in await _candidates(db)
-    ] == [(2, "many-to-one", context.KEY_SCORE)]
+    ] == [(2, "many-to-one", context.hybrid(context.KEY_SCORE, 0.45, None))]
 
 
 class _Made:
@@ -2938,7 +2945,7 @@ async def test_a_band_pair_whose_key_values_match_is_admitted_and_the_summary_st
     # confidence (REQ-413, amended 2026-11-20).
     permit, hood = by_source["permit_id"], by_source["result"]
     assert permit["reason"] is None and permit["admitted_on_key_values"] is True
-    assert permit["score"] == context.KEY_SCORE and permit["confidence"] == 0.45
+    assert permit["key_match"] == context.KEY_SCORE and permit["confidence"] == 0.45
     assert permit["measure"]["bound"] == 500
     # Under the cutoff: left out unmeasured.
     assert hood["reason"] == "below_threshold" and hood["measure"] is None
@@ -3088,7 +3095,7 @@ async def test_a_runs_key_containment_share_decides_a_key_relationship(
         measure_cutoff=0.3,
         contained_at=contained_at,
     )
-    assert row["measured"] is True and row["score"] == score
+    assert row["measured"] is True and row["key_match"] == score
 
 
 @pytest.mark.parametrize("ceiling", [0.6, 0.4])
@@ -3106,7 +3113,7 @@ async def test_a_runs_shared_ceiling_is_the_most_a_pair_of_no_key_scores(
         shared_ceiling=ceiling,
     )
     assert row["measured"] is True and row["cardinality"] == "many-to-many"
-    assert row["score"] == ceiling
+    assert row["key_match"] == ceiling
 
 
 @pytest.mark.parametrize("per_column", [1, 2])

@@ -40,7 +40,7 @@ from typing import Any, Protocol
 
 from provisa.discovery.analyzer import AnswerList
 from provisa.discovery.columns import ColumnFacts, compared
-from provisa.discovery.direction import Proposal, from_answer
+from provisa.discovery.direction import ColumnRef, Proposal, from_answer
 from provisa.discovery.proposals import (
     BELOW_THRESHOLD,
     INVALID_SHAPE,
@@ -328,6 +328,14 @@ def read_answers(
     return answered, out, apart, zeros
 
 
+def unnamed(source: ColumnRef, target: ColumnRef, reason: str) -> Proposal:
+    """A column pair the model was asked about and did not name: it scores zero (REQ-413,
+    amended 2026-11-18) and states no confidence (amended 2026-11-28)."""
+    return replace(
+        from_answer("semantics", source, target, "many-to-one", 0.0, reason), named=False
+    )
+
+
 def _zeros(pair: TablePair, named: set[frozenset], tally: Tally) -> list[Proposal]:
     """The column pairs of an answered ``pair`` its answer did not name, each scored zero."""
     out: list[Proposal] = []
@@ -338,7 +346,7 @@ def _zeros(pair: TablePair, named: set[frozenset], tally: Tally) -> list[Proposa
             continue
         tally.zero_scored += 1
         reason = SAME_NAME if a.name == b.name else NOT_NAMED
-        out.append(from_answer("semantics", source, target, "many-to-one", 0.0, reason))
+        out.append(unnamed(source, target, reason))
     return out
 
 
@@ -360,7 +368,7 @@ def unanswered_same_name(
                     continue
                 seen.add(frozenset({source, target}))
                 tally.zero_scored += 1
-                out.append(from_answer("semantics", source, target, "many-to-one", 0.0, SAME_NAME))
+                out.append(unnamed(source, target, SAME_NAME))
     return out
 
 
@@ -447,7 +455,7 @@ async def judged(
         measured = await key_values.measure(band)
         tally.measured += len(measured)
         for proposal in measured:
-            if proposal.rank >= threshold:
+            if proposal.admitted_by >= threshold:
                 tally.admitted += 1
                 out.append(proposal)
             else:

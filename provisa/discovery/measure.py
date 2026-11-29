@@ -42,7 +42,12 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from provisa.discovery.columns import TableFacts
-from provisa.discovery.context import Scoring, measured_score
+from provisa.discovery.context import (
+    Scoring,
+    likely_coincidence,
+    measured_score,
+    own_surrogate_key,
+)
 from provisa.discovery.gather import TableUnreadable
 
 if TYPE_CHECKING:
@@ -224,6 +229,16 @@ class Measure:
     #: The run's measured-score settings (REQ-413, amended 2026-11-18).
     scoring: Scoring
     unreadable: str | None = None
+    #: Both columns are their own tables' surrogate keys by name and type
+    #: (:func:`provisa.discovery.context.own_surrogate_key`, REQ-413 amended 2026-11-28).
+    surrogate_keys: bool = False
+
+    def likely_coincidence(self, named: bool) -> bool:
+        """Whether the pair's values likely only coincide
+        (:func:`provisa.discovery.context.likely_coincidence`); ``named``: the model named it."""
+        return likely_coincidence(
+            self.surrogate_keys, self.source.distinct, self.target.distinct, named
+        )
 
     @property
     def compared(self) -> bool:
@@ -277,6 +292,7 @@ class Measure:
             self.bound,
             self.scoring,
             self.unreadable,
+            self.surrogate_keys,
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -287,6 +303,7 @@ class Measure:
             "source_in_target": self.source_in_target,
             "target_in_source": self.target_in_source,
             "unreadable": self.unreadable,
+            "surrogate_keys": self.surrogate_keys,
         }
 
 
@@ -352,7 +369,11 @@ class Measurer:
         if (target, source) in self._pairs:
             return self._pairs[(target, source)].turned()
         if (source, target) not in self._pairs:
-            self._pairs[(source, target)] = await self._count(source, target)
+            counted = await self._count(source, target)
+            surrogate = own_surrogate_key(self._tables[source[0]], source[1]) and (
+                own_surrogate_key(self._tables[target[0]], target[1])
+            )
+            self._pairs[(source, target)] = replace(counted, surrogate_keys=surrogate)
         return self._pairs[(source, target)]
 
     async def measured(self, proposal: Proposal) -> Proposal:

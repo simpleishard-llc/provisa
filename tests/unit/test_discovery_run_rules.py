@@ -46,7 +46,13 @@ from provisa.discovery.direction import (
     inferred_role,
     settle,
 )
-from provisa.discovery.context import CONTAINED_AT, SAMPLE_VALUES, SHARED_CEILING, Scoring
+from provisa.discovery.context import (
+    CONTAINED_AT,
+    SAMPLE_VALUES,
+    SHARED_CEILING,
+    Scoring,
+    hybrid,
+)
 from provisa.discovery.measure import Measure, Side
 from provisa.discovery.runner import KeyValues, Tally, execute
 from provisa.discovery.windows import TOKENS_PER_PAIR, bound, per_call, plan
@@ -886,8 +892,10 @@ async def test_a_measured_many_to_many_pair_is_listed_with_its_score_and_a_note(
     measure = Measure(repeating, repeating, 5, 5, 100, Scoring(CONTAINED_AT, SHARED_CEILING))
     many = replace(_sem((1, "customer_id"), (2, "id")), measure=measure, score=0.2)
     out = await _settle([many], a, b)
+    # REQ-413 (amended 2026-11-28): its Score is the hybrid of the 0.2 key match and the
+    # model's 0.9.
     assert [(p.edge, p.rank, p.cardinality) for p in out.kept] == [
-        ((1, "customer_id", 2, "id"), 0.2, "many-to-many")
+        ((1, "customer_id", 2, "id"), hybrid(0.2, 0.9, None), "many-to-many")
     ]
     assert out.kept[0].reasoning == "model; neither column's values are distinct"
     assert out.left_out == []
