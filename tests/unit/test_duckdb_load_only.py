@@ -268,6 +268,8 @@ def test_the_required_extensions_are_the_core_wheels_and_the_two_the_mirror_requ
     required = set(required_extensions())
     assert set(CORE_EXTENSION_WHEELS) <= required
     assert {"crypto", "airport", "avro", "vss", "inet"} <= required
+    # Provisa's patched build, from a part (packaging/duckdb-ext/postgres_scanner/).
+    assert "postgres_scanner" in required
     # A community extension's availability varies by DuckDB and platform (REQ-1142): recorded, not required.
     assert "gsheets" not in required
 
@@ -300,7 +302,7 @@ def test_every_part_extension_is_required_or_a_community_one_and_core_is_not_in_
     collect: types.ModuleType = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(collect)
     assigned = {name for group in collect.PARTS for name in group}
-    assert {"crypto", "airport"} <= assigned
+    assert {"crypto", "airport", "postgres_scanner"} <= assigned
     assert not assigned & set(CORE_EXTENSION_WHEELS)
 
 

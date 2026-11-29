@@ -207,6 +207,7 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "mongo",
         "airport",
         "firebird",
+        "postgres_scanner",
     )
     assert len(set(collect.PRIORITY)) == len(collect.PRIORITY)
     # Compressed bytes measured for DuckDB 2.0 from the publishers' .gz files, largest platform.
@@ -218,6 +219,8 @@ def test_the_parts_hold_every_extension_once_and_each_platform_fits():
         "firebird": 16743763,
         "crypto": 6553109,
         "airport": 31106067,
+        # DuckDB's own build at the pinned commit; Provisa's patched build differs by a few lines.
+        "postgres_scanner": 18910802,
     }
     budget = collect.MAX_WHEEL_BYTES - collect.HEADROOM_BYTES
     for part in collect.PARTS:

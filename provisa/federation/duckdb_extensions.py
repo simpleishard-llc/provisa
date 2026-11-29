@@ -116,7 +116,6 @@ def extension_directory() -> str | None:
 #: binary at ``<package>/extensions/<raw_duckdb_version>/<name>.duckdb_extension``, and DuckDB loads
 #: it with its signature check on.
 CORE_EXTENSION_WHEELS: dict[str, str] = {
-    "postgres_scanner": "duckdb_extension_postgres_scanner",
     "httpfs": "duckdb_extension_httpfs",
     "sqlite_scanner": "duckdb_extension_sqlite_scanner",
     "iceberg": "duckdb_extension_iceberg",
@@ -130,6 +129,32 @@ CORE_EXTENSION_WHEELS: dict[str, str] = {
     "inet": "duckdb_extension_inet",
 }
 
+#: The named repository of the extensions Provisa builds itself, each from its upstream source at a
+#: pinned commit with Provisa's patches applied (packaging/duckdb-ext/<name>/pin.json and patches/,
+#: built by build-duckdb-extensions.yml). provisa-duckdb-ext carries each under
+#: ``repositories/provisa/`` beside the repository's trust anchor, and DuckDB loads it with
+#: ``LOAD <name> FROM provisa``, its signature checked against that anchor's key.
+PROVISA_REPOSITORY = "provisa"
+
+#: The extensions Provisa builds patched, by every name a LOAD gives one -> its file name.
+#: postgres_scanner: two scans of one attached catalog in a statement no longer use the
+#: transaction's connection at once (packaging/duckdb-ext/postgres_scanner/patches/).
+PATCHED_EXTENSIONS: dict[str, str] = {
+    "postgres_scanner": "postgres_scanner",
+    "postgres": "postgres_scanner",
+}
+
+
+def extension_repository(extension: str) -> str | None:
+    """The named repository ``extension`` is loaded from (``LOAD <name> FROM <repository>``), or
+    None for one DuckDB's own repositories serve."""
+    if extension in PATCHED_EXTENSIONS:
+        return PROVISA_REPOSITORY
+    if extension in EXTENSION_REPOSITORIES:
+        return EXTENSION_REPOSITORIES[extension][0]
+    return None
+
+
 #: The release of ``provisa-duckdb-ext`` this Provisa stages, and how many version parts it is split
 #: across (REQ-294): ``<release>.<part>`` for part 1..N, one project, each part one wheel per
 #: platform under PyPI's per-file limit. packaging/duckdb-ext/collect.py's PARTS is the assignment;
@@ -138,10 +163,10 @@ EXT_PACKAGE = "provisa-duckdb-ext"
 EXT_PACKAGE_RELEASE = "0.3.0"
 EXT_PACKAGE_PARTS = 2
 
-#: The extensions a staged directory must hold on every platform: the core wheels' and the two
-#: the mirror refuses to release without. Other community extensions depend on what their publisher
+#: The extensions a staged directory must hold on every platform: the core wheels', the two
+#: the mirror refuses to release without, and the ones Provisa builds patched. Other community extensions depend on what their publisher
 #: built for this DuckDB and platform, so they are recorded by the manifest, not required.
-_REQUIRED_MIRRORED = ("crypto", "airport")
+_REQUIRED_MIRRORED = ("crypto", "airport", *sorted(set(PATCHED_EXTENSIONS.values())))
 
 
 class BundledExtensionsMissing(RuntimeError):
@@ -408,8 +433,9 @@ _EXTENSION_ENV: dict[str, Callable[[], dict[str, str]]] = {"snowflake": _snowfla
 def load_statement(extension: str) -> str:
     """The statement that loads ``extension``: DuckDB 2.0 keeps a named repository's extension
     under ``repositories/<repository>/`` and finds it only with ``LOAD <name> FROM <repository>``."""
-    if extension in EXTENSION_REPOSITORIES:
-        return f"LOAD {extension} FROM {EXTENSION_REPOSITORIES[extension][0]}"
+    repository = extension_repository(extension)
+    if repository is not None:
+        return f"LOAD {extension} FROM {repository}"
     return f"LOAD {extension}"
 
 
@@ -428,7 +454,7 @@ def load_staged(con: duckdb.DuckDBPyConnection, extension: str) -> bool:
     """LOAD ``extension`` from the extension directory, never INSTALLing it, so the connection does
     not reach the network (REQ-2171). False where it is not staged: the caller refuses by name.
 
-    An extension of EXTENSION_REPOSITORIES loads from its repository's staged copy alone, and only
+    An extension of a named repository (extension_repository) loads from its repository's staged copy alone, and only
     where this DuckDB knows the repository: DuckDB 2.0 keeps a user-provided repository, with the
     keys it trusts its extensions' signatures by, in its extension_repository_directory, and one
     it does not know cannot be loaded from (a machine that never staged it)."""
@@ -436,8 +462,8 @@ def load_staged(con: duckdb.DuckDBPyConnection, extension: str) -> bool:
     if directory:
         con.execute(f"SET extension_directory = '{directory}'")
     statement = f"LOAD {extension}"
-    if extension in EXTENSION_REPOSITORIES:
-        repository = EXTENSION_REPOSITORIES[extension][0]
+    repository = extension_repository(extension)
+    if repository is not None:
         known = con.execute(
             "SELECT count(*) FROM duckdb_extension_repositories() WHERE repository_name = ?",
             [repository],

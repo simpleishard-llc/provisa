@@ -38,6 +38,7 @@ from provisa.federation.duckdb_extensions import (
 )
 
 QF = "repositories/query_farm"
+PV = "repositories/provisa"
 
 
 def _version_platform() -> tuple[str, str]:
@@ -80,13 +81,17 @@ def _part_wheel(where: Path, ver: str, plat: str, part: int, files: dict[str, st
 
 
 def _required_mirrored() -> dict[str, str]:
-    """What every staging needs from the parts: crypto and airport, in their repository's layout."""
+    """What every staging needs from the parts: crypto and airport, and Provisa's patched
+    postgres_scanner, each in its repository's layout beside the repository's trust anchor."""
     return {
         f"{QF}/crypto.duckdb_extension": "CRYPTO",
         f"{QF}/crypto.duckdb_extension.info": "INFO",
         f"{QF}/airport.duckdb_extension": "AIRPORT",
         f"{QF}/airport.duckdb_extension.info": "INFO",
         f"{QF}/query_farm.duckdb_extension.repo.json": '{"name": "query_farm"}',
+        f"{PV}/postgres_scanner.duckdb_extension": "POSTGRES",
+        f"{PV}/postgres_scanner.duckdb_extension.info": "INFO",
+        f"{PV}/provisa.duckdb_extension.repo.json": '{"name": "provisa"}',
     }
 
 
@@ -99,8 +104,8 @@ def _full(tmp_path: Path, ver: str, plat: str, **part1: str) -> list[Path]:
 
 
 def test_the_core_extensions_are_the_third_party_wheels():
+    # postgres_scanner is not one: Provisa builds it patched and a part carries it.
     assert CORE_EXTENSION_WHEELS == {
-        "postgres_scanner": "duckdb_extension_postgres_scanner",
         "httpfs": "duckdb_extension_httpfs",
         "sqlite_scanner": "duckdb_extension_sqlite_scanner",
         "iceberg": "duckdb_extension_iceberg",
