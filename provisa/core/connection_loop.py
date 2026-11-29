@@ -767,20 +767,34 @@ def spawn_long_lived(coro: Coroutine[Any, Any, Any], *, name: str) -> LongLived:
     return handle.start()
 
 
-def shutdown_background(timeout: float = 10.0) -> None:
+def shutdown_background(timeout: float = 10.0, *, reopen: bool = True) -> None:
     """Stop background work (process shutdown): drop delayed entries not yet due, cancel queued
     submissions, cancel running ones and long-lived threads and give them ``timeout`` seconds to
     end, and log whatever did not finish. Work submitted while this runs is refused
-    (:class:`BackgroundShuttingDown`). Resets so a later start (tests re-running the lifespan)
-    begins clean."""
+    (:class:`BackgroundShuttingDown`).
+
+    ``reopen`` accepts submissions again once it returns, so a later start (tests re-running the
+    lifespan) begins clean. The app's shutdown passes False: the databases and engines background
+    work uses close after this returns, and work submitted meanwhile (a callback the process loop
+    runs while the shutdown awaits) would start on a fresh pool and open a connection after they
+    closed (REQ-1316). That shutdown calls :func:`reopen_background` once they have closed."""
     global _bg_stopping
     with _bg_lock:
         _bg_stopping = True
     try:
         _stop_background(timeout)
     finally:
-        with _bg_lock:
-            _bg_stopping = False
+        if reopen:
+            reopen_background()
+
+
+def reopen_background() -> None:
+    """Accept background submissions again after :func:`shutdown_background` with
+    ``reopen=False``: the process's shutdown has closed what background work uses, or a start
+    opens it."""
+    global _bg_stopping
+    with _bg_lock:
+        _bg_stopping = False
 
 
 def _stop_background(timeout: float) -> None:

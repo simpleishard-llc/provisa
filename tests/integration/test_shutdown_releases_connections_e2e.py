@@ -27,6 +27,7 @@ describes."""
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 import sqlalchemy as sa
@@ -41,6 +42,12 @@ def _server() -> sa.Engine:
     return sa.create_engine(url, poolclass=sa.pool.NullPool)
 
 
+#: How long a closed connection's backend is given to exit. A client's close returns once it has
+#: sent its terminate; the server ends that backend after, and pg_stat_activity lists it until its
+#: process has exited. A connection still held by the app stays listed however long this is.
+_BACKEND_EXIT_S = 5.0
+
+
 def _opened_since(server: sa.Engine, started) -> list:
     """The client backends connected now that were opened at or after ``started``."""
     with server.connect() as conn:
@@ -52,6 +59,17 @@ def _opened_since(server: sa.Engine, started) -> list:
             ),
             {"started": started},
         ).fetchall()
+
+
+def _left_after_exit(server: sa.Engine, started) -> list:
+    """The backends opened at or after ``started`` still connected once the ones whose client
+    closed them have had :data:`_BACKEND_EXIT_S` to exit."""
+    deadline = time.monotonic() + _BACKEND_EXIT_S
+    left = _opened_since(server, started)
+    while left and time.monotonic() < deadline:
+        time.sleep(0.05)
+        left = _opened_since(server, started)
+    return left
 
 
 async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
@@ -69,6 +87,6 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
         # scope (ModelChangeMiddleware), since loading the config writes the model.
         async with model_change.scope("PUT /admin/config", actor=lambda: "test"):
             await _load_and_build()
-    left = _opened_since(server, started)
+    left = _left_after_exit(server, started)
     server.dispose()
     assert left == [], f"backends still connected after shutdown: {left}"

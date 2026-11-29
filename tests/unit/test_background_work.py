@@ -29,8 +29,10 @@ import pytest
 from provisa.core import connection_loop as cl_mod
 from provisa.core.connection_loop import (
     DEFAULT_BACKGROUND_WORKERS,
+    BackgroundShuttingDown,
     cancel_background,
     configure_background_workers,
+    reopen_background,
     shutdown_background,
     spawn_after,
     spawn_background,
@@ -123,6 +125,27 @@ async def test_a_delayed_task_does_not_hold_a_worker_during_its_delay():
     assert await asyncio.to_thread(done.wait, 5)
     assert order == ["immediate", "delayed"]
     assert time.monotonic() - started >= 1.0
+
+
+async def test_work_submitted_before_the_shutdown_reopens_is_refused():
+    """REQ-1316: the app's shutdown closes its databases and engines after background work has
+    stopped. Work submitted in between (a callback the process loop runs while the shutdown
+    awaits) is refused until the shutdown reopens it, never started on a fresh pool that would
+    open a connection after they closed."""
+    ran: list[str] = []
+
+    async def _late() -> None:
+        ran.append("ran")
+
+    shutdown_background(timeout=5, reopen=False)
+    with pytest.raises(BackgroundShuttingDown):
+        spawn_background(_late(), name="late")
+    with pytest.raises(BackgroundShuttingDown):
+        spawn_after(0, _late(), name="late-delayed")
+    assert cl_mod._bg_pool is None, "a refused submission started no pool"  # noqa: SLF001
+    reopen_background()
+    await asyncio.wrap_future(spawn_background(_late(), name="after-reopen"))
+    assert ran == ["ran"]
 
 
 async def test_delayed_entries_not_yet_due_are_dropped_at_shutdown(caplog):
