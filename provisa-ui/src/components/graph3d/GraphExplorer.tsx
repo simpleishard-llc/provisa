@@ -346,6 +346,8 @@ export function GraphExplorer({
   const [command, setCommand] = useState<CameraCommand | null>(null);
   // REQ-2239: counts the side panel's hides and shows, each fitting the graph to its canvas again.
   const [refit, setRefit] = useState(0);
+  // Counts the nodes picked, each showing the detail panel if it was hidden.
+  const [picks, setPicks] = useState(0);
   const move = (kind: CameraCommand["kind"], target: string | null) =>
     setCommand((c) => ({ kind, target, seq: c == null ? 1 : c.seq + 1 }));
 
@@ -591,6 +593,7 @@ export function GraphExplorer({
       setFilters((f) => ({ ...f, domains: [id.slice(2)] }));
       return;
     }
+    if (id !== null) setPicks((n) => n + 1);
     setSelected(id);
   };
   // A snippet is a glance: it turns and draws no grid, whatever the saved settings say; a drag
@@ -931,6 +934,7 @@ export function GraphExplorer({
         <SidePanel
           view={settingsKey.kind}
           onToggle={() => setRefit((n) => n + 1)}
+          reveal={picks}
           testId={`${testId}-side-panel`}
         >
           <GraphDetail
