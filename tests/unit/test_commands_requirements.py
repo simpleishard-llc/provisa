@@ -262,26 +262,25 @@ def test_webhook_kind_can_be_query():
 
 def test_voyager_uses_iframe_approach():
     # REQ-248: Voyager is integrated via iframe, not a native React component fork.
-    # Verify that no voyager React component fork exists in the codebase.
-    import os
+    from pathlib import Path
 
-    ui_src = "/Volumes/main/Users/kennethstott/PycharmProjects/provisa/provisa-ui/src"
-    if not os.path.isdir(ui_src):
-        return  # UI source not present in this environment
+    ui_src = Path(__file__).resolve().parents[2] / "provisa-ui" / "src"
+    assert ui_src.is_dir(), f"UI source missing: {ui_src}"
 
-    # No voyager component fork should exist
-    for dirpath, _, filenames in os.walk(ui_src):
-        for fname in filenames:
-            if (
-                "voyager" in fname.lower()
-                and fname.endswith((".tsx", ".jsx", ".js"))
-                and not fname.endswith(".d.ts")
-            ):
-                # If a voyager file exists, it should be an iframe wrapper, not a full port
-                fpath = os.path.join(dirpath, fname)
-                with open(fpath) as f:
-                    content = f.read()
-                # An iframe integration contains "iframe" not a full React port
-                assert "iframe" in content.lower() or "cdn" in content.lower(), (
-                    f"{fpath} appears to be a voyager component fork, not an iframe integration"
-                )
+    renderers = []
+    for path in ui_src.rglob("*"):
+        if path.suffix not in (".tsx", ".jsx", ".js") or "__tests__" in path.parts:
+            continue
+        content = path.read_text()
+        if "voyager" in path.name.lower():
+            # A voyager-named source file is an iframe wrapper, never a component port.
+            assert "iframe" in content.lower() or "cdn" in content.lower(), (
+                f"{path} appears to be a voyager component fork, not an iframe integration"
+            )
+        if "renderVoyager" in content:
+            renderers.append(path)
+            # Voyager runs from its standalone bundle inside an iframe the component renders.
+            assert "<iframe" in content and "voyager.standalone.js" in content, (
+                f"{path} renders Voyager outside an iframe of the standalone bundle"
+            )
+    assert renderers, f"no source under {ui_src} renders GraphQL Voyager"
