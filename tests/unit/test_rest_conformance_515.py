@@ -132,3 +132,145 @@ def test_a_bigint_column_is_declared_an_integer():
 
     assert _gql_to_openapi_schema(GraphQLNonNull(BigInt)) == {"type": "integer", "format": "int64"}
     assert not _valid(_gql_to_openapi_schema(BigInt), "1")
+
+
+# --- REQ-2171 (amended 2026-11-29): money is written as its number; a sized numeric keeps its
+# exact digits (REQ-1961) ----------------------------------------------------------------------
+
+
+def _types_fixture():
+    """A registered table with a money column (numeric(21,4), subtype money: GraphQL Float) and a
+    numeric(38,10) column (GraphQL String), compiled, with its generated GraphQL schema."""
+    from graphql import parse
+
+    from provisa.compiler import naming as _naming
+    from provisa.compiler.context import build_context
+    from provisa.compiler.introspect import ColumnMetadata
+    from provisa.compiler.schema_gen import SchemaInput, generate_schema
+    from provisa.compiler.sql_gen import compile_query
+
+    _naming.configure(gql="snake")
+    si = SchemaInput(
+        tables=[
+            {
+                "id": 1,
+                "source_id": "conf-pg",
+                "domain_id": "conformance",
+                "schema_name": "public",
+                "table_name": "types_fixture",
+                "columns": [
+                    {"column_name": c, "visible_to": ["admin"]}
+                    for c in ("id", "c_money", "c_numeric")
+                ],
+                "write_ops": [],
+                "write_returns_rows": True,
+                "write_refused_forms": [],
+            }
+        ],
+        relationships=[],
+        column_types={
+            1: [
+                ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
+                ColumnMetadata(
+                    column_name="c_money",
+                    data_type="numeric(21,4)",
+                    is_nullable=True,
+                    subtype="money",
+                ),
+                ColumnMetadata(
+                    column_name="c_numeric", data_type="numeric(38,10)", is_nullable=True
+                ),
+            ]
+        },
+        naming_rules=[],
+        role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
+        domains=[{"id": "conformance", "description": "Conformance"}],
+        source_types={"conf-pg": "postgresql"},
+    )
+    schema = generate_schema(si)
+    (compiled,) = compile_query(
+        parse("{ types_fixture { id c_money c_numeric } }"), build_context(si), None
+    )
+    row_type = schema.query_type.fields["types_fixture"].type  # type: ignore[union-attr]
+    while hasattr(row_type, "of_type"):
+        row_type = row_type.of_type
+    declared = {name: f.type for name, f in row_type.fields.items()}  # type: ignore[union-attr]
+    return compiled, declared
+
+
+def _types_batch():
+    import pyarrow as pa
+    from decimal import Decimal
+
+    return [
+        pa.record_batch(
+            [
+                pa.array([1, 2], pa.int32()),
+                pa.array(
+                    [Decimal("12.3400"), Decimal("-92233720368547758.0800")], pa.decimal128(21, 4)
+                ),
+                pa.array(
+                    [Decimal("1234567890123456789012345678.0123456789"), None],
+                    pa.decimal128(38, 10),
+                ),
+            ],
+            names=["id", "c_money", "c_numeric"],
+        )
+    ]
+
+
+def test_the_compiler_marks_a_money_column_a_number_and_a_sized_numeric_not():
+    compiled, _ = _types_fixture()
+    marks = {c.field_name: c.number for c in compiled.columns}
+    assert marks == {"id": False, "c_money": True, "c_numeric": False}
+
+
+def _assert_money_number_numeric_exact(rows: list[dict], declared: dict) -> None:
+    from decimal import Decimal
+
+    assert rows[0]["c_money"] == Decimal("12.3400")
+    assert not isinstance(rows[0]["c_money"], str)
+    assert rows[1]["c_money"] == Decimal("-92233720368547758.0800")
+    assert rows[0]["c_numeric"] == "1234567890123456789012345678.0123456789"
+    for row in rows:
+        for name, value in row.items():
+            schema = _gql_to_openapi_schema(declared[name])
+            assert _valid(schema, float(value) if isinstance(value, Decimal) else value), (
+                name,
+                value,
+                schema,
+            )
+
+
+def test_rest_writes_money_as_a_number_and_a_sized_numeric_as_its_digits():
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.json_encoders import rest
+
+    compiled, declared = _types_fixture()
+    body, _ = rest(_types_batch(), compiled.columns)
+    rows = json.loads(body, parse_float=Decimal)["data"]
+    _assert_money_number_numeric_exact(rows, declared)
+
+
+def test_graphql_writes_money_as_a_number_and_a_sized_numeric_as_its_digits():
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.json_encoders import graphql_field
+
+    compiled, declared = _types_fixture()
+    rows = json.loads(graphql_field(_types_batch(), compiled.columns).body, parse_float=Decimal)
+    _assert_money_number_numeric_exact(rows, declared)
+
+
+def test_a_money_decimal_from_a_row_reader_is_a_number():
+    from decimal import Decimal
+
+    from provisa.executor.serialize import JsonNumber, column_value
+
+    compiled, _ = _types_fixture()
+    money = next(c for c in compiled.columns if c.field_name == "c_money")
+    written = column_value(Decimal("12.34"), money)
+    assert isinstance(written, JsonNumber) and written.text == "12.34"
