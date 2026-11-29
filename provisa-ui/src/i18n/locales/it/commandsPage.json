@@ -41,7 +41,6 @@
     "noFunctionsMatch": "Nessuna funzione corrisponde al filtro",
     "noWebhooksMatch": "Nessun webhook corrisponde al filtro",
     "dash": "—",
-    "all": "tutti",
     "contract": "Dichiara",
     "contractReads": "legge {{tables}}",
     "contractWrites": "scrive {{table}}",

@@ -10,7 +10,7 @@
     "usage": "הרצת שאילתות על נתונים מנוהלים.",
     "approve_relationship": "אישור קשרים.",
     "create_view": "יצירת תצוגות.",
-    "column_grant": "הענקת גישה לעמודות.",
+    "column_grant": "הגדרת הגבלות עמודה.",
     "user_management": "ניהול המשתמשים של הארגון והתפקידים שלהם.",
     "assign_entitlements": "הגדרה והסרה של רשומות רשימת הרשאות ורשימת חסימות של Provisa עבור חבר, בתוך הגישה שמקנה user_management.",
     "masking_config": "הגדרת מסכות עמודה.",

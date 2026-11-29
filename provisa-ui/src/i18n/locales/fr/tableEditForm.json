@@ -186,7 +186,7 @@
     "numericSizeInvalid": "La précision va de 1 à {{max}} ; l'échelle de 0 à la précision",
     "sqlAliasHeader": "Alias SQL",
     "descriptionHeader": "Description",
-    "visibleToHeader": "Droits de lecture",
+    "visibleToHeader": "Restreint à",
     "maskingHeader": "Masquage",
     "scopeHeader": "Portée",
     "jsonPathHeader": "Chemin JSON",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "La propriété de la réponse qui contient les lignes, comme values ou data dans une enveloppe de page. Laissez vide quand la réponse est elle-même les lignes. Les colonnes de la table sont celles des objets qui s'y trouvent.",
     "pagingRowsFieldFixed": "Défini à l'enregistrement de la table. Enregistrez de nouveau la table pour lire ses lignes ailleurs.",
-    "scopeHelp": "domain : servi aux rôles qui atteignent le domaine de cette table, y compris par un domaine parent. listed : idem, et chaque rôle voit le nom de la colonne dans le catalogue. public : aussi servi aux rôles en dehors du domaine. own-domain : servi uniquement aux rôles dont l’accès de domaine propre mentionne le domaine de cette table ; un rôle qui l’atteint seulement par un domaine parent n’en est pas servi, même si « Droits de lecture » le nomme.",
+    "scopeHelp": "domain : servi aux rôles qui atteignent le domaine de cette table, y compris par un domaine parent. listed : idem, et chaque rôle voit le nom de la colonne dans le catalogue. public : aussi servi aux rôles en dehors du domaine. own-domain : servi uniquement aux rôles dont l’accès de domaine propre mentionne le domaine de cette table ; un rôle qui l’atteint seulement par un domaine parent n’en est pas servi, même si sa restriction de colonne le nomme.",
     "columnTabs": {
       "label": "Attributs de colonne",
       "naming": "Nommage",
       "type": "Type et clés",
-      "access": "Droits de lecture",
+      "access": "Accès en lecture",
       "writeGrants": "Droits d’écriture",
       "testing": "Tests",
       "errors": "{{count}} à corriger"

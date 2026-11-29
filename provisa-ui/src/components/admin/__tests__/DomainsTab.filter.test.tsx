@@ -54,6 +54,9 @@ vi.mock("../settingsCards", () => ({
   OrgProcessingCards: () => null,
 }));
 
+// REQ-2365: the default read roles card reads the org settings; this test covers the filter only.
+vi.mock("../DefaultReadRolesCard", () => ({ DefaultReadRolesCard: () => null }));
+
 import { DomainsTab } from "../DomainsTab";
 
 describe("DomainsTab filter", () => {

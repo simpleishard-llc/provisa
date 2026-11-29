@@ -335,7 +335,7 @@ describe("TableReadView — a column's test data is the last tab", () => {
     expect(topics.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Naming",
       "Type and keys",
-      "Read grants",
+      "Read access",
       "Write grants",
       "Testing",
     ]);

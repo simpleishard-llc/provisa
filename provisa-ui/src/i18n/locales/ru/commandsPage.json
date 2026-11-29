@@ -41,7 +41,6 @@
     "noFunctionsMatch": "Нет функций, соответствующих фильтру",
     "noWebhooksMatch": "Нет веб-хуков, соответствующих фильтру",
     "dash": "—",
-    "all": "все",
     "contract": "Объявляет",
     "contractReads": "читает {{tables}}",
     "contractWrites": "пишет в {{table}}",

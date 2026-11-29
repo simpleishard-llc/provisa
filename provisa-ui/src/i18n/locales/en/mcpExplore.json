@@ -9,7 +9,7 @@
     "inputPlaceholder": "Ask about your catalog or data…",
     "clear": "Clear input",
     "clearTooltip": "Clear the draft question without sending it. The conversation above is kept.",
-    "roleNoteTooltip": "Every catalog lookup and query the assistant runs is executed as this role, so it sees exactly the tables, columns, and rows that role is granted.",
+    "roleNoteTooltip": "Every catalog lookup and query the assistant runs is executed as this role, so it sees exactly the tables, columns, and rows that role reaches.",
     "toolRunningTooltip": "{{name}} is running.",
     "toolDoneTooltip": "{{name}} finished. Its result was handed back to the assistant.",
     "toolErrorTooltip": "{{name}} failed. The assistant received the error and may retry with different arguments.",

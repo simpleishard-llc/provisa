@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { GrantRolesCell } from "../components/GrantRolesCell";
+import { RestrictedToCell } from "../components/RestrictedToCell";
 import { PageTitle } from "../components/PageTitle";
 import { FunctionRead, WebhookRead } from "./commands/CommandRead";
 import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
@@ -162,7 +162,7 @@ export function CommandsPage() {
     `${fn.schemaName}.${fn.functionName}`,
     returnsCell(fn, ""),
     String(fn.arguments.length),
-    fn.visibleTo.join(", ") || t("commandsPage.all"),
+    fn.visibleTo.join(", ") || t("restrictedToCell.noRole"),
   ];
   const webhookRowTexts = (wh: TrackedWebhook) => [
     wh.name,
@@ -173,7 +173,7 @@ export function CommandsPage() {
     `${wh.timeoutMs}ms`,
     wh.returns || t("commandsPage.inlineReturns", { count: wh.inlineReturnType.length }),
     String(wh.arguments.length),
-    wh.visibleTo.join(", ") || t("commandsPage.all"),
+    wh.visibleTo.join(", ") || t("restrictedToCell.noRole"),
   ];
   const commandRows: CommandRow[] = [
     ...functions.map((f) => ({
@@ -545,7 +545,7 @@ export function CommandsPage() {
     {
       key: "visibleTo",
       label: t("commandsPage.colVisibleTo"),
-      sortValue: (f) => f.visibleTo.join(", ") || t("commandsPage.all"),
+      sortValue: (f) => f.visibleTo.join(", ") || t("restrictedToCell.noRole"),
     },
   ];
   const whColumns: ListColumn<TrackedWebhook>[] = [
@@ -584,7 +584,7 @@ export function CommandsPage() {
     {
       key: "visibleTo",
       label: t("commandsPage.colVisibleTo"),
-      sortValue: (w) => w.visibleTo.join(", ") || t("commandsPage.all"),
+      sortValue: (w) => w.visibleTo.join(", ") || t("restrictedToCell.noRole"),
     },
   ];
   const fnSortGroup = useListSortGroup(filteredFunctions, fnColumns, "commands-fn");
@@ -927,11 +927,10 @@ export function CommandsPage() {
                           </Table.Td>
                           <Table.Td>{fn.arguments.length}</Table.Td>
                           <Table.Td>
-                            <GrantRolesCell
+                            <RestrictedToCell
                               entries={fn.visibleTo}
                               roles={roles}
-                              allLabel={t("commandsPage.all")}
-                              testId={`commands-fn-grants-${fn.name}`}
+                              testId={`commands-fn-restricted-${fn.name}`}
                             />
                           </Table.Td>
                         </ListRow>
@@ -1023,11 +1022,10 @@ export function CommandsPage() {
                           </Table.Td>
                           <Table.Td>{wh.arguments.length}</Table.Td>
                           <Table.Td>
-                            <GrantRolesCell
+                            <RestrictedToCell
                               entries={wh.visibleTo}
                               roles={roles}
-                              allLabel={t("commandsPage.all")}
-                              testId={`commands-wh-grants-${wh.name}`}
+                              testId={`commands-wh-restricted-${wh.name}`}
                             />
                           </Table.Td>
                         </ListRow>

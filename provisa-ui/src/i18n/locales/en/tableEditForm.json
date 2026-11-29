@@ -186,7 +186,7 @@
     "numericSizeInvalid": "Precision is 1 to {{max}}; scale is 0 to the precision",
     "sqlAliasHeader": "SQL Alias",
     "descriptionHeader": "Description",
-    "visibleToHeader": "Read grants",
+    "visibleToHeader": "Restricted to",
     "maskingHeader": "Masking",
     "scopeHeader": "Scope",
     "jsonPathHeader": "JSON Path",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "The property of the answer that holds the rows, such as a page wrapper's values or data. Leave empty when the answer is the rows. The table's columns are those of the objects there.",
     "pagingRowsFieldFixed": "Set when the table was registered. Register the table again to read its rows from elsewhere.",
-    "scopeHelp": "domain: served to roles that reach this table's domain, through a parent domain included. listed: the same, and every role sees the column's name in the catalog. public: also served to roles outside the domain. own-domain: served only to roles whose own domain access lists this table's domain; a role that reaches it only through a parent domain is not served it, even when Read grants names it.",
+    "scopeHelp": "domain: served to roles that reach this table's domain, through a parent domain included. listed: the same, and every role sees the column's name in the catalog. public: also served to roles outside the domain. own-domain: served only to roles whose own domain access lists this table's domain; a role that reaches it only through a parent domain is not served it, even when its column restriction names it.",
     "columnTabs": {
       "label": "Column attributes",
       "naming": "Naming",
       "type": "Type and keys",
-      "access": "Read grants",
+      "access": "Read access",
       "writeGrants": "Write grants",
       "testing": "Testing",
       "errors": "{{count}} to fix"

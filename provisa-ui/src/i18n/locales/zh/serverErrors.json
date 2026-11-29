@@ -435,7 +435,7 @@
       "role_deleted": "角色 '{{role}}' 已删除",
       "role_not_found": "未找到角色 '{{role}}'",
       "role_revoked_from_object": "已从 {{kind}} '{{name}}' 中移除角色 '{{role}}'",
-      "role_revoked_from_table": "已从表 {{id}} 的授权中移除角色 '{{role}}'",
+      "role_revoked_from_table": "已从表 {{id}} 的列限制中移除角色 '{{role}}'",
       "scheduled_task_created": "计划任务 '{{task}}' 已创建",
       "schemas_rebuilt": "架构已重建",
       "source_cache_updated": "已更新数据源 '{{source}}' 的缓存设置",
@@ -613,7 +613,10 @@
       "federation_unknown_field": "不是联邦设置：{{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "联邦设置无效：{{error}}",
-      "federation_role_unknown": "联邦角色“{{role}}”不是此组织的角色"
+      "federation_role_unknown": "联邦角色“{{role}}”不是此组织的角色",
+      "columns_unknown_key": "不是列设置：{{fields}}",
+      "default_read_roles_invalid": "默认读取角色必须是角色 ID 列表",
+      "default_read_roles_unknown": "不是此组织的角色：{{roles}}"
     },
     "setup": {
       "admin_credentials_required": "需要 admin_username 和 admin_password",

@@ -12,7 +12,7 @@
 // within its line budget (REQ-788 wiring needed the room). Pure presentation over the form's
 // column state; updateCol mutates one column's one field.
 
-import { GrantRolesCell } from "../../components/GrantRolesCell";
+import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { Tip } from "../../components/Tip";
 import { Fragment, useState } from "react";
 import { Button, Checkbox, Select, Table, Text, TextInput } from "@mantine/core";
@@ -266,11 +266,10 @@ function ReadOnlyColumns({
                   {tab === "access" && (
                     <>
                       <Table.Td fz="sm">
-                        <GrantRolesCell
+                        <RestrictedToCell
                           entries={col.visibleTo}
                           roles={roles}
-                          allLabel={t("tableReadView.all")}
-                          testId={testId && `${testId}-grants-${col.name}`}
+                          testId={testId && `${testId}-restricted-${col.name}`}
                         />
                       </Table.Td>
                       <Table.Td fz="sm">{maskKinds(col, t) || t("maskList.unmasked")}</Table.Td>

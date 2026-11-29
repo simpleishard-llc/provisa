@@ -19,7 +19,7 @@
     "column": "Spalte",
     "dataEmpty": "Diese Rolle erreicht keine Tabelle, die Sie lesen können.",
     "dataHint": "Jede Tabelle, die die Rolle erreicht, ihre Domänen und die öffentlichen Spalten anderer; öffnen Sie eine für ihre Spalten.",
-    "grantedBy": "Gewährt durch",
+    "grantedBy": "Spaltenbeschränkung",
     "mask": "Maske",
     "reach": "Reichweite",
     "read": "lesen",

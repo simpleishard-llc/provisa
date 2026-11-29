@@ -228,6 +228,9 @@
     "stewardsHint": "People who answer for the domain; each must hold a role with domain_steward.",
     "domainsFilterPlaceholder": "Filter domains",
     "closeForm": "Close the form",
-    "domainPanel": "Domain"
+    "domainPanel": "Domain",
+    "defaultReadRolesTitle": "Default read roles",
+    "defaultReadRoles": "Roles a new column is restricted to",
+    "defaultReadRolesHint": "A column registered from now on is restricted to these roles and the role that registers it. Columns already registered keep their lists. Viewer by default: every role built on Viewer reads a column restricted to it."
   }
 }

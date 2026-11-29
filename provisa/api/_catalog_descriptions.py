@@ -683,7 +683,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "kind": "Whether the function reads or mutates",
         "arguments": "Declared arguments and their types",
         "return_schema": "Column definitions of a table-valued return",
-        "visible_to": "Roles the function is assigned to (empty: every role)",
+        "visible_to": "Roles the function is assigned to (empty: no role)",
         "domain_id": "Domain the function is exposed in",
         "description": "What the function does, shown to consumers",
         "created_at": "When the function was registered",

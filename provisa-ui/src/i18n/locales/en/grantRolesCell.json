@@ -1,9 +1,0 @@
-{
-  "grantRolesCell": {
-    "showInheriting_one": "Show the {{count}} role inheriting {{role}}'s grant",
-    "showInheriting_other": "Show the {{count}} roles inheriting {{role}}'s grant",
-    "hideInheriting_one": "Hide the {{count}} role inheriting {{role}}'s grant",
-    "hideInheriting_other": "Hide the {{count}} roles inheriting {{role}}'s grant",
-    "inheritsFrom": "Inherits the grant from {{role}}"
-  }
-}

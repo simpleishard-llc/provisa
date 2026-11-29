@@ -29,8 +29,32 @@ const usage = vi.fn(async (_roleId: string) => ({
     { window: "month" as const, unit: "usd" as const, limit: 50, used: 0, frees_at: null },
   ],
 }));
+// REQ-2365: the role's effective rights, whose granted_by names the role of the chain each column's
+// restriction names (null for an unrestricted column).
+const access = { write: [], mask: null, row_rule: null, via: [], reach: "domain" as const };
+const effective = vi.fn(async (roleId: string) => ({
+  role: roleId,
+  data: [
+    {
+      table_id: 7,
+      domain: "sales",
+      name: "sales.orders",
+      table_name: "orders",
+      reach: "domain" as const,
+      columns: [
+        { name: "id", scope: "domain", read: true, granted_by: null, ...access },
+        { name: "margin", scope: "domain", read: true, granted_by: "analyst", ...access },
+      ],
+    },
+  ],
+}));
+// REQ-2277 rule 6: names link to their pages for a viewer who opens them (EntityLink).
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config", "table_registration"] }),
+}));
 vi.mock("../../../api/roleRights", () => ({
   fetchRoleLlmUsage: (roleId: string) => usage(roleId),
+  fetchRoleEffective: (roleId: string) => effective(roleId),
 }));
 
 const steward: Role = {
@@ -64,7 +88,6 @@ describe("a role's read view", () => {
       ["Role ID", "data_steward"],
       ["Description", "What data_steward is for."],
       ["Capabilities", "data_residency: eu, No region, masking_config"],
-      ["Domain Access", "All Domains"],
       ["Inherits from", "analyst"],
       ["Session values", "tier = golddesk = 7"],
       ["Tags", ""],
@@ -116,7 +139,6 @@ describe("a role's read view", () => {
       ["Role ID", "guest"],
       ["Description", "What guest is for."],
       ["Capabilities", "—"],
-      ["Domain Access", "no domains: reaches no data"],
       ["Inherits from", "—"],
       ["Session values", "—"],
       ["Tags", ""],
@@ -125,6 +147,39 @@ describe("a role's read view", () => {
     for (const [, value] of limits.slice(0, -1)) expect(value).toBe("—");
     // REQ-2077: a role that removes no grant for going unused says so.
     expect(limits.at(-1)).toEqual(["Remove grants unused for (days)", "never"]);
+  });
+});
+
+describe("a role's Reach (REQ-2365)", () => {
+  it("shows its domains and the columns restricted to it or a role it inherits from together", async () => {
+    render(<RoleRead role={steward} />);
+    expect(effective).toHaveBeenCalledWith("data_steward");
+    await waitFor(() =>
+      expect(screen.getByTestId("role-restricted-7-margin")).toHaveTextContent(
+        "sales.orders.margin, restricted to analyst",
+      ),
+    );
+    expect(fields("role-read-reach")).toEqual([
+      ["Domain Access", "All Domains"],
+      ["Restricted columns", "sales.orders.margin, restricted to analyst"],
+    ]);
+    // An unrestricted column is not a restriction that names the role.
+    expect(screen.queryByTestId("role-restricted-7-id")).toBeNull();
+    const links = [...screen.getByTestId("role-restricted-7-margin").querySelectorAll("a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      expect.stringMatching(/^\/tables.*7.*margin/),
+      expect.stringMatching(/^\/security\/roles.*analyst/),
+    ]);
+  });
+
+  it("says a role no restriction names has no restricted columns, and one with no domain reaches no data", async () => {
+    effective.mockResolvedValueOnce({ role: "guest", data: [] });
+    render(<RoleRead role={{ ...steward, id: "guest", domain_access: [] }} />);
+    await waitFor(() => expect(screen.queryByTestId("role-reach-loading-guest")).toBeNull());
+    expect(fields("role-read-reach")).toEqual([
+      ["Domain Access", "no domains: reaches no data"],
+      ["Restricted columns", "—"],
+    ]);
   });
 });
 

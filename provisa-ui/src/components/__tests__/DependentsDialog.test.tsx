@@ -73,7 +73,7 @@ describe("DependentsDialog", () => {
     expect(screen.getByText("Cannot delete seller yet")).toBeInTheDocument();
 
     const grants = screen.getByTestId("dependents-column");
-    expect(within(grants).getByText("Column grants")).toBeInTheDocument();
+    expect(within(grants).getByText("Column restrictions")).toBeInTheDocument();
     expect(within(grants).getByText("orders.amount")).toBeInTheDocument();
     expect(within(grants).getByText("orders.note")).toBeInTheDocument();
 

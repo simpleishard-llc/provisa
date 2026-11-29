@@ -9,7 +9,7 @@
     "inputPlaceholder": "Pergunte sobre o catálogo ou os dados…",
     "clear": "Limpar entrada",
     "clearTooltip": "Descarta o rascunho da pergunta sem enviá-lo. A conversa acima é mantida.",
-    "roleNoteTooltip": "Toda consulta ao catálogo e toda consulta que o assistente executa rodam sob este papel — portanto ele vê exatamente as tabelas, colunas e linhas concedidas a esse papel.",
+    "roleNoteTooltip": "Toda consulta ao catálogo e toda consulta que o assistente executa rodam sob este papel — portanto ele vê exatamente as tabelas, colunas e linhas que esse papel alcança.",
     "toolRunningTooltip": "{{name}} está em execução.",
     "toolDoneTooltip": "{{name}} terminou. O resultado foi devolvido ao assistente.",
     "toolErrorTooltip": "{{name}} falhou. O assistente recebeu o erro e pode tentar de novo com outros argumentos.",

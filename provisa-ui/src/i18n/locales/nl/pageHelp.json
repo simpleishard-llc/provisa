@@ -12,7 +12,7 @@
       "lineage": "Volg waar elke kolom van een statement of view vandaan komt, terug tot aan de bronnen.",
       "dataProducts": "Publiceer dataproducten: datasets met een eigenaar, met de aanbiedingen en contracten waarop hun afnemers vertrouwen.",
       "team": "Nodig mensen uit voor de organisatie en kies de rol die elk van hen krijgt.",
-      "roles": "Definieer rollen en de rechten, domeinen en kolommen die elke rol toekent.",
+      "roles": "Definieer rollen: hun rechten, hun domeinen en de kolommen die tot hen beperkt zijn.",
       "rls": "Schrijf regels voor beveiliging op rijniveau die beperken welke rijen van een tabel een rol kan lezen.",
       "schema": "Blader door het model dat de rol ziet, als GraphQL-SDL of als diagram van tabellen en relaties.",
       "nl": "Stel een vraag in gewone taal en krijg die terug als query over de tabellen, klaar om uit te voeren.",

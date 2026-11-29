@@ -186,7 +186,7 @@
     "numericSizeInvalid": "Genauigkeit ist 1 bis {{max}}; Nachkommastellen sind 0 bis zur Genauigkeit",
     "sqlAliasHeader": "SQL-Alias",
     "descriptionHeader": "Beschreibung",
-    "visibleToHeader": "Leserechte",
+    "visibleToHeader": "Beschränkt auf",
     "maskingHeader": "Maskierung",
     "scopeHeader": "Geltungsbereich",
     "jsonPathHeader": "JSON-Pfad",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "Die Eigenschaft der Antwort, die die Zeilen enthält, etwa values oder data eines Seiten-Wrappers. Leer lassen, wenn die Antwort selbst die Zeilen ist. Die Spalten der Tabelle sind die der Objekte dort.",
     "pagingRowsFieldFixed": "Bei der Registrierung der Tabelle festgelegt. Registrieren Sie die Tabelle erneut, um ihre Zeilen von anderer Stelle zu lesen.",
-    "scopeHelp": "domain: für Rollen, die die Domäne dieser Tabelle erreichen, auch über eine übergeordnete Domäne. listed: dasselbe, und jede Rolle sieht den Namen der Spalte im Katalog. public: auch für Rollen außerhalb der Domäne. own-domain: nur für Rollen, deren eigener Domänenzugriff die Domäne dieser Tabelle nennt; eine Rolle, die sie nur über eine übergeordnete Domäne erreicht, erhält sie nicht, auch wenn „Leserechte“ sie nennt.",
+    "scopeHelp": "domain: für Rollen, die die Domäne dieser Tabelle erreichen, auch über eine übergeordnete Domäne. listed: dasselbe, und jede Rolle sieht den Namen der Spalte im Katalog. public: auch für Rollen außerhalb der Domäne. own-domain: nur für Rollen, deren eigener Domänenzugriff die Domäne dieser Tabelle nennt; eine Rolle, die sie nur über eine übergeordnete Domäne erreicht, erhält sie nicht, auch wenn ihre Spaltenbeschränkung sie nennt.",
     "columnTabs": {
       "label": "Spaltenattribute",
       "naming": "Benennung",
       "type": "Typ und Schlüssel",
-      "access": "Leserechte",
+      "access": "Lesezugriff",
       "writeGrants": "Schreibrechte",
       "testing": "Testen",
       "errors": "{{count}} zu beheben"

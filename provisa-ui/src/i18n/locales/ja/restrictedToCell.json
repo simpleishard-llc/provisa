@@ -1,0 +1,10 @@
+{
+  "restrictedToCell": {
+    "showInheriting_one": "{{role}} から継承する {{count}} 個のロールを表示",
+    "showInheriting_other": "{{role}} から継承する {{count}} 個のロールを表示",
+    "hideInheriting_one": "{{role}} から継承する {{count}} 個のロールを非表示",
+    "hideInheriting_other": "{{role}} から継承する {{count}} 個のロールを非表示",
+    "inheritsFrom": "{{role}} から継承するため許可",
+    "noRole": "ロールなし"
+  }
+}

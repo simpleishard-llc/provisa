@@ -186,7 +186,7 @@
     "numericSizeInvalid": "精度為 1 至 {{max}}；小數位數為 0 至精度",
     "sqlAliasHeader": "SQL 別名",
     "descriptionHeader": "描述",
-    "visibleToHeader": "讀取授權",
+    "visibleToHeader": "限於",
     "maskingHeader": "遮罩",
     "scopeHeader": "範圍",
     "jsonPathHeader": "JSON 路徑",
@@ -262,12 +262,12 @@
     },
     "pagingRowsFieldHelp": "回應中包含資料列的屬性，例如分頁包裝中的 values 或 data。當回應本身就是資料列時請留空。資料表的欄位即該處物件的欄位。",
     "pagingRowsFieldFixed": "在註冊資料表時設定。如要從其他位置讀取資料列，請重新註冊該資料表。",
-    "scopeHelp": "domain：提供予可存取此資料表所屬網域的角色，包括經由父網域存取的角色。listed：同上，而且每個角色都能在目錄中看到該欄的名稱。public：亦提供予該網域以外的角色。own-domain：只提供予自身網域存取權包含此資料表所屬網域的角色；只經由父網域存取的角色不會獲得該欄，即使「讀取授權」中指明了它。",
+    "scopeHelp": "domain：提供予可存取此資料表所屬網域的角色，包括經由父網域存取的角色。listed：同上，而且每個角色都能在目錄中看到該欄的名稱。public：亦提供予該網域以外的角色。own-domain：只提供予自身網域存取權包含此資料表所屬網域的角色；只經由父網域存取的角色不會獲得該欄，即使其欄位限制中指明了它。",
     "columnTabs": {
       "label": "欄位屬性",
       "naming": "命名",
       "type": "類型與鍵",
-      "access": "讀取授權",
+      "access": "讀取存取",
       "writeGrants": "寫入授權",
       "testing": "測試",
       "errors": "{{count}} 項待修正"

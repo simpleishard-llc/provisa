@@ -14,6 +14,11 @@
 // a command needs in order to exist; saved, it is selected and opens in edit.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 import { fireEvent, render, screen, waitFor, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";

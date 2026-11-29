@@ -19,7 +19,7 @@
     "column": "Kolom",
     "dataEmpty": "Deze rol bereikt geen tabel die u kunt lezen.",
     "dataHint": "Elke tabel die de rol bereikt, zijn domeinen en de openbare kolommen van andere; open er een voor de kolommen.",
-    "grantedBy": "Toegekend door",
+    "grantedBy": "Kolombeperking",
     "mask": "Masker",
     "reach": "Bereik",
     "read": "lezen",

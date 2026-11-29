@@ -9,7 +9,7 @@
     "inputPlaceholder": "Stel een vraag over de catalogus of data…",
     "clear": "Invoer wissen",
     "clearTooltip": "Wist het concept van de vraag zonder deze te versturen. Het gesprek hierboven blijft behouden.",
-    "roleNoteTooltip": "Elke catalogusopvraging en elke query die de assistent uitvoert, draait onder deze rol — hij ziet dus precies de tabellen, kolommen en rijen waarvoor die rol rechten heeft.",
+    "roleNoteTooltip": "Elke catalogusopvraging en elke query die de assistent uitvoert, draait onder deze rol — hij ziet dus precies de tabellen, kolommen en rijen die die rol bereikt.",
     "toolRunningTooltip": "{{name}} wordt uitgevoerd.",
     "toolDoneTooltip": "{{name}} is klaar. Het resultaat is aan de assistent teruggegeven.",
     "toolErrorTooltip": "{{name}} is mislukt. De assistent heeft de fout ontvangen en probeert het mogelijk opnieuw met andere argumenten.",

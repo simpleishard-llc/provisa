@@ -20,6 +20,11 @@ import { CommandColumnsFields, CommandColumnsRead } from "../CommandColumns";
 import { CommandSectionTabs } from "../CommandBindings";
 import { COMMAND_SECTIONS } from "../bindingLanguages";
 
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 vi.mock("../../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../context/AuthContext")>()),
   useAuth: () => ({ capabilities: ["table_registration", "glossary_read", "sensitive_data"] }),

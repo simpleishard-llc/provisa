@@ -187,7 +187,7 @@ describe("CommandFormFields — response governance (REQ-1679)", () => {
     );
     expect(screen.getByTestId("output-column-0")).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("output-column-0")).queryByRole("textbox", { name: "Visible to" }),
+      within(screen.getByTestId("output-column-0")).queryByRole("textbox", { name: "Restricted to" }),
     ).not.toBeInTheDocument();
   });
 
@@ -203,7 +203,7 @@ describe("CommandFormFields — response governance (REQ-1679)", () => {
     );
     expect(
       within(screen.getByTestId("inline-field-governance-0")).getByRole("textbox", {
-        name: "Visible to",
+        name: "Restricted to",
       }),
     ).toBeInTheDocument();
   });

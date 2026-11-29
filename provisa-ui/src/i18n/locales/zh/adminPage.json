@@ -228,6 +228,9 @@
     "stewardsHint": "对该域负责的人员；每人都需要拥有 domain_steward 的角色。",
     "domainsFilterPlaceholder": "筛选域",
     "closeForm": "关闭表单",
-    "domainPanel": "域"
+    "domainPanel": "域",
+    "defaultReadRolesTitle": "默认读取角色",
+    "defaultReadRoles": "新列限于的角色",
+    "defaultReadRolesHint": "从现在起注册的列限于这些角色以及注册它的角色。已注册的列保留其列表。默认为 Viewer：每个基于 Viewer 的角色都能读取限于 Viewer 的列。"
   }
 }

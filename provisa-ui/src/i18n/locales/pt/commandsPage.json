@@ -41,7 +41,6 @@
     "noFunctionsMatch": "Nenhuma função corresponde ao filtro",
     "noWebhooksMatch": "Nenhum webhook corresponde ao filtro",
     "dash": "—",
-    "all": "todos",
     "contract": "Declara",
     "contractReads": "lê {{tables}}",
     "contractWrites": "escreve {{table}}",

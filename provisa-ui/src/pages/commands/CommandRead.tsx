@@ -26,8 +26,8 @@ import type {
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { entityName } from "../../components/entityName";
-import { GrantRolesCell } from "../../components/GrantRolesCell";
-import type { RoleNode } from "../../components/grantRoles";
+import { RestrictedToCell } from "../../components/RestrictedToCell";
+import type { RoleNode } from "../../components/restrictedToRoles";
 import {
   CODE_ENTERED,
   ENTERED_CODE_TYPE,
@@ -76,17 +76,17 @@ function ResponseColumns({
                 testId={`${testId}-${c.name}`}
                 fields={[
                   {
-                    // Blank is everyone, as the form's label says.
                     label: t("commandFormFields.colVisibleTo"),
-                    value: (
-                      // No grant list is the command's public shape (REQ-1679).
-                      <GrantRolesCell
-                        entries={c.visible_to ?? []}
-                        roles={roles}
-                        allLabel={t("commandsPage.all")}
-                        testId={`${testId}-${c.name}-grants`}
-                      />
-                    ),
+                    // A column naming no list is the command's public shape (REQ-1679): read by
+                    // the roles the command is assigned to, so it shows no restriction of its own.
+                    value:
+                      c.visible_to == null ? null : (
+                        <RestrictedToCell
+                          entries={c.visible_to}
+                          roles={roles}
+                          testId={`${testId}-${c.name}-restricted`}
+                        />
+                      ),
                   },
                   {
                     label: t("commandFormFields.colMask"),
@@ -270,11 +270,10 @@ export function FunctionRead({
           {
             label: t("commandFormFields.visibleTo"),
             value: (
-              <GrantRolesCell
+              <RestrictedToCell
                 entries={fn.visibleTo}
                 roles={roles}
-                allLabel={t("commandsPage.all")}
-                testId="function-read-grants"
+                testId="function-restricted-to"
               />
             ),
           },
@@ -366,11 +365,10 @@ export function WebhookRead({ wh, roles }: { wh: TrackedWebhook; roles: readonly
           {
             label: t("commandFormFields.visibleTo"),
             value: (
-              <GrantRolesCell
+              <RestrictedToCell
                 entries={wh.visibleTo}
                 roles={roles}
-                allLabel={t("commandsPage.all")}
-                testId="webhook-read-grants"
+                testId="webhook-restricted-to"
               />
             ),
           },

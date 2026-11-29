@@ -9,7 +9,7 @@
     "inputPlaceholder": "Fragen Sie zu Ihrem Katalog oder Ihren Daten…",
     "clear": "Eingabe leeren",
     "clearTooltip": "Den Frageentwurf verwerfen, ohne ihn zu senden. Die Unterhaltung darüber bleibt erhalten.",
-    "roleNoteTooltip": "Jede Katalogabfrage und jede Abfrage, die der Assistent ausführt, läuft unter dieser Rolle — er sieht also genau die Tabellen, Spalten und Zeilen, für die diese Rolle berechtigt ist.",
+    "roleNoteTooltip": "Jede Katalogabfrage und jede Abfrage, die der Assistent ausführt, läuft unter dieser Rolle — er sieht also genau die Tabellen, Spalten und Zeilen, die diese Rolle erreicht.",
     "toolRunningTooltip": "{{name}} läuft.",
     "toolDoneTooltip": "{{name}} ist abgeschlossen. Das Ergebnis wurde an den Assistenten zurückgegeben.",
     "toolErrorTooltip": "{{name}} ist fehlgeschlagen. Der Assistent hat den Fehler erhalten und versucht es möglicherweise mit anderen Argumenten erneut.",

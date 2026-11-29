@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "Rollen erben",
-        "description": "👪 Eine Rolle kann von einer übergeordneten Rolle erben. Sie erhält deren Berechtigungen, Spaltensichtbarkeit und Zeilenregeln, und ihre eigene Zeilenregel für eine Tabelle ersetzt die der übergeordneten. Die Rolle trägt außerdem ihre Capabilities sowie ihre Raten- und Komplexitätsgrenzen."
+        "description": "👪 Eine Rolle kann von einer übergeordneten Rolle erben. Sie erhält deren Rechte, Spaltenbeschränkungen und Zeilenregeln, und ihre eigene Zeilenregel für eine Tabelle ersetzt die der übergeordneten. Die Rolle trägt außerdem ihre Capabilities sowie ihre Raten- und Komplexitätsgrenzen."
       },
       "step19": {
         "title": "Row-Level-Sicherheit",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Ein Import, und es funktioniert",
-        "description": "Admin › Import las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenfreigaben und Schreibfreigaben. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
+        "description": "Admin › Import las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenbeschränkungen und Schreibfreigaben. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
       },
       "hasuramigrationTables": {
         "title": "Die Tabellen, wie die App sie kannte",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "Was ein Analyst sieht",
-        "description": "Angemeldet sieht ein Analyst von Bieter A, was bidder_a gewährt ist: die aggregierten Sichten, die Profile, die maskierte Stichprobe und die Datensätze des Verkäufers ohne eine einzige Kundenidentität. Kein Kundenname und kein Firmen- oder Dealname aus dem CRM ist zu lesen."
+        "description": "Angemeldet sieht ein Analyst von Bieter A, was bidder_a erreicht: die aggregierten Sichten, die Profile, die maskierte Stichprobe und die Datensätze des Verkäufers ohne eine einzige Kundenidentität. Kein Kundenname und kein Firmen- oder Dealname aus dem CRM ist zu lesen."
       },
       "dataroomProfile": {
         "title": "Das Profil der Rechnungen",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "Kundennamen werden abgelehnt",
-        "description": "Bieter A fragt nach den Namen der Kunden. Provisa lehnt ab, weil bidder_a kein Kundenname gewährt ist, ebenso wenig die Firmen- und Deal-Namen aus dem CRM. Hätte der Analyst die Rolle von Bieter B genannt, die er nicht innehat, würde die Anfrage ebenfalls abgelehnt und im Sicherheitsprotokoll der Organisation als Rollensondierung erfasst."
+        "description": "Bieter A fragt nach den Namen der Kunden. Provisa lehnt ab, weil bidder_a keinen Kundennamen erreicht, ebenso wenig die Firmen- und Deal-Namen aus dem CRM. Hätte der Analyst die Rolle von Bieter B genannt, die er nicht innehat, würde die Anfrage ebenfalls abgelehnt und im Sicherheitsprotokoll der Organisation als Rollensondierung erfasst."
       },
       "dataroomBidderB": {
         "title": "Jetzt als Bieter B",

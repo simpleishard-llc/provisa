@@ -10,7 +10,7 @@
     "usage": "Query's uitvoeren op beheerde gegevens.",
     "approve_relationship": "Relaties goedkeuren.",
     "create_view": "Views maken.",
-    "column_grant": "Toegang tot kolommen verlenen.",
+    "column_grant": "Kolombeperkingen instellen.",
     "user_management": "De gebruikers van de organisatie en hun rollen beheren.",
     "assign_entitlements": "De ingangen van de toegestane lijst en de geweigerde lijst die Provisa voor een lid bijhoudt instellen en verwijderen, binnen de toegang die user_management verleent.",
     "masking_config": "Kolommaskers configureren.",

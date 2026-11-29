@@ -9,7 +9,7 @@
     "inputPlaceholder": "Pregunte sobre su catálogo o sus datos…",
     "clear": "Borrar entrada",
     "clearTooltip": "Descarta el borrador de la pregunta sin enviarlo. La conversación anterior se conserva.",
-    "roleNoteTooltip": "Cada consulta al catálogo y cada consulta que ejecuta el asistente se ejecutan con este rol, de modo que ve exactamente las tablas, columnas y filas concedidas a ese rol.",
+    "roleNoteTooltip": "Cada consulta al catálogo y cada consulta que ejecuta el asistente se ejecutan con este rol, de modo que ve exactamente las tablas, columnas y filas que alcanza ese rol.",
     "toolRunningTooltip": "{{name}} está en ejecución.",
     "toolDoneTooltip": "{{name}} ha terminado. Su resultado se devolvió al asistente.",
     "toolErrorTooltip": "{{name}} ha fallado. El asistente recibió el error y puede reintentarlo con otros argumentos.",

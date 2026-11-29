@@ -12,7 +12,7 @@
       "lineage": "Verfolgen Sie, woher jede Spalte einer Anweisung oder Sicht stammt, bis zurück zu ihren Quellen.",
       "dataProducts": "Veröffentlichen Sie Datenprodukte: verantwortete Datasets mit den Angeboten und Verträgen, auf die sich ihre Nutzer verlassen.",
       "team": "Laden Sie Personen in Ihre Organisation ein und wählen Sie die Rolle, die jede von ihnen erhält.",
-      "roles": "Definieren Sie Rollen und die Rechte, Domänen und Spalten, die jede gewährt.",
+      "roles": "Definieren Sie Rollen: ihre Rechte, ihre Domänen und die auf sie beschränkten Spalten.",
       "rls": "Schreiben Sie Regeln für Sicherheit auf Zeilenebene, die begrenzen, welche Zeilen einer Tabelle eine Rolle lesen kann.",
       "schema": "Durchsuchen Sie das Modell, das Ihre Rolle sieht, als GraphQL-SDL oder als Diagramm aus Tabellen und Beziehungen.",
       "nl": "Stellen Sie eine Frage in natürlicher Sprache und erhalten Sie sie als ausführbereite Abfrage über Ihre Tabellen zurück.",

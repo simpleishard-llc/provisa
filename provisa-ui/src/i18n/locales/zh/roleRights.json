@@ -19,7 +19,7 @@
     "column": "列",
     "dataEmpty": "此角色未到达任何您可读取的表。",
     "dataHint": "角色到达的每个表：其域以及其他域的公开列；打开一个查看其列。",
-    "grantedBy": "授予方",
+    "grantedBy": "列限制",
     "mask": "掩码",
     "reach": "到达范围",
     "read": "读取",

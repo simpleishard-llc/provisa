@@ -1,9 +1,0 @@
-{
-  "grantRolesCell": {
-    "showInheriting_one": "显示继承 {{role}} 授权的 {{count}} 个角色",
-    "showInheriting_other": "显示继承 {{role}} 授权的 {{count}} 个角色",
-    "hideInheriting_one": "隐藏继承 {{role}} 授权的 {{count}} 个角色",
-    "hideInheriting_other": "隐藏继承 {{role}} 授权的 {{count}} 个角色",
-    "inheritsFrom": "从 {{role}} 继承授权"
-  }
-}

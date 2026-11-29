@@ -13,6 +13,11 @@
 // either way: without them it shows no governance column and its save names none.
 
 import { describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 // A grant cell's role names link to their roles (EntityLink, REQ-2277 rule 6).
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["access_config"] }),

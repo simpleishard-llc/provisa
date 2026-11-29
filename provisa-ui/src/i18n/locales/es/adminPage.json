@@ -228,6 +228,9 @@
     "stewardsHint": "Personas que responden por el dominio; cada una necesita un rol con domain_steward.",
     "domainsFilterPlaceholder": "Filtrar dominios",
     "closeForm": "Cerrar el formulario",
-    "domainPanel": "Dominio"
+    "domainPanel": "Dominio",
+    "defaultReadRolesTitle": "Roles de lectura predeterminados",
+    "defaultReadRoles": "Roles a los que se restringe una columna nueva",
+    "defaultReadRolesHint": "Una columna registrada a partir de ahora queda restringida a estos roles y al rol que la registra. Las columnas ya registradas conservan sus listas. Viewer de forma predeterminada: todo rol basado en Viewer lee una columna restringida a él."
   }
 }

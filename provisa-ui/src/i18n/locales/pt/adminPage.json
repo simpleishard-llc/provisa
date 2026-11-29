@@ -228,6 +228,9 @@
     "stewardsHint": "Pessoas que respondem pelo domínio; cada uma precisa de uma função com domain_steward.",
     "domainsFilterPlaceholder": "Filtrar domínios",
     "closeForm": "Fechar o formulário",
-    "domainPanel": "Domínio"
+    "domainPanel": "Domínio",
+    "defaultReadRolesTitle": "Funções de leitura padrão",
+    "defaultReadRoles": "Funções às quais uma nova coluna é restrita",
+    "defaultReadRolesHint": "Uma coluna registrada a partir de agora fica restrita a estas funções e à função que a registra. As colunas já registradas mantêm suas listas. Viewer por padrão: toda função baseada em Viewer lê uma coluna restrita a ela."
   }
 }

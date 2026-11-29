@@ -47,7 +47,7 @@
     "materialize": "Materializar (identidad de administrador/definidor)",
     "materializeHint": "Activado: se ejecuta como administrador y se gobierna la salida. Desactivado: se ejecuta como el invocador y se gobiernan las entradas.",
     "argKind": "Clase de argumento",
-    "colVisibleTo": "Visible para",
+    "colVisibleTo": "Restringido a",
     "colMask": "Máscara",
     "exposedAsTable": "También como tabla",
     "exposedAsTableHint": "Los clientes que leen tablas, como las herramientas de BI, leen esta función como una tabla con sus parámetros como columnas. Desactivada, devuelve las filas de la lista del origen del mismo tipo y la tabla se elimina.",

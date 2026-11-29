@@ -1,0 +1,10 @@
+{
+  "restrictedToCell": {
+    "showInheriting_one": "显示继承自 {{role}} 的 {{count}} 个角色",
+    "showInheriting_other": "显示继承自 {{role}} 的 {{count}} 个角色",
+    "hideInheriting_one": "隐藏继承自 {{role}} 的 {{count}} 个角色",
+    "hideInheriting_other": "隐藏继承自 {{role}} 的 {{count}} 个角色",
+    "inheritsFrom": "因继承自 {{role}} 而被准入",
+    "noRole": "无角色"
+  }
+}

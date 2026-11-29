@@ -13,6 +13,11 @@
 // it is masked.
 
 import { describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 // REQ-2277 rule 6: names link to their panels for a viewer who opens them (EntityLink).
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({
@@ -164,13 +169,14 @@ describe("a webhook's read view", () => {
       ["Method", "POST"],
       ["Timeout (ms)", "5000"],
       ["Returns (table, optional)", "—"],
-      ["Visible To", "all"],
+      ["Visible To", "No role"],
       ["Requires approval", "No"],
       ["Description", "—"],
       ["Arguments", "—"],
     ]);
     expect(fields("webhook-read-columns-ok")).toEqual([
-      ["Visible to", "all"],
+      // A field naming no list is read by the command's own roles: no restriction of its own.
+      ["Restricted to", "—"],
       ["Mask", "1. Everyone: constant hidden"],
     ]);
   });

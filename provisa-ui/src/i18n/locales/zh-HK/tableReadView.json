@@ -4,7 +4,7 @@
     "colPk": "PK",
     "colSqlAlias": "SQL 別名",
     "colDescription": "描述",
-    "colVisibleTo": "讀取授權",
+    "colVisibleTo": "限於",
     "colMasking": "遮罩",
     "colScope": "範圍",
     "pathBadge": "路徑",

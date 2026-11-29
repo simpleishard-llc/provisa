@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "Los roles heredan",
-        "description": "👪 Un rol puede heredar de un rol padre. Recibe las concesiones, la visibilidad de columnas y las reglas de fila del padre, y su propia regla de fila para una tabla reemplaza la del padre. El rol también lleva sus capacidades y sus límites de frecuencia y complejidad."
+        "description": "👪 Un rol puede heredar de un rol padre. Recibe los derechos, las restricciones de columna y las reglas de fila del padre, y su propia regla de fila para una tabla reemplaza la del padre. El rol también lleva sus capacidades y sus límites de frecuencia y complejidad."
       },
       "step19": {
         "title": "Seguridad de nivel de fila",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Una importación, y funciona",
-        "description": "Admin › Import leyó la exportación de metadatos de Hasura de la aplicación y mostró en qué se convirtió antes de aplicar nada. <strong>Se mantiene tal cual</strong>: las tablas, sus nombres personalizados, cada relación, los permisos de select, insert, update y delete como reglas de fila, concesiones de columna y concesiones de escritura. <strong>Se asigna a una función mejor de Provisa</strong>, cada una con su motivo: el rol heredado, la acción como comando, el event trigger como trigger sobre los cambios de la tabla, la variable de sesión y el claim que la proporciona. <strong>A rehacer a mano</strong>, cada una con lo que hay que hacer: el campo calculado y los reintentos del trigger."
+        "description": "Admin › Import leyó la exportación de metadatos de Hasura de la aplicación y mostró en qué se convirtió antes de aplicar nada. <strong>Se mantiene tal cual</strong>: las tablas, sus nombres personalizados, cada relación, los permisos de select, insert, update y delete como reglas de fila, restricciones de columna y concesiones de escritura. <strong>Se asigna a una función mejor de Provisa</strong>, cada una con su motivo: el rol heredado, la acción como comando, el event trigger como trigger sobre los cambios de la tabla, la variable de sesión y el claim que la proporciona. <strong>A rehacer a mano</strong>, cada una con lo que hay que hacer: el campo calculado y los reintentos del trigger."
       },
       "hasuramigrationTables": {
         "title": "Las tablas, como las conocía la aplicación",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "Lo que ve un analista",
-        "description": "Con la sesión iniciada, un analista del postor A ve lo que se concede a bidder_a: las vistas agregadas, los perfiles, la muestra enmascarada y los registros del vendedor sin una sola identidad de cliente. No hay ningún nombre de cliente, ni nombre de empresa o de operación del CRM, que leer."
+        "description": "Con la sesión iniciada, un analista del postor A ve lo que alcanza bidder_a: las vistas agregadas, los perfiles, la muestra enmascarada y los registros del vendedor sin una sola identidad de cliente. No hay ningún nombre de cliente, ni nombre de empresa o de operación del CRM, que leer."
       },
       "dataroomProfile": {
         "title": "El perfil de las facturas",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "Los nombres de clientes se rechazan",
-        "description": "El pujador A pide los nombres de los clientes. Provisa lo rechaza, porque a bidder_a no se le concede ningún nombre de cliente, ni tampoco los nombres de empresas y oportunidades del CRM. Si el analista hubiera nombrado el rol del pujador B, que no tiene, la solicitud también se rechazaría, y quedaría registrada en el registro de seguridad de la organización como sondeo de roles."
+        "description": "El pujador A pide los nombres de los clientes. Provisa lo rechaza, porque bidder_a no alcanza ningún nombre de cliente, ni tampoco los nombres de empresas y oportunidades del CRM. Si el analista hubiera nombrado el rol del pujador B, que no tiene, la solicitud también se rechazaría, y quedaría registrada en el registro de seguridad de la organización como sondeo de roles."
       },
       "dataroomBidderB": {
         "title": "Ahora como postor B",

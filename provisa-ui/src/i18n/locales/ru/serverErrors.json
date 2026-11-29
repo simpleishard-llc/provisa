@@ -435,7 +435,7 @@
       "role_deleted": "Роль '{{role}}' удалена",
       "role_not_found": "Роль '{{role}}' не найдена",
       "role_revoked_from_object": "Роль '{{role}}' удалена из {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Роль '{{role}}' удалена из разрешений таблицы {{id}}",
+      "role_revoked_from_table": "Роль '{{role}}' удалена из ограничений столбцов таблицы {{id}}",
       "scheduled_task_created": "Запланированная задача '{{task}}' создана",
       "schemas_rebuilt": "Схемы перестроены",
       "source_cache_updated": "Настройки кеша обновлены для источника '{{source}}'",
@@ -613,7 +613,10 @@
       "federation_unknown_field": "Не параметр федерации: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Недопустимый параметр федерации: {{error}}",
-      "federation_role_unknown": "Роль федерации '{{role}}' не является ролью этой организации"
+      "federation_role_unknown": "Роль федерации '{{role}}' не является ролью этой организации",
+      "columns_unknown_key": "Не настройка столбцов: {{fields}}",
+      "default_read_roles_invalid": "Роли чтения по умолчанию должны быть списком идентификаторов ролей",
+      "default_read_roles_unknown": "Не роль этой организации: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "требуются admin_username и admin_password",

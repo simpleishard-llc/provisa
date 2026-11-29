@@ -228,6 +228,9 @@
     "stewardsHint": "このドメインに責任を持つ人。各人に domain_steward を持つロールが必要です。",
     "domainsFilterPlaceholder": "ドメインを絞り込む",
     "closeForm": "フォームを閉じる",
-    "domainPanel": "ドメイン"
+    "domainPanel": "ドメイン",
+    "defaultReadRolesTitle": "既定の読み取りロール",
+    "defaultReadRoles": "新しい列の制限先ロール",
+    "defaultReadRolesHint": "今後登録される列は、これらのロールと登録したロールに制限されます。登録済みの列はリストを保持します。既定は Viewer です。Viewer を基にするすべてのロールは、Viewer に制限された列を読み取れます。"
   }
 }

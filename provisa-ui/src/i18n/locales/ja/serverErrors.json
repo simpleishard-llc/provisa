@@ -435,7 +435,7 @@
       "role_deleted": "ロール「{{role}}」を削除しました",
       "role_not_found": "ロール「{{role}}」が見つかりません",
       "role_revoked_from_object": "ロール '{{role}}' を {{kind}} '{{name}}' から削除しました",
-      "role_revoked_from_table": "ロール '{{role}}' をテーブル {{id}} の権限から削除しました",
+      "role_revoked_from_table": "ロール '{{role}}' をテーブル {{id}} の列の制限から削除しました",
       "scheduled_task_created": "スケジュールタスク「{{task}}」を作成しました",
       "schemas_rebuilt": "スキーマを再構築しました",
       "source_cache_updated": "ソース「{{source}}」のキャッシュ設定を更新しました",
@@ -613,7 +613,10 @@
       "federation_unknown_field": "フェデレーションの設定ではありません: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "フェデレーション設定が無効です: {{error}}",
-      "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません"
+      "federation_role_unknown": "フェデレーションのロール '{{role}}' はこの組織のロールではありません",
+      "columns_unknown_key": "列の設定ではありません: {{fields}}",
+      "default_read_roles_invalid": "既定の読み取りロールはロール ID のリストである必要があります",
+      "default_read_roles_unknown": "この組織のロールではありません: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username と admin_password が必要です",

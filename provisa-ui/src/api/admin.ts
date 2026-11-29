@@ -1337,6 +1337,10 @@ export interface PlatformSettings {
   names: {
     clash_policy: "refuse" | "disambiguate";
   };
+  // REQ-2365: the roles a new column's list starts with, beside the registering role.
+  columns: {
+    default_read_roles: string[];
+  };
   naming: {
     // REQ-1327: the org's own, inherited from the deployment where it set none.
     domain_prefix: boolean;

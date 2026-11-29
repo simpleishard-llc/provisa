@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "Les rôles héritent",
-        "description": "👪 Un rôle peut hériter d'un rôle parent. Il reçoit les octrois, la visibilité des colonnes et les règles de ligne du parent, et sa propre règle de ligne pour une table remplace celle du parent. Le rôle porte aussi ses capacités et ses limites de débit et de complexité."
+        "description": "👪 Un rôle peut hériter d'un rôle parent. Il reçoit les droits, les restrictions de colonne et les règles de ligne du parent, et sa propre règle de ligne pour une table remplace celle du parent. Le rôle porte aussi ses capacités et ses limites de débit et de complexité."
       },
       "step19": {
         "title": "Sécurité au niveau des lignes",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Un import, et ça fonctionne",
-        "description": "Admin › Import a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, d'autorisations de colonne et d'autorisations d'écriture. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
+        "description": "Admin › Import a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, de restrictions de colonne et d'autorisations d'écriture. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
       },
       "hasuramigrationTables": {
         "title": "Les tables, telles que l'application les connaissait",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "Ce que voit un analyste",
-        "description": "Connecté, un analyste de l'enchérisseur A voit ce que bidder_a a reçu : les vues agrégées, les profils, l'échantillon masqué et les enregistrements du vendeur sans une seule identité de client. Aucun nom de client, ni nom d'entreprise ou d'affaire du CRM, n'est lisible."
+        "description": "Connecté, un analyste de l'enchérisseur A voit ce que bidder_a atteint : les vues agrégées, les profils, l'échantillon masqué et les enregistrements du vendeur sans une seule identité de client. Aucun nom de client, ni nom d'entreprise ou d'affaire du CRM, n'est lisible."
       },
       "dataroomProfile": {
         "title": "Le profil des factures",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "Les noms des clients sont refusés",
-        "description": "L'enchérisseur A demande les noms des clients. Provisa refuse, car aucun nom de client n'est accordé à bidder_a, pas plus que les noms d'entreprises et d'opportunités du CRM. Si l'analyste avait nommé le rôle de l'enchérisseur B, qu'il ne détient pas, la requête aurait aussi été refusée et consignée dans la piste de sécurité de l'organisation comme sondage de rôle."
+        "description": "L'enchérisseur A demande les noms des clients. Provisa refuse, car bidder_a n'atteint aucun nom de client, pas plus que les noms d'entreprises et d'opportunités du CRM. Si l'analyste avait nommé le rôle de l'enchérisseur B, qu'il ne détient pas, la requête aurait aussi été refusée et consignée dans la piste de sécurité de l'organisation comme sondage de rôle."
       },
       "dataroomBidderB": {
         "title": "Maintenant en tant qu'enchérisseur B",

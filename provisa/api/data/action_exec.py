@@ -246,13 +246,13 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
     The one discovery path every surface (MCP, Arrow Flight, gRPC, Cypher/Bolt) projects, so a
     command registered once is listable on all of them — not only invocable. ``visible_to``
     filtering matches the REST/OpenAPI surface exactly (openapi_spec.py): an empty ``visible_to``
-    means visible to every role. Each entry carries the two orthogonal dimensions the req names:
+    assigns the command to no role (REQ-2154). Each entry carries the two orthogonal dimensions the req names:
     ``kind`` (query vs mutation) and ``set_returning`` (``return_schema`` or ``returns =
     "schema.table"`` -> table-valued). Aliased duplicates (the domain-prefixed keys added in
     app_loaders) collapse to one entry per command name.
 
     ``role_id`` None means the broadest, role-agnostic catalog view (every command), matching the
-    Flight table catalog; a concrete role filters by ``visible_to`` (empty ``visible_to`` = every
+    Flight table catalog; a concrete role filters by ``visible_to`` (empty ``visible_to`` = no
     role), matching the REST/OpenAPI surface.
     """
     from provisa.core.command_bindings import binding_name

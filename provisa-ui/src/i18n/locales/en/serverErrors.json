@@ -435,7 +435,7 @@
       "role_deleted": "Role '{{role}}' deleted",
       "role_not_found": "Role '{{role}}' not found",
       "role_revoked_from_object": "Role '{{role}}' removed from {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Role '{{role}}' removed from the grants of table {{id}}",
+      "role_revoked_from_table": "Role '{{role}}' removed from the column restrictions of table {{id}}",
       "scheduled_task_created": "Scheduled task '{{task}}' created",
       "schemas_rebuilt": "Schemas rebuilt",
       "source_cache_updated": "Cache settings updated for source '{{source}}'",
@@ -613,7 +613,10 @@
       "federation_unknown_field": "Not a federation setting: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Invalid federation setting: {{error}}",
-      "federation_role_unknown": "Federation role '{{role}}' is not a role of this organization"
+      "federation_role_unknown": "Federation role '{{role}}' is not a role of this organization",
+      "columns_unknown_key": "Not a columns setting: {{fields}}",
+      "default_read_roles_invalid": "Default read roles must be a list of role ids",
+      "default_read_roles_unknown": "Not a role of this organization: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username and admin_password required",

@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "Rollen erven",
-        "description": "👪 Een rol kan erven van een bovenliggende rol. Hij krijgt de toekenningen, kolomzichtbaarheid en rijregels van die rol, en zijn eigen rijregel voor een tabel vervangt die van de bovenliggende rol. De rol draagt ook zijn capabilities en zijn snelheids- en complexiteitsgrenzen."
+        "description": "👪 Een rol kan erven van een bovenliggende rol. Hij krijgt de rechten, kolombeperkingen en rijregels van die rol, en zijn eigen rijregel voor een tabel vervangt die van de bovenliggende rol. De rol draagt ook zijn capabilities en zijn snelheids- en complexiteitsgrenzen."
       },
       "step19": {
         "title": "Beveiliging op rijniveau",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Eén import, en het werkt",
-        "description": "Admin › Import las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolomrechten en schrijfrechten. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
+        "description": "Admin › Import las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolombeperkingen en schrijfrechten. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
       },
       "hasuramigrationTables": {
         "title": "De tabellen, zoals de app ze kende",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "Wat een analist ziet",
-        "description": "Eenmaal aangemeld ziet een analist van bieder A wat aan bidder_a is toegekend: de geaggregeerde views, de profielen, de gemaskeerde steekproef en de records van de verkoper zonder één klantidentiteit. Er is geen klantnaam te lezen, en ook geen bedrijfs- of dealnaam uit het CRM."
+        "description": "Eenmaal aangemeld ziet een analist van bieder A wat bidder_a bereikt: de geaggregeerde views, de profielen, de gemaskeerde steekproef en de records van de verkoper zonder één klantidentiteit. Er is geen klantnaam te lezen, en ook geen bedrijfs- of dealnaam uit het CRM."
       },
       "dataroomProfile": {
         "title": "Het profiel van de facturen",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "Klantnamen worden geweigerd",
-        "description": "Bieder A vraagt om de namen van de klanten. Provisa weigert, omdat aan bidder_a geen klantnaam is toegekend, en ook de bedrijfs- en dealnamen uit het CRM niet. Had de analist de rol van bieder B genoemd, die hij niet heeft, dan zou het verzoek ook zijn geweigerd en in het beveiligingsspoor van de organisatie zijn vastgelegd als rolverkenning."
+        "description": "Bieder A vraagt om de namen van de klanten. Provisa weigert, omdat bidder_a geen klantnaam bereikt, en ook de bedrijfs- en dealnamen uit het CRM niet. Had de analist de rol van bieder B genoemd, die hij niet heeft, dan zou het verzoek ook zijn geweigerd en in het beveiligingsspoor van de organisatie zijn vastgelegd als rolverkenning."
       },
       "dataroomBidderB": {
         "title": "Nu als bieder B",

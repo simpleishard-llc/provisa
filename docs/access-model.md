@@ -1,10 +1,10 @@
 # Access Model
 
-Your rights in Provisa are a composition. **Scope** says where a column reaches. **Capabilities** say which features a role may use, and **grants** say which tables, columns and rows those features touch. Nothing else enters into it. No role bypasses the rules, and no domain is an exception.
+Your rights in Provisa are a composition. **Scope** says where a column reaches. **Capabilities** say which features a role may use. **Read constraints** say which tables, columns and rows those features read, and **write grants** say which of them a role may change. Nothing else enters into it. No role bypasses the rules, and no domain is an exception.
 
-Anyone can work out a role's rights from what is written down, whether they hold the role or audit it. Defaults and composition keep this from turning into a stream of manual grants.
+Anyone can work out a role's rights from what is written down, whether they hold the role or audit it. Defaults and composition keep this from turning into a stream of manual exceptions.
 
-Scope, capabilities and grants make up three of seven dimensions in the model. [Security Model](security.md) maps all seven with the inheritance rules for roles and domains.
+Scope, capabilities, read constraints and write grants are part of the seven dimensions in the model. [Security Model](security.md) maps all seven with the inheritance rules for roles and domains.
 
 
 ## Scope
@@ -16,23 +16,23 @@ Every column has a scope. A scope answers two questions about the column: which 
 | `own-domain` | Roles granted the table's own domain directly. A role granted `"*"` counts. | The same roles. Everyone else sees no column. |
 | `domain` (the default) | Roles that reach the table's domain, through a parent domain if need be. | The same roles. Everyone else sees no column. |
 | `listed` | As for `domain`. | Every role in the organisation sees the table's name and the column's name. Nothing else is shown: no description, type, sample, value or count. |
-| `public` | Any role the column's grant list names, in any domain. Masks, row rules and limits apply as they do inside the domain. | Every role in the organisation sees the names and descriptions. |
+| `public` | Any role the column's restriction names, in any domain. Masks, row rules and limits apply as they do inside the domain. | Every role in the organisation sees the names and descriptions. |
 
-A column whose grant list (`visible_to`) is empty is read by no role, in any scope.
+A column whose restriction (`visible_to`) lists no role is read by no role, in any scope.
 
 Read `listed` as `domain` plus public metadata. Read `public` as `listed` with the data opened to every domain.
 
-Scope is decided first. The column's grant list (`visible_to`) then picks readers among the roles the scope allows. A role must pass both. A role reads a column only if it passes both the scope and the grant list; each is checked on its own.
+Scope is decided first. The column's restriction (`visible_to`) then picks readers among the roles the scope allows. A role reads a column only if it passes both the scope and the column restriction; each is checked on its own.
 
-The difference between `own-domain` and `domain` shows up only in a domain hierarchy. A role granted `legal` reaches every domain under `legal`, so a `domain` column in a child domain is open to it. An `own-domain` column is not. Reach inherited from a parent domain does not count, even when the grant list names the role. Only a role granted the child domain itself, or `"*"`, is served the column. The check runs when roles load, at each schema rebuild, so a change to a role's domain access takes effect at the next rebuild.
+The difference between `own-domain` and `domain` shows up only in a domain hierarchy. A role granted `legal` reaches every domain under `legal`, so a `domain` column in a child domain is open to it. An `own-domain` column is not. Reach inherited from a parent domain does not count, even when the column restriction names the role. Only a role granted the child domain itself, or `"*"`, is served the column. The check runs when roles load, at each schema rebuild, so a change to a role's domain access takes effect at the next rebuild.
 
 Viewer holds no meta grant: `catalog_read` is held by a role that names it. On SQL, a role with no meta grant still sees core metadata for the tables of non-system domains it can read, write or list, on the pgwire catalog and in meta. List means metadata only, and querying a table a role only lists is refused by name. The gRPC proto, JSON:API, GraphQL, Cypher, SPARQL and OpenAPI show what a role can read or write. Every catalog is scoped to a role's data domains, and shows a system domain only to a role holding it.
 
-Use `listed` to make a table discoverable. Someone in another domain can find its keys and ask its owners for a grant, and still reads nothing until a grant is given. A table appears outside its domain only through its listed or public columns.
+Use `listed` to make a table discoverable. Someone in another domain can find its keys and ask its owners for access, and still reads nothing until they are granted a role the column restriction names. A table appears outside its domain only through its listed or public columns.
 
 ### Scope is a property of the column
 
-Scope belongs to the resource. It sits on the column and says how far the data reaches, whoever asks. It is separate from roles, which carry capabilities and grants.
+Scope belongs to the resource. It sits on the column and says how far the data reaches, whoever asks. It is separate from roles, which carry capabilities and read constraints.
 
 That separation keeps security rules short. One scope on a column covers every role, those that exist now and those created later. One rule on a domain does the same. You do not revisit the rule when a role is added.
 
@@ -58,11 +58,11 @@ A domain may sit under one parent domain, such as a business unit with the organ
 
 You declare a new table, `executive_settlements`, in `executive_litigation`. Its sensitive columns, such as the settlement amount and the counterparty, get the `own-domain` scope.
 
-- `exec_litigation_counsel` reads them, as its grants allow.
+- `exec_litigation_counsel` reads them, as its column restrictions allow.
 - `legal_viewer` is never served them. It reaches `executive_litigation` only through `legal`, and that does not count.
 - A legal role created next year is never served them either. Nobody edits anything for that to hold.
 
-Without `own-domain` you would build the same wall by hand. Every column is granted to Viewer at registration, and `legal_viewer` is built on Viewer, so it is named by default. You would clone the roles that need the data and rewrite each column's grant list to name only the clones. Then you would add a row filter on `executive_litigation` for every legal role, so that those roles read no rows of the tables it holds. The filter fails open. A legal role created later has no filter and reads every row. Each new role is a chance to forget one.
+Without `own-domain` you would build the same wall by hand. With the default setting, every column's restriction names Viewer at registration, and `legal_viewer` is built on Viewer, so it is named by default. You would clone the roles that need the data and rewrite each column's restriction to name only the clones. Then you would add a row filter on `executive_litigation` for every legal role, so that those roles read no rows of the tables it holds. The filter fails open. A legal role created later has no filter and reads every row. Each new role is a chance to forget one.
 
 With `own-domain`, one setting on the column replaces all of that.
 
@@ -76,7 +76,7 @@ If the exceptions would be most of the child's columns, make `executive_litigati
 
 ## Capabilities
 
-A capability opens a feature, such as querying, registering sources or managing data quality checks. It never widens what you can read or write. Whatever a feature shows or changes stays inside your grants, and that includes names, counts, error text, lineage, profiling results and exports.
+A capability opens a feature, such as querying, registering sources or managing data quality checks. It never widens what you can read or write. Whatever a feature shows or changes stays inside your read constraints and write grants, and that includes names, counts, error text, lineage, profiling results and exports.
 
 Roles carry capabilities. Provisa ships a set of standard roles, and you build your own roles on top of them. Each standard role does one job, so you can give a person exactly the rights you want by assigning the roles for the jobs they do.
 
@@ -88,7 +88,7 @@ Roles carry capabilities. Provisa ships a set of standard roles, and you build y
 | Developer | Analyst | Authoring the model: views and relationships across the whole catalog, and managing the environments you create |
 | Modeler | Developer | Joining across relations that no approved relationship covers yet |
 | Data product owner | Viewer | Nothing of its own: name it in a data product's Owner field and it edits that product |
-| Security admin | Viewer | Row rules, column grants, masks and sensitive columns |
+| Security admin | Viewer | Row rules, column restrictions, masks and sensitive columns |
 | Data steward | Security admin, Analyst | Glossary editing, relationships and full results |
 | Data quality steward | Viewer | Managing checks, expectations and promises |
 | Source admin | Viewer | Registering sources and tables |
@@ -117,12 +117,12 @@ Production is shaped by who holds which role in it. Suppose a member builds the 
 
 ### Inheritance
 
-Rights and grants inherit differently.
+Rights and role lists inherit differently.
 
 | | Child role gets |
 |---|---|
 | **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
-| **Grants** (columns, metrics, functions, webhooks) | Every grant made to any parent role, plus the child's own |
+| **Role lists** (column restrictions, and the roles a metric, function or webhook names) | Every list that names a parent role admits the child too, beside the lists that name the child |
 
 A role stores what it is given. What the role holds is that set, narrowed to the union of what its parent roles hold. A parent role's narrowing reaches every child and grandchild below it. A role with no parents holds exactly what it is given. Saving a right no parent holds is refused by name, whether through the UI, the admin API or a configuration file on load.
 
@@ -132,48 +132,50 @@ The role form lists all rights the parent roles hold, pre-selected, for you to u
 
 A child role reads only the rows its parent roles could read. The child's row predicate is the child's own rule AND the OR of each parent's rules. A parent role with no row rule allows every row, so one permissive parent removes that restriction for the child role. When a child role has no row rule of its own, the child role reads under its parent roles' rules. A property (rate limit, session variables) comes from the role itself first. When the role sets none, the first ancestor that declares one supplies it. Parents are searched depth-first, in the order the parents are declared.
 
-A role with no capabilities can do nothing with data. It may carry a name or session values for row rules, be named by a command, or serve as a building block that holds only grants.
+A role with no capabilities can do nothing with data. It may carry a name or session values for row rules, be named by a command, or serve as a building block that only role lists name.
 
-## Grants
+## Read constraints and grants
 
-A grant gives a role read or write on a column. Read and write are separate grants.
+Read constraints belong to the role and set its ceiling. A role's read constraints are its domains, the column restrictions that name it, its masks and its row rules. The domain constraint is written on the role. A column restriction is written on the column, and the role's page shows the two together. An entitlement is per person and selects only within that ceiling. To grant is to give a person a role or an entitlement.
 
-When you register a table, every column is granted for read to the role you registered as and to the standard Viewer role. Both appear in each column's grant list, where you can see and change them. Registration never grants write. Write is always a grant you make explicitly.
+A column restriction (`visible_to`) is an allow-list of the roles that read the column. When you register a table, every column's restriction names the role you registered as and your organization's default read roles. The default read roles are an organization setting, set on **Admin → Domains → Settings**. Viewer is the default. A new setting applies to columns registered after it is saved; it never rewrites a column already registered.
 
-An empty grant list means no role can read the column. This holds in every domain.
+The column's **Restricted to** cell shows nothing while the list equals the default read roles. Once the list differs from them, the cell shows its roles, and you can change it there. Registration never gives write. Write lists start empty. A write grant gives one role one operation on a table, and you always make it explicitly.
 
-To make a column sensitive, remove Viewer from its grant list and keep the roles that should read it.
+A column restriction that lists no role means no role can read the column, and its cell says **No role**. This holds in every domain.
 
-You can grant, mask or configure access only on columns you can read yourself. Rights flow by delegation. The registrant sets the first grants, and the holders of a column then pass on what they hold. This applies everywhere grants and masks are written, including the admin API and MCP tools.
+To make a column sensitive, remove the default read roles from its restriction and keep the roles that should read it.
+
+You can restrict, mask or configure access only on columns you can read yourself. Rights flow by delegation. The registrant sets the first restrictions, and whoever reads a column can then name further roles in it. This applies everywhere restrictions and masks are written, including the admin API and MCP tools.
 
 Every column keeps a reader. You cannot remove your own read on a column; to keep its values from yourself, add a mask rule for your own role. The column's name stays visible, so you can still administer it. The last role holding read on a column cannot lose it either.
 
-If no role can read a column, register the table again from its source. Registration shows the source's raw schema and sets new grants.
+If no role can read a column, register the table again from its source. Registration shows the source's raw schema and sets new column restrictions.
 
-Seeds and demo configurations state their grants explicitly, as every column does.
+Seeds and demo configurations state their column restrictions explicitly, as every column does.
 
 ## No deny
 
-Capabilities and grants only add. Nothing subtracts from what another role or an ancestor grants, so there is no precedence rule to learn. Revoking takes back a grant and nothing more.
+Capabilities, column restrictions and write grants only add. Nothing subtracts from what another role or an ancestor holds, so there is no precedence rule to learn. Revoking takes back a grant and nothing more.
 
 Each use of a deny has an additive form.
 
 | You want | Do this |
 | --- | --- |
 | A role without one capability its parent holds | Leave that capability unselected on the role. |
-| A column for everyone except some people | Grant it to the roles that should read it instead of to Viewer. |
+| A column for everyone except some people | Name the roles that should read it in its restriction, in place of the default read roles. |
 | A column whose name is visible but whose values are hidden | Add a mask. Unmasking is a grant. |
 | Only some of a table's rows | Add a row rule. A role reads no row its parents could not. |
 
 ## What sits outside the rules
 
-Two things stand outside the rules, and neither is a person. Registration is where data enters governance. While you register a source you see its raw schema, and once registration ends your grants apply like anyone else's. Provisa's service identity runs background work such as replica builds. It is not capped, and it never shows anything to a person.
+Two things stand outside the rules, and neither is a person. Registration is where data enters governance. While you register a source you see its raw schema, and once registration ends your read constraints apply like anyone else's. Provisa's service identity runs background work such as replica builds. It is not capped, and it never shows anything to a person.
 
 ## Seeing a role's effective rights
 
-On the Security page, every role's detail panel shows the composition in two tabs. **Capabilities** draws the role's lineage from the standard roles down to it, with each node listing what it adds. **Data access** lists every table the role reaches once scope is applied. Each table expands to its columns, showing scope, read or write, mask, row rule and the role whose grant gives the access. A derived role carries no capabilities, so its panel has the Data access tab only.
+On the Security page, every role's detail panel shows the composition. Its **Details** tab has a **Reach** section, which lists the role's domains and then each column whose restriction names the role or a role it inherits from. **Capabilities** draws the role's lineage from the standard roles down to it, with each node listing what it adds. **Data access** lists every table the role reaches once scope is applied. Each table expands to its columns, showing scope, read or write, mask, row rule and the role the column's restriction names. A derived role carries no capabilities, so its panel has the Data access tab only.
 
-A table's panel answers the same question from the other side. Choose a column and it lists every role that reads it, writes it, sees it masked or has a row rule on it. Each role comes with the chain behind its access: the granting role, any ancestor it inherits through, the column's scope and the role's reach. Only columns you can read can be chosen.
+A table's panel answers the same question from the other side. Choose a column and it lists every role that reads it, writes it, sees it masked or has a row rule on it. Each role comes with the chain behind its access: the role the column restriction names, any ancestor it inherits through, the column's scope and the role's reach. Only columns you can read can be chosen.
 
 Both views are capped by your own read rights. They list only tables and columns you can read.
 
@@ -213,7 +215,7 @@ See [Freshness and load: who decides](configuration.md#freshness-and-load-who-de
 
 - **Use.** Registering tables, naming them, defining relationships, views, and data products.
 - **Meaning.** Terms, ontology, descriptions, tags, and classification.
-- **Access.** Column grants, row rules, masks, fakes for sensitive columns, sensitivity tags, and residency grants on roles.
+- **Access.** Column restrictions, row rules, masks, fakes for sensitive columns, sensitivity tags, and residency grants on roles.
 
 The steward decides what a role may see. The org admin decides what roles exist and who holds them.
 
@@ -225,7 +227,7 @@ Each entry cites that product's own documentation. An empty cell means the cited
 
 | Product | A newly created object | Seeing metadata without data access | Role composition | Who grants access | Deny |
 | --- | --- | --- | --- | --- | --- |
-| Provisa | The registering role and Viewer read every column. An empty grant list means no role. | `listed` scope shows table and column names to every role in the organisation. | Several parents; a role holds what it is given of what they hold. Standard roles are locked and extended by child roles. | Any holder, for columns it can read itself. | None. Grants and capabilities only add. |
+| Provisa | The registering role and the organization's default read roles (Viewer unless changed) read every new column. A column restriction that lists no role admits no role. | `listed` scope shows table and column names to every role in the organisation. | Several parents; a role holds what it is given of what they hold. Standard roles are locked and extended by child roles. | Any holder, for columns it can read itself. | None. Restrictions, grants and capabilities only add. |
 | Snowflake | "Each securable object is owned by a single role, which by default is the role used to create the object." "Unless allowed by a grant, access is denied." ([access control overview](https://docs.snowflake.com/en/user-guide/security-access-control-overview)) | | Roles are granted to roles, and a role inherits the privileges of roles granted to it. One functional role can receive several access roles ([access control considerations](https://docs.snowflake.com/en/user-guide/security-access-control-considerations)). System-defined roles cannot be dropped ([overview](https://docs.snowflake.com/en/user-guide/security-access-control-overview)). | The object's owner. In a managed access schema, only the schema owner or a role with MANAGE GRANTS ([overview](https://docs.snowflake.com/en/user-guide/security-access-control-overview)). | REVOKE "removes one or more privileges on a securable object from a role or database role" ([REVOKE](https://docs.snowflake.com/en/sql-reference/sql/revoke-privilege)). |
 | Databricks Unity Catalog | "The principal that creates an object becomes its initial owner" ([permissions concepts](https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts)). | BROWSE lets users "discover and view metadata about objects without granting access to the underlying data". For tables, views, volumes and functions it is granted at the catalog level only ([privileges](https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges)). | Privileges inherit down the object hierarchy, from catalog to schema to table ([permissions concepts](https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts)). | Owners, and holders of MANAGE ([privileges](https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/privileges)). | GRANT and REVOKE add and remove privileges. ABAC policies can deny a privilege, and "Denials inherit downward the same way" ([permissions concepts](https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts)). |
 | Microsoft Purview | Users see data assets where they hold at least Read permission in Data Map or on the Azure or Fabric resource ([roles and permissions](https://learn.microsoft.com/en-us/purview/data-governance-roles-permissions)). | Global Catalog Reader "can read published artifacts across governance domains that don't have a Local Catalog Reader specified" ([roles and permissions](https://learn.microsoft.com/en-us/purview/data-governance-roles-permissions)). | Built-in roles at the tenant, catalog and governance domain levels. Data Quality Steward and Data Quality Reader are sub-roles that require other roles to be held as well ([roles and permissions](https://learn.microsoft.com/en-us/purview/data-governance-roles-permissions)). | "Only a user with the Governance domain owner role can grant governance domain permissions" ([roles and permissions](https://learn.microsoft.com/en-us/purview/data-governance-roles-permissions)). | |

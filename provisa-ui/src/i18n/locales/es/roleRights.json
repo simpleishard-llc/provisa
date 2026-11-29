@@ -19,7 +19,7 @@
     "column": "Columna",
     "dataEmpty": "Este rol no alcanza ninguna tabla que pueda leer.",
     "dataHint": "Cada tabla que el rol alcanza, sus dominios y las columnas públicas de otros; abra una para ver sus columnas.",
-    "grantedBy": "Concedido por",
+    "grantedBy": "Restricción de columna",
     "mask": "Máscara",
     "reach": "Alcance",
     "read": "leer",

@@ -435,7 +435,7 @@
       "role_deleted": "Rol '{{role}}' eliminado",
       "role_not_found": "No se encontró el rol '{{role}}'",
       "role_revoked_from_object": "Rol '{{role}}' quitado de {{kind}} '{{name}}'",
-      "role_revoked_from_table": "Rol '{{role}}' quitado de las concesiones de la tabla {{id}}",
+      "role_revoked_from_table": "Rol '{{role}}' quitado de las restricciones de columna de la tabla {{id}}",
       "scheduled_task_created": "Tarea programada '{{task}}' creada",
       "schemas_rebuilt": "Esquemas reconstruidos",
       "source_cache_updated": "Configuración de caché actualizada para el origen '{{source}}'",
@@ -613,7 +613,10 @@
       "federation_unknown_field": "No es un ajuste de federación: {{fields}}",
       "engine_unavailable": "{{reason}}",
       "federation_invalid": "Ajuste de federación no válido: {{error}}",
-      "federation_role_unknown": "El rol de federación '{{role}}' no es un rol de esta organización"
+      "federation_role_unknown": "El rol de federación '{{role}}' no es un rol de esta organización",
+      "columns_unknown_key": "No es un ajuste de columnas: {{fields}}",
+      "default_read_roles_invalid": "Los roles de lectura predeterminados deben ser una lista de ids de rol",
+      "default_read_roles_unknown": "No es un rol de esta organización: {{roles}}"
     },
     "setup": {
       "admin_credentials_required": "admin_username y admin_password son obligatorios",

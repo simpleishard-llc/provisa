@@ -4,7 +4,7 @@
     "colPk": "ПК",
     "colSqlAlias": "SQL-псевдоним",
     "colDescription": "Описание",
-    "colVisibleTo": "Права на чтение",
+    "colVisibleTo": "Ограничено ролями",
     "colMasking": "Маскирование",
     "colScope": "Область",
     "pathBadge": "путь",

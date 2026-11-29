@@ -1,9 +1,0 @@
-{
-  "grantRolesCell": {
-    "showInheriting_one": "De {{count}} rol tonen die de machtiging van {{role}} erft",
-    "showInheriting_other": "De {{count}} rollen tonen die de machtiging van {{role}} erven",
-    "hideInheriting_one": "De {{count}} rol verbergen die de machtiging van {{role}} erft",
-    "hideInheriting_other": "De {{count}} rollen verbergen die de machtiging van {{role}} erven",
-    "inheritsFrom": "Erft de machtiging van {{role}}"
-  }
-}

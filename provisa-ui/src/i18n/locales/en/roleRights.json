@@ -19,7 +19,7 @@
     "column": "Column",
     "dataEmpty": "This role reaches no table you can read.",
     "dataHint": "Every table the role reaches, its domains and the public columns of others; open one for its columns.",
-    "grantedBy": "Granted by",
+    "grantedBy": "Column restriction",
     "mask": "Mask",
     "reach": "Reach",
     "read": "read",

@@ -73,7 +73,7 @@ An interval is a string because `Edm.Duration` cannot hold months.
 
 ## Reads
 
-A read accepts `$filter`, `$orderby`, `$select`, `$expand`, `$top`, `$skip`, `$count` and `$format=json`. It becomes one statement through the governed pipeline, so row rules, masks, column grants, the role's row ceiling and the audit record apply as on every transport. `$count=true` runs a second statement through the same pipeline, and counts the rows `$filter` meets.
+A read accepts `$filter`, `$orderby`, `$select`, `$expand`, `$top`, `$skip`, `$count` and `$format=json`. It becomes one statement through the governed pipeline, so row rules, masks, column restrictions, the role's row ceiling and the audit record apply as on every transport. `$count=true` runs a second statement through the same pipeline, and counts the rows `$filter` meets.
 
 Rows are read in `$orderby` order, then in key order, or with no key in the order of every sortable property, so pages do not overlap. A page holds at most 5000 rows, and `@odata.nextLink` leads to the next one. A role's row ceiling ends the feed: the last page has no link, and no row past the ceiling is served.
 
@@ -134,7 +134,7 @@ A masked column sorts by the value the role is shown, so the real values' order 
 
 ## Expanding
 
-`$expand` nests a row's related rows under its navigation property, in the read's one statement. The related rows are compiled as GraphQL compiles a relationship, as a subquery per field, so a parent stays one row whatever it expands. The subquery is read by `validate_sql` and `apply_governance` as any SELECT, so the related table's row rules, masks and column grants hold in it. A relationship into a table the role cannot see is answered 400, as for a name that does not exist.
+`$expand` nests a row's related rows under its navigation property, in the read's one statement. The related rows are compiled as GraphQL compiles a relationship, as a subquery per field, so a parent stays one row whatever it expands. The subquery is read by `validate_sql` and `apply_governance` as any SELECT, so the related table's row rules, masks and column restrictions hold in it. A relationship into a table the role cannot see is answered 400, as for a name that does not exist.
 
 | Option in an expansion | To-many | To-one |
 |---|---|---|

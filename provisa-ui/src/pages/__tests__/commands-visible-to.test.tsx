@@ -13,6 +13,11 @@
 // picked role ids as the list the API takes, and reopen with them picked.
 
 import { beforeEach, describe, it, expect, vi } from "vitest";
+// REQ-2365: the org's default read roles, which a role list equal to shows nothing.
+vi.mock("../../hooks/useDefaultReadRoles", () => ({
+  useDefaultReadRoles: () => ["viewer"],
+  forgetDefaultReadRoles: () => undefined,
+}));
 import { fireEvent, render, screen, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { TrackedFunction, TrackedWebhook } from "../../api/actions";
@@ -153,11 +158,11 @@ describe("a command's Visible To", () => {
   });
 });
 
-describe("an inline return field's Visible to", () => {
+describe("an inline return field's Restricted to", () => {
   it("offers the org's roles, reopens with the field's roles picked and saves the ids", async () => {
     await openEdit("commands-wh-row-notify_ops", "notify_ops");
     const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("textbox", {
-      name: "Visible to",
+      name: "Restricted to",
     });
     expect(await rolesOffered(field)).toEqual({ admin: false, analyst: true });
     await pick(field, "admin");
@@ -168,10 +173,10 @@ describe("an inline return field's Visible to", () => {
     });
   });
 
-  it("stores no grant list as null, the command's public shape", async () => {
+  it("stores no restriction as null, the command's public shape", async () => {
     await openEdit("commands-wh-row-notify_ops", "notify_ops");
     const field = within(screen.getByTestId("inline-field-governance-0")).getByRole("textbox", {
-      name: "Visible to",
+      name: "Restricted to",
     });
     await pick(field, "analyst");
     fireEvent.submit(panel().querySelector("form")!);

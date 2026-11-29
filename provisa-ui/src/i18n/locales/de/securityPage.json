@@ -15,7 +15,7 @@
     "domainAccess": "Domänenzugriff",
     "parentRole": "Erbt von",
     "parentRoleNone": "Keine übergeordnete Rolle",
-    "parentRoleHelp": "Die Rolle erhält von den Rechten der Rollen, von denen sie erbt, das, was Sie ihr zuweisen, und liest deren Berechtigungen. Ihre Zeilen sind ihre eigene Zeilenregel innerhalb deren Regeln.",
+    "parentRoleHelp": "Die Rolle erhält von den Rechten der Rollen, von denen sie erbt, das, was Sie ihr zuweisen, und eine auf sie beschränkte Spalte steht auch ihr offen. Ihre Zeilen sind ihre eigene Zeilenregel innerhalb deren Regeln.",
     "standardRole": "Standardrolle",
     "standardRoleNote": "Von Provisa bereitgestellt und aktuell gehalten. Erweitern Sie sie mit einer eigenen Rolle, die von ihr erbt.",
     "allDomains": "Alle Domänen",
@@ -117,13 +117,17 @@
     "derivedUsedBy": "Verwendet von",
     "derivedUnused": "Noch nirgends genannt",
     "deleteDerivedTitle": "Keine Rollen mehr aus {{id}} ableiten?",
-    "deleteDerivedConsequence": "Ihre Rollen werden nicht mehr gehalten. Maskierungen, Regeln und Freigaben, die sie nennen, erreichen dann niemanden.",
+    "deleteDerivedConsequence": "Ihre Rollen werden nicht mehr gehalten. Maskierungen, Regeln und Spaltenbeschränkungen, die sie nennen, erreichen dann niemanden.",
     "useKind": {
       "row_filter": "Zeilenregel",
       "column": "Spalte",
       "metric": "Metrik",
       "command": "Befehl",
       "webhook": "Webhook"
-    }
+    },
+    "reachHeading": "Reichweite",
+    "restrictedColumns": "Beschränkte Spalten",
+    "reachError": "Die Spaltenbeschränkungen der Rolle konnten nicht gelesen werden: {{reason}}",
+    "restrictedColumn": "<column>{{column}}</column>, beschränkt auf <role>{{role}}</role>"
   }
 }

@@ -44,6 +44,7 @@ from provisa.core import deployment_settings as _deployment_settings
 from provisa.core import settings_registry as _settings_registry
 from provisa.core.org_settings import graphql_remote_max_rows
 from provisa.core.request_context import acting_org_overrides
+from provisa.security.default_grant import DEFAULT_READ_ROLES, default_read_roles
 from provisa.api.engine_error_names import client_text, client_value
 
 router = APIRouter()
@@ -249,7 +250,15 @@ _ORG_REGISTRY_BLOCKS = {
 # The PUT blocks an org administrator may write with ``org_settings`` alone. A body touching
 # anything else is checked against the deployment right as well. `graphql_remote` is both: its
 # row limit is the org's (REQ-1327), its traversal limits the deployment's (_GRAPHQL_REMOTE_ORG).
-_ORG_BLOCKS = ("redirect", "cache", "federation", "names", "naming", *_ORG_REGISTRY_BLOCKS)
+_ORG_BLOCKS = (
+    "redirect",
+    "cache",
+    "federation",
+    "names",
+    "naming",
+    "columns",
+    *_ORG_REGISTRY_BLOCKS,
+)
 _GRAPHQL_REMOTE_ORG = frozenset({"max_rows"})
 
 
@@ -323,6 +332,8 @@ async def get_settings(request: Request):  # REQ-165, REQ-302, REQ-303, REQ-416,
         "federation": _federation.subgraph(state).model_dump(),
         # REQ-194 (CLASH POLICY): how the org's names table settles a name clash.
         "names": {"clash_policy": _names_clash_policy(state.settings_overrides)},
+        # REQ-2365: the roles a new column's grant list starts with, beside the registering role.
+        "columns": {"default_read_roles": default_read_roles()},
         "naming": {
             "domain_prefix": naming_cfg.get("domain_prefix", False),
             "convention": naming_cfg.get("convention", "apollo_graphql"),
@@ -578,6 +589,9 @@ async def _apply_org_blocks(request, body: dict, updated: list) -> None:
     if "names" in body:
         updates["names"] = _names_block(body["names"] or {}, overrides, updated)
 
+    if "columns" in body:
+        updates["columns"] = _columns_block(state, body["columns"] or {}, overrides, updated)
+
     if "naming" in body:
         updates["naming"] = _naming_block(body["naming"] or {}, overrides, updated)
 
@@ -605,6 +619,45 @@ async def _apply_org_blocks(request, body: dict, updated: list) -> None:
         from provisa.api.app import _rebuild_schemas
 
         await _rebuild_schemas()
+
+
+def _columns_block(state, c: dict, overrides: dict, updated: list) -> dict | None:  # REQ-2365
+    """The org's ``columns`` override after this save: its default read roles, each a role of the
+    org. Null clears it back to Viewer. Stored only: a column already registered keeps its list."""
+    unknown = set(c) - {DEFAULT_READ_ROLES}
+    if unknown:
+        raise ApiError(
+            400,
+            "settings.columns_unknown_key",
+            f"not a columns setting: {', '.join(sorted(unknown))}",
+            fields=", ".join(sorted(unknown)),
+        )
+    merged = dict(overrides.get("columns") or {})
+    if DEFAULT_READ_ROLES not in c:
+        return merged or None
+    roles = c[DEFAULT_READ_ROLES]
+    if roles is None:
+        merged.pop(DEFAULT_READ_ROLES, None)
+    else:
+        if not isinstance(roles, list) or not all(isinstance(r, str) and r for r in roles):
+            raise ApiError(
+                400,
+                "settings.default_read_roles_invalid",
+                "columns.default_read_roles must be a list of role ids",
+                field="columns.default_read_roles",
+            )
+        missing = sorted(set(roles) - set(state.roles or {}))
+        if missing:
+            raise ApiError(
+                400,
+                "settings.default_read_roles_unknown",
+                f"not a role of this organization: {', '.join(missing)}",
+                field="columns.default_read_roles",
+                roles=", ".join(missing),
+            )
+        merged[DEFAULT_READ_ROLES] = sorted(set(roles))
+    updated.append(f"columns.{DEFAULT_READ_ROLES}")
+    return merged or None
 
 
 def _names_clash_policy(overrides: dict) -> str:  # REQ-194

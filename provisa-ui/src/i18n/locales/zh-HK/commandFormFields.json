@@ -47,7 +47,7 @@
     "materialize": "具體化（以管理員／定義者身分）",
     "materializeHint": "開啟：以管理員身分執行，治理輸出。關閉：以呼叫者身分執行，治理輸入。",
     "argKind": "引數種類",
-    "colVisibleTo": "可見對象",
+    "colVisibleTo": "限於",
     "colMask": "遮罩",
     "exposedAsTable": "同時作為表",
     "exposedAsTableHint": "讀取表的用戶端（如 BI 工具）會將此函數讀取為一張表，其參數為欄。關閉後，它會傳回該來源同一類型清單的列，並刪除該表。",

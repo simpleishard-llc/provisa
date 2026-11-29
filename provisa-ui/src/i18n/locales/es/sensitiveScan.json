@@ -1,7 +1,7 @@
 {
   "sensitiveScan": {
     "scan": "Buscar valores sensibles",
-    "help": "Lee en segundo plano una muestra de las columnas de texto de la tabla y busca valores sensibles dentro del texto, como un número de seguro social en una nota. Solo se guarda la proporción de valores, nunca los valores. Una sugerencia no cambia nada por sí sola: elija una concesión, un enmascaramiento o un valor ficticio para la columna.",
+    "help": "Lee en segundo plano una muestra de las columnas de texto de la tabla y busca valores sensibles dentro del texto, como un número de seguro social en una nota. Solo se guarda la proporción de valores, nunca los valores. Una sugerencia no cambia nada por sí sola: elija una restricción de columna, un enmascaramiento o un valor ficticio para la columna.",
     "saveFirst": "Guarde la tabla para buscar en sus valores.",
     "running": "Buscando en una muestra de las columnas de texto…",
     "succeeded": "Última búsqueda: {{rows}} filas de muestra, {{columns}} columnas de texto.",

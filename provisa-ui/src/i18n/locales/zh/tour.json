@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "角色可以继承",
-        "description": "👪 角色可以继承父角色。它会获得父角色的授权、列可见性和行规则，而它自己针对某张表的行规则会替换父角色的规则。角色还带有自身的能力以及速率和复杂度限制。"
+        "description": "👪 角色可以继承父角色。它会获得父角色的权限、列限制和行规则，而它自己针对某张表的行规则会替换父角色的规则。角色还带有自身的能力以及速率和复杂度限制。"
       },
       "step19": {
         "title": "行级安全",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "一次导入，即可运行",
-        "description": "Admin › Import 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列授权和写入授权。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
+        "description": "Admin › Import 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列限制和写入授权。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
       },
       "hasuramigrationTables": {
         "title": "应用所认识的表",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "分析师看到什么",
-        "description": "登录后，竞买方 A 的分析师能看到授予 bidder_a 的内容：聚合视图、概要、脱敏样本，以及不含任何客户身份的卖方记录。这里读不到任何客户姓名，也读不到 CRM 中的企业名称或交易名称。"
+        "description": "登录后，竞买方 A 的分析师能看到 bidder_a 可达的内容：聚合视图、概要、脱敏样本，以及不含任何客户身份的卖方记录。这里读不到任何客户姓名，也读不到 CRM 中的企业名称或交易名称。"
       },
       "dataroomProfile": {
         "title": "发票概要",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "客户姓名被拒绝",
-        "description": "竞标方 A 请求获取客户姓名。Provisa 拒绝了，因为 bidder_a 没有被授予任何客户姓名，也没有被授予 CRM 中的企业名称和商机名称。如果分析师指定了自己并不持有的竞标方 B 的角色，该请求同样会被拒绝，并作为角色探测记录在组织的安全轨迹中。"
+        "description": "竞标方 A 请求获取客户姓名。Provisa 拒绝了，因为 bidder_a 无法到达任何客户姓名，也无法到达 CRM 中的企业名称和商机名称。如果分析师指定了自己并不持有的竞标方 B 的角色，该请求同样会被拒绝，并作为角色探测记录在组织的安全轨迹中。"
       },
       "dataroomBidderB": {
         "title": "现在以竞买方 B 的身份",

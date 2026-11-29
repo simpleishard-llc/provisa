@@ -172,7 +172,7 @@
       },
       "stepRoleInherit": {
         "title": "I ruoli ereditano",
-        "description": "👪 Un ruolo può ereditare da un ruolo padre. Riceve le concessioni, la visibilità delle colonne e le regole di riga del padre, e la sua regola di riga per una tabella sostituisce quella del padre. Il ruolo porta con sé anche le sue capability e i suoi limiti di frequenza e complessità."
+        "description": "👪 Un ruolo può ereditare da un ruolo padre. Riceve i diritti, le restrizioni di colonna e le regole di riga del padre, e la sua regola di riga per una tabella sostituisce quella del padre. Il ruolo porta con sé anche le sue capability e i suoi limiti di frequenza e complessità."
       },
       "step19": {
         "title": "Sicurezza a livello di riga",
@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Un'importazione, e funziona",
-        "description": "Admin › Import ha letto l'esportazione dei metadati Hasura dell'app e ha mostrato cosa sono diventati prima di applicare qualsiasi cosa. <strong>Portato così com'è</strong>: le tabelle, i loro nomi personalizzati, ogni relazione, i permessi select, insert, update e delete come regole di riga, concessioni di colonna e concessioni di scrittura. <strong>Mappato su una funzione migliore di Provisa</strong>, ciascuno con il motivo: il ruolo ereditato, l'action come comando, l'event trigger come trigger sulle modifiche della tabella, la variabile di sessione e il claim che la fornisce. <strong>Da rifare a mano</strong>, ciascuno con cosa fare: il campo calcolato e i tentativi ripetuti dei trigger."
+        "description": "Admin › Import ha letto l'esportazione dei metadati Hasura dell'app e ha mostrato cosa sono diventati prima di applicare qualsiasi cosa. <strong>Portato così com'è</strong>: le tabelle, i loro nomi personalizzati, ogni relazione, i permessi select, insert, update e delete come regole di riga, restrizioni di colonna e concessioni di scrittura. <strong>Mappato su una funzione migliore di Provisa</strong>, ciascuno con il motivo: il ruolo ereditato, l'action come comando, l'event trigger come trigger sulle modifiche della tabella, la variabile di sessione e il claim che la fornisce. <strong>Da rifare a mano</strong>, ciascuno con cosa fare: il campo calcolato e i tentativi ripetuti dei trigger."
       },
       "hasuramigrationTables": {
         "title": "Le tabelle, come le conosceva l'app",
@@ -1326,7 +1326,7 @@
       },
       "dataroomSignedIn": {
         "title": "Cosa vede un analista",
-        "description": "Dopo l'accesso, un analista dell'offerente A vede ciò che è concesso a bidder_a: le viste aggregate, i profili, il campione mascherato e i record del venditore senza una sola identità di cliente. Non c'è da leggere alcun nome di cliente, né alcun nome di azienda o di trattativa del CRM."
+        "description": "Dopo l'accesso, un analista dell'offerente A vede ciò che bidder_a raggiunge: le viste aggregate, i profili, il campione mascherato e i record del venditore senza una sola identità di cliente. Non c'è da leggere alcun nome di cliente, né alcun nome di azienda o di trattativa del CRM."
       },
       "dataroomProfile": {
         "title": "Il profilo delle fatture",
@@ -1354,7 +1354,7 @@
       },
       "dataroomRefused": {
         "title": "I nomi dei clienti vengono rifiutati",
-        "description": "L'offerente A chiede i nomi dei clienti. Provisa rifiuta, perché a bidder_a non è concesso alcun nome di cliente, né i nomi di aziende e opportunità del CRM. Se l'analista avesse indicato il ruolo dell'offerente B, che non detiene, anche quella richiesta sarebbe stata rifiutata, e registrata nella traccia di sicurezza dell'organizzazione come sondaggio dei ruoli."
+        "description": "L'offerente A chiede i nomi dei clienti. Provisa rifiuta, perché bidder_a non raggiunge alcun nome di cliente, né i nomi di aziende e opportunità del CRM. Se l'analista avesse indicato il ruolo dell'offerente B, che non detiene, anche quella richiesta sarebbe stata rifiutata, e registrata nella traccia di sicurezza dell'organizzazione come sondaggio dei ruoli."
       },
       "dataroomBidderB": {
         "title": "Ora come offerente B",

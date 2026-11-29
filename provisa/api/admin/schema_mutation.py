@@ -1228,8 +1228,9 @@ async def _save_metric(
     from provisa.api.admin.capabilities import acting_role_of
     from provisa.security.default_grant import default_read_grant
 
-    # REQ-1317: a metric created naming no role is read by the acting role and Viewer; an update
-    # naming none keeps the roles it has (filled in below, from the stored definition).
+    # REQ-1317: a metric created naming no role is read by the acting role and the org's default
+    # read roles (REQ-2365); an update naming none keeps the roles it has (filled in below, from
+    # the stored definition).
     named = None if input.visible_to is None else list(input.visible_to)
     try:
         model = MetricModel(
