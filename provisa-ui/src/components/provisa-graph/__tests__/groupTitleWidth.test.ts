@@ -12,7 +12,7 @@
 // is given each group's title width as its least width, and the drawn box takes the same width, so
 // a group is always at least as wide as its title and a neighbour never touches it.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cytoscape, type Core } from "../core";
 import type { RunningLayout } from "../cyCanvas";
 import { LAYOUT_FAIL } from "../elkLayout";
@@ -21,6 +21,7 @@ import { GROUP_PAD, graphElements, groupMinWidth, textWidth, type GraphSpec } fr
 import { GROUPED_ELK_LAYOUT } from "../presets";
 import { graphStylesheet } from "../stylesheet";
 import { SIZE, graphTokens } from "../tokens";
+import { PageWorker } from "./pageWorker";
 
 const LONG = "Regional finance controllers and reviewers";
 
@@ -61,6 +62,10 @@ function laidOut(cy: Core, layout: object): Promise<Core> {
     l.run();
   });
 }
+
+// The flow preset lays out in a Web Worker (REQ-2368), which jsdom does not have.
+beforeEach(() => vi.stubGlobal("Worker", PageWorker));
+afterEach(() => vi.unstubAllGlobals());
 
 const titleWidth = textWidth(LONG.toUpperCase(), SIZE.groupLabel);
 

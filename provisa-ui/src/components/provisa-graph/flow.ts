@@ -19,6 +19,7 @@
 import { packBoxes } from "./arrange";
 import type { Core } from "./core";
 import { PROVISA_ELK } from "./elkLayout";
+import { elkWorker } from "./elkWorker";
 import { GROUP_PAD, groupSizeOptions, textWidth } from "./model";
 import { SIZE } from "./tokens";
 
@@ -47,13 +48,27 @@ export function layerGap(labels: string[]): number {
   return Math.max(LAYER_GAP, Math.ceil(widest + 2 * LABEL_PAD + 2 * ARROW_ROOM));
 }
 
-/** The flow layout of ``eles``, its layers ``gap`` apart (layerGap). */
+/** REQ-2368 (the aim is 5000 nodes): the layered options that keep a large graph's layout fast.
+ * Measured on a 1000-node lineage graph: NETWORK_SIMPLEX placement, full thoroughness, model order
+ * kept and a full hierarchical sweep took 43 s; Brandes-Koepf placement, one crossing-minimisation
+ * pass, no model order and a low sweepiness lay it out in under 2 s, its lines and labels on the
+ * same nodes. */
+export const FLOW_SCALE_OPTIONS = {
+  "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+  "elk.layered.thoroughness": "1",
+  "elk.layered.considerModelOrder.strategy": "NONE",
+  "elk.layered.crossingMinimization.hierarchicalSweepiness": "0.1",
+} as const;
+
+/** The flow layout of ``eles``, its layers ``gap`` apart (layerGap), laid out in a Web Worker
+ * (elkWorker) so the page never freezes. */
 export function flowLayout(eles: unknown, gap: number) {
   return {
     name: PROVISA_ELK,
     animate: false,
     fit: false,
     eles,
+    workerFactory: elkWorker,
     // A group keeps at least its title's width (groupMinWidth, on its data as ``minW``).
     nodeLayoutOptions: (n: { isParent(): boolean; data(k: string): unknown }) =>
       n.isParent() ? { ...GROUP_OPTIONS, ...groupSizeOptions(n.data("minW") as number) } : {},
@@ -64,10 +79,8 @@ export function flowLayout(eles: unknown, gap: number) {
       // Room between layers for a line's label: lineage names each transform on its line.
       "elk.layered.spacing.nodeNodeBetweenLayers": String(gap),
       "elk.spacing.nodeNode": "20",
-      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
       "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
-      "elk.layered.crossingMinimization.hierarchicalSweepiness": "1",
-      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+      ...FLOW_SCALE_OPTIONS,
     },
   };
 }
