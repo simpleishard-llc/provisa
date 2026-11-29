@@ -22,7 +22,10 @@ horizontal one 1.
 ClickHouse's varPop, covarPop and corr answer 0 or NaN where PostgreSQL answers NaN or NULL. Here
 the sums of squares are ClickHouse's varPopStable and covarPopStable (Welford's method) times the
 count, which are the same sums within a double's rounding; NaN where a value is no finite number;
-the overflow raised where the values are finite and a sum is not."""
+the overflow raised where the values are finite and a sum is not.
+
+DuckDB's corr and regr_slope answer NaN of a level variable, and its regr_intercept NULL of a
+non-finite one; its forms read the same sums' conditions before DuckDB's own answer."""
 
 # Requirements: REQ-2236, REQ-2171
 
@@ -183,6 +186,35 @@ def _trino_line(name: str) -> str:
 #: The regressions whose Trino answer differs from PostgreSQL's at NaN.
 _TRINO_LINES = ("regr_slope", "regr_intercept")
 
+_D_PAIR = "$y IS NOT NULL AND $x IS NOT NULL"
+_D_X_NOT_FINITE = f"count_if({_D_PAIR} AND NOT isfinite(CAST($x AS DOUBLE))) > 0"
+_D_Y_NOT_FINITE = f"count_if({_D_PAIR} AND NOT isfinite(CAST($y AS DOUBLE))) > 0"
+#: Whether a variable's sum of squares is 0: PostgreSQL's is NaN where any of its values is no
+#: finite number (float8_regr_accum), so only a finite variable's can be.
+_D_X_LEVEL = f"NOT {_D_X_NOT_FINITE} AND regr_sxx($y, $x) = 0"
+_D_Y_LEVEL = f"NOT {_D_Y_NOT_FINITE} AND regr_syy($y, $x) = 0"
+
+#: Where PostgreSQL's answer is NULL of a level variable, each regression's condition.
+_DUCKDB_LEVEL = {
+    "regr_slope": _D_X_LEVEL,
+    "regr_intercept": _D_X_LEVEL,
+    "corr": f"{_D_X_LEVEL} OR {_D_Y_LEVEL}",
+}
+
+
+def _duckdb_line(name: str) -> str:
+    """regr_slope, regr_intercept or corr on DuckDB, read from PostgreSQL's sums as ClickHouse's
+    form reads them: NULL where a variable the answer divides by is level (its finite values' sum
+    of squares 0, where DuckDB answers NaN); NaN where either variable holds NaN or an infinity
+    (its sums NaN, where DuckDB's regr_intercept answers NULL). Else DuckDB's own; no pairs leave
+    every condition NULL and DuckDB's own answers NULL."""
+    return (
+        f"CASE WHEN {_DUCKDB_LEVEL[name]} THEN NULL "
+        f"WHEN {_D_X_NOT_FINITE} OR {_D_Y_NOT_FINITE} THEN CAST('NaN' AS DOUBLE) "
+        f"ELSE {name}($y, $x) END"
+    )
+
+
 REGRESSIONS: tuple[Feature, ...] = tuple(
     Feature(
         name,
@@ -197,6 +229,7 @@ REGRESSIONS: tuple[Feature, ...] = tuple(
                             ch_checked([_PAIR_OVERFLOWS], f"if({_PAIRS} < 1, NULL, {answer})")
                         ),
                         **(trino.on_trino(_trino_line(name)) if name in _TRINO_LINES else {}),
+                        **({"duckdb": _duckdb_line(name)} if name in _DUCKDB_LEVEL else {}),
                     },
                 ),
             )
