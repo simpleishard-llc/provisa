@@ -2213,7 +2213,7 @@ class Table(
         if isinstance(data, dict) and "column_presets" in data:
             raise ValueError(
                 f"table {data.get('table_name') or data.get('table')!r}: 'column_presets' is "
-                "replaced by the 'presets' of a write grant"
+                "replaced by the 'presets' of a write restriction"
             )
         return data
 

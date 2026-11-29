@@ -523,7 +523,7 @@
       "trigger_refused": "{{reason}}",
       "scheduled_task_updated": "スケジュールタスク '{{task}}' を更新しました",
       "write_grant_invalid": "この権限はテーブルに合いません: {{reason}}",
-      "write_grants_saved": "テーブル {{id}} の書き込み権限を保存しました",
+      "write_grants_saved": "テーブル {{id}} の書き込みを保存しました",
       "role_session_var_name_missing": "セッション値には名前が必要です",
       "role_session_var_name_reserved": "'{{name}}' はリクエストまたはノードがバインドするため、ロールのセッション値にはできません",
       "role_session_var_name_invalid": "セッション値の名前 '{{name}}' は英字、数字、アンダースコアのみで、数字で始めることはできません",

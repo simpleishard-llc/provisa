@@ -1,10 +1,10 @@
 # Access Model
 
-Your rights in Provisa are a composition. **Scope** says where a column reaches. **Capabilities** say which features a role may use. **Read constraints** say which tables, columns and rows those features read, and **write grants** say which of them a role may change. Nothing else enters into it. No role bypasses the rules, and no domain is an exception.
+Your rights in Provisa are a composition. **Scope** says where a column reaches. **Capabilities** say which features a role may use. **Read constraints** say which tables, columns and rows those features read, and **write restrictions** say which of them a role may change. Nothing else enters into it. No role bypasses the rules, and no domain is an exception.
 
 Anyone can work out a role's rights from what is written down, whether they hold the role or audit it. Defaults and composition keep this from turning into a stream of manual exceptions.
 
-Scope, capabilities, read constraints and write grants are part of the seven dimensions in the model. [Security Model](security.md) maps all seven with the inheritance rules for roles and domains.
+Scope, capabilities, read constraints and write restrictions are part of the seven dimensions in the model. [Security Model](security.md) maps all seven with the inheritance rules for roles and domains.
 
 
 ## Scope
@@ -76,7 +76,7 @@ If the exceptions would be most of the child's columns, make `executive_litigati
 
 ## Capabilities
 
-A capability opens a feature, such as querying, registering sources or managing data quality checks. It never widens what you can read or write. Whatever a feature shows or changes stays inside your read constraints and write grants, and that includes names, counts, error text, lineage, profiling results and exports.
+A capability opens a feature, such as querying, registering sources or managing data quality checks. It never widens what you can read or write. Whatever a feature shows or changes stays inside your read constraints and write restrictions, and that includes names, counts, error text, lineage, profiling results and exports.
 
 Roles carry capabilities. Provisa ships a set of standard roles, and you build your own roles on top of them. Each standard role does one job, so you can give a person exactly the rights you want by assigning the roles for the jobs they do.
 
@@ -140,7 +140,7 @@ Read constraints belong to the role and set its ceiling. A role's read constrain
 
 A column restriction (`visible_to`) is an allow-list of the roles that read the column. When you register a table, every column's restriction names the role you registered as and your organization's default read roles. The default read roles are an organization setting, set on **Admin → Domains → Settings**. Viewer is the default. A new setting applies to columns registered after it is saved; it never rewrites a column already registered.
 
-The column's **Restricted to** cell shows nothing while the list equals the default read roles. Once the list differs from them, the cell shows its roles, and you can change it there. Registration never gives write. Write lists start empty. A write grant gives one role one operation on a table, and you always make it explicitly.
+The column's **Restricted to** cell shows nothing while the list equals the default read roles. Once the list differs from them, the cell shows its roles, and you can change it there. Registration never gives write. Write lists start empty. A write restriction gives one role one operation on a table, and you always make it explicitly.
 
 A column restriction that lists no role means no role can read the column, and its cell says **No role**. This holds in every domain.
 
@@ -156,7 +156,7 @@ Seeds and demo configurations state their column restrictions explicitly, as eve
 
 ## No deny
 
-Capabilities, column restrictions and write grants only add. Nothing subtracts from what another role or an ancestor holds, so there is no precedence rule to learn. Revoking takes back a grant and nothing more.
+Capabilities, column restrictions and write restrictions only add. Nothing subtracts from what another role or an ancestor holds, so there is no precedence rule to learn. Revoking takes back a grant and nothing more.
 
 Each use of a deny has an additive form.
 

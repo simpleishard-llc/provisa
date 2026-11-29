@@ -268,7 +268,7 @@
       "naming": "שמות",
       "type": "סוג ומפתחות",
       "access": "גישת קריאה",
-      "writeGrants": "הרשאות כתיבה",
+      "writeGrants": "כתיבות",
       "testing": "בדיקות",
       "errors": "{{count}} לתיקון"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "שאילתה זו מסירה עמודות שנמצאות בשימוש: {{columns}}. שמירתה מסירה אותן יחד עם מה שמשתמש בהן.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "מיסוך",
-    "sparqlQueryUse_grant": "הרשאת כתיבה",
+    "sparqlQueryUse_grant": "הגבלת כתיבה",
     "sparqlQueryUse_relationship": "קשר",
     "sparqlQueryDropAgree": "הסרת העמודות האלה"
   }

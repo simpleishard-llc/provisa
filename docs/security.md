@@ -4,7 +4,7 @@ Every query passes the same governance, whichever language it's written in (Grap
 
 The checks run in order. A request has to pass each one before the next is looked at.
 
-[Access Model](access-model.md) covers how scope, capabilities, read constraints and write grants combine into a role's rights.
+[Access Model](access-model.md) covers how scope, capabilities, read constraints and write restrictions combine into a role's rights.
 
 ## Seven dimensions
 
@@ -14,7 +14,7 @@ Seven dimensions govern access to data and processing features.
 |-----------|---------------------|-----------------|
 | Capabilities | Which features may a role use? | [Rights Model](#rights-model) |
 | Domains | Which tables and catalog entries does a role reach? | [Layer 2: Domain access](#layer-2-domain-access) |
-| Column restrictions and write grants | Which columns may a role read or write? | [Column Permission Model](#column-permission-model) |
+| Column restrictions and write restrictions | Which columns may a role read or write? | [Column Permission Model](#column-permission-model) |
 | Column scopes | How far does a column reach beyond named roles? | [Column Permission Model](#column-permission-model) |
 | Masks | What value does a column a role reads show to it? | [Column-Level Masking](#column-level-masking) |
 | Row rules | Which rows of a reachable table does a role see? | [Row-Level Security (RLS)](#row-level-security-rls) |
@@ -26,7 +26,7 @@ Fakes are an environment's protection—a test environment serves sensitive colu
 
 ### Identity is the boundary
 
-Provisa never authorizes a person. Your identity provider proves who someone is. After that, a request carries only its roles and attribute values, plus the region it came through. Every column restriction, write grant, mask, row rule and residency decision is written against those alone, so a rule keeps working when people change jobs.
+Provisa never authorizes a person. Your identity provider proves who someone is. After that, a request carries only its roles and attribute values, plus the region it came through. Every column restriction, write restriction, mask, row rule and residency decision is written against those alone, so a rule keeps working when people change jobs.
 
 This is also why no read constraint names an individual. A rule per person has to be revisited every time that person's job changes, and the number of rules grows with headcount instead of with the number of jobs. Rights written against roles and attributes grow with the organization's structure. What you grant a person is a role, or an entitlement that selects within the role's ceiling. See [Read constraints and grants](access-model.md#read-constraints-and-grants).
 
@@ -38,7 +38,7 @@ For small teams and development, Provisa includes a minimal identity provider. T
 
 Capabilities and domains both form hierarchies, with their own rules.
 
-A role holds the union of its own capabilities, column restrictions, write grants and residency and every ancestor's. Row rules compound differently. A role's own rule stands, and when it has none its ancestors' rules are ORed together. Adding a parent never lifts a row rule. Rate limits and similar properties come from the role itself or the first ancestor that sets one, searched depth-first. Domain reach does not pass down roles; each role names its own reach. Nothing in the model subtracts. See [Role Inheritance](#role-inheritance).
+A role holds the union of its own capabilities, column restrictions, write restrictions and residency and every ancestor's. Row rules compound differently. A role's own rule stands, and when it has none its ancestors' rules are ORed together. Adding a parent never lifts a row rule. Rate limits and similar properties come from the role itself or the first ancestor that sets one, searched depth-first. Domain reach does not pass down roles; each role names its own reach. Nothing in the model subtracts. See [Role Inheritance](#role-inheritance).
 
 Granting a role a parent domain extends its reach to every domain under it, at any depth—including domains added later. Reach flows down and never up. A parent domain's row filter is ANDed into every child domain's tables. `own-domain` columns are an exception: only roles granted the child domain directly are served them, even when the column restriction names a role that reaches that domain through a parent. See [Domain hierarchy](access-model.md#domain-hierarchy).
 
@@ -106,7 +106,7 @@ The layers stack. A role with domain access, row filters and masked columns has 
 
 ## Rights Model
 
-A role holds capabilities, and a capability opens a feature: querying, registering sources, editing the glossary, managing data quality checks. What the feature then reads or changes is limited by the role's read constraints and write grants. No capability reaches past them, and no role is a superuser. Bypassing relationship governance is a capability too, held by the standard Modeler role, and high-security mode ignores it.
+A role holds capabilities, and a capability opens a feature: querying, registering sources, editing the glossary, managing data quality checks. What the feature then reads or changes is limited by the role's read constraints and write restrictions. No capability reaches past them, and no role is a superuser. Bypassing relationship governance is a capability too, held by the standard Modeler role, and high-security mode ignores it.
 
 Provisa ships standard roles, from Viewer up to Org admin, and you build your own roles as children of them. Each standard role does one job. Developer authors the model and writes no data; Data writer writes data; Member admin manages members and their roles. [Access Model](access-model.md#capabilities) lists each standard role and what it adds.
 
@@ -182,7 +182,7 @@ When a request names more than one role, Provisa builds an ephemeral meta-role i
 
 Rights are the union of every member's. Row filters are the OR of each member's resolved filter; if any member that reads a table has no filter, the meta-role has none either. No filter means all rows. A meta-role is never stored, listed, or exported. It is rebuilt from its members when the model changes.
 
-Each row's columns are masked and shown according to the roles whose row filter admitted that row. Of those roles, the least restrictive reading of the column applies, and a role that did not admit the row contributes nothing to how it is read. Masks apply where the table is read, before any join or aggregate, so an aggregate reads the masked values. Writes are checked the same way: a column is written on a row only where a role holding a write grant on that column admits the row.
+Each row's columns are masked and shown according to the roles whose row filter admitted that row. Of those roles, the least restrictive reading of the column applies, and a role that did not admit the row contributes nothing to how it is read. Masks apply where the table is read, before any join or aggregate, so an aggregate reads the masked values. Writes are checked the same way: a column is written on a row only where a role holding a write restriction on that column admits the row.
 
 The audit record names every acting role, not the meta-role id. Since a meta-role is never stored, it has no description of its own. Wherever one is shown, its description is its members', each id with its own.
 
@@ -266,11 +266,11 @@ Publishing a column removes the domain condition for that column and nothing els
 
 The rule is the same on every surface, because each one reads the role's compiled schema: GraphQL, SQL (HTTP, pgwire, Flight, JDBC), Cypher and Bolt, gRPC, REST and JSON:API, the Flight and MCP catalogs and the admin listings. A scope that is not one of the three values is refused when a column is saved.
 
-### Write Grants
+### Write Restrictions
 
 Reading a column is controlled by its column restriction (`visible_to`). The restriction is an allow-list, and one that lists no role means no role can read the column. Registering a table puts the registering role and your organization's default read roles in every column's `visible_to`. The default read roles are an organization setting, Viewer unless you choose others, and changing it never rewrites a column already registered. Writing is controlled per table by `write_grants`. A table holds no grants by default, so no role can write it.
 
-A write grant states what one role may write to one table by one operation (`insert`, `update` or `delete`):
+A write restriction states what one role may write to one table by one operation (`insert`, `update` or `delete`):
 
 | Field | Purpose |
 | ------- | --------- |
@@ -282,6 +282,8 @@ A write grant states what one role may write to one table by one operation (`ins
 Leave `rows` or `check` out and the grant takes the role's read row filter on the table, so a role writes the rows it reads. `"TRUE"` means every row.
 
 One admission decides every write on every surface, in this order: the role holds the `write` right; it holds a grant for the operation on the table; each column the statement writes is in the grant; the presets are added; `rows` is ANDed into the `WHERE`; and `check` is evaluated on the new rows before anything is sent to the source. A refusal names the table, role and operation.
+
+A write the restriction admits still needs the person's entitlement to the table and to every column it names, and is refused otherwise.
 
 Wider statements need wider grants. `TRUNCATE` needs a `delete` grant over every row. `MERGE` needs an `insert` and an `update` grant over every row. `INSERT ... ON CONFLICT DO UPDATE` needs an `update` grant over every row with no presets. `COPY` needs an `insert` grant with no presets.
 
@@ -368,7 +370,7 @@ rls_rules:
     description: Analysts update only the orders their own role owns.
 ```
 
-A rule only narrows. The role's R or RW on the model is the ceiling, and RW includes create, which has no row to narrow. Each right resolves to one plain predicate, so a read is still a pushed-down filter. Reads compile `R` rules alone. A role's `U` rule is ANDed into its `UPDATE`, and its `D` rule into its `DELETE`, beside its write grant. A `U` or `D` rule on a role with only R does nothing. A role with no rule for a right does that to every row its grant allows, so a `U` rule doesn't narrow a delete. A domain rule and a tag rule reach their tables as an `R` rule does, and a child role takes its parents' rules of the same right. An action's rows are only read, so an action's rule holds only `R`. A `TRUNCATE`, a `MERGE` and an `INSERT ... ON CONFLICT DO UPDATE` can't carry a `U` or `D` rule, so a role that has one is refused them by name.
+A rule only narrows. The role's R or RW on the model is the ceiling, and RW includes create, which has no row to narrow. Each right resolves to one plain predicate, so a read is still a pushed-down filter. Reads compile `R` rules alone. A role's `U` rule is ANDed into its `UPDATE`, and its `D` rule into its `DELETE`, beside its write restriction. A `U` or `D` rule on a role with only R does nothing. A role with no rule for a right does that to every row its grant allows, so a `U` rule doesn't narrow a delete. A domain rule and a tag rule reach their tables as an `R` rule does, and a child role takes its parents' rules of the same right. An action's rows are only read, so an action's rule holds only `R`. A `TRUNCATE`, a `MERGE` and an `INSERT ... ON CONFLICT DO UPDATE` can't carry a `U` or `D` rule, so a role that has one is refused them by name.
 
 Semantic objects are models too. The model tables of the meta domain and the ontology domain's `_terms` take `U` and `D` rules, and the model store applies them to every write of one, whatever route it came by: GraphQL, REST or MCP. The write is refused by name when a row it touches is outside the rule, and it writes nothing. A contract belongs to its product, so saving one is held to the rule on `data_products`. A rule's columns are the model's, and a column only its `*_meta` or `*_ontology` view holds is read from the view. Only a person is narrowed: a config load, a rebuild, a deployment and the scheduler have no acting person, and no rule holds them.
 
@@ -495,7 +497,7 @@ The `sensitive_coverage` view in the meta domain lists every sensitive column of
 
 ## Judgments under review
 
-Governance choices rest on judgment, and judgment can be wrong or go out of date when the facts it rested on change. Every governance judgment can carry a **why**: a tag on an object, a column's fake and synthetic rule, a mask entry, a row rule and a write grant. A why holds the reason relied on, the purpose, the named bases cited and a review-by date, all optional. On a tag assignment the reason is the assignment's own `reason`; on a row rule the purpose is its required description. Provisa records who made the decision, when, and the profile evidence it was made on: the table's latest profile run and a digest of it. It records them at each save that changes the decision or its why. A save that leaves the why out keeps the stored one, and a model file carries each why in a `why:` block.
+Governance choices rest on judgment, and judgment can be wrong or go out of date when the facts it rested on change. Every governance judgment can carry a **why**: a tag on an object, a column's fake and synthetic rule, a mask entry, a row rule and a write restriction. A why holds the reason relied on, the purpose, the named bases cited and a review-by date, all optional. On a tag assignment the reason is the assignment's own `reason`; on a row rule the purpose is its required description. Provisa records who made the decision, when, and the profile evidence it was made on: the table's latest profile run and a digest of it. It records them at each save that changes the decision or its why. A save that leaves the why out keeps the stored one, and a model file carries each why in a `why:` block.
 
 **Named bases** are the context the data cannot show: a regulation, a policy, a strategy. A judgment cites them by id from a short list (`/admin/judgments/bases`). A holder of `access_config` declares a basis changed with a note, and every judgment citing it that was decided earlier is dated at once.
 

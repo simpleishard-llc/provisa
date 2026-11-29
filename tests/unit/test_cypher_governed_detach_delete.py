@@ -249,7 +249,7 @@ def test_a_role_without_a_delete_grant_is_refused(monkeypatch):
     s = _session(monkeypatch)
     _write(s, "MATCH (p:Person {name: 'Bo'}) DETACH DELETE p")
     for sql in s.sent:
-        with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+        with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
             apply_governance(sql, _gov("insert", "update"), session_vars={})
 
 

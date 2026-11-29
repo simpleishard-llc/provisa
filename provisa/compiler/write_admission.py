@@ -257,7 +257,7 @@ def no_grant(role_id: str | None, name: str, operation: str) -> WriteNotAdmitted
     """The refusal of ``operation`` on table ``name`` to a role holding no grant for it
     (REQ-2074), as every surface gives it."""
     return WriteNotAdmitted(
-        f"{operation.upper()} on {name!r}: role {role_id!r} holds no {operation} grant on this table"
+        f"{operation.upper()} on {name!r}: role {role_id!r} is not permitted to {operation} this table"
     )
 
 

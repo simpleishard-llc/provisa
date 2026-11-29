@@ -268,7 +268,7 @@
       "naming": "命名",
       "type": "類型與鍵",
       "access": "讀取存取",
-      "writeGrants": "寫入授權",
+      "writeGrants": "寫入",
       "testing": "測試",
       "errors": "{{count}} 項待修正"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "此查詢會刪除使用中的欄位：{{columns}}。儲存後，這些欄位會連同使用它們的內容一併刪除。",
     "sparqlQueryDropUse": "{{column}}（{{uses}}）",
     "sparqlQueryUse_mask": "一項遮罩",
-    "sparqlQueryUse_grant": "一項寫入授權",
+    "sparqlQueryUse_grant": "一項寫入限制",
     "sparqlQueryUse_relationship": "一個關係",
     "sparqlQueryDropAgree": "刪除這些欄位"
   }

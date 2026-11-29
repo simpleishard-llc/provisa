@@ -268,7 +268,7 @@
       "naming": "Denominazione",
       "type": "Tipo e chiavi",
       "access": "Accesso in lettura",
-      "writeGrants": "Autorizzazioni di scrittura",
+      "writeGrants": "Scritture",
       "testing": "Test",
       "errors": "{{count}} da correggere"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "Questa query rimuove colonne in uso: {{columns}}. Salvarla le elimina insieme a ciò che le usa.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "un mascheramento",
-    "sparqlQueryUse_grant": "un permesso di scrittura",
+    "sparqlQueryUse_grant": "una restrizione di scrittura",
     "sparqlQueryUse_relationship": "una relazione",
     "sparqlQueryDropAgree": "Rimuovi queste colonne"
   }

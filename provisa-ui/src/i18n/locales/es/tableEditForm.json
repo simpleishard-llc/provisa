@@ -268,7 +268,7 @@
       "naming": "Nombres",
       "type": "Tipo y claves",
       "access": "Acceso de lectura",
-      "writeGrants": "Permisos de escritura",
+      "writeGrants": "Escrituras",
       "testing": "Pruebas",
       "errors": "{{count}} por corregir"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "Esta consulta quita columnas que están en uso: {{columns}}. Al guardarla se eliminan junto con lo que las usa.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "un enmascaramiento",
-    "sparqlQueryUse_grant": "una concesión de escritura",
+    "sparqlQueryUse_grant": "una restricción de escritura",
     "sparqlQueryUse_relationship": "una relación",
     "sparqlQueryDropAgree": "Quitar estas columnas"
   }

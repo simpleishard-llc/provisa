@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Ein Import, und es funktioniert",
-        "description": "Admin › Import las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenbeschränkungen und Schreibfreigaben. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
+        "description": "Admin › Import las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenbeschränkungen und Schreibvorgänge. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
       },
       "hasuramigrationTables": {
         "title": "Die Tabellen, wie die App sie kannte",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "Der tägliche Trigger",
-        "description": "Jeden Morgen führt ein geplanter Trigger die Prüfung aus und schreibt die Zeilen des Tages in den Prüfverlauf. Er schreibt über dieselbe governte Pipeline wie jede Anweisung, mit der Schreibberechtigung seiner Rolle."
+        "description": "Jeden Morgen führt ein geplanter Trigger die Prüfung aus und schreibt die Zeilen des Tages in den Prüfverlauf. Er schreibt über dieselbe governte Pipeline wie jede Anweisung, mit der Schreibbeschränkung seiner Rolle."
       },
       "cloudpolicyTrend": {
         "title": "Vierzehn Tage Verlauf",
