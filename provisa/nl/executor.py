@@ -197,9 +197,7 @@ async def _execute_graphql(
 
     merged: dict = {}
     for cq, result in compiled_results:
-        merged[cq.root_field] = _graphql_value(
-            cq, result, aggregate=cq.has_nodes and not cq.is_group_by
-        )
+        merged[cq.root_field] = _graphql_value(cq, result, aggregate=cq.is_aggregate)
 
     return {"data": merged}
 

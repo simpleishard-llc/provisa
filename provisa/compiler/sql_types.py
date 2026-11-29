@@ -395,8 +395,10 @@ class CompiledQuery:
     api_args: dict = field(default_factory=dict)
     # Python-level row limit applied after grouping (used when LATERAL ops joins are present)
     result_limit: int | None = None
-    # Aggregate MV routing fields (REQ-198/199)
+    # REQ-196, REQ-627: an aggregate root field (aggregates._compile_aggregate_field), answered as
+    # its {aggregate, nodes} object whether or not it selects its nodes, never as a list of rows.
     is_aggregate: bool = False
+    # Aggregate MV routing fields (REQ-198/199)
     agg_columns: list[str] = field(default_factory=list)
     table: str = ""
     filters: list[str] = field(default_factory=list)
