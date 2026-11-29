@@ -38,7 +38,7 @@ import {
 } from "./tableColumns";
 import { readOntology } from "./ontologyRead";
 import { allHopsCypher, drawnCypher, termsCypherGraph, type Shown } from "./ontologyCypher";
-import { NODE_BUDGET } from "./neighbourhood";
+import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { scopeOf, type OntologyPreset } from "./ontologyPresets";
 
 /** The language a view's query is written in: GraphQL, or -- All hops -- Cypher (REQ-2174,
@@ -86,6 +86,12 @@ export function shownOf(scope: QueryScope): Shown {
   };
 }
 
+/** REQ-2368: the most nodes a read of ``scope`` keeps -- the cap of the graph that draws it, 2D's
+ * (the lane diagram, QueryScope.lanes) or 3D's, from the one table of caps -- so the read never
+ * stops short of what the view could draw. Past it the view draws nothing and says so. */
+export const readBudget = (scope: QueryScope): number =>
+  GRAPH_NODE_CAPS[scope.lanes === true ? "ontology2d" : "ontology3d"];
+
 /** The ontology as ``scope`` reads it, opened as one query (REQ-2136), by the rules it reads by
  * (QueryScope.products): its terms counted first, and read only within the budget (REQ-2143);
  * null when the role cannot read the glossary. */
@@ -96,6 +102,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   const terms = readsTerms(scope);
   const count = terms ? ontologyCountQuery(m, scope) : null;
   if (query === null || (terms && count === null)) return null;
+  const budget = readBudget(scope);
   const counted =
     count === null ? [] : (await dataGraphql<{ _terms: CountRow[] }>(count, {}, role))._terms;
   // REQ-2136, REQ-2174: the view as one Cypher query, for every Hops value: from the terms its
@@ -110,7 +117,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
         }
       : null;
   // Past the budget at the root, the view draws the terms counted alone (the overview's).
-  if (counted.length > NODE_BUDGET)
+  if (counted.length > budget)
     return { over: counted.length, rows: counted, query, language: "graphql", walk: walk(0) };
   // No term at the root, so no hop past it: a product with no terms (a new one) reads itself
   // alone. Else a search's or a focus's neighbourhood is kept by its root's where, one read; All's
@@ -120,7 +127,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
     scope,
     (q) => dataGraphql<OntologyRows>(q, {}, role),
     counted.length > 0,
-    NODE_BUDGET,
+    budget,
   );
   if (opened === null) return null;
   // A fixed Hops value is its own bound (none without a search or a focus); All's, the steps its
@@ -132,7 +139,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   // REQ-2174 (amended 2026-11-12): All follows the connected part to its end under the budget --
   // past it the reads stop, and that it is past is said, as at the root.
   const past = {
-    over: NODE_BUDGET,
+    over: budget,
     rows: counted,
     query,
     language: "graphql",
@@ -143,7 +150,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   // REQ-2136, REQ-2174 (amended 2026-11-27): what the view opens as is the one query that read it,
   // its hops its reach filter; All's, the Cypher variable-length query from its root's terms.
   const data = ontologyGraph(rows, scope);
-  if (levels > 0 && data.nodes.length > NODE_BUDGET) return past;
+  if (levels > 0 && data.nodes.length > budget) return past;
   const said =
     opened.language === "graphql"
       ? { query: opened.query, language: opened.language, walk: walked }
@@ -178,8 +185,9 @@ const EMPTY: GraphData = { nodes: [], edges: [] };
 
 /** Every layer of the preset's rules, no filter: what the view's controls choose from. A layer
  * read only once it is on is offered by the node it hangs off (GraphScope.readWhenOn), so it is
- * not read here; nor is a layer read on asking (GraphScope.readOnAsking) until it is in ``on``. */
-function everything(preset: OntologyPreset, on: readonly LayerId[]): QueryScope {
+ * not read here; nor is a layer read on asking (GraphScope.readOnAsking) until it is in ``on``.
+ * ``lanes``: the view draws in 2D, so it is read to 2D's budget (readBudget). */
+function everything(preset: OntologyPreset, on: readonly LayerId[], lanes: boolean): QueryScope {
   const scope = scopeOf(preset);
   const asked = (l: LayerId) => !(l in (scope.readOnAsking ?? {})) || on.includes(l);
   return {
@@ -194,6 +202,7 @@ function everything(preset: OntologyPreset, on: readonly LayerId[]): QueryScope 
     focus: preset.focus,
     depth: preset.depth,
     products: preset.products,
+    lanes,
   };
 }
 
@@ -254,6 +263,8 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     .filter((l) => l in asked)
     .sort()
     .join();
+  // REQ-2368: what the controls choose from is read to the budget of the view's graph, 2D or 3D.
+  const lanes = scope?.lanes === true;
   useEffect(() => {
     const changed = () => {
       setChanges((n) => n + 1);
@@ -267,7 +278,7 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     if (!enabled || actingRoles === null) return;
     let cancelled = false;
     const on = (askedOn === "" ? [] : askedOn.split(",")) as LayerId[];
-    loadOntology(actingRoles, everything({ focus, depth, products }, on)).then(
+    loadOntology(actingRoles, everything({ focus, depth, products }, on, lanes)).then(
       (all) =>
         !cancelled &&
         setRead({
@@ -284,7 +295,7 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [enabled, actingRoles, said, changes, focus, depth, products, askedOn]);
+  }, [enabled, actingRoles, said, changes, focus, depth, products, askedOn, lanes]);
   useEffect(() => {
     if (!enabled || actingRoles === null || scope === null) return;
     let cancelled = false;

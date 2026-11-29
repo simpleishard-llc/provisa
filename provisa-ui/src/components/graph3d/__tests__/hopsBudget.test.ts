@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2174 (amended 2026-11-12, A HOP IS A STEP BETWEEN TERMS): All follows the connected part to
-// its end, under the limit on how many nodes a graph draws (REQ-2143's NODE_BUDGET): past it, how
+// its end, under the limit on how many nodes a graph draws (REQ-2143; REQ-2368's per-graph cap): past it, how
 // many is said instead, and the reads stop once the terms read alone are past it.
 
 import { describe, expect, it, vi } from "vitest";
@@ -27,10 +27,11 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   metaReader: async () => wire.reader!(),
   dataGraphql: async (q: string) => wire.read!(q),
 }));
-vi.mock("../neighbourhood", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../neighbourhood")>()),
-  NODE_BUDGET: 12,
-}));
+// REQ-2368: the read budget is the drawn cap of the view's graph; these scopes draw in 3D.
+vi.mock("../../provisa-graph/cap", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../provisa-graph/cap")>();
+  return { ...real, GRAPH_NODE_CAPS: { ...real.GRAPH_NODE_CAPS, ontology3d: 12 } };
+});
 
 // Twenty terms in a chain, each IS a column of a table of its own that a product of its own holds:
 // a term drawn is four nodes, with its column, table and product.

@@ -44,10 +44,11 @@ vi.mock("../graphScene", () => ({
     }
   },
 }));
-vi.mock("../neighbourhood", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../neighbourhood")>()),
-  NODE_BUDGET: 3,
-}));
+// REQ-2368: the read budget is the drawn cap of the view's graph; these scopes draw in 3D.
+vi.mock("../../provisa-graph/cap", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../provisa-graph/cap")>();
+  return { ...real, GRAPH_NODE_CAPS: { ...real.GRAPH_NODE_CAPS, ontology3d: 3 } };
+});
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: "analyst" }) }));
 const asked = vi.hoisted(() => ({ scopes: [] as Record<string, unknown>[] }));
 vi.mock("../ontologyData", async (importOriginal) => ({
