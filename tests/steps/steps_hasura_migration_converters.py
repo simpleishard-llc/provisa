@@ -1024,7 +1024,8 @@ def _when_v2_auth_converter_runs(shared_data: dict) -> None:
 
 
 @then(
-    "JWT becomes provider: oauth with role_mapping[], admin secret becomes superuser, "
+    "JWT becomes provider: oauth with role_mapping[], the admin secret is written nowhere "
+    "and the report names org_admin and a personal access token for it, "
     "and webhook auth emits a warning"
 )
 def _then_v2_auth_converted(shared_data: dict) -> None:

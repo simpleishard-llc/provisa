@@ -355,17 +355,30 @@ class _OrgBoundService(grpc.GenericRpcHandler):
     """The Provisa service and its reflection, served to each caller from the service of the
     organisation the call is bound to."""
 
-    def __init__(self, servicer: "ProvisaServicer", *, reflection: bool) -> None:
+    def __init__(self, servicer: "ProvisaServicer", state) -> None:
         self._servicer = servicer
-        self._reflection = reflection
+        self._state = state
 
     def service(self, handler_call_details):
         service, _, method = (handler_call_details.method or "").lstrip("/").partition("/")
         if service == SERVICE_NAME:
             return self._servicer.rpc_handler(method)
-        if self._reflection and service in _REFLECTION_SERVICES and method == _REFLECTION_METHOD:
+        if (
+            service in _REFLECTION_SERVICES
+            and method == _REFLECTION_METHOD
+            and _reflection_served(self._state)
+        ):
             return self._servicer.reflection_handler()
         return None
+
+
+def _reflection_served(state) -> bool:
+    """REQ-1904: reflection is served on a deployment that authenticates its callers, or on an
+    unsecured one that opted in. Read at each call, as the auth interceptor reads it: a
+    deployment secured after the server started (first-run setup, REQ-1264) is served it."""
+    from provisa.grpc.auth import auth_active
+
+    return auth_active(state) or _allow_unsecured_reflection()
 
 
 class ProvisaServicer:  # REQ-045, REQ-143
@@ -1788,19 +1801,17 @@ def start_grpc_server(
     # Find the add_*Servicer_to_server function
     from grpc_health.v1 import health, health_pb2, health_pb2_grpc
 
-    from provisa.grpc.auth import auth_active
-
-    reflected = auth_active(state) or _allow_unsecured_reflection()
-    server.add_generic_rpc_handlers((_OrgBoundService(servicer, reflection=reflected),))
+    server.add_generic_rpc_handlers((_OrgBoundService(servicer, state),))
 
     health_servicer = health.HealthServicer()
     health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
     for _svc_name in ("", SERVICE_NAME):
         health_servicer.set(_svc_name, health_pb2.HealthCheckResponse.SERVING)
 
-    if not reflected:
+    if not _reflection_served(state):
         log.warning(
-            "gRPC reflection disabled: no auth configured and grpc_allow_unsecured_reflection is "
+            "gRPC reflection disabled until auth is configured: no auth configured and "
+            "grpc_allow_unsecured_reflection is "
             "unset. Set it explicitly (provisa.yaml server.grpc_allow_unsecured_reflection or "
             "GRPC_ALLOW_UNSECURED_REFLECTION) to enable reflection on an unsecured deployment."
         )
