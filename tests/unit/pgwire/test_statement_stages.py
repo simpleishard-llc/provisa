@@ -44,6 +44,7 @@ def _governed(stamp: str, generation=("boot", 3)):
         parsed=None,
         metric_semantic_sql=None,
         table_ids=(),
+        views_read=(),
         governed_semantic="SELECT 1",
         schema_generation=generation,
         stamp=stamp,

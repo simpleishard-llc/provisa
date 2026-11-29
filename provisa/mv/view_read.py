@@ -410,6 +410,28 @@ def semantic_statement(
     return marked, expand_view_refs(marked, judged, mark=True, views=definitions, names=names)
 
 
+def expanded_views(marked_sql: str, table_map: Mapping[str, int]) -> tuple[int, ...]:
+    """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_statement`
+    governs -- reads through their expansion, a view nested in another's body among them: each is
+    read, though the statement no longer names it (REQ-2099: a relationship whose source is one
+    feeds the code table the statement joins). ``table_map``: the reader's, by which governance
+    reads the view's registered table. A view no registered table is stored under for the reader
+    is no table a relationship names, and is not among them."""
+    from provisa.compiler.view_expand import VIEW_MARK, marked_view, parse_marked  # noqa: PLC0415
+
+    if VIEW_MARK not in marked_sql:
+        return ()
+    import sqlglot.expressions as exp  # noqa: PLC0415
+
+    ids: list[int] = []
+    for sub in parse_marked(marked_sql).find_all(exp.Subquery):
+        view = marked_view(sub.alias)
+        table_id = None if view is None else table_map.get(view)
+        if table_id is not None and table_id not in ids:
+            ids.append(table_id)
+    return tuple(ids)
+
+
 def statement_as_read(
     sql: str, view_sql_map: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> str:
