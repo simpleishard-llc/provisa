@@ -212,9 +212,9 @@ def test_a_name_of_one_overload_reads_a_value_of_no_type_as_it():
     assert "postgresql-error 0A000: box_diagonal" in transpile(sql, "clickhouse", generated=False)
 
 
-def test_the_35_measures_are_rows_and_every_other_dialect_keeps_what_it_had():
+def test_the_38_measures_are_rows_and_every_other_dialect_keeps_what_it_had():
     calls = [overload for overloads in geometric._CALLS.values() for overload in overloads]
-    assert len(calls) == 35
+    assert len(calls) == 38  # area's rows box_area, circle_area and path_area by name too
     call = sqlglot.parse_one(_call("area", ("'(3,4),(0,0)'", "box")), read="postgres")
     node = call.selects[0].this.expression  # past pg_catalog
     for dialect in ("clickhouse", "duckdb", "trino"):

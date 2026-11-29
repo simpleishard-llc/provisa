@@ -232,5 +232,127 @@ FEATURES += (
     _infinite_difference("timestamptz_mi", "TIMESTAMPTZ"),
 )
 
+#: The refusal of age where either instant is infinite.
+INFINITE_AGE = "age() of an infinite value has no form on duckdb"
+#: An instant DuckDB writes as infinity: its text, which every type the call may hold has (an
+#: xid's column among them, which isfinite would not bind).
+_INFINITE_TEXT = "CAST({value} AS VARCHAR) IN ('infinity', '-infinity')"
+
+
+def infinite_age(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """age of one or two instants on DuckDB: PostgreSQL 17 answers an infinite interval where
+    either is infinite, which DuckDB holds none of (its own age answers NULL or a wrong interval),
+    so it is refused by name there; DuckDB's age answers any other. age of an xid is not this
+    row's (pg_functions writes its form)."""
+    call = trino.called(node)
+    if call is None or "age" not in call[0] or len(call[1]) not in (1, 2):
+        return None
+    args = call[1]
+    if trino.said(args[0]) == "xid":
+        return None
+    holes = "ab"[: len(args)]
+    infinite = " OR ".join(_INFINITE_TEXT.format(value=f"${hole}") for hole in holes)
+    pattern = f"age({', '.join(f'${hole}' for hole in holes)})"
+    form = (
+        f"CASE WHEN {infinite} "
+        f"THEN {raising('0A000', exp.Literal.string(INFINITE_AGE).sql(dialect=_DUCKDB))} "
+        f"ELSE {pattern} END"
+    )
+    return graft(replacement(form, _DUCKDB, pattern), dict(zip(holes, args, strict=True)))
+
+
+FEATURES += (
+    Feature(
+        "age on duckdb",
+        "dates",
+        "The interval between two instants, or between midnight today and one, in years, months "
+        "and days.",
+        read=Side(
+            rules=(Rule(None, {_DUCKDB: Rewrite(infinite_age, mentions=r"\bage\b")}),),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "Of finite instants DuckDB's age. Of an infinite one, whose age "
+                        "PostgreSQL 17 answers as an infinite interval, it raises 0A000 "
+                        f"({INFINITE_AGE}): DuckDB holds no infinite interval.",
+                        Refusal("0A000", INFINITE_AGE),
+                    ),
+                )
+            },
+        ),
+    ),
+)
+
+#: The units PostgreSQL's extract answers of an infinite date or timestamp as an infinity of its
+#: sign (NonFiniteTimestampTzPart), in each spelling it reads; it answers NULL of any other.
+_INFINITE_UNITS = frozenset(
+    {
+        "y", "yr", "yrs", "year", "years", "dec", "decade", "decades", "decs", "c", "cent",
+        "centuries", "century", "mil", "millennia", "millennium", "millenniums", "mils", "j",
+        "jd", "julian", "isoyear", "epoch",
+    }
+)  # fmt: skip
+#: The types whose value may be infinite, and a text each reads as its infinity of a sign.
+_INFINITE_TYPES = (
+    exp.DataType.Type.DATE,
+    exp.DataType.Type.TIMESTAMP,
+    exp.DataType.Type.TIMESTAMPTZ,
+)
+_INFINITIES = {"infinity": "Infinity", "+infinity": "Infinity", "-infinity": "-Infinity"}
+#: The refusal of extract of an infinite value that is no literal.
+INFINITE_EXTRACT = "extract() of an infinite value that is no literal has no form on duckdb"
+
+
+def infinite_extract(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """extract (``numeric``) of an infinite date or timestamp on DuckDB, in a unit PostgreSQL
+    answers an infinity of its sign: of a literal, that infinity (a double, the one value of the
+    call); of any other value, DuckDB's answer, which is NULL of an infinite one, raises 0A000 by
+    name there, as no numeric of DuckDB holds an infinity. DuckDB answers NULL in another unit,
+    as PostgreSQL does."""
+    if not isinstance(node, exp.Extract) or not isinstance(node.this, exp.Var):
+        return None
+    if node.this.name.lower() not in _INFINITE_UNITS:
+        return None
+    value = node.expression
+    if (
+        isinstance(value, exp.Cast)
+        and value.to.this in _INFINITE_TYPES
+        and isinstance(value.this, exp.Literal)
+        and value.this.is_string
+    ):
+        sign = _INFINITIES.get(value.this.this.strip().lower())
+        if sign is None:
+            return None  # a finite literal: DuckDB's answer is PostgreSQL's
+        return sqlglot.parse_one(f"CAST('{sign}' AS DOUBLE)", read=_DUCKDB)
+    form = (
+        "CASE WHEN NOT $v IS NULL AND $e IS NULL "
+        f"THEN {raising('0A000', exp.Literal.string(INFINITE_EXTRACT).sql(dialect=_DUCKDB))} "
+        "ELSE $e END"
+    )
+    return graft(replacement(form, _DUCKDB, "f($v, $e)"), {"v": value, "e": node})
+
+
+FEATURES += (
+    Feature(
+        "extract on duckdb",
+        "dates",
+        "A field of a date or a timestamp, as a numeric.",
+        read=Side(
+            rules=(Rule(None, {_DUCKDB: Rewrite(infinite_extract, mentions=r"\bextract\b")}),),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "Of an infinite date or timestamp, in a unit PostgreSQL answers an "
+                        "infinity of its sign (year, decade, century, millennium, julian, isoyear, "
+                        "epoch): a literal's is that infinity; any other value's raises 0A000 "
+                        f"({INFINITE_EXTRACT}), as no numeric of DuckDB holds an infinity.",
+                        Refusal("0A000", INFINITE_EXTRACT),
+                    ),
+                )
+            },
+        ),
+    ),
+)
+
 #: The family's place in the grid (polyfill.GRID): read before any row reads it as a value.
 ORDER = 13

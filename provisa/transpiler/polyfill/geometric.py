@@ -63,6 +63,11 @@ _CALLS: dict[tuple[str, int], tuple[tuple[tuple[str, ...] | None, str], ...]] = 
     **{
         (name, arity): ((None, name),)
         for name, arity in (
+            # area's rows by name: DuckDB's path names a typed call's overload by its row first
+            # (function_macros.OVERLOADS), area of a box box_area, before the grid reads it.
+            ("box_area", 1),
+            ("circle_area", 1),
+            ("path_area", 1),
             ("line_horizontal", 1),
             ("line_vertical", 1),
             ("line_parallel", 2),

@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on MySQL. A fe
 
 When MySQL is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 407, of which 254 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 410, of which 257 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of MySQL: `mysql` on mysql@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00; `mariadb` on mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc; `tidb` on pingcap/tidb@sha256:49159e21bdb8671cca48394ab4b6dc4e92527a775d24daf5a4b4c8d6f175a9fe. They were last verified by run 46114094088 at 59734cf18b, on mysql, mariadb, tidb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-281 of the grid's 639 features are native on MySQL and left out.
+283 of the grid's 644 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -849,6 +849,15 @@ refused (its error is under the limitations)</code></pre></td><td><ul><li>Refuse
 <tr><td><strong>isperp(shape, shape)</strong><br>PostgreSQL&#x27;s line_perp, lseg_perp.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>isperp($a, $b)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: isperp($a, $b). <code>0A000</code> isperp() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>box_area(shape)</strong><br>PostgreSQL&#x27;s box_area.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>box_area($a)
+=&gt;
+function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>circle_area(shape)</strong><br>PostgreSQL&#x27;s circle_area.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>circle_area($a)
+=&gt;
+function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>path_area(shape)</strong><br>PostgreSQL&#x27;s path_area.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>path_area($a)
+=&gt;
+function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>line_horizontal(shape)</strong><br>PostgreSQL&#x27;s line_horizontal.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46114094088 at 59734cf18b.</em></td><td><pre><code>line_horizontal($a)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: line_horizontal($a). <code>0A000</code> ishorizontal() has no form on mysql</li></ul></td><td></td><td></td></tr>
