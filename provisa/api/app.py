@@ -4510,6 +4510,53 @@ def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
     )
 
 
+async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
+    """Everything the boot writes to the control plane and the engine's shared catalogs."""
+    from provisa.api.setup_router import (
+        _idp_override,
+        _seed_idp_accounts,
+        configure_idp_before_build,
+    )
+
+    # REQ-1267: when PROVISA_IDP names an identity provider (e.g. firebase from the
+    # GCP/installer deploy) but the config carries no auth section, configure it now — BEFORE any
+    # request reaches the middleware — so the server enforces auth from its first request instead
+    # of serving an unsecured admin window until the UI happens to call /setup/status.
+    #
+    # REQ-1472: the call is made whenever PROVISA_IDP names a provider, not only when the auth
+    # section is absent. An already-configured deployment takes the reconcile path, which fills in
+    # keys a deploy predating them never wrote (the break-glass account and its signing key) and
+    # leaves everything else exactly as configured.
+    #
+    # REQ-1900: once per launch — it writes the config FILE, including a freshly generated
+    # signing key. Run per worker, each worker would sign sessions with a key of its own.
+    #
+    # Written before the build, so the boot's one build serves it: written after, it took a
+    # second full build (about 108 s on a coordinator) to pick it up.
+    _idp = _idp_override()
+    _idp_fresh = configure_idp_before_build(_idp) if _idp else False
+
+    await _load_and_build()
+
+    # REQ-2135: a local start's install step -- server.public_url, when unset, is stored as
+    # the address its server listens on, the operator setting Deployment settings shows.
+    if state.admin_db is not None:
+        from provisa.core.local_install import set_public_url
+
+        set_public_url(state.admin_db)
+
+    # A first configuration's accounts (basic's admin) are seeded once the build has the stores up.
+    if _idp and _idp_fresh:
+        await _seed_idp_accounts(_idp, state.admin_db)
+
+    await _auto_register_graphql_demo(log)
+
+    # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
+    # registry and the org runtime are up, so a redemption never arrives at an org that is
+    # missing.
+    await _seed_sandbox_org(log)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, reportUnusedVariable]
     """App lifespan: load config and build schemas at startup."""
@@ -4546,43 +4593,6 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.audit.writer import start_audit_writer
 
     start_audit_writer()
-    from provisa.api.setup_router import _auto_configure_idp, _idp_override
-
-    async def _once_per_launch() -> None:
-        """Everything the boot writes to the control plane and the engine's shared catalogs."""
-        await _load_and_build()
-
-        # REQ-2135: a local start's install step -- server.public_url, when unset, is stored as
-        # the address its server listens on, the operator setting Deployment settings shows.
-        if state.admin_db is not None:
-            from provisa.core.local_install import set_public_url
-
-            set_public_url(state.admin_db)
-
-        # REQ-1267: when PROVISA_IDP names an identity provider (e.g. firebase from the
-        # GCP/installer deploy) but the loaded config carries no auth section, configure it now —
-        # BEFORE any request reaches the middleware — so the server enforces auth from its first
-        # request instead of serving an unsecured admin window until the UI happens to call
-        # /setup/status.
-        #
-        # REQ-1472: the call is made whenever PROVISA_IDP names a provider, not only when the auth
-        # section is absent. An already-configured deployment takes the function's reconcile path,
-        # which fills in keys a deploy predating them never wrote (the break-glass account and its
-        # signing key) and leaves everything else exactly as configured.
-        #
-        # REQ-1900: once per launch — it writes the config FILE, including a freshly generated
-        # signing key. Run per worker, each worker would sign sessions with a key of its own.
-        _idp = _idp_override()
-        if _idp and state.admin_db is not None:
-            await _auto_configure_idp(_idp, state.admin_db)
-
-        await _auto_register_graphql_demo(_log)
-
-        # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
-        # registry and the org runtime are up, so a redemption never arrives at an org that is
-        # missing.
-        await _seed_sandbox_org(_log)
-
     try:
         # REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the
         # boot lock does the once-per-launch work under it and records its generation complete;
@@ -4609,7 +4619,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
             if not _applied_elsewhere:
                 # REQ-1524: what the boot writes to the model is one change, committed at its end.
                 async with model_change.scope("boot"):
-                    await _once_per_launch()
+                    await _once_per_launch(_log)
                 # Computed again: the work above may have rewritten the config file (the auth
                 # section), and the generation the other workers compute is of the file as it now
                 # stands.

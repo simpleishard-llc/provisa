@@ -145,7 +145,7 @@ def test_the_boot_binds_the_deployment_org_before_it_builds_and_unbinds_at_shutd
 
     src = inspect.getsource(app_mod.lifespan)
     bind = src.index("_boot_org_token = set_current_org(_scope)")
-    assert bind < src.index("await _once_per_launch()")
+    assert bind < src.index("await _once_per_launch(_log)")
     assert bind < src.index("await _load_and_build(apply=False)")
     assert bind < src.index("await _start_background_tasks(_log)")
     assert src.rstrip().endswith("reset_current_org(_boot_org_token)")
