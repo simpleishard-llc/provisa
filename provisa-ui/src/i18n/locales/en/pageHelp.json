@@ -63,7 +63,7 @@
       "orgSecrets": "Store the organization's secrets by name. A value goes in and never comes back out.",
       "mySecrets": "Store your own secrets by name, for the sources and keys you connect.",
       "import": "Import a Hasura v2 or Hasura DDN configuration into the model.",
-      "tags": "Define tags — governance labels, policy markers, workflow steps, and lifecycle state — applied to tables, columns and other objects."
+      "tags": "Define the tags that mark what an object is, what governs it and where it stands in its workflow and lifecycle."
     }
   }
 }
