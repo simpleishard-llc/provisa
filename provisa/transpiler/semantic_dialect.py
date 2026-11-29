@@ -552,11 +552,42 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
 
 
+def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
+    """regexp_count as the length of DuckDB's REGEXP_EXTRACT_ALL, which finds an empty match as
+    PostgreSQL does: regexp_count('abc', '') is 4, where sqlglot's form answers 0 of the empty
+    pattern (REQ-2236). From a start past the text's end and the place after it, 0: PostgreSQL
+    searches no further, where DuckDB's substring there is the empty text an empty match finds.
+    A literal text of flags is read through its cast, as sqlglot embeds a literal's (i, m, s)."""
+    this = expression.this
+    start = expression.args.get("position")
+    if start is not None:
+        this = exp.Substring(this=this, start=start)
+    pattern = expression.expression
+    flags = expression.args.get("parameters")
+    literal = flags.this if isinstance(flags, exp.Cast) else flags
+    embedded = self._validate_regexp_flags(literal, supported_flags="ims")
+    if embedded:
+        pattern = exp.Concat(expressions=[exp.Literal.string(f"(?{embedded})"), pattern])
+    found = exp.ArraySize(
+        this=exp.Anonymous(this="REGEXP_EXTRACT_ALL", expressions=[this, pattern])
+    )
+    constant = start.this if isinstance(start, exp.Cast) else start
+    if start is None or (
+        isinstance(constant, exp.Literal) and constant.is_int and int(constant.this) <= 1
+    ):
+        return self.sql(found)  # a start of 1 is never past the place after the text's end
+    characters = exp.Anonymous(this="LENGTH", expressions=[expression.this.copy()])
+    past = exp.GT(
+        this=start.copy(), expression=exp.Add(this=characters, expression=exp.Literal.number(1))
+    )
+    return self.sql(exp.case().when(past, exp.Literal.number(0)).else_(found))
+
+
 def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
     """regexp_count from a start: below 1 is PostgreSQL's 22023 (regexp.c), where DuckDB's
     substring reads it as counted from the end (REQ-2236). A constant start of 1 or more is
     written as it is."""
-    written = self.regexpcount_sql(expression)
+    written = _duckdb_regexp_matches(self, expression)
     start = expression.args.get("position")
     constant = start.this if isinstance(start, exp.Cast) else start
     if (

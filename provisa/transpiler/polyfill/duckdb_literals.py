@@ -35,7 +35,7 @@ from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
-from provisa.transpiler.polyfill.trino_literals import days_from_civil
+from provisa.transpiler.polyfill.trino_literals import _decimal_type, days_from_civil
 
 FAMILY = "literals"
 
@@ -347,6 +347,124 @@ FEATURES += (
                         "epoch): a literal's is that infinity; any other value's raises 0A000 "
                         f"({INFINITE_EXTRACT}), as no numeric of DuckDB holds an infinity.",
                         Refusal("0A000", INFINITE_EXTRACT),
+                    ),
+                )
+            },
+        ),
+    ),
+)
+
+
+#: The decimal digits DuckDB's DECIMAL holds.
+_MOST_DIGITS = 38
+#: The digits of a bigint.
+_BIGINT_DIGITS = 19
+#: The scale the numeric_mod and int8_sum forms hold (pg_forms_types, pg_forms_type_io).
+_FORM_SCALE = 18
+
+
+def _remainder(scale: int) -> str:
+    """The remainder of $a by $b, each a DECIMAL(38, ``scale``): DuckDB's remainder of two
+    decimals of one type is exact. A zero divisor raises PostgreSQL's 22012 by the guard DuckDB's
+    every remainder takes (transpile._postgres_semantics_for_duckdb)."""
+    held = f"DECIMAL({_MOST_DIGITS}, {scale})"
+    return f"CAST($a AS {held}) % CAST($b AS {held})"
+
+
+def scaled_remainder(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """mod or numeric_mod of two numerics the statement says the scales of, past what DuckDB's
+    own holds: the remainder at the larger of the two scales (_remainder). DuckDB's remainder of
+    two decimals whose digits together are more than 38 is a double's, and numeric_mod's form
+    holds 18 places. Any other keeps its form."""
+    if isinstance(node, exp.Mod):  # sqlglot's node of mod(a, b) and of a % b, which are one
+        names, args = frozenset({"mod"}), [node.this, node.expression]
+    else:
+        call = trino.called(node)
+        if call is None or "numeric_mod" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+            return None
+        names, args = call
+    said = [_decimal_type(a) for a in args]
+    if None in said:
+        return None
+    typed = [t for t in said if t is not None]
+    scale = max(s for _, s in typed)
+    whole = max(p - s for p, s in typed)
+    if "numeric_mod" in names:
+        if scale <= _FORM_SCALE:
+            return None
+    elif whole + scale <= _MOST_DIGITS:
+        return None
+    return graft(replacement(_remainder(scale), dialect, "f($a, $b)"), {"a": args[0], "b": args[1]})
+
+
+def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """int8_sum(numeric, bigint) of a numeric the statement says is of a scale past 18, which the
+    form's DECIMAL(38, 18) of the bigint drops: the bigint and the sum at the numeric's scale, a
+    DECIMAL(38, scale), exact. Any other keeps the form."""
+    call = trino.called(node)
+    if call is None or "int8_sum" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+        return None
+    state, value = call[1]
+    said = _decimal_type(state)
+    if said is None or said[1] <= _FORM_SCALE:
+        return None
+    held = f"DECIMAL({_MOST_DIGITS}, {said[1]})"
+    form = (
+        f"CASE WHEN $a IS NULL AND $b IS NULL THEN NULL WHEN $a IS NULL THEN CAST($b AS {held}) "
+        f"WHEN $b IS NULL THEN CAST($a AS {held}) ELSE CAST($a AS {held}) + CAST($b AS {held}) END"
+    )
+    return graft(replacement(form, dialect, "f($a, $b)"), {"a": state, "b": value})
+
+
+_PAST_DIGITS = (
+    f"A value of more than {_MOST_DIGITS} digits less the scale before its point raises DuckDB's "
+    "conversion error, where PostgreSQL answers."
+)
+
+FEATURES += (
+    Feature(
+        "a remainder of a numeric's scale on duckdb",
+        FAMILY,
+        "mod and numeric_mod of two numerics.",
+        read=Side(
+            rules=(
+                Rule(
+                    None,
+                    {
+                        _DUCKDB: Rewrite(
+                            scaled_remainder, mentions=r"\bmod\b|%|\bnumeric_mod\b", first=True
+                        )
+                    },
+                ),
+            ),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "Of numerics the statement says the scales of, where DuckDB's own "
+                        f"remainder would hold more than {_MOST_DIGITS} digits (numeric_mod: a "
+                        f"scale past {_FORM_SCALE}), computed at the larger scale in a "
+                        f"DECIMAL({_MOST_DIGITS}, scale). {_PAST_DIGITS}"
+                    ),
+                )
+            },
+        ),
+    ),
+    Feature(
+        "int8_sum of a numeric's scale on duckdb",
+        FAMILY,
+        "A step of a bigint's sum: a numeric plus a bigint.",
+        read=Side(
+            rules=(
+                Rule(
+                    None, {_DUCKDB: Rewrite(scaled_int8_sum, mentions=r"\bint8_sum\b", first=True)}
+                ),
+            ),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        f"Of a numeric the statement says is of a scale past {_FORM_SCALE}, the "
+                        f"bigint and the sum at that scale in a DECIMAL({_MOST_DIGITS}, scale). "
+                        f"{_PAST_DIGITS}"
                     ),
                 )
             },
