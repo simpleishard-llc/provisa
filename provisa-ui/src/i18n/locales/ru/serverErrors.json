@@ -523,7 +523,7 @@
       "trigger_refused": "{{reason}}",
       "scheduled_task_updated": "Запланированная задача '{{task}}' обновлена",
       "write_grant_invalid": "Это право не подходит к таблице: {{reason}}",
-      "write_grants_saved": "Права на запись таблицы {{id}} сохранены",
+      "write_grants_saved": "Записи таблицы {{id}} сохранены",
       "role_session_var_name_missing": "У значения сеанса должно быть имя",
       "role_session_var_name_reserved": "'{{name}}' привязывается запросом или узлом и не может быть значением сеанса роли",
       "role_session_var_name_invalid": "Имя значения сеанса '{{name}}' может содержать только буквы, цифры и символы подчёркивания и не должно начинаться с цифры",

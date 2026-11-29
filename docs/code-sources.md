@@ -575,7 +575,7 @@ A key value is an object of the table's key columns, or the value itself when th
 
 Writing works the way it does for any table:
 
-- A write is governed as any write is: the role's write grant names the columns it may set, and its row rules are added to an update's or a delete's `WHERE`.
+- A write is governed as any write is: the role's write restriction names the columns it may set, and its row rules are added to an update's or a delete's `WHERE`.
 - An `INSERT`'s rows reach the insert command in batches.
 - An `UPDATE` or a `DELETE` first reads the rows it touches: an ordinary read of the table's key columns over the statement's own `FROM` and `WHERE`, joins included, routed as any read is. The command is then called with those keys. An update whose `SET` is computed per row (`SET total = total * 2`) is called once for each distinct set of changes.
 - The affected count is the number of rows written or keys given.

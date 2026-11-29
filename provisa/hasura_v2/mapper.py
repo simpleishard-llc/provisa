@@ -623,7 +623,9 @@ def _map_table(
         ("delete", ht.delete_permissions),
     ):
         for perm in perms:
-            collector.carry("permissions", f"{perm.role} {kind} on {tid}", f"{kind} write grant")
+            collector.carry(
+                "permissions", f"{perm.role} {kind} on {tid}", f"{kind} write restriction"
+            )
 
     # Computed fields: a database function over the row, whose body the export does not carry.
     for cf in ht.computed_fields:

@@ -727,7 +727,7 @@ A column's `visible_to` is an allow-list: the roles named in it read the column,
 
 The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused by name. The setting applies to columns registered after you save it. Columns already registered keep their lists.
 
-Write lists start empty. A table holds no write grant by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
+Write lists start empty. A table holds no write restriction by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
 
 | Grant field | Meaning |
 | ----------- | ------- |
@@ -854,7 +854,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `usage` | Run queries on governed data. |
 | `query_development` | Use the query development features. Reading data does not need it. |
 | `full_results` | Get full results instead of a sample. |
-| `write` | Write data, where the role has a write grant. |
+| `write` | Write data, where the role has a write restriction. |
 | `command_execution` | Run the commands the role is assigned, in the domains it lists. Alone, it reads no data. The read-only catalog commands of the meta domain need `catalog_read` instead. |
 | `no_aggregations` | Take aggregate queries away from the role. |
 | `create_view` | Create views. |
@@ -1395,9 +1395,9 @@ The `distinct_on` argument selects the first row for each distinct value of the 
 
 Compiles to `SELECT DISTINCT ON (region) ...` in PostgreSQL. On a dialect with no `DISTINCT ON`, Provisa writes the same result with a window function, a polyfill of PostgreSQL's behaviour. The [polyfill pages](conformance/polyfill/index.md) list each engine's polyfills.
 
-## Write Grant Presets
+## Write Restriction Presets
 
-A write grant sets columns itself on insert and update. Presets are declared in the `presets` list of the grant, per role and operation.
+A write restriction sets columns itself on insert and update. Presets are declared in the `presets` list of the grant, per role and operation.
 
 ```yaml
 tables:

@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Un'importazione, e funziona",
-        "description": "Admin › Import ha letto l'esportazione dei metadati Hasura dell'app e ha mostrato cosa sono diventati prima di applicare qualsiasi cosa. <strong>Portato così com'è</strong>: le tabelle, i loro nomi personalizzati, ogni relazione, i permessi select, insert, update e delete come regole di riga, restrizioni di colonna e concessioni di scrittura. <strong>Mappato su una funzione migliore di Provisa</strong>, ciascuno con il motivo: il ruolo ereditato, l'action come comando, l'event trigger come trigger sulle modifiche della tabella, la variabile di sessione e il claim che la fornisce. <strong>Da rifare a mano</strong>, ciascuno con cosa fare: il campo calcolato e i tentativi ripetuti dei trigger."
+        "description": "Admin › Import ha letto l'esportazione dei metadati Hasura dell'app e ha mostrato cosa sono diventati prima di applicare qualsiasi cosa. <strong>Portato così com'è</strong>: le tabelle, i loro nomi personalizzati, ogni relazione, i permessi select, insert, update e delete come regole di riga, restrizioni di colonna e scritture. <strong>Mappato su una funzione migliore di Provisa</strong>, ciascuno con il motivo: il ruolo ereditato, l'action come comando, l'event trigger come trigger sulle modifiche della tabella, la variabile di sessione e il claim che la fornisce. <strong>Da rifare a mano</strong>, ciascuno con cosa fare: il campo calcolato e i tentativi ripetuti dei trigger."
       },
       "hasuramigrationTables": {
         "title": "Le tabelle, come le conosceva l'app",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "Il trigger giornaliero",
-        "description": "Ogni mattina un trigger pianificato esegue la revisione e scrive le righe del giorno nello storico delle revisioni. Scrive attraverso la stessa pipeline governata di qualsiasi istruzione, con il permesso di scrittura del suo ruolo."
+        "description": "Ogni mattina un trigger pianificato esegue la revisione e scrive le righe del giorno nello storico delle revisioni. Scrive attraverso la stessa pipeline governata di qualsiasi istruzione, con la restrizione di scrittura del suo ruolo."
       },
       "cloudpolicyTrend": {
         "title": "Quattordici giorni di storico",

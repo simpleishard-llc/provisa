@@ -1190,7 +1190,7 @@
       },
       "hasuramigrationImport": {
         "title": "Uma importação, e funciona",
-        "description": "Admin › Import leu a exportação de metadados do Hasura do aplicativo e mostrou no que ela se transformou antes de aplicar qualquer coisa. <strong>Levado como está</strong>: as tabelas, seus nomes personalizados, cada relacionamento, as permissões de select, insert, update e delete como regras de linha, restrições de coluna e concessões de escrita. <strong>Mapeado para um recurso melhor do Provisa</strong>, cada um dizendo o motivo: a função herdada, a action como comando, o event trigger como gatilho nas alterações da tabela, a variável de sessão e o claim que a fornece. <strong>Refazer à mão</strong>, cada um dizendo o que fazer: o campo calculado e as novas tentativas dos gatilhos."
+        "description": "Admin › Import leu a exportação de metadados do Hasura do aplicativo e mostrou no que ela se transformou antes de aplicar qualquer coisa. <strong>Levado como está</strong>: as tabelas, seus nomes personalizados, cada relacionamento, as permissões de select, insert, update e delete como regras de linha, restrições de coluna e gravações. <strong>Mapeado para um recurso melhor do Provisa</strong>, cada um dizendo o motivo: a função herdada, a action como comando, o event trigger como gatilho nas alterações da tabela, a variável de sessão e o claim que a fornece. <strong>Refazer à mão</strong>, cada um dizendo o que fazer: o campo calculado e as novas tentativas dos gatilhos."
       },
       "hasuramigrationTables": {
         "title": "As tabelas, como o aplicativo as conhecia",
@@ -1598,7 +1598,7 @@
       },
       "cloudpolicyTrigger": {
         "title": "O trigger diário",
-        "description": "Toda manhã um trigger agendado executa a revisão e grava as linhas do dia no histórico de revisões. Ele grava pelo mesmo pipeline governado que qualquer instrução, com a permissão de escrita do seu papel."
+        "description": "Toda manhã um trigger agendado executa a revisão e grava as linhas do dia no histórico de revisões. Ele grava pelo mesmo pipeline governado que qualquer instrução, com a restrição de gravação do seu papel."
       },
       "cloudpolicyTrend": {
         "title": "Catorze dias de histórico",

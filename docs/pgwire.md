@@ -155,7 +155,7 @@ The same statements work on every SQL surface, because they are handled in the p
 Rows of an existing registered table are written through pgwire as on every other SQL surface, through the one write admission (`provisa/compiler/write_admission.py`):
 
 1. **The right.** The role holds `write`.
-2. **The grant.** The role holds a write grant on the table for the operation: an `INSERT` needs an `insert` grant, an `UPDATE` an `update` grant, a `DELETE` a `delete` grant. A `MERGE` needs an `insert` and an `update` grant over every row, and an `INSERT ... ON CONFLICT DO UPDATE` an `update` grant over every row.
+2. **The grant.** The role holds a write restriction on the table for the operation: an `INSERT` needs an `insert` grant, an `UPDATE` an `update` grant, a `DELETE` a `delete` grant. A `MERGE` needs an `insert` and an `update` grant over every row, and an `INSERT ... ON CONFLICT DO UPDATE` an `update` grant over every row.
 3. **The columns.** Every column the statement writes is one the grant names. A column the grant presets is the grant's to set: the statement may not supply it, and the grant's value (a session variable, a literal or the time of the write) is added.
 4. **The rows it may touch.** The grant's `rows` predicate is added to the `WHERE` of an `UPDATE` or `DELETE`. A grant that states none takes the role's row filter, the same predicate its reads carry.
 5. **The rows it leaves behind.** An `INSERT`'s rows, and the new values of an `UPDATE` that sets a column the grant's `check` reads, are checked against the `check` before anything is sent to the source. A grant that states no `check` takes the role's row filter.
@@ -310,7 +310,7 @@ Some JDBC-based BI tools send a burst of `information_schema` and `pg_catalog` q
 
 ## Caveats and Constraints
 
-**SQL only.** The pgwire listener parses and runs SQL; it doesn't accept GraphQL or Cypher strings. Data writes to existing tables are admitted by the role's rights, its write grants and its row filter; see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin).
+**SQL only.** The pgwire listener parses and runs SQL; it doesn't accept GraphQL or Cypher strings. Data writes to existing tables are admitted by the role's rights, its write restrictions and its row filter; see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin).
 
 **No definitions.** `CREATE`, `ALTER` and `DROP` are refused with SQLSTATE 0A000 whatever the role holds, except a session's own temporary table; see [Temporary tables](#temporary-tables). `TRUNCATE` is a data write.
 

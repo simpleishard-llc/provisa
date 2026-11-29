@@ -523,7 +523,7 @@
       "trigger_refused": "{{reason}}",
       "scheduled_task_updated": "Tâche planifiée « {{task}} » mise à jour",
       "write_grant_invalid": "Cette autorisation ne correspond pas à la table : {{reason}}",
-      "write_grants_saved": "Autorisations d'écriture de la table {{id}} enregistrées",
+      "write_grants_saved": "Écritures de la table {{id}} enregistrées",
       "role_session_var_name_missing": "Une valeur de session doit avoir un nom",
       "role_session_var_name_reserved": "'{{name}}' est lié par la requête ou le nœud et ne peut pas être une valeur de session d'un rôle",
       "role_session_var_name_invalid": "Le nom de valeur de session '{{name}}' doit comporter des lettres, des chiffres et des traits de soulignement, et ne doit pas commencer par un chiffre",

@@ -133,14 +133,14 @@ def _written_now(value: str) -> bool:
     ],
 )
 def test_each_operation_needs_its_grant(sql, operation):
-    with pytest.raises(WriteNotAdmitted, match=f"holds no {operation} grant"):
+    with pytest.raises(WriteNotAdmitted, match=f"is not permitted to {operation} this table"):
         _govern(sql, _gov())
 
 
 def test_an_update_grant_admits_no_insert_and_an_insert_grant_no_delete():
-    with pytest.raises(WriteNotAdmitted, match="holds no insert grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to insert this table"):
         _govern("INSERT INTO public.orders (status) VALUES ('placed')", _gov(_UPDATE))
-    with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
         _govern("DELETE FROM public.orders WHERE id = 1", _gov(_INSERT))
 
 
@@ -279,7 +279,7 @@ def test_a_merge_needs_an_insert_and_an_update_grant():
         "MERGE INTO public.orders USING s ON public.orders.id = s.id "
         "WHEN MATCHED THEN UPDATE SET status = s.status"
     )
-    with pytest.raises(WriteNotAdmitted, match="holds no update grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to update this table"):
         _govern(merge, _gov(_g("insert", every, check="TRUE")))
     _govern(
         merge,
@@ -292,7 +292,7 @@ def test_an_upsert_needs_an_update_grant_over_every_row():
         "INSERT INTO public.orders (ship_to) VALUES ('1 Elm') "
         "ON CONFLICT (id) DO UPDATE SET ship_to = EXCLUDED.ship_to"
     )
-    with pytest.raises(WriteNotAdmitted, match="holds no update grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to update this table"):
         _govern(upsert, _gov(_INSERT))
     with pytest.raises(WriteNotAdmitted, match="ON CONFLICT"):
         _govern(upsert, _gov(_INSERT, _UPDATE))
@@ -302,7 +302,7 @@ def test_an_upsert_needs_an_update_grant_over_every_row():
 
 
 def test_a_copy_needs_an_insert_grant_and_its_columns():
-    with pytest.raises(WriteNotAdmitted, match="holds no insert grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to insert this table"):
         admit_rows(_gov(_UPDATE), _ORDERS, "orders", ["status"])
     plain = _g("insert", ["ship_to", "customer_id"], check=_OWN)
     with pytest.raises(ColumnNotWritable):

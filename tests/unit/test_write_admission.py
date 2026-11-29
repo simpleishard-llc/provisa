@@ -118,7 +118,7 @@ def test_an_insert_needs_the_columns_it_lists_or_all_when_it_lists_none(pg):
 def test_a_delete_needs_a_delete_grant():  # REQ-2074: not a grant on every column
     gov = _gov(writable=("region",))
     del gov.write_grants[1]["delete"]
-    with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
         apply_governance("DELETE FROM sales.orders WHERE id = 1", gov)
 
 
@@ -323,7 +323,7 @@ _MERGE_DELETES = [
 def test_a_merge_that_deletes_needs_the_delete_grant(sql):
     gov = _gov()
     del gov.write_grants[1]["delete"]
-    with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
         apply_governance(sql, gov)
 
 

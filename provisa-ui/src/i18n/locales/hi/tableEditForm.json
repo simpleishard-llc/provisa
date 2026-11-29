@@ -268,7 +268,7 @@
       "naming": "नामकरण",
       "type": "प्रकार और कुंजियाँ",
       "access": "पठन पहुँच",
-      "writeGrants": "लेखन अनुमतियाँ",
+      "writeGrants": "लेखन",
       "testing": "परीक्षण",
       "errors": "{{count}} ठीक करने हैं"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "यह क्वेरी उपयोग में आ रहे कॉलम हटाती है: {{columns}}। इसे सहेजने पर वे उन्हें उपयोग करने वाली चीज़ों सहित हट जाते हैं।",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "एक मास्किंग",
-    "sparqlQueryUse_grant": "एक लेखन अनुदान",
+    "sparqlQueryUse_grant": "एक लेखन प्रतिबंध",
     "sparqlQueryUse_relationship": "एक संबंध",
     "sparqlQueryDropAgree": "ये कॉलम हटाएँ"
   }

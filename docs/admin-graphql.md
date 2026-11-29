@@ -766,7 +766,7 @@ The core table registration input. Key fields beyond the basics:
 | `gqlNamingConvention` | Per-table GraphQL naming convention; `null` inherits. Left out, a new table inherits and an update keeps the stored one |
 | `roleTtl` | The whole role-to-TTL list, `[{ role, ttl }]` |
 | `replicate` | When the table is served from its replica; `null` inherits the source's value |
-| `writeGrants` | The table's whole set of write grants; requires `masking_config` |
+| `writeGrants` | The table's whole set of write restrictions; requires `masking_config` |
 | `draft` | `false` releases the table; a registration otherwise starts as draft |
 | `cacheTtl` | The table's own Cache TTL; `null` has none of its own |
 | `pagination` | The table's declared paging; `null` declares none |

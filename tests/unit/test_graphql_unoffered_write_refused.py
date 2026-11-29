@@ -65,7 +65,7 @@ def schema_and_ctx():
     _naming.configure(gql="snake")
     si = SchemaInput(
         # orders takes every write; events takes inserts only; archive takes none; ledger takes
-        # every write and the role holds no delete grant on it.
+        # every write and the role may not delete it.
         tables=[
             _table(1, "orders", ["delete", "insert", "update"]),
             _table(2, "events", ["insert"]),
@@ -141,5 +141,5 @@ def test_a_write_the_source_takes_and_the_role_holds_no_grant_for_is_refused_as_
     with pytest.raises(WriteNotAdmitted) as refused:
         parse_query(schema, gql, ctx=ctx)
     assert str(refused.value) == (
-        "DELETE on 'ledger': role 'admin' holds no delete grant on this table"
+        "DELETE on 'ledger': role 'admin' is not permitted to delete this table"
     )

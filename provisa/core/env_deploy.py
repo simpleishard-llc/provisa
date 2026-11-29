@@ -712,7 +712,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             for grant in nested["write_grants"]:  # REQ-2074
                 if grant.get("role_id") not in roles:
                     problems.append(
-                        f"{path!r} carries a write grant for the role {grant.get('role_id')!r}, "
+                        f"{path!r} carries a write restriction for the role {grant.get('role_id')!r}, "
                         "which this environment does not define"
                     )
                 rows["table_write_grants"].append({**grant, "table_id": tid})

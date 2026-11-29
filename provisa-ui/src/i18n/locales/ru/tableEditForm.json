@@ -268,7 +268,7 @@
       "naming": "Именование",
       "type": "Тип и ключи",
       "access": "Доступ на чтение",
-      "writeGrants": "Права на запись",
+      "writeGrants": "Запись",
       "testing": "Тестирование",
       "errors": "Исправить: {{count}}"
     },
@@ -295,7 +295,7 @@
     "sparqlQueryDrops": "Этот запрос удаляет используемые столбцы: {{columns}}. При сохранении они будут удалены вместе с тем, что их использует.",
     "sparqlQueryDropUse": "{{column}} ({{uses}})",
     "sparqlQueryUse_mask": "маскирование",
-    "sparqlQueryUse_grant": "право на запись",
+    "sparqlQueryUse_grant": "ограничение записи",
     "sparqlQueryUse_relationship": "связь",
     "sparqlQueryDropAgree": "Удалить эти столбцы"
   }

@@ -39,7 +39,7 @@
     "dq_read": "Ler as verificações de qualidade de dados e seus resultados.",
     "dq_rw": "Gerenciar verificações de qualidade de dados, expectativas e promessas.",
     "ignore_relationships": "Unir tabelas que nenhum relacionamento aprovado cobre.",
-    "write": "Gravar dados, onde o papel tem uma permissão de gravação.",
+    "write": "Gravar dados, onde uma restrição de gravação nomeia o papel.",
     "command_execution": "Executar os comandos atribuídos a este papel, nos domínios que ele indica.",
     "no_aggregations": "Retirar deste papel as consultas de agregação.",
     "data_residency": "Definir onde ficam os dados de uma tabela, fonte ou view materializada, para as regiões listadas.",

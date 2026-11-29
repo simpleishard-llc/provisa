@@ -282,9 +282,9 @@ def test_a_u_rule_does_not_touch_a_delete_nor_a_d_rule_an_update(pg):
 
 def test_a_role_with_only_r_gets_nothing_from_a_u_or_d_rule():
     gov = _gov(update="region = 'eu'", delete="region = 'eu'")
-    with pytest.raises(WriteNotAdmitted, match="holds no update grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to update this table"):
         apply_governance("UPDATE public.orders SET region = 'x' WHERE id = 1", gov)
-    with pytest.raises(WriteNotAdmitted, match="holds no delete grant"):
+    with pytest.raises(WriteNotAdmitted, match="is not permitted to delete this table"):
         apply_governance("DELETE FROM public.orders WHERE id = 1", gov)
 
 
