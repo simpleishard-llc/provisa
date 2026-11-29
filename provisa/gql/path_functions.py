@@ -270,24 +270,21 @@ class _FreeEnd:
 
 
 def _one_key_type(nms: list[NodeMapping]) -> bool:
-    """Whether the key columns of ``nms``'s tables are of one type: one table, or the type each
-    registers its key as is the same (integers of any width one type, as translator_union's
-    union_type takes them). A table that registers no type for its key is not known to agree:
-    the keys are then carried as text, as a UNION of disagreeing types reads them."""
+    """Whether the key columns of ``nms``'s tables are of one type, as each registers it
+    (integers of any width one type, as translator_union's union_type takes them). A label map
+    built from the model registers every column's type (label_map: property_types, the key
+    included); a table that registers none -- a label map built by hand -- states no other type,
+    so its key is carried as it is."""
     from provisa.core.ir_types import to_ir
     from provisa.gql.translator_union import _INTEGERS
 
-    tables = {nm.type_name: nm for nm in nms}
-    if len(tables) <= 1:
-        return True
-    kinds: set[str | None] = set()
-    for nm in tables.values():
+    kinds: set[str] = set()
+    for nm in {nm.type_name: nm for nm in nms}.values():
         key = next((p for p, c in nm.properties.items() if c == nm.id_column), None)
         registered = dict(nm.property_types).get(key) if key is not None else None
-        kinds.add(None if registered is None else to_ir(str(registered)))
-    if None in kinds:
-        return False
-    return len(kinds) == 1 or kinds <= _INTEGERS
+        if registered is not None:
+            kinds.add(to_ir(str(registered)))
+    return len(kinds) <= 1 or kinds <= _INTEGERS
 
 
 def _free_id(var: str) -> exp.Column:
