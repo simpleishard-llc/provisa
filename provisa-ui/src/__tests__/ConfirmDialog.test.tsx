@@ -102,6 +102,28 @@ describe("ConfirmDialog", () => {
     resolveConfirm();
   });
 
+  // REQ-2369: Cancel shows Esc only while Esc closes the dialog; in flight it does not.
+  it("shows Esc on Cancel while open, and not while onConfirm is in flight", async () => {
+    let resolveConfirm!: () => void;
+    defaultProps.onConfirm.mockReturnValue(
+      new Promise<void>((res) => {
+        resolveConfirm = res;
+      }),
+    );
+    renderDialog();
+    openDialog();
+    const cancel = await screen.findByRole("button", { name: t("common.cancel") });
+    expect(cancel.textContent).toContain("Esc");
+    fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("common.processing") })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: t("common.cancel") }).textContent).not.toContain(
+      "Esc",
+    );
+    resolveConfirm();
+  });
+
   it("closes the dialog on Escape", async () => {
     renderDialog();
     openDialog();

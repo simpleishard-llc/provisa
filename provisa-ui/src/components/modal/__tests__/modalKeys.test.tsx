@@ -55,6 +55,42 @@ describe("modal shortcuts (REQ-2369)", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("Cancel shows Esc only while Esc closes the dialog", async () => {
+    const { rerender } = render(
+      <ModalLayout opened onClose={() => {}} title="T" closeOnEscape={false}>
+        <FormFooter onSave={() => {}} onCancel={() => {}} />
+      </ModalLayout>,
+    );
+    const cancel = await screen.findByRole("button", { name: /cancel/i });
+    expect(cancel.textContent).not.toContain("Esc");
+    rerender(
+      <ModalLayout opened onClose={() => {}} title="T">
+        <FormFooter onSave={() => {}} onCancel={() => {}} />
+      </ModalLayout>,
+    );
+    expect((await screen.findByRole("button", { name: /cancel/i })).textContent).toContain("Esc");
+  });
+
+  it("a destructive dialog that Esc does not close keeps only the submit key on Cancel", async () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <ModalLayout opened onClose={() => {}} title="T" closeOnEscape={false}>
+        <Textarea aria-label="notes" />
+        <FormFooter
+          onCancel={onCancel}
+          action={<DestructiveConfirmButton onClick={onConfirm}>Delete</DestructiveConfirmButton>}
+        />
+      </ModalLayout>,
+    );
+    const cancel = await screen.findByRole("button", { name: /cancel/i });
+    expect(cancel.textContent).not.toContain("Esc");
+    expect(cancel.textContent).toContain(submitKeyLabel(IS_MAC));
+    fireEvent.keyDown(await screen.findByLabelText("notes"), submitKey());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it("sends the submit shortcut of a destructive dialog to Cancel", async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
@@ -81,7 +117,11 @@ describe("modal shortcuts (REQ-2369)", () => {
     render(
       <ModalLayout opened onClose={() => {}} title="T">
         <Textarea aria-label="notes" />
-        <FormFooter destructive onCancel={onCancel} action={<button onClick={onApply}>Retire</button>} />
+        <FormFooter
+          destructive
+          onCancel={onCancel}
+          action={<button onClick={onApply}>Retire</button>}
+        />
       </ModalLayout>,
     );
     fireEvent.keyDown(await screen.findByLabelText("notes"), submitKey());
