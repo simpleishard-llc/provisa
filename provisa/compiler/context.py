@@ -40,6 +40,7 @@ from provisa.security.rights import (
     serves_table,
     writes_table,
 )
+from provisa.compiler.type_map import GraphQLFloat, registered_graphql_type
 from provisa.compiler.sql_types import (
     is_integer_type,
     is_json_type,
@@ -159,6 +160,10 @@ def _register_table_in_ctx(
                 ctx.json_columns.add((t.table_id, col_name.lower()))
             if is_integer_type(col_meta.data_type):
                 ctx.integer_columns.add((t.table_id, col_name.lower()))
+            # REQ-2171: a column declared Float (money, an unsized numeric) is written as the
+            # number it is declared; a sized numeric is declared a String (REQ-1961).
+            if registered_graphql_type(col_meta.data_type, col_meta.subtype) is GraphQLFloat:
+                ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
 
     # REQ-1319: precompile each role-visible single-table metric into its physical inline

@@ -1,13 +1,14 @@
 //! `serialize.column_value`: a raw value as JSON writes it. A JSON-typed column's text parsed
 //! (`json_value`, the strings at its `json_text` key paths parsed again), an integer-typed
-//! column's Decimal as its int (`integer_value`), any other value through `_convert_value`.
+//! column's Decimal as its int (`integer_value`), a Float-declared column's Decimal as the JSON
+//! number of its digits (`number_value`), any other value through `_convert_value`.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::json;
-use crate::pyval::{err, Res, P};
+use crate::pyval::{err, Error, Res, P};
 use crate::pywrite;
 use crate::text;
 
@@ -15,6 +16,8 @@ use crate::text;
 pub enum Mode {
     Convert,
     Integer,
+    /// `col.number`: declared a GraphQL Float (money, an unsized numeric; REQ-2171).
+    Number,
     /// `col.json`, with `col.json_text`.
     Json(Arc<HashSet<Vec<u8>>>),
 }
@@ -77,6 +80,20 @@ pub fn integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
     }
 }
 
+/// `number_value(p, field)`: a Decimal as the JSON number of its exact digits, a Decimal NaN or
+/// infinity refused by name.
+pub fn number<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
+    match p {
+        P::Dec(ref d) => {
+            let mut t = Vec::new();
+            text::decimal_f(&mut t, d);
+            Ok(P::JNum(Cow::Owned(String::from_utf8(t).expect("decimal digits are ASCII"))))
+        }
+        P::DecSpecial(s) => Err(Error::ValueRefused(field.to_string(), format!("holds {s}, a number JSON cannot carry"))),
+        other => Ok(other),
+    }
+}
+
 /// `json_value(p, field, json_text)`.
 pub fn json_value<'a>(p: P<'a>, field: &str, json_text: &HashSet<Vec<u8>>) -> Res<P<'a>> {
     let v = match p {
@@ -122,6 +139,7 @@ pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
     match mode {
         Mode::Convert => Ok(convert(p)),
         Mode::Integer => integer(p, field),
+        Mode::Number => number(p, field),
         Mode::Json(paths) => json_value(p, field, paths),
     }
 }

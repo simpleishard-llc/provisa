@@ -767,6 +767,10 @@ def _command_order_by(params: dict[str, str]) -> list[str]:  # REQ-1929
     return order
 
 
+#: RFC 9110 §9.3.2: HEAD is GET without a body; the server drops the body of a HEAD answer.
+_READ = ["GET", "HEAD"]
+
+
 def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, REQ-267
     """Create a REST router with auto-generated endpoints for each table.
 
@@ -778,7 +782,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
     """
     rest_router = APIRouter(prefix="/data/rest", tags=["rest"])
 
-    @rest_router.get("/openapi.json", include_in_schema=False)
+    @rest_router.api_route("/openapi.json", methods=_READ, include_in_schema=False)
     async def rest_openapi_json(  # pyright: ignore[reportUnusedFunction]
         request: Request,
         role: str | None = Query(None),
@@ -800,7 +804,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         headers = {"Content-Disposition": "attachment; filename=openapi.json"} if download else {}
         return OrjsonResponse(content=spec, headers=headers)
 
-    @rest_router.get("/docs", include_in_schema=False)
+    @rest_router.api_route("/docs", methods=_READ, include_in_schema=False)
     async def rest_docs(  # pyright: ignore[reportUnusedFunction]
         theme: str | None = None,
         role: str | None = None,
@@ -811,7 +815,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         return HTMLResponse(content=swagger_ui_html(theme, role, domains))
 
     # Before the table route, which ``/meta/resolve`` would otherwise match as a table of meta.
-    @rest_router.get(f"/{META_DOMAIN_ID}/resolve")
+    @rest_router.api_route(f"/{META_DOMAIN_ID}/resolve", methods=_READ)
     async def rest_resolve_endpoint(  # pyright: ignore[reportUnusedFunction]  # REQ-1365
         request: Request,
         uri: str = Query(...),
@@ -843,7 +847,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return OrjsonResponse(content=result)
 
-    @rest_router.get("/{domain_id}/{table_name}")
+    @rest_router.api_route("/{domain_id}/{table_name}", methods=_READ)
     async def rest_table_endpoint(  # pyright: ignore[reportUnusedFunction]
         request: Request,
         domain_id: str,
@@ -1035,7 +1039,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             )
         return role_id, surface, cf
 
-    @rest_router.get("/{domain_id}/commands/{command_name}")
+    @rest_router.api_route("/{domain_id}/commands/{command_name}", methods=_READ)
     async def rest_command_read(  # pyright: ignore[reportUnusedFunction]  # REQ-1929
         request: Request,
         domain_id: str,

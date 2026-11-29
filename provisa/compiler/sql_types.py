@@ -249,6 +249,9 @@ class CompilationContext:
     # REQ-1867: (table_id, physical column name lowercased) for every registered column typed an
     # integer: written as a JSON number, by its type.
     integer_columns: set[tuple[int, str]] = field(default_factory=set)
+    # REQ-2171: (table_id, physical column name lowercased) for every registered column declared a
+    # GraphQL Float (money, an unsized numeric): written as a JSON number, by its declared type.
+    number_columns: set[tuple[int, str]] = field(default_factory=set)
     # REQ-1961: (table_id, physical column name lowercased) → the column's registered type, for
     # every registered column: what a ColumnRef carries as its data_type.
     column_types: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -335,6 +338,10 @@ class ColumnRef:
     # REQ-1867: the column is typed an integer and is written as a JSON number, whatever a reader
     # represented its value as (a DuckDB HUGEINT read through Arrow is a Decimal).
     integer: bool = False
+    # REQ-2171, REQ-1961: the column is declared a GraphQL Float (money, an unsized numeric) and is
+    # written as a JSON number, whatever a reader represented its value as (a direct PostgreSQL
+    # read of money is a Decimal). A sized numeric is declared a String and is never this.
+    number: bool = False
     # REQ-1961: the registered type of the column, e.g. "numeric(18,2)". None when the column has
     # no registered type or the type is not known at compile time (an expression, a SUM). Parquet
     # writes a sized numeric as its declared decimal; a Decimal with no declared size is written at

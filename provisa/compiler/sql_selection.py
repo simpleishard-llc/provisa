@@ -669,6 +669,7 @@ def _collect_nested_columns(
                     cardinality=cardinality,
                     json=(parent_table.table_id, nested_phys.lower()) in ctx.json_columns,
                     integer=(parent_table.table_id, nested_phys.lower()) in ctx.integer_columns,
+                    number=(parent_table.table_id, nested_phys.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, parent_table.table_id, nested_phys),
                 )
             )

@@ -83,6 +83,20 @@ def integer_value(
     return val
 
 
+def number_value(
+    val: object,  # object-ok: a Float-declared column's value — float | Decimal | None
+    field: str,
+) -> object:
+    """A column declared a GraphQL Float (money, an unsized numeric) as the JSON number it is
+    declared (REQ-2171), whatever a reader represented it as: a direct PostgreSQL read of money is a
+    Decimal, written as its exact digits. A Decimal NaN or infinity is refused by name."""
+    if isinstance(val, Decimal):
+        if not val.is_finite():
+            raise JsonValueRefused(field, f"holds {val}, a number JSON cannot carry")
+        return JsonNumber(decimal_text(val))
+    return val
+
+
 def _convert_value(
     val: object,  # object-ok: arbitrary SQL column value — Decimal | date | str | int | dict | list | None
 ) -> object:
@@ -197,6 +211,8 @@ def column_value(
         return json_value(val, col.field_name, col.json_text)
     if col.integer:
         return integer_value(val, col.field_name)
+    if col.number:
+        return number_value(val, col.field_name)
     return _convert_value(val)
 
 
@@ -242,7 +258,7 @@ def _cursor_value(
 ) -> object:
     """A sort key's value in the opaque cursor, which compiles back into a keyset comparison
     (cursor.cursor_where_clause): a DECIMAL stays the Decimal it is, which the cursor carries by
-    its exact digits and the comparison binds as a decimal (REQ-218, REQ-1867)."""
+    its exact digits and the comparison binds as a decimal (REQ-218, REQ-1867), a money one too."""
     if isinstance(val, Decimal) and not col.integer:
         return val
     return column_value(val, col)

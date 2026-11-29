@@ -374,6 +374,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     nested_in=None,
                     json=(table.table_id, phys_name.lower()) in ctx.json_columns,
                     integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
+                    number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                     data_type=registered_type(ctx, table.table_id, phys_name),
                 )
             )
@@ -616,6 +617,7 @@ def _compile_connection_field(  # REQ-218
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
                 integer=(table.table_id, phys_name.lower()) in ctx.integer_columns,
+                number=(table.table_id, phys_name.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys_name),
             )
         )

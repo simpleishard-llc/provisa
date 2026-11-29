@@ -518,6 +518,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
                 field_name=col,
                 nested_in="groupKey",
                 integer=(table.table_id, phys.lower()) in ctx.integer_columns,
+                number=(table.table_id, phys.lower()) in ctx.number_columns,
                 data_type=registered_type(ctx, table.table_id, phys),
             )
         )

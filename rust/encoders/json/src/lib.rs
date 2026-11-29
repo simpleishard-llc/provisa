@@ -47,13 +47,13 @@ fn py_err(e: Error) -> PyErr {
     }
 }
 
-/// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer)`.
-type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool);
+/// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number)`.
+type ColumnTuple = (String, Option<String>, Option<String>, bool, bool, Vec<String>, bool, bool);
 
 fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
     columns
         .into_iter()
-        .map(|(field, nested_in, card, is_agg, json, json_text, integer)| Col {
+        .map(|(field, nested_in, card, is_agg, json, json_text, integer, number)| Col {
             field,
             nested_in,
             one_to_many: card.as_deref() == Some("one-to-many"),
@@ -62,6 +62,8 @@ fn spec_of(columns: Vec<ColumnTuple>) -> Vec<Col> {
                 Mode::Json(Arc::new(json_text.into_iter().map(String::into_bytes).collect::<HashSet<_>>()))
             } else if integer {
                 Mode::Integer
+            } else if number {
+                Mode::Number
             } else {
                 Mode::Convert
             },

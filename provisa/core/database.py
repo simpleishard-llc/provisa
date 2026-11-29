@@ -1096,8 +1096,7 @@ class Connection:
         """Portable column reflection via the SQLAlchemy Inspector — replaces raw
         ``information_schema`` queries so it runs on any backend. Returns one dict per
         column: ``{column_name, data_type, is_primary_key}``. ``data_type`` is the
-        lowercased SQL type name with array/json collapsed to ``text`` (mirroring the
-        engine surface, which sees those columns as text).
+        lowercased SQL type name: a json, jsonb or array column keeps its own type.
 
         ``schema`` is the org-isolation schema; it is honoured only on schema-capable
         backends (``capabilities.schemas``) and ignored on schema-less ones (SQLite),
@@ -1164,10 +1163,10 @@ class Connection:
 
         cols: list[dict] = []
         for c in columns:
+            # The column's own type: a JSON column is registered json or jsonb, an array its array
+            # spelling, so each is declared as the value it is served as (an object, an array).
             type_name = str(c["type"]).split("(")[0].strip().lower()
-            if "[]" in type_name or type_name in ("array", "json", "jsonb"):
-                type_name = "text"
-            elif is_sqlite and type_name in ("null", "nulltype", ""):
+            if is_sqlite and type_name in ("null", "nulltype", ""):
                 type_name = _infer_sqlite(c["name"])
             cols.append(
                 {
