@@ -1,3 +1,13 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 108b7d3b-3900-40ac-bffc-3d1e8c22425b
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REST conformance: nullable and JSON columns are declared as served; every 401 challenges;
 HEAD is answered as GET (RFC 9110 §9.3.2, §15.5.2)."""
 
@@ -66,3 +76,59 @@ def test_the_rest_reads_answer_head():
     reads = {r.path: r.methods for r in router.routes if "GET" in getattr(r, "methods", set())}
     assert reads
     assert all("HEAD" in methods for methods in reads.values())
+
+
+# --- A list, object or integer column is declared with its own type -------------------------------
+
+
+def _reflected_type(sa_type) -> str:
+    """The data type the control plane registers a PostgreSQL column of ``sa_type`` as."""
+    from provisa.core.database import Connection
+
+    conn = SimpleNamespace(capabilities=SimpleNamespace(dialect="postgresql"), _sc=None)
+    (record,) = Connection._column_records(conn, [{"name": "c", "type": sa_type}], set(), "t", None)
+    return record["data_type"]
+
+
+def test_a_json_column_is_registered_as_json():
+    from sqlalchemy.dialects.postgresql import JSON, JSONB
+
+    assert _reflected_type(JSON()) == "json"
+    assert _reflected_type(JSONB()) == "jsonb"
+
+
+def test_an_array_column_is_registered_as_an_array():
+    from sqlalchemy.dialects.postgresql import ARRAY
+    from sqlalchemy.types import TEXT
+
+    from provisa.compiler.type_map import column_type_to_graphql
+
+    registered = _reflected_type(ARRAY(TEXT()))
+    assert registered == "array"
+    assert _valid(_gql_to_openapi_schema(column_type_to_graphql(registered)), ["a", "b"])
+
+
+def test_list_object_and_integer_values_are_valid_against_their_declared_schemas():
+    """masks [], parameters {}, capabilities [..], warnings [] (json columns) and refCount 1 (a
+    bigint count) as the REST conformance read served them."""
+    from provisa.compiler.type_map import column_type_to_graphql
+
+    for data_type, value in (
+        ("json", []),
+        ("jsonb", {}),
+        ("json", ["glossary_read", "data_product_read"]),
+        ("array", ["a"]),
+        ("bigint", 1),
+        ("int8", 1),
+        ("integer", 1),
+    ):
+        schema = _gql_to_openapi_schema(column_type_to_graphql(data_type))
+        assert _valid(schema, value), (data_type, schema, value)
+        assert _valid(schema, None), (data_type, schema)
+
+
+def test_a_bigint_column_is_declared_an_integer():
+    from provisa.compiler.type_map import BigInt
+
+    assert _gql_to_openapi_schema(GraphQLNonNull(BigInt)) == {"type": "integer", "format": "int64"}
+    assert not _valid(_gql_to_openapi_schema(BigInt), "1")

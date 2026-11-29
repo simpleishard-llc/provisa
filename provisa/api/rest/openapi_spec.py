@@ -38,7 +38,7 @@ from provisa.api._query_helpers import native_arguments
 from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
 from provisa.api.command_fields import CommandField, command_fields
-from provisa.compiler.type_map import JSONScalar
+from provisa.compiler.type_map import BigInt, JSONScalar
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
 
@@ -100,7 +100,10 @@ def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     # A JSON column holds any JSON value: an object, an array, a scalar (REQ-1924).
     if gql_type is JSONScalar:
         return {"description": "JSON"}
-    # Custom scalars (DateTime, BigInt, etc.) — use string with description
+    # REST writes an integer column as a JSON number, a bigint as well (REQ-1867).
+    if gql_type is BigInt:
+        return {"type": "integer", "format": "int64"}
+    # Custom scalars (DateTime, Interval, etc.) — use string with description
     if isinstance(gql_type, GraphQLScalarType):
         return {"type": "string", "description": gql_type.name}
     if isinstance(gql_type, GraphQLEnumType):
