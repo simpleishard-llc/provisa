@@ -69,8 +69,24 @@ def _agg_result_schema(
 
 
 def _gql_to_openapi_schema(gql_type: Any) -> dict[str, Any]:
+    """The OpenAPI 3.1 schema of a GraphQL type. A type that is not NonNull may be served as
+    null, so its schema admits null (a nullable column's body is valid against its schema)."""
     if isinstance(gql_type, GraphQLNonNull):
-        return _gql_to_openapi_schema(gql_type.of_type)
+        return _non_null_openapi_schema(gql_type.of_type)
+    return _nullable(_non_null_openapi_schema(gql_type))
+
+
+def _nullable(schema: dict[str, Any]) -> dict[str, Any]:
+    """``schema`` widened to admit null; a JSON value (no ``type``) already does."""
+    if "type" not in schema:
+        return schema
+    out = {**schema, "type": [schema["type"], "null"]}
+    if "enum" in out:
+        out["enum"] = [*out["enum"], None]
+    return out
+
+
+def _non_null_openapi_schema(gql_type: Any) -> dict[str, Any]:
     if isinstance(gql_type, GraphQLList):
         return {"type": "array", "items": _gql_to_openapi_schema(gql_type.of_type)}
     if gql_type is GraphQLString:
@@ -81,7 +97,10 @@ def _gql_to_openapi_schema(gql_type: Any) -> dict[str, Any]:
         return {"type": "number", "format": "double"}
     if gql_type is GraphQLBoolean:
         return {"type": "boolean"}
-    # Custom scalars (DateTime, BigInt, JSON, etc.) — use string with description
+    # A JSON column holds any JSON value: an object, an array, a scalar (REQ-1924).
+    if gql_type is JSONScalar:
+        return {"description": "JSON"}
+    # Custom scalars (DateTime, BigInt, etc.) — use string with description
     if isinstance(gql_type, GraphQLScalarType):
         return {"type": "string", "description": gql_type.name}
     if isinstance(gql_type, GraphQLEnumType):

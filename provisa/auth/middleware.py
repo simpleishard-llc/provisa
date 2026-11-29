@@ -737,10 +737,38 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 reset_current_env(env_token)
             reset_current_org(org_token)
 
+    def _challenge_schemes(self) -> list[str]:
+        """The credential presentations a 401 challenges with: the provider's, else bearer."""
+        if self._provider is None:
+            return ["Bearer"]
+        validators = getattr(self._provider, "token_validators", None) or {
+            getattr(self._provider, "auth_scheme", "bearer"): self._provider.validate_token
+        }
+        return [scheme.capitalize() for scheme in validators]
+
+    def _challenging(self, send):
+        """RFC 9110 §15.5.2: every 401 from any surface behind this chokepoint (the middleware's
+        own denials and a handler's HTTPException alike) carries a WWW-Authenticate challenge."""
+        schemes = self._challenge_schemes()
+
+        async def challenged(message) -> None:
+            if message["type"] == "http.response.start" and message["status"] == 401:
+                headers = list(message.get("headers", []))
+                if not any(name.lower() == b"www-authenticate" for name, _ in headers):
+                    headers.extend(
+                        (b"www-authenticate", f'{scheme} realm="provisa"'.encode())
+                        for scheme in schemes
+                    )
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        return challenged
+
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        send = self._challenging(send)
         request = Request(scope, receive=receive)
         response = await self._process(request)
         if response is not None:
