@@ -9,7 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2252: what the acting role is served, read once per role until the model changes: its GraphQL
-// schema and root fields, its graph schema, and its SPARQL vocabulary. Each is read on its own; a
+// schema and root fields, its graph schema, its SPARQL vocabulary, and its OData $metadata (amended
+// 2026-11-29). Each is read on its own; a
 // refusal leaves that one unread, and the surfaces it names no link. A table registered, edited or
 // deleted (REQ-2252, amended 2026-11-22) changes them: every read is forgotten and read again, so
 // a table's links appear as soon as it is registered, without a reload.
@@ -17,6 +18,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { metaReader, onServedSchemasChanged, servedSchemasVersion } from "../../api/metaGraph";
 import type { SparqlVocabulary } from "../graph/sparql";
+import { fetchODataMetadata } from "../../api/odata";
+import { parseMetadata, type ODataEntitySet } from "../../pages/odata/metadata";
 import type { GraphSchemaDoc, RelationshipSurfaces } from "./relationshipQueries";
 
 async function read<T>(url: string, role: string): Promise<T> {
@@ -27,10 +30,12 @@ async function read<T>(url: string, role: string): Promise<T> {
 
 const graphs = new Map<string, Promise<GraphSchemaDoc>>();
 const vocabularies = new Map<string, Promise<SparqlVocabulary>>();
+const odataModels = new Map<string, Promise<ODataEntitySet[]>>();
 // Registered at load, so it runs before any reader is told the schemas changed.
 onServedSchemasChanged(() => {
   graphs.clear();
   vocabularies.clear();
+  odataModels.clear();
 });
 
 function once<T>(cache: Map<string, Promise<T>>, role: string, load: () => Promise<T>): Promise<T> {
@@ -43,7 +48,7 @@ function once<T>(cache: Map<string, Promise<T>>, role: string, load: () => Promi
   return p;
 }
 
-const NONE: RelationshipSurfaces = { reader: null, graph: null, vocabulary: null };
+const NONE: RelationshipSurfaces = { reader: null, graph: null, vocabulary: null, odata: null };
 
 /** ``role``'s surfaces; each null until read, and while refused. */
 export function useRelationshipSurfaces(role: string | null): RelationshipSurfaces {
@@ -68,6 +73,10 @@ export function useRelationshipSurfaces(role: string | null): RelationshipSurfac
     );
     once(vocabularies, role, () => read<SparqlVocabulary>("/data/sparql/vocabulary", role)).then(
       (vocabulary) => set({ vocabulary }),
+      refused,
+    );
+    once(odataModels, role, async () => parseMetadata(await fetchODataMetadata(role))).then(
+      (odata) => set({ odata }),
       refused,
     );
     return () => {

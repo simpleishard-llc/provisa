@@ -28404,7 +28404,7 @@ Maintainer 2026-11-28. A detail panel whose content runs to more than one screen
 
 **Status:** ✓ accepted · **Priority:** MUST · **Type:** behavioral
 
-Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off.
+Maintainer 2026-11-28: there is no reason not to have the limit for every single dropdown. Every dropdown (single and multiple select, autocomplete, tag input) shows at most a fixed number of options at once, the first matches of what is typed, and says when more match than are shown, so typing narrows them. The limit is one shared value set in the standard components, and a guard test fails any dropdown that does not go through them or that turns the limit off. (Amended 2026-11-29, maintainer.) Lists as well as dropdowns. Every object page list (tables, sources, relationships, derived, commands, metrics, data products, terms, security, requests, library and the admin tabs) handles a long list without falling over. Each pages its rows through the one shared list paging, so no list draws more than one page of rows however many items it holds, and its filter, sort and group run over the whole list, not the page shown. A grouped list pages within its groups. Proven per page with a list of 10,000 items that opens, filters and sorts without stalling the page.
 
 **Code:** —
 

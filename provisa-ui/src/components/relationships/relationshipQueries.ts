@@ -12,9 +12,10 @@
 // matches its type between its two node labels, SQL joins its two tables on its columns, SPARQL
 // selects subject and object over its predicate, GraphQL reads its source with its field nested,
 // REST reads its source with the field in ?fields=, gRPC calls its source's Query method with the
-// relationship's own field in its read_mask, and JSON:API reads its source with it included (REQ-1929:
-// REST and gRPC read a relationship nested). Each by the names the acting role is served and with
-// a row limit; a surface that does not serve the relationship to the role has no query.
+// relationship's own field in its read_mask (REQ-1929: REST and gRPC read a relationship nested),
+// JSON:API reads its source with it included, and OData reads its source entity set with its navigation property expanded (amended 2026-11-29). Each by
+// the names the acting role is served and with a row limit; a surface that does not serve the
+// relationship to the role has no query.
 
 import type { MetaReader } from "../../api/metaGraph";
 import { rootKey } from "../../api/metaGraph";
@@ -23,6 +24,9 @@ import { allPrefixes, compactIri, withUsedPrefixes, type SparqlVocabulary } from
 import { grpcExample } from "../../pages/data-products/tableExamples";
 import type { ServedCommand } from "../commands/commandQueries";
 import { explorerHandoff } from "../../lib/explorerHandoff";
+import { SERVICE_ROOT } from "../../api/odata";
+import type { ODataEntitySet } from "../../pages/odata/metadata";
+import { buildQueryUrl, EMPTY_QUERY } from "../../pages/odata/queryUrl";
 
 /** The rows a relationship's query reads at most. */
 export const RELATIONSHIP_QUERY_LIMIT = 25;
@@ -99,6 +103,8 @@ export interface RelationshipSurfaces {
   reader: MetaReader | null;
   graph: GraphSchemaDoc | null;
   vocabulary: SparqlVocabulary | null;
+  /** REQ-2193: the entity sets of the role's OData $metadata. */
+  odata: ODataEntitySet[] | null;
 }
 
 export const RELATIONSHIP_SURFACES = [
@@ -109,6 +115,7 @@ export const RELATIONSHIP_SURFACES = [
   "rest",
   "grpc",
   "jsonapi",
+  "odata",
 ] as const;
 export type RelationshipSurface = (typeof RELATIONSHIP_SURFACES)[number];
 
@@ -191,7 +198,7 @@ function isEdgeOf(
 function servedEdge(
   rel: RelationshipQueryRef,
   graph: GraphSchemaDoc,
-): { source: string; target: string; type: string } | null {
+): { source: string; target: string; type: string; join: string } | null {
   if (rel.disableCypher) return null;
   const source = labelOf(graph, rel.source.id);
   const target = labelOf(graph, rel.target.id);
@@ -200,7 +207,7 @@ function servedEdge(
     (r) => r.source === source && r.target === target && isEdgeOf(rel, r),
   );
   const edge = served.find((r) => r.type === rel.cypherType) ?? served[0];
-  return edge ? { source, target, type: edge.type } : null;
+  return edge ? { source, target, type: edge.type, join: edge.join } : null;
 }
 
 /** Cypher: the relationship's type between its two node labels. */
@@ -213,7 +220,11 @@ export function relationshipCypher(
   return `MATCH (a:${edge.source})-[r:${edge.type}]->(b:${edge.target}) RETURN a, r, b LIMIT ${RELATIONSHIP_QUERY_LIMIT}`;
 }
 
-/** SPARQL: subject and object over the relationship's predicate, each typed by its end's class. */
+/** SPARQL: subject and object over the relationship's predicate, each typed by its end's class.
+ * The vocabulary names an edge's ends, and the labels its classes type, by the label map's node
+ * keys (provisa/sparql_query/vocabulary.py build_vocabulary), where the graph schema names them by
+ * their Cypher labels; both serve the edge's type and its join, which find the served edge's
+ * predicate and, through its ends, their classes. */
 export function relationshipSparql(
   rel: RelationshipQueryRef,
   graph: GraphSchemaDoc,
@@ -221,14 +232,13 @@ export function relationshipSparql(
 ): string | null {
   const edge = servedEdge(rel, graph);
   if (edge === null) return null;
-  const predicate = vocabulary.edges.find(
-    (e) => e.type === edge.type && e.source === edge.source && e.target === edge.target,
-  );
-  const classOf = (label: string) =>
-    vocabulary.classes.find((c) => c.kind === "table" && c.labels.includes(label))?.iri;
-  const domain = classOf(edge.source);
-  const range = classOf(edge.target);
-  if (!predicate || !domain || !range) return null;
+  const predicate = vocabulary.edges.find((e) => e.type === edge.type && e.join === edge.join);
+  if (!predicate) return null;
+  const classOf = (key: string) =>
+    vocabulary.classes.find((c) => c.kind === "table" && c.labels.includes(key))?.iri;
+  const domain = classOf(predicate.source);
+  const range = classOf(predicate.target);
+  if (!domain || !range) return null;
   const namespaces = allPrefixes(vocabulary);
   const [d, p, r] = [domain, predicate.iri, range].map((iri) => compactIri(iri, namespaces));
   const body = `SELECT * WHERE {\n  ?s a ${d} . ?s ${p} ?o . ?o a ${r} .\n}\nLIMIT ${RELATIONSHIP_QUERY_LIMIT}`;
@@ -334,6 +344,27 @@ export function relationshipJsonApi(
   return `/data/jsonapi/${rel.source.domainId}/${rel.source.tableName}?${query.toString()}`;
 }
 
+/** OData: the source's entity set with the relationship's navigation property expanded, by the
+ * names the role's $metadata serves (provisa/api/odata/model.py: an entity set is named by its
+ * table's root field, a navigation property by its relationship's GraphQL field); null when the
+ * role is not served that set or that property. */
+export function relationshipOData(
+  rel: RelationshipQueryRef,
+  reader: MetaReader,
+  odata: ODataEntitySet[],
+): string | null {
+  const path = graphqlPath(rel, reader);
+  if (path === null) return null;
+  const set = odata.find((s) => s.name === path.root);
+  const navigation = set?.navigations.find((n) => n.name === path.field.name);
+  if (!set || !navigation) return null;
+  return buildQueryUrl(SERVICE_ROOT, set.name, {
+    ...EMPTY_QUERY,
+    expand: [navigation.name],
+    top: RELATIONSHIP_QUERY_LIMIT,
+  });
+}
+
 /** Whether the role reads every table the relationship's SQL names: each has a root field in its
  * schema (/data/graph-schema lists every table the role reads, junctions included). */
 function readsTables(rel: RelationshipQueryRef, reader: MetaReader): boolean {
@@ -354,7 +385,7 @@ export function relationshipQueryLinks(
   rel: RelationshipQueryRef,
   surfaces: RelationshipSurfaces,
 ): { surface: RelationshipSurface; link: QueryLink }[] {
-  const { reader, graph, vocabulary } = surfaces;
+  const { reader, graph, vocabulary, odata } = surfaces;
   const run = (to: string, key: string, text: string | null): QueryLink | null =>
     text === null ? null : { to, state: explorerHandoff(to, { [key]: text }, null) };
   const built: Record<RelationshipSurface, QueryLink | null> = {
@@ -368,6 +399,8 @@ export function relationshipQueryLinks(
     rest: reader ? run("/openapi", "openApiUrl", relationshipRest(rel, reader)) : null,
     grpc: reader ? grpcLink(relationshipGrpc(rel, reader)) : null,
     jsonapi: reader ? run("/jsonapi", "jsonapiUrl", relationshipJsonApi(rel, reader, graph)) : null,
+    odata:
+      reader && odata ? run("/odata", "odataUrl", relationshipOData(rel, reader, odata)) : null,
   };
   return RELATIONSHIP_SURFACES.flatMap((surface) => {
     const link = built[surface];

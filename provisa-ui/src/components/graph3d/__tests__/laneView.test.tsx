@@ -211,6 +211,57 @@ async function explorer() {
   return full;
 }
 
+describe("a term's graph expanded, in 2D", () => {
+  it.each([
+    ["term", "term:party", "Party"],
+    ["column", "c:customers.email", "email"],
+    ["table", "t:customers", "sales.customers"],
+    ["product", "p:c360", "customer_360"],
+  ])("opens the detail panel on a %s tapped on the canvas", async (_kind, id, label) => {
+    render(
+      <OntologySnippet
+        preset={{ ...termPreset(0), focus: "term:customer" }}
+        name="Customer"
+        testId="graph-panel"
+      />,
+    );
+    act(() => observed.fire.forEach((f) => f()));
+    fireEvent.click(await screen.findByTestId("graph-panel-expand"));
+    const full = await screen.findByTestId("graph3d");
+    const flat = within(full).queryByRole("radio", { name: "2D" });
+    if (flat) fireEvent.click(flat);
+    await screen.findByTestId("graph3d-lanes");
+    tap(id);
+    await waitFor(() => expect(screen.getByTestId("graph3d-detail")).toHaveTextContent(label));
+  });
+
+  it.each([
+    ["term", "term:party", "Party"],
+    ["column", "c:customers.email", "email"],
+    ["table", "t:customers", "sales.customers"],
+    ["product", "p:c360", "customer_360"],
+  ])("shows the hidden detail panel on a %s tapped on the canvas", async (_kind, id, label) => {
+    render(
+      <OntologySnippet
+        preset={{ ...termPreset(0), focus: "term:customer" }}
+        name="Customer"
+        testId="graph-panel"
+      />,
+    );
+    act(() => observed.fire.forEach((f) => f()));
+    fireEvent.click(await screen.findByTestId("graph-panel-expand"));
+    const full = await screen.findByTestId("graph3d");
+    const flat = within(full).queryByRole("radio", { name: "2D" });
+    if (flat) fireEvent.click(flat);
+    await screen.findByTestId("graph3d-lanes");
+    fireEvent.click(screen.getByTestId("graph3d-side-panel-toggle"));
+    expect(screen.queryByTestId("graph3d-detail")).not.toBeInTheDocument();
+    tap(id);
+    await waitFor(() => expect(screen.getByTestId("graph3d-detail")).toHaveTextContent(label));
+    expect(screen.getByTestId("graph3d-side-panel")).not.toHaveClass("is-hidden");
+  });
+});
+
 describe("the product panel in 2D", () => {
   it("draws the product's lanes: terms with their hierarchy, columns, tables, the product", async () => {
     panel();

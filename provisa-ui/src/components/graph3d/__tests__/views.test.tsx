@@ -41,6 +41,7 @@ vi.mock("../graphScene", () => ({
         "setGrid",
         "dispose",
         "resetView",
+        "fitToStage",
         "setHover",
         "setData",
         "setSelected",
@@ -510,6 +511,33 @@ describe("a term's graph, expanded from its page", () => {
     expect(screen.getByTestId("graph3d-rest")).not.toBeChecked();
     expect(screen.getByTestId("graph3d-detail")).toHaveTextContent("Customer");
   });
+
+  const KINDS = [
+    ["term", "term:party", "Party"],
+    ["column", "c:customers.email", "email"],
+    ["table", "t:customers", "customers"],
+    ["product", "p:c360", "customer_360"],
+  ];
+  it.each(KINDS)("opens the detail panel on a %s picked on the canvas", async (_k, id, label) => {
+    await open();
+    await waitFor(() => expect(nodeIds(drawn())).toEqual([...REACH].sort()));
+    act(() => made.callbacks.at(-1)?.onSelect({ kind: "node", id }));
+    await waitFor(() => expect(screen.getByTestId("graph3d-detail")).toHaveTextContent(label));
+    expect(last().setSelected).toHaveBeenLastCalledWith(id);
+  });
+
+  it.each(KINDS)(
+    "shows the hidden detail panel on a %s picked on the canvas",
+    async (_k, id, label) => {
+      await open();
+      await waitFor(() => expect(nodeIds(drawn())).toEqual([...REACH].sort()));
+      fireEvent.click(screen.getByTestId("graph3d-side-panel-toggle"));
+      expect(screen.queryByTestId("graph3d-detail")).not.toBeInTheDocument();
+      act(() => made.callbacks.at(-1)?.onSelect({ kind: "node", id }));
+      await waitFor(() => expect(screen.getByTestId("graph3d-detail")).toHaveTextContent(label));
+      expect(screen.getByTestId("graph3d-side-panel")).not.toHaveClass("is-hidden");
+    },
+  );
 
   it("reads and draws the whole ontology on asking, the term selected", async () => {
     await open();
