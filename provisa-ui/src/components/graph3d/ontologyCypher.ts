@@ -277,8 +277,10 @@ function statement(
 /** The view's terms read as one Cypher query: from ``roots`` (the terms the view's root reads -- a
  * search's matches, a focus's terms, or with neither every term its filters keep), each walked
  * ``depth`` steps over the term links (a fixed Hops value, or All's: as far as the view's walk went
- * to reach the end of the connected part), the terms reached each once and the links between them,
- * and from each term reached single hops to the meta elements the view draws (``shown``). Typed,
+ * to reach the end of the connected part), the terms reached each once and the links between them
+ * -- a link only to a term the walk reached too, never one a step past its depth -- each term in the
+ * domains the view keeps (``shown.within``, as its read keeps them), and from each term reached
+ * single hops to the meta elements the view draws (``shown``). Typed,
  * its ends labelled and bounded as the view is, it runs as it is opened, never every path through
  * the whole graph (REQ-2174, amended 2026-11-26). With no root, it answers no term, as the view
  * draws none. */

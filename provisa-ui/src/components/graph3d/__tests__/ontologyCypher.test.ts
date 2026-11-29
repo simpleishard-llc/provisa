@@ -56,7 +56,9 @@ describe("allHopsCypher", () => {
   it("walks a focus's term links to the walk's depth, answering terms and links once", () => {
     expect(allHopsCypher(GRAPH, [7], 4, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(a:Ontology:Terms) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(b) } " +
+        "RETURN DISTINCT a, r, b",
     );
   });
 
@@ -64,14 +66,18 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [16, 15], 2, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(b) " +
+        "WHERE u.id IN [15, 16] } RETURN DISTINCT a, r, b",
     );
   });
 
   it("keeps only the link types the view keeps", () => {
     expect(allHopsCypher(GRAPH, [7], 3, ["PART_OF", "KIND_OF", "TRANSLATION_OF"], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(a:Ontology:Terms) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) RETURN DISTINCT a, r, b",
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(b) } " +
+        "RETURN DISTINCT a, r, b",
     );
   });
 
@@ -121,6 +127,7 @@ describe("allHopsCypher", () => {
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
         "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(b) } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct",
     );
   });
@@ -149,6 +156,44 @@ describe("allHopsCypher", () => {
     expect(() => allHopsCypher(GRAPH, [7], 1, [], { ...NONE, domains: true })).toThrow(
       "the role's graph serves no hop to a term's domains",
     );
+  });
+
+  // A link leaving a term at the walk's edge reaches a term a step past it: the link is read
+  // only to a term the walk reached too (a second walk from the roots), never one past it.
+  it("reads a link only to a term the walk reached, never one a step past its depth", () => {
+    for (const depth of [1, 2, 4]) {
+      const q = allHopsCypher(GRAPH, [3, 9], depth, ["KIND_OF"], NONE);
+      expect(q).toContain(
+        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
+          `MATCH (u:Ontology:Terms)-[:KIND_OF*0..${depth}]-(b) WHERE u.id IN [3, 9] }`,
+      );
+    }
+  });
+
+  // The view keeps a walked term only in the domains it keeps, an enterprise-wide one in every
+  // domain (ontologyData's termKept): so does its Cypher, for the terms reached and the far end
+  // of each link alike.
+  it("keeps the walked terms in the domains the view keeps", () => {
+    const within: Shown = { ...NONE, within: ["sales", "hr", "sales"] };
+    const kept = (v: string) =>
+      `(${v}.term_domains CONTAINS '|hr|' OR ${v}.term_domains CONTAINS '|sales|' ` +
+      `OR ${v}.term_domains CONTAINS '|*|')`;
+    expect(allHopsCypher(GRAPH, [7], 2, ["KIND_OF"], within)).toBe(
+      "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF*0..2]-(a:Ontology:Terms) " +
+        `WHERE ${kept("a")} ` +
+        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
+        `MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF*0..2]-(b) WHERE ${kept("b")} } ` +
+        "RETURN DISTINCT a, r, b",
+    );
+    expect(allHopsCypher(GRAPH, [2, 1], 1, ["KIND_OF"], within)).toBe(
+      "MATCH (t:Ontology:Terms)-[:KIND_OF*0..1]-(a:Ontology:Terms) " +
+        `WHERE t.id IN [1, 2] AND ${kept("a")} ` +
+        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
+        `MATCH (u:Ontology:Terms)-[:KIND_OF*0..1]-(b) WHERE u.id IN [1, 2] AND ${kept("b")} } ` +
+        "RETURN DISTINCT a, r, b",
+    );
+    // With no domain kept, every term the walk reaches.
+    expect(allHopsCypher(GRAPH, [7], 2, ["KIND_OF"], NONE)).not.toContain("term_domains");
   });
 
   it("refuses a depth that is not a whole number of hops", () => {
