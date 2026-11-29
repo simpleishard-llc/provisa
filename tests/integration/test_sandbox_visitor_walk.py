@@ -501,6 +501,15 @@ def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
         assert not steps, f"{tier.demo} is toured by the core tour and has a tour of its own"
         built = _build_live_source(tier, token)
         print("\n".join(built))
+        # The core tour's RBAC step opens the Roles page, whose derived rows are read with the
+        # page's right (REQ-1327: access_config or user_management); the visitor holds access_config
+        # and never user_management, and was refused, the page saying "fetch derived roles failed".
+        derived = httpx.get(
+            f"{tier.base_url}/admin/derived-roles",
+            headers={**token, "X-Provisa-Role": _all_roles(tier, token)},
+            timeout=60,
+        )
+        assert derived.status_code == 200, derived.text
     else:
         ran = any(line.split(" ", 1)[0] in steps for line in walked)
         assert ran, f"{tier.demo}'s tour runs nothing"

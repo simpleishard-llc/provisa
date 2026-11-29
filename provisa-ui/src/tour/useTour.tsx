@@ -73,7 +73,7 @@ import { getStored, getStoredJson, removeStored, setStored } from "../lib/browse
 import { readBulk, removeBulk, writeBulk } from "../lib/bulkStorage";
 import { kept } from "../lib/resultWithQuery";
 import { runUiActions } from "../mcp/uiActions";
-import { ANCHOR_WAIT_MS, waitForElement, watchAbsent } from "./waitForElement";
+import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement";
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
@@ -415,7 +415,8 @@ type LaunchArgs = [pick: RunScope | ((has: OrgHas) => Pick), fresh: boolean];
 export type TourStatus =
   | { kind: "preparing"; resuming: boolean }
   | { kind: "waiting"; step: number }
-  // `reason`: what the page said of a step whose object does not exist (REQ-2052).
+  // `reason`: what the page said of a step whose object does not exist (REQ-2052), or the error
+  // of a page read that failed.
   | { kind: "stuck"; step: number; reason?: string }
   // A launch whose read of what the org has failed: `error` is the read's own message, shown in
   // the stuck card; Retry runs `launch` again with the same arguments.
@@ -678,7 +679,8 @@ export function TourProvider({ children }: { children: ReactNode }) {
       clearTimeout(waitingTimer);
     };
     (async () => {
-      // REQ-2052: what the page said of the step's object not existing, once it says so.
+      // REQ-2052: what the page said of the step's object not existing, once it says so; or the
+      // error of a read of the page that failed.
       let absentReason: string | null = null;
       try {
         // Indices only ever advance within range (step 0 has no Back button and
@@ -795,6 +797,15 @@ export function TourProvider({ children }: { children: ReactNode }) {
         } else {
           closeTourPolly();
         }
+        // REQ-2052: a step whose object does not exist stops when the page says so, that saying its
+        // reason, rather than waiting out an anchor nothing will draw; and a read of the step's page
+        // that failed stops it naming the read's error (a step whose anchor is drawn goes on).
+        watchStepStops(
+          step,
+          abort,
+          () => settled,
+          (said) => (absentReason = said),
+        );
         for (const open of step.ensureOpen ?? []) {
           if (document.querySelector(open.unlessPresent)) continue;
           const opener = await waitForElement(open.click, undefined, abort.signal);
@@ -819,11 +830,6 @@ export function TourProvider({ children }: { children: ReactNode }) {
           if (cancelled) return;
           clickedRef.current = clickEntry;
           trigger.click();
-        }
-        // REQ-2052: a step whose object does not exist stops when the page says so, that saying its
-        // reason, rather than waiting out an anchor nothing will draw.
-        if (step.absent) {
-          watchAbsent(step.absent, step.waitMs, abort, (said) => (absentReason = said));
         }
         // REQ-2115: act, then explain. A step entered again finds what it built and only explains.
         if (step.actions && !document.querySelector(step.element)) {

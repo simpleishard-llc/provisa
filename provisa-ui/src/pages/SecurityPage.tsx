@@ -135,8 +135,13 @@ export function SecurityRolesPage() {
   // alone reads the roles.
   const mayDefine = useCapability("user_management");
   const { setDomains: setContextDomains, setSelectedDomain } = useDomainFilter();
-  const { roles, loading: rolesLoading, refetch: refetchRoles } = useRoles();
-  const { domains, loading: domainsLoading, refetch: refetchDomains } = useDomains();
+  const { roles, loading: rolesLoading, error: rolesError, refetch: refetchRoles } = useRoles();
+  const {
+    domains,
+    loading: domainsLoading,
+    error: domainsError,
+    refetch: refetchDomains,
+  } = useDomains();
   const { upsertRole } = useUpsertRole();
   const regionChoices = useRegionChoices(); // REQ-1921: no regions, no data_residency
   const { deleteRole } = useDeleteRole();
@@ -727,8 +732,20 @@ export function SecurityRolesPage() {
           {error}
         </Alert>
       )}
+      {/* A read of the page that failed ends its loading and says why (data-page-read-error: a
+          tour step waiting on this page stops naming it). */}
+      {rolesError && (
+        <Alert color="red" data-testid="roles-read-error" data-page-read-error>
+          {rolesError.message}
+        </Alert>
+      )}
+      {domainsError && (
+        <Alert color="red" data-testid="domains-read-error" data-page-read-error>
+          {domainsError.message}
+        </Alert>
+      )}
       {derivedProblem && (
-        <Alert color="red" data-testid="derived-roles-error">
+        <Alert color="red" data-testid="derived-roles-error" data-page-read-error>
           {derivedProblem}
         </Alert>
       )}
