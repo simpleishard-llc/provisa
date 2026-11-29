@@ -197,7 +197,9 @@ export function graphElements(spec: GraphSpec, detail: Detail = "all"): Element[
     const shown = rows.map((r) => ellipsise(r, box.text, rowWidth));
     // What was cut is shown whole on hover (the default card).
     const clipped = [...(title !== name ? [name] : []), ...rows.filter((r, i) => shown[i] !== r)];
-    const card = kind === "node" && shape === "box";
+    // Only a box with a body is drawn as a card image (two fonts); a box with its name only draws
+    // it as its cytoscape label, so a graph of such boxes builds no image per box (REQ-2368).
+    const card = kind === "node" && shape === "box" && shown.length > 0;
     return {
       group: "nodes",
       data: {
@@ -207,7 +209,7 @@ export function graphElements(spec: GraphSpec, detail: Detail = "all"): Element[
         type: n.type,
         name: n.name,
         label: [title, ...shown].join("\n"),
-        // A box's text is drawn as its card (stylesheet cardImage); the rest as a centred label.
+        // A box with a body is drawn as its card (stylesheet cardImage); the rest as a label.
         caption: card ? "" : title,
         title,
         rows: shown,

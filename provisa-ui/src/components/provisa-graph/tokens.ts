@@ -80,6 +80,9 @@ export const SIZE = {
   /** The name: bold, one row. */
   name: 11,
   nameStep: 14,
+  /** REQ-2368: the least size, in screen pixels, a node's name is drawn at: zoomed out further,
+   * the boxes are drawn without text (cytoscape's min-zoomed-font-size). */
+  minLabel: 7,
   /** The body's rows: monospace, small and tight. */
   lineFont: 9.5,
   lineStep: 11,
