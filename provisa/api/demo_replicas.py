@@ -376,6 +376,90 @@ async def copy_views_to_sandbox(
     await asyncio.to_thread(land_refreshes, demo_directory, org_id)
 
 
+def built_view_tables(config: Any) -> list[str]:
+    """The stored tables of a configuration's materialized views that keep no declared history:
+    each one's built rows, by name (a bitemporal view's append log is :func:`bitemporal_view_tables`)."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    return sorted(
+        f"mv_{table.table_name}"
+        for table in config.tables
+        if table.source_id == DERIVED_SOURCE_ID and table.materialize and not table.is_bitemporal
+    )
+
+
+async def copy_built_views_to_sandbox(
+    template_org: str, org_id: str, tables: list[str]
+) -> list[dict]:
+    """The template's built views among ``tables`` (:func:`built_view_tables`), into a sandbox's
+    own store with their build records (``mv_build_state``), before its runtime is built: a view
+    the template's record holds as fresh is carried with its rows, so the sandbox's first reads
+    are answered from them rather than by expanding the view over its sources (REQ-2006). The
+    builds carried, as the sandbox's record now holds them (:func:`carry_view_freshness`)."""
+    from sqlalchemy import delete, insert, select
+
+    from provisa.api import demo_region_seed
+    from provisa.core.schema_org import mv_build_state
+    from provisa.federation.materialize_broker import copy_schema
+
+    if demo_region_seed.regional():
+        return []  # REQ-2068: copied with each region's replicas and records (copy_to_sandbox)
+
+    table_of = {view_mv_id(table): table for table in tables}
+    if not table_of:
+        return []
+    async with _state_db(template_org).acquire() as conn:
+        builds = [
+            dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(mv_build_state).where(
+                        mv_build_state.c.mv_id.in_(sorted(table_of)),
+                        mv_build_state.c.status == "fresh",
+                    )
+                )
+            ).fetchall()
+        ]
+    if not builds:
+        return []
+    wanted = sorted(table_of[b["mv_id"]] for b in builds)
+    copied = await asyncio.to_thread(
+        copy_schema,
+        _store_path(template_org),
+        _views_schema(template_org),
+        _store_path(org_id),
+        _views_schema(org_id),
+        wanted,
+    )
+    missing = sorted(set(wanted) - set(copied))
+    if missing:
+        raise RuntimeError(
+            f"the {template_org} record holds these views as built, and its store does not hold "
+            f"them: {', '.join(missing)}"
+        )
+    # The record of the build carried; no claim on it travels (the template's writer and lease).
+    carried = [{**b, "writer": None, "lease_until": None} for b in builds]
+    async with _state_db(org_id).acquire() as conn, conn.transaction():
+        await conn.execute_core(
+            delete(mv_build_state).where(mv_build_state.c.mv_id.in_([b["mv_id"] for b in carried]))
+        )
+        await conn.execute_core_many(insert(mv_build_state), carried)
+    return carried
+
+
+def carry_view_freshness(registry: Any, builds: list[dict]) -> None:
+    """Each carried build's view (:func:`copy_built_views_to_sandbox`) fresh in the sandbox's
+    runtime ``registry``, with its rows: a runtime build registers every view stale
+    (app_rebuild), and a stale view is read by expanding its SQL against its sources. Fresh as of
+    the open: the rows are those the template's inputs gave, which are refreshed only on a signal,
+    and the sandbox's replicas are copies of the same landed rows. A carried view its runtime does
+    not register is refused by name: its record would describe a build nothing reads."""
+    for build in builds:
+        if registry.get(build["mv_id"]) is None:
+            raise RuntimeError(f"view {build['mv_id']} was carried and its runtime registers none")
+        registry.mark_refreshed(build["mv_id"], build["row_count"])
+
+
 def seed_paths(demo_directory: Path) -> tuple[Path, Path]:
     """Where a demo's seed is: its replicas' store and their record."""
     seed = demo_directory / SEED_DIR
