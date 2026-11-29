@@ -13,7 +13,7 @@
     "serverStarting": "The demo server is starting…",
     "connecting": "Reaching the server…",
     "elapsed": "{{time}} so far",
-    "coldStart": "A demo that has been idle takes about five minutes to start.",
+    "coldStart": "A demo that has been idle takes about a minute to start.",
     "gaveUp": "The demo did not open in {{minutes}} minutes. Try again later."
   }
 }

@@ -2159,7 +2159,7 @@
   "nl/declaredColumns.json::declaredColumns.sampleTitle": "Suggest columns from a sample",
   "nl/declaredColumns.json::declaredColumns.title": "Columns this table holds",
   "nl/declaredColumns.json::declaredColumns.type": "Type",
-  "nl/demoOpenPage.json::demoOpenPage.coldStart": "A demo that has been idle takes about five minutes to start.",
+  "nl/demoOpenPage.json::demoOpenPage.coldStart": "A demo that has been idle takes about a minute to start.",
   "nl/demoOpenPage.json::demoOpenPage.connecting": "Reaching the server…",
   "nl/demoOpenPage.json::demoOpenPage.coordinatorUpdating": "The server is being updated. It will be back shortly…",
   "nl/demoOpenPage.json::demoOpenPage.coordinatorWaking": "The server is waking up…",

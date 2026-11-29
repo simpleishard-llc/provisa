@@ -13,7 +13,7 @@
     "serverStarting": "Le serveur de démonstration démarre…",
     "connecting": "Connexion au serveur…",
     "elapsed": "{{time}} écoulées",
-    "coldStart": "Une démo inactive met environ cinq minutes à démarrer.",
+    "coldStart": "Une démo inactive met environ une minute à démarrer.",
     "gaveUp": "La démo ne s'est pas ouverte en {{minutes}} minutes. Réessayez plus tard."
   }
 }
