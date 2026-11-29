@@ -39,6 +39,7 @@ from provisa.core.models import (
 )
 from provisa.core import domain_policy
 from provisa.core.schema_org import (
+    api_endpoints,
     model_seed,
     naming_rules,
     registered_tables,
@@ -889,6 +890,8 @@ async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
     await _resolve_profile_results(conn, config, required=False)
     await _place_in_control_plane(conn, config)
     _settle_table_names(engine, config)
+    if replace:
+        await _rename_replaced_registrations(conn, config)
     await _refuse_published_name_clash(conn, config)
 
     # The rows a table's source-specific step writes (its API source and endpoint) are stored
@@ -969,6 +972,70 @@ async def _place_in_control_plane(conn: "Connection", config: ProvisaConfig) -> 
         tbl.schema_name = active_org_schema(require_current_org(), "")
         if is_checker_source_type(stype):
             await ensure_relation(conn, tbl.table_name)
+
+
+async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
+    conn: "Connection", config: ProvisaConfig
+) -> None:
+    """A rebuild replaces a source's own earlier registration of a table it declares under
+    another identity: a stored table of a declared table's source, publishing the same name in the
+    same domain, that the configuration does not declare, is that table registered before (by an
+    earlier release, or under another engine's naming, REQ-471). It takes the declared identity in
+    place, keeping its id and everything that refers to it, so the upsert after it updates it
+    rather than registering a second table under the name. Only one such row is renamed, never a
+    retired one (REQ-2248: restoring it is its own act), and only when the declared identity is not
+    stored already: anything else is a clash, refused by :func:`_refuse_published_name_clash`."""
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+                registered_tables.c.alias,
+                registered_tables.c.domain_id,
+                registered_tables.c.retired,
+            )
+        )
+    ).fetchall()
+    stored = {(r.source_id, r.schema_name, r.table_name) for r in rows}
+    declared = {(t.source_id, t.schema_name, t.table_name) for t in config.tables}
+    renamed: set[int] = set()
+    for tbl in config.tables:
+        identity = (tbl.source_id, tbl.schema_name, tbl.table_name)
+        if identity in stored:
+            continue
+        published = (domain_policy.resolve_domain_id(tbl.domain_id), tbl.alias or tbl.table_name)
+        earlier = [
+            r
+            for r in rows
+            if r.source_id == tbl.source_id
+            and r.id not in renamed
+            and not r.retired
+            and (r.source_id, r.schema_name, r.table_name) not in declared
+            and (r.domain_id, r.alias or r.table_name) == published
+        ]
+        if len(earlier) != 1:
+            continue
+        (row,) = earlier
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == row.id)
+            .values(schema_name=tbl.schema_name, table_name=tbl.table_name)
+        )
+        # The endpoint a remote table is served from is keyed by its source and table name
+        # (table_repo.discard): it follows the table's name.
+        await conn.execute_core(
+            update(api_endpoints)
+            .where(
+                api_endpoints.c.source_id == row.source_id,
+                api_endpoints.c.table_name == row.table_name,
+            )
+            .values(table_name=tbl.table_name)
+        )
+        renamed.add(row.id)
+        stored.discard((row.source_id, row.schema_name, row.table_name))
+        stored.add(identity)
 
 
 class PublishedNameClash(ValueError):  # REQ-1919
