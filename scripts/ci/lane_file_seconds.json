@@ -288,6 +288,7 @@
   "tests/integration/test_grpc_proxy_acting_role_e2e.py": 34.0,
   "tests/integration/test_hashes_on_engines.py": 96.2,
   "tests/integration/test_hasura_migration_demo.py": 0.0,
+  "tests/integration/test_hasura_migration_demo_unchanged.py": 60.0,
   "tests/integration/test_hasura_v2_live_import.py": 0.0,
   "tests/integration/test_helm_master_key.py": 5.0,
   "tests/integration/test_high_security_surfaces.py": 0.0,

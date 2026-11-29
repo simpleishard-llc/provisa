@@ -12,7 +12,7 @@
 # Provisa, is beside it.
 title: Moving a Hasura app
 description: >-
-  An outfitter's storefront app, served by Hasura v2 from PostgreSQL, imported into Provisa in one step. Its tables, names, relationships, roles, row rules and write permissions work at once, and its queries are reshaped once. Then it does what Hasura could not, joining the sales team's Salesforce accounts to the orders under the same rules.
+  An outfitter's storefront app, served by Hasura v2 from PostgreSQL, imported into Provisa in one step. Its tables, names, relationships, roles, row rules and write permissions work at once, and the app's own GraphQL queries run unchanged. Then it does what Hasura could not, joining the sales team's Salesforce accounts to the orders under the same rules.
 screenshot: card.png
 published: true
 group: backend

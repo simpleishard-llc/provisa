@@ -1,0 +1,22 @@
+# The support desk's order screen, the app's own query as it ran on Hasura
+# (hasura/app-queries/support-order.graphql), unchanged: Hasura's root field orders_by_pk, its
+# column and relationship names. Run as support, who reads every order, as the Hasura select
+# permission allowed.
+query SupportOrder($id: Int! = 5) {
+  orders_by_pk(id: $id) {
+    id
+    status
+    total_cents
+    customer {
+      givenName
+      familyName
+      email
+    }
+    items {
+      quantity
+      product {
+        name
+      }
+    }
+  }
+}

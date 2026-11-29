@@ -92,10 +92,14 @@ def test_custom_column_names_are_read_from_column_config(converted):
 
 
 def test_root_field_names_beyond_select_are_reported(converted):
+    # REQ-627: a custom root field the table serves under its Hasura name is carried; one it
+    # serves under another name is a warning naming the field the app's queries must use.
     config, collector = converted
     assert _table(config, "products").alias == "catalog"
-    reported = " ".join(m.item + " " + m.detail for m in collector.mapped)
-    assert "catalog_item" in reported and "catalog_aggregate" in reported
+    carried = {c.item for c in collector.carried if c.category == "names"}
+    assert "catalog_aggregate" in carried
+    [renamed] = [w.message for w in collector.warnings if w.category == "names"]
+    assert "'catalog_item'" in renamed and "'catalog_by_pk'" in renamed
 
 
 # --- relationships ----------------------------------------------------------------------------
@@ -268,7 +272,8 @@ def test_the_report_says_what_was_carried_mapped_and_left_to_redo(converted):
     for item in collector.mapped:
         assert item.detail, item  # each mapping says why
     redo_categories = {w.category for w in collector.warnings}
-    assert redo_categories <= {"sources", "computed_fields", "triggers", "environment"}, (
+    # "names": a custom root field Provisa serves under another name (REQ-627), catalog_item.
+    assert redo_categories <= {"sources", "computed_fields", "triggers", "environment", "names"}, (
         collector.warnings
     )
 

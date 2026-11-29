@@ -1,6 +1,7 @@
-# The support desk's order screen as it was on Hasura: an order, its customer and lines. Provisa's
-# shape, with the customer's Salesforce account beside it: ../../queries/3-order-with-account.graphql.
-query SupportOrder($id: Int!) {
+# The support desk's order screen as the app sends it: an order, its customer and lines. The screen
+# passes the order it opens; order 5 when it names none. The demo runs this query as it is:
+# ../../queries/3-support-order.graphql.
+query SupportOrder($id: Int! = 5) {
   orders_by_pk(id: $id) {
     id
     status

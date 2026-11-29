@@ -17,7 +17,7 @@ URL's variable, the Salesforce source, its table and relationship, and the perso
 keeps the two from drifting: everything the import writes is in the config as the import wrote it.
 """
 
-# Requirements: REQ-417, REQ-2074
+# Requirements: REQ-417, REQ-627, REQ-2074
 
 from __future__ import annotations
 
@@ -80,6 +80,21 @@ def test_the_same_tables_with_the_same_names(imported, demo):
         assert {c.name: (c.alias, sorted(c.visible_to)) for c in got[name].columns} == {
             c.name: (c.alias, sorted(c.visible_to)) for c in table.columns
         }, name
+
+
+def test_the_same_served_names(imported, demo):
+    # REQ-627: the names the app's queries use -- Hasura's convention on the store's source and
+    # each table's aggregate -- are the import's.
+    def sources(config):
+        return {
+            s.id: s.gql_naming_convention for s in config.sources if s.id not in DEMO_ONLY_SOURCES
+        }
+
+    assert sources(demo) == sources(imported)
+    got, want = _tables(demo), _tables(imported)
+    assert {n: t.enable_aggregates for n, t in got.items()} == {
+        n: t.enable_aggregates for n, t in want.items()
+    }
 
 
 def test_the_same_write_grants(imported, demo):

@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from provisa.compiler.naming import HASURA_DEFAULT, preset_of
+from provisa.compiler.naming import HASURA_DEFAULT, hasura_served_names, preset_of
 from provisa.core import domain_policy
 from provisa.security.rights import ORG_ADMIN_ROLE, PUBLIC_READ_RIGHTS, PUBLIC_ROLE, Capability
 from provisa.core.models import (
@@ -339,8 +339,8 @@ def _virtual_name(ht: HasuraTable) -> str:
     name — exactly what ``Table.alias``/``table_name`` carry, so an RLS rule, relationship or event
     trigger emitted here binds at load."""
     return (
-        ht.custom_root_fields.get("select")
-        or ht.custom_root_fields.get("select_by_pk")
+        _custom_root_name(ht.custom_root_fields.get("select"))
+        or _custom_root_name(ht.custom_root_fields.get("select_by_pk"))
         or ht.custom_name
         or ht.name
     )
@@ -523,10 +523,12 @@ def _map_table(
     fk_targets: dict[tuple[str, str, str], tuple[str, str]] | None = None,
     virtual: dict[tuple[str, str], str] | None = None,
     relations: Relations | None = None,
+    convention: str = HASURA_DEFAULT,
 ) -> tuple[
     Table, list[RLSRule], list[Relationship], list[Function]
-]:  # REQ-041, REQ-040, REQ-019, REQ-155, REQ-205
-    """Map a Hasura table to Provisa Table + side-effects."""
+]:  # REQ-041, REQ-040, REQ-019, REQ-155, REQ-205, REQ-627
+    """Map a Hasura table to Provisa Table + side-effects. ``convention`` is its source's Hasura
+    naming convention, which its GraphQL names are served under (REQ-194)."""
     tid = _table_id(virtual, ht.schema_name, ht.name)
 
     # Build columns from select permissions. REQ-1426: Hasura permission metadata names columns but
@@ -570,8 +572,8 @@ def _map_table(
 
     # Table alias from custom_root_fields
     table_alias = (
-        ht.custom_root_fields.get("select")
-        or ht.custom_root_fields.get("select_by_pk")
+        _custom_root_name(ht.custom_root_fields.get("select"))
+        or _custom_root_name(ht.custom_root_fields.get("select_by_pk"))
         or ht.custom_name
     )
 
@@ -582,19 +584,12 @@ def _map_table(
         table_name=ht.name,
         columns=columns,
         alias=table_alias,
+        # REQ-627: Hasura serves <table>_aggregate to the roles its select permissions allow
+        # aggregations; the table keeps that root field.
+        enable_aggregates=any(p.allow_aggregations for p in ht.select_permissions),
         write_grants=_write_grants(ht, [c.name for c in columns], tid, relations),
     )
-
-    # Root fields Hasura names beyond the table's own: Provisa serves a table as one field, its
-    # by-key read, aggregates and writes as arguments and mutations of it.
-    others = {k: v for k, v in ht.custom_root_fields.items() if v and k != "select"}
-    if others:
-        collector.map(
-            "names",
-            ", ".join(sorted(others.values())),
-            f"root fields of {tid}, served through it: a by-key read is a filter on it, an aggregate its "
-            "_aggregate field, a write its mutation -- the app's queries take that shape",
-        )
+    _report_root_fields(ht, tid, table_alias, convention, collector)
 
     # RLS rules from select permission filters
     rls_rules: list[RLSRule] = []
@@ -640,6 +635,33 @@ def _map_table(
     relationships: list[Relationship] = []
     functions: list[Function] = []
     return table, rls_rules, relationships, functions
+
+
+def _custom_root_name(value: Any) -> str | None:
+    """A custom_root_fields entry: a name, or (Hasura v2.x) ``{name, comment}``."""
+    return value.get("name") if isinstance(value, dict) else value
+
+
+def _report_root_fields(
+    ht: HasuraTable, tid: str, alias: str | None, convention: str, collector: WarningCollector
+) -> None:  # REQ-627
+    """Each custom root field Hasura set beyond ``select`` (which is the table's alias): carried
+    when the table serves it under the same name, else a warning naming the field Provisa serves in
+    its place, which the app's queries naming it must use."""
+    served = hasura_served_names(preset_of(convention), ht.name, [], alias)
+    for kind, value in sorted(ht.custom_root_fields.items()):
+        name = _custom_root_name(value)
+        if not name or kind == "select":
+            continue
+        provisa_name = getattr(served, kind)
+        if name == provisa_name:
+            collector.carry("names", name, f"the {kind} root field of {tid}, under its Hasura name")
+        else:
+            collector.warn(
+                "names",
+                f"Hasura serves the {kind} root field of {tid} as {name!r}; Provisa serves it as "
+                f"{provisa_name!r}. Change the app's queries naming {name!r} to {provisa_name!r}.",
+            )
 
 
 _ENV_TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
@@ -1024,6 +1046,7 @@ def convert_metadata(
                 fk_targets,
                 virtual,
                 relations=lambda t, k, hops=hops: hops.get((t, k)),
+                convention=hs.naming_convention or default_convention,
             )
             # Apply domain mapping
             dm_key = f"{ht.schema_name}"
