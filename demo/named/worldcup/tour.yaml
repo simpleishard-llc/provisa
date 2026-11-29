@@ -65,7 +65,7 @@ steps:
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (c:W__ViewCountries)-[w:WON]->(f:W__Finals) RETURN c, w, f
+    MATCH (c:Worldcup:ViewCountries)-[w:WON]->(f:Worldcup:Finals) RETURN c, w, f
 - key: worldcupByConfederation
   group_by: confederation
 - key: worldcupSql
@@ -86,4 +86,4 @@ steps:
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (c:W__ViewCountries)-[w:WON]->(f:W__Finals) WHERE c.code = 'GER' RETURN c, w, f
+    MATCH (c:Worldcup:ViewCountries)-[w:WON]->(f:Worldcup:Finals) WHERE c.code = 'GER' RETURN c, w, f
