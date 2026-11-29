@@ -12,8 +12,8 @@ import { describe, it, expect } from "vitest";
 import { injectExclusion } from "../../components/graph/graph-model";
 
 describe("injectExclusion", () => {
-  describe("WHERE placement before RETURN", () => {
-    it("places WHERE NOT before RETURN so all subsequent OPTIONAL MATCHes can reference the variable", () => {
+  describe("WHERE placement on the clause binding the variable", () => {
+    it("places WHERE NOT on the OPTIONAL MATCH that binds the variable, before the next clause", () => {
       const query = [
         "MATCH (a:Pets)",
         "OPTIONAL MATCH (a:Pets)-[:HAS_TABLE]->(b:RegisteredTables)",
@@ -26,9 +26,10 @@ describe("injectExclusion", () => {
       const lines = result!.split("\n");
       const returnIdx = lines.findIndex((l) => /^\s*RETURN\b/i.test(l));
       const whereIdx = lines.findIndex((l) => /WHERE\s+NOT/i.test(l));
+      const bindIdx = lines.findIndex((l) => /->\(b:RegisteredTables\)/.test(l));
 
-      // WHERE must appear before RETURN
-      expect(whereIdx).toBeGreaterThan(-1);
+      // WHERE follows the clause that binds b, so it unbinds b there (and c with it)
+      expect(whereIdx).toBe(bindIdx + 1);
       expect(whereIdx).toBeLessThan(returnIdx);
     });
 
@@ -65,8 +66,8 @@ describe("injectExclusion", () => {
     });
   });
 
-  describe("fallback when no OPTIONAL MATCH contains the variable", () => {
-    it("injects before RETURN when variable is not in any OPTIONAL MATCH", () => {
+  describe("a variable bound by a MATCH", () => {
+    it("puts the WHERE NOT on that MATCH", () => {
       const query = "MATCH (n:Person) RETURN n.name";
       const result = injectExclusion(query, "Person", "42", null, null);
       expect(result).not.toBeNull();
