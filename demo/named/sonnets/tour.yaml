@@ -52,7 +52,7 @@ steps:
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (s:Sonnet)<-[i:IN]-(a:Line)-[e:ECHOES]->(b:Line)-[j:IN]->(t:Sonnet)
+    MATCH (s:Sonnets:Sonnet)<-[i:IN]-(a:Sonnets:Line)-[e:ECHOES]->(b:Sonnets:Line)-[j:IN]->(t:Sonnets:Sonnet)
     WHERE e.score > 0.75 RETURN s, i, a, e, b, j, t
 - key: sonnetsThemesBySequence
   route: /query

@@ -78,7 +78,7 @@ steps:
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (a:Accounts)<-[r1:IS_ACCOUNT]-(x:Xref)-[r2:OF_CUSTOMER]->(m:MasterCustomer)<-[r3:OF_CUSTOMER]-(y:Xref)-[r4:IS_COMPANY]->(c:Companies)<-[r5:RAISED_BY]-(i:Incidents)-[r6:FIXED_BY]->(b:Bugs)
+    MATCH (a:Customer360:Accounts)<-[r1:IS_ACCOUNT]-(x:Customer360:Xref)-[r2:OF_CUSTOMER]->(m:Customer360:MasterCustomer)<-[r3:OF_CUSTOMER]-(y:Customer360:Xref)-[r4:IS_COMPANY]->(c:Customer360:Companies)<-[r5:RAISED_BY]-(i:Customer360:Incidents)-[r6:FIXED_BY]->(b:Customer360:Bugs)
     WHERE i.priority = 1 AND i.state < 6 RETURN a, r1, x, r2, m, r3, y, r4, c, r5, i, r6, b
 # How far can that answer be trusted? The hub's match rate, by month.
 - key: customer360Trust
