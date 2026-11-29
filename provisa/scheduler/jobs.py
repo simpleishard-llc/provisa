@@ -967,16 +967,19 @@ async def queue_late_demo_templates() -> None:  # REQ-2049
 
 async def stop_idle_sandbox_vm(since: datetime) -> None:  # REQ-2006
     """Suspend the sandbox tier's own VM once no sandbox is open and no tier on it has been in use
-    for ``PROVISA_SANDBOX_IDLE_STOP_SECONDS`` -- counted from the last use any tier on the VM
-    recorded, each from its last request to a sandbox, or from when it started (``since``, this
-    one's) or last resumed (vm_resume.resumed_at), whichever is later: the request that resumed
-    the VM has not reached its sandbox yet, and every use recorded before the suspend is older
-    than the idle window. An open sandbox keeps it
-    up until it is reaped: suspended under it, its visitor met the tier starting again
-    (sandbox.starting). Suspended, it keeps its memory, so its servers resume as they were; the UI
-    server resumes it when a request for the tier finds it down (provisa/sandbox_wake.py). Run by
-    each sandbox tier on a VM of its own."""
+        for ``PROVISA_SANDBOX_IDLE_STOP_SECONDS`` -- counted from the last use any tier on the VM
+        recorded, each from its last request to a sandbox, or from when it started (``since``, this
+        one's) or last resumed (vm_resume.resumed_at), whichever is later: the request that resumed
+        the VM has not reached its sandbox yet, and every use recorded before the suspend is older
+        than the idle window. An open sandbox keeps it
+        up until it is reaped: suspended under it, its visitor met the tier starting again
+        (sandbox.starting). Nor does a VM with a session doing work on the control plane: it suspends
+    only once none is, its control-plane pools dropped first (vm_resume.quiesce). Suspended, it keeps
+    its memory, so its servers resume as they were; the UI
+        server resumes it when a request for the tier finds it down (provisa/sandbox_wake.py). Run by
+        each sandbox tier on a VM of its own."""
     from provisa import sandbox_wake, vm_resume
+    from provisa.api.app_startup import control_plane_engines
     from provisa.api.demo_sandbox import any_open, vm_last_active
 
     instance = sandbox_wake.SANDBOX_INSTANCE
@@ -989,6 +992,18 @@ async def stop_idle_sandbox_vm(since: datetime) -> None:  # REQ-2006
         return
     quiet = (datetime.now(timezone.utc) - await vm_last_active(since)).total_seconds()
     if quiet < idle:
+        return
+    # Suspended mid-work, a session of this VM's would freeze with its locks, and another node's
+    # boot waiting on one would wait with it: only a VM with none suspends, its pools dropped first
+    # so the server sees their sessions close.
+    busy = vm_resume.quiesce(control_plane_engines())
+    if busy:
+        logger.info(
+            "sandbox tier idle for %ds, but this VM has control-plane work under way (%s); "
+            "not suspending",
+            int(quiet),
+            "; ".join(busy),
+        )
         return
     logger.warning("sandbox tier idle for %ds; suspending its VM %s", int(quiet), instance)
     await sandbox_wake.suspend(instance)

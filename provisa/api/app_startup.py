@@ -106,6 +106,17 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     _log.warning("startup phase %-20s ready", "warmup")
 
 
+def control_plane_engines() -> list:  # REQ-2006
+    """This process's control-plane engines: the ones it drops after a resume (vm_resume.Reconnect)
+    and before suspending its VM (vm_resume.quiesce)."""
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+
+    engines = [] if state.admin_db is None else [state.admin_db.engine]
+    if state.tenant_engine is not None:
+        engines.append(state.tenant_engine)
+    return engines
+
+
 def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
     """This process's claims on the scheduled and shared background work — the deployment's and
     its region's (``provisa.scheduler.holder.Holders``) — created on first use and closed at
@@ -213,14 +224,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     # the VM slept.
     from provisa import vm_resume
 
-    def _control_plane_engines() -> list:
-        engines = [] if state.admin_db is None else [state.admin_db.engine]
-        if state.tenant_engine is not None:
-            engines.append(state.tenant_engine)
-        return engines
-
     state._resume_watch_task = spawn_long_lived(
-        vm_resume.watch(vm_resume.Reconnect(_control_plane_engines)), name="resume-watch"
+        vm_resume.watch(vm_resume.Reconnect(control_plane_engines)), name="resume-watch"
     )
 
     # REQ-1926: every worker keeps its own sessions' temporary-table schemas alive in the state of

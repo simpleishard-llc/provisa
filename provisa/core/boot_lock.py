@@ -69,7 +69,11 @@ from sqlalchemy import (
     text,
 )
 
-from provisa.core.database import control_plane_lock_connection, create_engine_from_url
+from provisa.core.database import (
+    control_plane_lock_connection,
+    create_engine_from_url,
+    take_pg_session_lock,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection as SAConnection
@@ -143,6 +147,13 @@ class BootLock:
         self._conn.execute(boot_generations.insert().values(scope=scope, generation=generation))
 
 
+#: REQ-2006: the longest a boot waits for another process's once-per-launch boot to let the boot lock
+#: go. That boot holds it for the whole once-per-launch half (DDL, seeds, the config apply), minutes
+#: at most; a wait this long means its session is stuck (a suspended VM's), so the boot is refused
+#: by name, naming the holder (database.AdvisoryLockTimeout), rather than left waiting.
+BOOT_LOCK_WAIT_S = 1800.0
+
+
 @contextmanager
 def control_plane_boot_lock(platform_url: str) -> Generator[BootLock]:
     """Hold the boot lock on ``platform_url`` for the block."""
@@ -152,7 +163,7 @@ def control_plane_boot_lock(platform_url: str) -> Generator[BootLock]:
         # lock must not sit inside a transaction that idles for the whole boot) — on the server
         # itself, since behind a transaction-pooling PgBouncer no session is this process's own.
         with control_plane_lock_connection(engine) as conn:
-            conn.execute(text(f"SELECT pg_advisory_lock({_BOOT_LOCK_KEY})"))
+            take_pg_session_lock(conn, _BOOT_LOCK_KEY, BOOT_LOCK_WAIT_S)  # REQ-2006
             try:
                 # Under the lock, so the CREATE TABLE IF NOT EXISTS here never races another
                 # worker's in the catalog.
