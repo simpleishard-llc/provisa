@@ -541,6 +541,11 @@ _OWN: dict[str, tuple[Field, ...]] = {
             note="by table: {filterable: [columns], top, skip}; seeded from $metadata's "
             "Capabilities annotations when the source is saved",
         ),
+        _map(
+            "max_pages",
+            note="the most pages one read follows (a whole number); a read with more to read "
+            "is refused by name, never cut; 100 when the source is first saved",
+        ),
     ),
     "govdata": (
         _in(

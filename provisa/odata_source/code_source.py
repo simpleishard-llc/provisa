@@ -25,6 +25,11 @@ where it is silent, the vocabulary's own default holds (every property filterabl
 supported). They are kept in the source's mapping (``mapping["capabilities"]``, by table), where a
 steward's value prevails over the starting one on every save.
 
+The page bound: the most pages one read follows (``max_pages``), kept in the source's mapping
+beside the capability settings, a steward's value prevailing; a source saved without one starts at
+:data:`DEFAULT_MAX_PAGES`. A read that reaches it with more to read is refused by name, never cut
+(provisa/odata_source/reader.py). The bound holds a replica's whole-table read too.
+
 Relationships (REQ-2192, as REQ-2170): a navigation property between two offered tables whose
 referential constraint states the column pair -- on itself, or on its partner for a collection --
 is a relationship of the code. One that states no single column pair is not one here.
@@ -54,7 +59,11 @@ CONFIG_FILE = "odata_source.json"
 _TEMPLATE = Path(__file__).with_name(f"{ENTRY}.py")
 
 #: The fields the configuration must give.
-CONFIG_FIELDS = ("root", "auth", "tables", "capabilities", "relationships")
+CONFIG_FIELDS = ("root", "auth", "tables", "capabilities", "relationships", "max_pages")
+
+#: The page bound a source saved without one starts at (the module's docstring): the setting's
+#: stated starting value, as the capability settings start at what $metadata declares.
+DEFAULT_MAX_PAGES = 100
 
 #: An Edm type as the Python type a generated row's field declares; any other type (a complex,
 #: enum or collection value) is a json column.
@@ -188,10 +197,27 @@ def _table_json(table: TableDef) -> dict:
     }
 
 
-def configuration(source_id: str, interpreted: Interpreted, auth: dict | None, kept: dict) -> dict:
+def page_bound(kept: Any) -> int:
+    """The source's page bound: the steward's ``kept`` (``mapping["max_pages"]``), a whole number
+    of at least 1, refused by name otherwise; :data:`DEFAULT_MAX_PAGES` when the source keeps
+    none yet (the module's docstring)."""
+    if kept is None:
+        return DEFAULT_MAX_PAGES
+    if isinstance(kept, bool) or not isinstance(kept, int) or kept < 1:
+        raise ConfigRefused(
+            f"the OData source's max_pages is {kept!r}: it is the most pages one read follows, "
+            "a whole number of at least 1"
+        )
+    return kept
+
+
+def configuration(
+    source_id: str, interpreted: Interpreted, auth: dict | None, kept: dict, max_pages: Any
+) -> dict:
     """The code's configuration: the interpreted tables, their capability settings -- a
     steward's in ``kept`` (``mapping["capabilities"]``) prevailing over the seeded ones -- the
-    relationships, and ``auth`` as the source declares it."""
+    relationships, the page bound (``max_pages``, the mapping's; :func:`page_bound`), and
+    ``auth`` as the source declares it."""
     capabilities = {}
     for table in interpreted.tables:
         setting = kept.get(table.name)
@@ -205,6 +231,7 @@ def configuration(source_id: str, interpreted: Interpreted, auth: dict | None, k
         "tables": [_table_json(t) for t in interpreted.tables],
         "capabilities": capabilities,
         "relationships": relationships_of(interpreted),
+        "max_pages": page_bound(max_pages),
     }
 
 
@@ -261,6 +288,7 @@ class Table:
 class Plan:
     config: dict
     tables: dict[str, Table]
+    max_pages: int
 
 
 def plan(config: dict) -> Plan:
@@ -276,7 +304,7 @@ def plan(config: dict) -> Plan:
             t["fixed_filter"],
             Capability.of_setting(config["capabilities"][t["name"]]),
         )
-    return Plan(config, tables)
+    return Plan(config, tables, page_bound(config["max_pages"]))
 
 
 def _headers(config: dict) -> dict:
@@ -303,4 +331,6 @@ async def read_table(plan: Plan, name: str, context: Any) -> list[dict]:
         table.capability,
         context,
     )
-    return await read(name, request, table.columns, table.capability, _headers(plan.config))
+    return await read(
+        name, request, table.columns, table.capability, _headers(plan.config), plan.max_pages
+    )
