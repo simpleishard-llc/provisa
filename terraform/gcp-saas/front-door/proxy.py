@@ -8,14 +8,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Front-door proxy for the SaaS coordinator (REQ: wake-on-hit + idle-stop).
+"""Front-door proxy for the SaaS coordinator (REQ: wake-on-hit + idle-suspend, REQ-2006).
 
 Runs on the always-free e2-micro that owns the shared static IP. Splices every
 protocol port straight through to the coordinator when it is up. When it is
-stopped, a hit on any port triggers instances.start; HTTPS ports get a TLS
+down, a hit on any port wakes it: a suspended coordinator is resumed, a stopped
+one (a deploy's or an operator's stop) started. HTTPS ports get a TLS
 "waking up" page (browser) / 503 JSON (API), raw TCP ports are held open until
 the coordinator accepts, then spliced. After idle_stop_minutes with zero
-traffic the coordinator is stopped again.
+traffic the coordinator is suspended again: suspended, it keeps its memory, so
+its servers, its control-plane database and the API's built state resume as
+they were instead of booting again.
 
 stdlib only (python3.10 / ubuntu 22.04); thread-per-connection is deliberate —
 this box fronts dev-scale traffic, not the data plane.
@@ -137,16 +140,24 @@ def coordinator_status(fresh: bool = False) -> str:
 
 
 def coordinator_uptime_seconds() -> float:
-    """Seconds since the coordinator last started, from the instance itself.
+    """Seconds since the coordinator last came up -- started or resumed -- from the instance itself.
 
     The boot grace has to cover every start, not only the ones this proxy issued: an operator
     running `gcloud compute instances start` or `reset` for a deploy leaves _last_start_call
     untouched and _last_activity at its pre-stop value, so the reaper stopped the box on its
     next tick — mid startup script. lastStartTimestamp is the instance's own record of when it
-    came up, so a start from any source counts.
+    came up, so a start from any source counts. A resume leaves lastStartTimestamp at the boot
+    before the suspend and records lastResumeTimestamp instead: the later of the two is when it
+    came up.
     """
-    started = _compute_api("GET", f"instances/{INSTANCE}")["lastStartTimestamp"]
-    delta = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(started)
+    instance = _compute_api("GET", f"instances/{INSTANCE}")
+    up = [instance["lastStartTimestamp"]]
+    # The Compute API sets lastResumeTimestamp only on an instance that has been resumed; one
+    # never suspended has none, and came up at its start (REQ-2006).
+    if "lastResumeTimestamp" in instance:
+        up.append(instance["lastResumeTimestamp"])
+    came_up = max(datetime.datetime.fromisoformat(t) for t in up)
+    delta = datetime.datetime.now(datetime.timezone.utc) - came_up
     return delta.total_seconds()
 
 
@@ -675,6 +686,9 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
     deadline = time.monotonic() + WAKE_HOLD_SECONDS
     while time.monotonic() < deadline:
         time.sleep(3)
+        # A hit that found it SUSPENDING (or STOPPING) could not wake it; asked again (debounced),
+        # it is resumed once it is down, while this client is still held.
+        trigger_wake()
         backend = _backend_connect(port)
         if backend:
             _splice(client, backend, activity)
@@ -694,7 +708,7 @@ def _listen(port: int) -> None:
 
 
 def idle_stop_due() -> float | None:
-    """Seconds idle when the coordinator should be stopped now, else None.
+    """Seconds idle when the coordinator should be suspended now, else None.
 
     Split out of the reaper loop so the decision — the part that costs a live cluster when it
     is wrong — is observable without waiting 60 seconds per tick. Four things veto a stop: a
@@ -726,17 +740,26 @@ def idle_stop_due() -> float | None:
     return min(idle_for, uptime)
 
 
+def reap_idle() -> None:
+    """Suspend the coordinator if it is idle (idle_stop_due), as the sandbox VM suspends itself
+    (provisa.scheduler.jobs.stop_idle_sandbox_vm), never stop it: a stopped coordinator booted the
+    VM, its containers and the API's lifespan again on the next hit (minutes), where a suspended
+    one resumes them as they were (REQ-2006). trigger_wake resumes it (wake_verb). A failed call
+    is the log's; the next tick asks again."""
+    try:
+        idle_for = idle_stop_due()
+        if idle_for is None:
+            return
+        log.info("idle %.0fs >= %ss; suspending %s", idle_for, IDLE_STOP_SECONDS, INSTANCE)
+        _compute_api("POST", f"instances/{INSTANCE}/suspend")
+    except urllib.error.URLError as exc:
+        log.error("idle suspend failed: %s", exc)
+
+
 def _idle_reaper() -> None:
     while True:
         time.sleep(60)
-        try:
-            idle_for = idle_stop_due()
-            if idle_for is None:
-                continue
-            log.info("idle %.0fs >= %ss; stopping %s", idle_for, IDLE_STOP_SECONDS, INSTANCE)
-            _compute_api("POST", f"instances/{INSTANCE}/stop")
-        except urllib.error.URLError as exc:
-            log.error("idle stop failed: %s", exc)
+        reap_idle()
 
 
 def main() -> None:
@@ -746,7 +769,7 @@ def main() -> None:
         threading.Thread(target=_listen_status, daemon=True).start()
     threading.Thread(target=_idle_reaper, daemon=True).start()
     log.info(
-        "front-door up: backend=%s ports=%s idle_stop=%ss",
+        "front-door up: backend=%s ports=%s idle_suspend=%ss",
         BACKEND_HOST,
         sorted(PORTS),
         IDLE_STOP_SECONDS,

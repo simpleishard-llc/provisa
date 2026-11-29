@@ -81,18 +81,26 @@ def proxy(tmp_path, monkeypatch):
     # Uptime is read off the instance's own lastStartTimestamp, in wall-clock time, so the
     # fixture holds how long the box has been up and renders the timestamp from it.
     uptime = {"seconds": 10 * 24 * 3600.0}
+    # Seconds since the instance last resumed from a suspend; None: never resumed (the Compute API
+    # then has no lastResumeTimestamp).
+    resumed = {"seconds": None}
 
     def _compute_api(method, path):
         calls.append((method, path))
-        started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
-            seconds=uptime["seconds"]
-        )
-        return {"status": status["value"], "lastStartTimestamp": started.isoformat()}
+        now = datetime.datetime.now(datetime.timezone.utc)
+        started = now - datetime.timedelta(seconds=uptime["seconds"])
+        found = {"status": status["value"], "lastStartTimestamp": started.isoformat()}
+        if resumed["seconds"] is not None:
+            found["lastResumeTimestamp"] = (
+                now - datetime.timedelta(seconds=resumed["seconds"])
+            ).isoformat()
+        return found
 
     monkeypatch.setattr(module, "_compute_api", _compute_api)
     module.calls = calls  # pyright: ignore[reportAttributeAccessIssue]
     module.set_status = lambda v: status.update(value=v)  # pyright: ignore[reportAttributeAccessIssue]
     module.set_uptime = lambda s: uptime.update(seconds=s)  # pyright: ignore[reportAttributeAccessIssue]
+    module.set_resumed = lambda s: resumed.update(seconds=s)  # pyright: ignore[reportAttributeAccessIssue]
     module._status_cache = ("", 0.0)  # pyright: ignore[reportAttributeAccessIssue]
     return module
 
@@ -310,6 +318,106 @@ def test_a_coordinator_that_is_already_stopped_is_not_stopped_again(proxy, monke
     proxy.set_status("TERMINATED")
 
     assert proxy.idle_stop_due() is None
+
+
+def _idle(proxy, monkeypatch):
+    _clock(monkeypatch, proxy, 100_000.0)
+    proxy._last_activity = 100_000.0 - proxy.IDLE_STOP_SECONDS - 1
+    proxy._last_start_call = 0.0
+    proxy._active_conns = 0
+
+
+def test_an_idle_coordinator_is_suspended_not_stopped(proxy, monkeypatch):
+    """REQ-2006: stopped, the coordinator booted the VM, its containers and the API's lifespan
+    again on the next hit (minutes); suspended, it resumes them as they were."""
+    _idle(proxy, monkeypatch)
+
+    proxy.reap_idle()
+
+    assert ("POST", "instances/coordinator/suspend") in proxy.calls
+    assert ("POST", "instances/coordinator/stop") not in proxy.calls
+
+
+def test_a_coordinator_in_use_is_not_suspended(proxy, monkeypatch):
+    _idle(proxy, monkeypatch)
+    proxy._active_conns = 1
+
+    proxy.reap_idle()
+
+    assert not [c for c in proxy.calls if c[0] == "POST"]
+
+
+def test_a_failing_suspend_call_does_not_take_the_reaper_down(proxy, monkeypatch):
+    _idle(proxy, monkeypatch)
+
+    def _refuse(method, path):
+        if method == "POST":
+            raise proxy.urllib.error.URLError("compute api unreachable")
+        return {"status": "RUNNING", "lastStartTimestamp": "2026-01-01T00:00:00+00:00"}
+
+    monkeypatch.setattr(proxy, "_compute_api", _refuse)
+
+    proxy.reap_idle()  # logged, and the next tick asks again
+
+
+def test_a_suspended_coordinator_is_resumed_and_a_stopped_one_started(proxy, monkeypatch):
+    """REQ-2006: the idle coordinator is suspended, and the Compute API refuses to start a
+    suspended instance; a deploy's or an operator's stop leaves it TERMINATED, and that is
+    started."""
+    proxy.set_status("SUSPENDED")
+    proxy.trigger_wake()
+    assert ("POST", "instances/coordinator/resume") in proxy.calls
+    assert ("POST", "instances/coordinator/start") not in proxy.calls
+
+    proxy.calls.clear()
+    _clock(monkeypatch, proxy, time.monotonic() + proxy.START_DEBOUNCE_SECONDS + 1)
+    proxy.set_status("TERMINATED")
+    proxy.trigger_wake()
+    assert ("POST", "instances/coordinator/start") in proxy.calls
+    assert ("POST", "instances/coordinator/resume") not in proxy.calls
+
+
+def test_a_box_resumed_elsewhere_is_not_suspended_again_at_once(proxy, monkeypatch):
+    """A resume leaves lastStartTimestamp at the boot before the suspend: up ten days by that, the
+    box resumed seconds ago (by a deploy or an operator) would be suspended on the next tick. It
+    came up at its resume."""
+    _clock(monkeypatch, proxy, 100_000.0)
+    proxy._last_activity = 0.0
+    proxy._active_conns = 0
+    proxy._last_start_call = 0.0
+    proxy.set_uptime(10 * 24 * 3600.0)
+    proxy.set_resumed(30.0)
+
+    assert proxy.idle_stop_due() is None
+
+    proxy.set_resumed(proxy.IDLE_STOP_SECONDS + 60)
+    assert proxy.idle_stop_due() == pytest.approx(proxy.IDLE_STOP_SECONDS + 60, abs=5)
+
+
+def test_a_raw_client_held_through_a_suspend_still_wakes_the_coordinator(proxy, monkeypatch):
+    """A hit that found the coordinator SUSPENDING could not resume it. The held client asks
+    again (debounced) while it waits, so the coordinator is resumed once it is down."""
+    statuses = iter(["SUSPENDING", "SUSPENDED", "RUNNING"])
+    accepted = iter([None, None, object()])
+    woke: list[str] = []
+
+    def _trigger():
+        status = next(statuses)
+        woke.append(status)
+        if proxy.wake_verb(status) is not None:
+            proxy.calls.append(("POST", f"instances/coordinator/{proxy.wake_verb(status)}"))
+
+    spliced: list[object] = []
+    monkeypatch.setattr(proxy, "trigger_wake", _trigger)
+    monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: next(accepted))
+    monkeypatch.setattr(proxy, "_splice", lambda c, b, a: spliced.append(b))
+    monkeypatch.setattr(proxy.time, "sleep", lambda s: None)
+
+    proxy._handle(_FakeClient(), 5432, "10.9.0.4")
+
+    assert woke == ["SUSPENDING", "SUSPENDED", "RUNNING"]
+    assert ("POST", "instances/coordinator/resume") in proxy.calls
+    assert len(spliced) == 1
 
 
 def test_the_idle_window_comes_from_the_configured_minutes(proxy):

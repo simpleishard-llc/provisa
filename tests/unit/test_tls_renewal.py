@@ -279,3 +279,18 @@ def test_the_settings_each_vm_is_given_can_be_read_back_by_the_sync(tmp_path, lo
     )
     assert read.returncode == 0, read.stderr
     assert read.stdout == _hcl_string(block, "restart")
+
+
+def test_a_vm_resumed_from_a_suspend_syncs_its_certificate_at_once():
+    """REQ-2006: the idle coordinator and sandbox VM are suspended, not stopped. A resume runs no
+    boot, and the hourly timer counts only the time the VM ran, so a renewal stored while it slept
+    would wait up to an hour after the resume; a unit wanted by suspend.target runs the sync as the
+    VM resumes."""
+    template = (_TF / "tls" / "install-sync.sh.tftpl").read_text()
+    unit = template.split("/etc/systemd/system/provisa-tls-sync-resume.service <<'UNIT'\n", 1)[1]
+    unit = unit.split("UNIT\n", 1)[0]
+    assert "After=suspend.target" in unit
+    assert "WantedBy=suspend.target" in unit
+    assert "ExecStart=/usr/local/bin/provisa-tls-sync\n" in unit  # not --boot: it restarts
+    enabled = re.search(r"^systemctl enable (.+)$", template, re.M)
+    assert enabled is not None and "provisa-tls-sync-resume.service" in enabled.group(1).split()

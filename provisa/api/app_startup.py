@@ -208,6 +208,21 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
             name="replica-hot",
         )
 
+    # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
+    # and drops its control-plane pools then, so no request waits on a connection that died while
+    # the VM slept.
+    from provisa import vm_resume
+
+    def _control_plane_engines() -> list:
+        engines = [] if state.admin_db is None else [state.admin_db.engine]
+        if state.tenant_engine is not None:
+            engines.append(state.tenant_engine)
+        return engines
+
+    state._resume_watch_task = spawn_long_lived(
+        vm_resume.watch(vm_resume.Reconnect(_control_plane_engines)), name="resume-watch"
+    )
+
     # REQ-1926: every worker keeps its own sessions' temporary-table schemas alive in the state of
     # their org environment, and drops the ones a session that is gone left in a store.
     from provisa.pgwire.temp_keeper import keep as _keep_temp_tables

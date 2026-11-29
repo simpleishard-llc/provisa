@@ -504,7 +504,8 @@ def test_every_cloud_deploy_refreshes_the_demo_stores_sync():
 
 def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     """With the sandbox tier on a VM of its own (terraform/gcp-saas/sandbox.tf), every deploy
-    that pushes the app pushes the same tree there, starting a stopped VM for it."""
+    that pushes the app pushes the same tree there, waking the VM for it: resumed when its idle
+    suspend left it SUSPENDED, started when stopped (REQ-2006)."""
     import re
     from pathlib import Path
 
@@ -513,7 +514,11 @@ def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     deploy = (scripts / "cloud-node-lib.sh").read_text() + (scripts / "deploy-cloud.sh").read_text()
     body = deploy[deploy.index("deploy_sandbox_vm() {") :]
     body = body[: body.index("\n}\n")]
-    assert 'gcloud compute instances start "$SANDBOX_NODE"' in body
+    assert 'wake_instance "$SANDBOX_NODE" "$status"' in body
+    wake = deploy[deploy.index("wake_instance() {") :]
+    wake = wake[: wake.index("\n}\n")]
+    assert 'SUSPENDED) gcloud compute instances resume "$name"' in wake
+    assert 'TERMINATED|STOPPED) gcloud compute instances start "$name"' in wake
     assert 'NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1' in body
     for step in ("push_demo_stores", "push_overlay", "push_api", "push_cfg", "restart"):
         assert step in body, step
