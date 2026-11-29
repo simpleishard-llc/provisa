@@ -88,6 +88,7 @@ function table(
     alias: null,
     sqlSchema: null,
     sqlName: null,
+    rootFields: { selectByPk: null, selectAggregate: null },
     description: null,
     registeredAt: "2026-11-01T00:00:00+00:00",
     cacheTtl: 60,
