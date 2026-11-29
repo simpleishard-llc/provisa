@@ -3099,6 +3099,8 @@ async def _code_columns(source_id: str, function: str) -> list[AvailableColumnTy
             path=c["path"],
             native_filter_type=c["native_filter_type"],
             native_filter_required=c["native_filter_required"],
+            # REQ-2192: the code's declared key (``@key``) marks its columns.
+            is_primary_key=c["is_primary_key"],
         )
         for c in suggested or []
     ]

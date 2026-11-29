@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI or remote GraphQL source
-whose code is Provisa's own.
+"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL or OData
+(REQ-2192, amended 2026-11-29) source whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -26,10 +26,12 @@ mapping's and its brand's, and the version each operation's calls carry its bran
 as api_source.loader derives them for an ApiSource); a
 remote GraphQL source's endpoint is its ``path``, its schema the one the endpoint answers
 introspection with, its auth, namespace and field overrides the mapping's, and its mapping limits
-the deployment's (``graphql_remote`` settings).
+the deployment's (``graphql_remote`` settings); an OData source's URI is its ``path``,
+interpreted against its service's $metadata, its auth the mapping's and its capability settings
+the mapping's where kept, else seeded from $metadata (provisa/odata_source/code_source.py).
 """
 
-# Requirements: REQ-2267, REQ-1874
+# Requirements: REQ-2267, REQ-1874, REQ-2192
 from __future__ import annotations
 
 import importlib
@@ -199,6 +201,25 @@ async def _graphql_config(path: str, mapping: dict, limits: Any) -> dict:
     return config
 
 
+async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
+    """REQ-2192: an OData source's configuration: its URI interpreted against its service's
+    $metadata (read with the credential the reference names, read now), its capability settings
+    seeded where the mapping keeps none for a table, and its auth."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
+    from provisa.odata_source.code_source import configuration, declared_secrets, interpret
+
+    auth = mapping.get("auth")
+    declared_secrets(source_id, auth)  # a literal refused before any call
+    called = auth
+    field = None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
+    if auth and field is not None:
+        called = {**auth, field: await resolved_credential(auth[field])}
+    interpreted = await interpret(await resolved_credential(path), called)
+    # A source saved for the first time keeps no capability settings yet: each is seeded.
+    return configuration(source_id, interpreted, auth, mapping.get("capabilities") or {})
+
+
 async def write(
     source_id: str, source_type: str, mapping: dict, path: str | None, ctx: Context, limits: Any
 ) -> None:
@@ -213,7 +234,7 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + ("spec is" if source_type == "openapi" else "endpoint is"),
+            + {"openapi": "spec is", "odata": "service is"}.get(source_type, "endpoint is"),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)
@@ -222,6 +243,14 @@ async def write(
         if source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             _openapi_code(directory, source_id, path, mapping)
+        elif source_type == "odata":
+            from provisa.odata_source.code_source import write_code as write_odata
+
+            config = await _odata_config(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
+            write_odata(directory, source_id, config)
+            # REQ-2192: the capability settings are kept in the model, a steward's prevailing.
+            mapping["capabilities"] = config["capabilities"]
         else:
             config = await _graphql_config(path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)
