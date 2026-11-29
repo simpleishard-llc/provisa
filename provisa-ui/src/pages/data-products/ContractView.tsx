@@ -147,7 +147,7 @@ function useExamples(
   acting: string | null,
   sparql: boolean,
 ): Record<string, ExampleLink | null> {
-  const sparqlLink = useSparqlExample(tableId, acting, sparql);
+  const sparqlLink = useSparqlExample({ id: tableId, ...table }, reader, acting, sparql);
   const sql = sqlExample(table);
   const rest = restExample(reader, table);
   return {

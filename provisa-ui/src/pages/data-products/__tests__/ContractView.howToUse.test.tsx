@@ -67,7 +67,7 @@ const VOCABULARY: SparqlVocabulary = {
     {
       iri: "https://example.com/sales/orders",
       kind: "table",
-      labels: ["Sales:Orders"],
+      labels: ["SalesOrders"],
       parameterized: false,
       parameterized_labels: [],
       superclasses: [],
@@ -77,7 +77,6 @@ const VOCABULARY: SparqlVocabulary = {
   edges: [],
   concepts: [],
 };
-const GRAPH = { node_labels: [{ label: "Sales:Orders", table_id: 7 }] };
 
 function Landed() {
   const { pathname, state } = useLocation();
@@ -120,7 +119,7 @@ beforeEach(() => {
     "fetch",
     vi.fn((url: string) =>
       Promise.resolve(
-        new Response(JSON.stringify(url === "/data/graph-schema" ? GRAPH : VOCABULARY)),
+        new Response(JSON.stringify(url === "/data/sparql/vocabulary" ? VOCABULARY : {})),
       ),
     ),
   );
@@ -248,13 +247,21 @@ describe("a role that can read the table", () => {
     expect(link("pgwire")).toBeInTheDocument();
   });
 
+  it("finds the table's class by its node key, not its Cypher label", async () => {
+    // The vocabulary labels classes by node key (SalesOrders), which differs from the table's
+    // Cypher label (Sales:Orders).
+    show(["analyst"]);
+    await waitFor(() => expect(link("sparql")).toBeInTheDocument());
+    expect(landing("sparql").state.query).toContain("?s a sales:orders");
+  });
+
   it("leaves SPARQL without a link when the role's vocabulary has no class for the table", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(new Response("{}", { status: 403 }))),
     );
     show(["analyst"]);
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(link("sparql")).toBeNull();
   });
 });
@@ -309,10 +316,13 @@ describe("what How to use reads from a contract", () => {
   });
 
   it("builds a table's SPARQL example only from a class of its own", () => {
-    expect(sparqlQueryOf(7, GRAPH, VOCABULARY)).toContain("?s a sales:orders");
-    expect(sparqlQueryOf(8, GRAPH, VOCABULARY)).toBeNull();
+    const orders = { id: 7, ...TABLE };
+    expect(sparqlQueryOf(orders, READER, VOCABULARY)).toContain("?s a sales:orders");
+    expect(sparqlQueryOf({ ...orders, tableName: "returns" }, READER, VOCABULARY)).toBeNull();
     const classes = VOCABULARY.classes.map((c) => ({ ...c, parameterized: true }));
-    expect(sparqlQueryOf(7, GRAPH, { ...VOCABULARY, classes })).toBeNull();
+    expect(sparqlQueryOf(orders, READER, { ...VOCABULARY, classes })).toBeNull();
+    const byLabel = VOCABULARY.classes.map((c) => ({ ...c, labels: ["Sales:Orders"] }));
+    expect(sparqlQueryOf(orders, READER, { ...VOCABULARY, classes: byLabel })).toBeNull();
   });
 
   it("has no example on a surface the role's schema does not name", () => {

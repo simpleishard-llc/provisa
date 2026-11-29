@@ -92,7 +92,7 @@ function nodeKeyOf(tb: RelationshipQueryTable, reader: MetaReader): string | nul
 }
 
 /** The vocabulary's own class of the table; null when it serves none to the role. */
-function tableClassOf(
+export function tableClassOf(
   tb: RelationshipQueryTable,
   reader: MetaReader,
   vocabulary: SparqlVocabulary,

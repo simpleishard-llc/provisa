@@ -9,57 +9,55 @@
 // permission from the copyright holder.
 
 // REQ-2158: a table's example on the SPARQL page: the query its class's pill runs there. The class
-// is the role's own: the graph schema names the table's node label and the vocabulary the class that
-// types it. A table with no class, or one read by arguments, has no example.
+// is the role's own: the vocabulary's table class whose labels name the table's node key
+// (tableQueries tableClassOf). A table with no class, or one read by arguments, has no example.
 
 import { useEffect, useState } from "react";
+import type { MetaReader } from "../../api/metaGraph";
 import { pillQuery, type SparqlVocabulary } from "../../components/graph/sparql";
+import type { RelationshipQueryTable } from "../../components/relationships/relationshipQueries";
+import { tableClassOf } from "../../components/relationships/tableQueries";
 import type { ExampleLink } from "./tableExamples";
 
-/** The role's documents an example is read from; a refusal leaves the table with no example. */
-async function read<T>(url: string, role: string): Promise<T> {
-  const resp = await fetch(url, { headers: { "X-Provisa-Role": role } });
+/** The role's vocabulary an example is read from; a refusal leaves the table with no example. */
+async function readVocabulary(role: string): Promise<SparqlVocabulary> {
+  const resp = await fetch("/data/sparql/vocabulary", { headers: { "X-Provisa-Role": role } });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return (await resp.json()) as T;
-}
-
-interface GraphSchema {
-  node_labels?: { label: string; table_id: number }[];
+  return (await resp.json()) as SparqlVocabulary;
 }
 
 export function sparqlQueryOf(
-  tableId: number,
-  schema: GraphSchema,
+  table: RelationshipQueryTable,
+  reader: MetaReader,
   vocabulary: SparqlVocabulary,
 ): string | null {
-  const label = schema.node_labels?.find((n) => Number(n.table_id) === tableId)?.label;
-  const cls = vocabulary.classes.find(
-    (c) =>
-      c.kind === "table" && !c.parameterized && label !== undefined && c.labels.includes(label),
-  );
-  return cls ? pillQuery({ kind: "class", iri: cls.iri }, vocabulary) : null;
+  const own = tableClassOf(table, reader, vocabulary);
+  const cls = own && vocabulary.classes.find((c) => c.iri === own.iri);
+  return cls && !cls.parameterized ? pillQuery({ kind: "class", iri: cls.iri }, vocabulary) : null;
 }
 
-/** The SPARQL example of table ``tableId`` for ``role``; null until read, and while not ``wanted``. */
+/** The SPARQL example of ``table`` for ``role``, whose schema ``reader`` holds; null until read,
+ * and while not ``wanted``. */
 export function useSparqlExample(
-  tableId: number,
+  table: RelationshipQueryTable,
+  reader: MetaReader | null,
   role: string | null,
   wanted: boolean,
 ): ExampleLink | null {
   const [query, setQuery] = useState<string | null>(null);
+  const { id, domainId, tableName, alias } = table;
   useEffect(() => {
-    if (!wanted || !role) return;
+    if (!wanted || !role || !reader) return;
     let cancelled = false;
-    Promise.all([
-      read<GraphSchema>("/data/graph-schema", role),
-      read<SparqlVocabulary>("/data/sparql/vocabulary", role),
-    ]).then(
-      ([schema, vocabulary]) => !cancelled && setQuery(sparqlQueryOf(tableId, schema, vocabulary)),
+    readVocabulary(role).then(
+      (vocabulary) =>
+        !cancelled &&
+        setQuery(sparqlQueryOf({ id, domainId, tableName, alias }, reader, vocabulary)),
       () => !cancelled && setQuery(null),
     );
     return () => {
       cancelled = true;
     };
-  }, [tableId, role, wanted]);
+  }, [id, domainId, tableName, alias, reader, role, wanted]);
   return wanted && query ? { to: "/sparql", state: { query } } : null;
 }
