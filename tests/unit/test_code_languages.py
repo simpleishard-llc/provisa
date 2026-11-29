@@ -32,7 +32,9 @@ def _code(kind: str) -> dict:
 
 def test_every_code_source_type_is_a_language_of_the_table_and_a_source_type():
     # REQ-2225: spark, a built-in source type run by the Spark host on the pinned CPython.
-    assert CODE_SOURCE_TYPES == {"node", "python", "go", "rust", "spark"} == CODE_SOURCES
+    assert set(LANGUAGES) == {"node", "python", "go", "rust", "spark"}
+    # REQ-2192 (amended 2026-11-29): odata, served only by its built-in code (Python's).
+    assert CODE_SOURCE_TYPES == set(LANGUAGES) | {"odata"} == CODE_SOURCES
     for source_type in CODE_SOURCE_TYPES:
         assert SourceType(source_type).value == source_type
         assert contract_for(source_type) is not None
