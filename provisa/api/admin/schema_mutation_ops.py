@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import delete, select, update
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
-from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     file_source_mtimes,
@@ -622,13 +622,11 @@ async def register_table(
                 if _conflict:
                     raise TableSaveRefused(MutationResult(success=False, message=_conflict))
                 if input.source_id == DERIVED_SOURCE_ID:
-                    from provisa.api.app import state
-
                     await _conn.upsert(
                         sources,
                         {
                             "id": DERIVED_SOURCE_ID,
-                            "type": state.federation_engine.name,
+                            "type": SourceType.derived.value,  # REQ-2251
                             "description": "Provisa-managed virtual views — cross-source SQL views defined and published by the data team as governed data products",
                         },
                         index_elements=["id"],

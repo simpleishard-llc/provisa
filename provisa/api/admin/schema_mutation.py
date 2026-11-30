@@ -3369,6 +3369,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.core.repositories import source as _source_repo
         from provisa.api.admin._connector_values import settle_on_create
 
+        # REQ-2251: a type Provisa seeds the one source of is never registered.
+        from provisa.core.source_type_descriptor import seeded_type_refusal
+
+        _seeded = seeded_type_refusal(input.type)
+        if _seeded is not None:
+            return MutationResult(
+                success=False,
+                message=_seeded,
+                code="schema.source_type_seeded",
+                params={"type": input.type},
+            )
+
         # REQ-2221: first, so every rule below judges the values the source will have.
         _connector_refusal = await settle_on_create(input)
         if _connector_refusal is not None:
