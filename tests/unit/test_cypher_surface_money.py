@@ -1,0 +1,129 @@
+"""REQ-2171: money in a Cypher answer, per client surface.
+
+Cypher over HTTP is a JSON surface: a money RETURN column and a money property of a returned node
+are JSON numbers, typed by registered column metadata (the statement's result shape, the label's
+registered columns), never by the value. Bolt and Flight are not JSON surfaces; REQ-2171 states
+no money encoding for them, so their tests record what they answer: REQ-1961's sized-numeric
+string of exact digits for a Decimal money value.
+"""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+
+
+from provisa.executor.result import QueryResult
+from provisa.gql.translator_types import GraphVarKind
+
+# A node as an engine hands it back decoded (a map, not JSON text): its money a Decimal.
+_NODE = {
+    "id": "1",
+    "label": "Order",
+    "tableLabel": "Order",
+    "properties": {"price": Decimal("12.34"), "total": 5.6, "name": "a"},
+}
+# The same node as JSON text (JSON_OBJECT), the form the engines hand back: money a JSON number.
+_NODE_TEXT = '{"id": "1", "label": "Order", "tableLabel": "Order", "properties": {"price": 12.34}}'
+
+
+def _label_map() -> SimpleNamespace:
+    nm = SimpleNamespace(
+        label="Order",
+        table_id=7,
+        physical_properties={"price": "price", "total": "total", "name": "name"},
+    )
+    return SimpleNamespace(nodes={"Order": nm})
+
+
+def _plan(shape: list[tuple[str, str]] | None) -> SimpleNamespace:
+    async def _shape() -> list[tuple[str, str]] | None:
+        return shape
+
+    return SimpleNamespace(result_shape=None if shape is None else _shape)
+
+
+async def _http_rows(result: QueryResult, plan: SimpleNamespace, graph_vars: dict) -> list:
+    """The rows Cypher over HTTP writes for ``result``, as the client parses them."""
+    from provisa.api.rest.cypher_router import PlannedRead, _answered_rows, _json_bytes
+
+    planned = PlannedRead(
+        plan, graph_vars, [], False, _label_map(), None, frozenset({(7, "price")})
+    )
+    answered = await _answered_rows(result, planned, True, SimpleNamespace())
+    assert isinstance(answered, tuple), answered
+    return json.loads(_json_bytes(answered[1]))
+
+
+async def test_a_money_return_column_is_a_number_in_cypher_http():
+    # REQ-2171: typed by the governed statement's result shape.
+    result = QueryResult(
+        rows=[(Decimal("12.34"), Decimal("5.60"))], column_names=["price", "amount"]
+    )
+    rows = await _http_rows(result, _plan([("price", "money"), ("amount", "numeric")]), {})
+    assert rows == [{"price": 12.34, "amount": "5.60"}]
+
+
+async def test_a_money_column_the_engine_types_money_is_a_number_in_cypher_http():
+    # REQ-2171: no result shape; the engine's own column type names money.
+    result = QueryResult(rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"])
+    rows = await _http_rows(result, _plan(None), {})
+    assert rows == [{"price": 12.34}]
+
+
+async def test_a_money_property_of_a_returned_node_is_a_number_in_cypher_http():
+    # REQ-2171: typed by the label's registered column, not the value (total is not money).
+    node = dict(_NODE, properties=dict(_NODE["properties"]))
+    result = QueryResult(rows=[(node,)], column_names=["o"])
+    rows = await _http_rows(result, _plan(None), {"o": GraphVarKind.NODE})
+    assert rows[0]["o"]["properties"] == {"price": 12.34, "total": 5.6, "name": "a"}
+
+
+async def test_a_money_property_of_a_node_as_json_text_is_a_number_in_cypher_http():
+    # REQ-2171: a node the engine writes as JSON text carries money as a JSON number already.
+    result = QueryResult(rows=[(_NODE_TEXT,)], column_names=["o"])
+    rows = await _http_rows(result, _plan(None), {"o": GraphVarKind.NODE})
+    assert rows[0]["o"]["properties"] == {"price": 12.34}
+
+
+async def test_a_money_property_of_a_relationship_end_is_a_number_in_cypher_http():
+    # REQ-2171: an edge's end nodes carry their properties; each is typed by its label.
+    edge = {
+        "identity": "r1",
+        "type": "PLACED",
+        "properties": {},
+        "startNode": {"id": "c1", "label": "Customer", "tableLabel": "Customer", "properties": {}},
+        "endNode": dict(_NODE, properties=dict(_NODE["properties"])),
+    }
+    result = QueryResult(rows=[(edge,)], column_names=["r"])
+    rows = await _http_rows(result, _plan(None), {"r": GraphVarKind.EDGE})
+    assert rows[0]["r"]["endNode"]["properties"]["price"] == 12.34
+
+
+def test_bolt_sends_a_money_value_as_the_string_of_its_digits():
+    # REQ-2171 states no Bolt encoding for money; REQ-1961 sends a Decimal as its exact digits.
+    from provisa.bolt.packstream import pack, unpack
+    from provisa.gql.assembler import assemble_rows, to_serializable
+
+    raw = [{"price": Decimal("12.34"), "o": dict(_NODE, properties=dict(_NODE["properties"]))}]
+    row = to_serializable(assemble_rows(raw, {"o": GraphVarKind.NODE})[0], keep_values=True)
+    assert unpack(pack(row["price"])) == "12.34"
+    assert unpack(pack(row["o"]["properties"]["price"])) == "12.34"
+
+
+def test_flight_answers_a_money_value_as_the_string_of_its_digits(monkeypatch):
+    # REQ-2171 states no Flight encoding for money; the Cypher stream writes a Decimal as its
+    # exact digits (a utf8 column), and a node as its JSON text, its money the number the
+    # engine's JSON held.
+    from provisa.api.flight import server
+
+    captured = {}
+    monkeypatch.setattr(server, "record_batch_stream", lambda t, w: captured.setdefault("t", t))
+    raw = [{"price": Decimal("12.34"), "o": _NODE_TEXT}]
+    server.ProvisaFlightServer._cypher_stream(raw, {"o": GraphVarKind.NODE}, [])
+    table = captured["t"]
+    assert str(table.schema.field("price").type) == "string"
+    assert table.column("price").to_pylist() == ["12.34"]
+    node = json.loads(table.column("o").to_pylist()[0])
+    assert node["properties"]["price"] == 12.34

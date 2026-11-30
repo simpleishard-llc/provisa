@@ -253,8 +253,13 @@ async def _execute_multi_call(
 
     combined = take_overrun(combined)
 
+    from provisa.api.rest.cypher_money import number_graph_values, number_properties
+
+    numbered = number_properties(label_map, ctx.number_columns)  # REQ-2171
     try:
-        assembled = assemble_rows(combined, merged_graph_vars)
+        assembled = [
+            number_graph_values(r, numbered) for r in assemble_rows(combined, merged_graph_vars)
+        ]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -489,11 +494,16 @@ def _serialize_rows(
     assemble_rows: Any,
     to_serializable: Any,
     columns_of_none: list[str],
+    *,
+    numbered: dict[str, frozenset[str]],
 ) -> tuple[list[str], list] | Response:
     """Assemble and serialize rows. Returns (columns, serializable_rows) or error Response;
-    ``columns_of_none`` names the columns where there are no rows."""
+    ``columns_of_none`` names the columns where there are no rows; ``numbered``, each node label's
+    number-declared properties (REQ-2171: written as numbers)."""
+    from provisa.api.rest.cypher_money import number_graph_values
+
     try:
-        assembled = assemble_rows(rows, graph_vars)
+        assembled = [number_graph_values(r, numbered) for r in assemble_rows(rows, graph_vars)]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -813,6 +823,9 @@ class PlannedRead:
     involved: bool
     label_map: Any
     temp: Any
+    #: REQ-2171: the role's number-declared registered columns (CompilationContext.number_columns),
+    #: by which a returned node's money properties are written as numbers.
+    number_columns: frozenset[tuple[int, str]]
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -996,7 +1009,9 @@ async def planned_read(  # REQ-345, REQ-2222
     )
     if isinstance(plan, Response):
         return plan
-    return PlannedRead(plan, graph_vars, drawn, involved, label_map, temp)
+    return PlannedRead(
+        plan, graph_vars, drawn, involved, label_map, temp, frozenset(ctx.number_columns)
+    )
 
 
 def _not_explainable(why: str) -> Response:
@@ -1092,13 +1107,21 @@ async def _answered_rows(
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
+    from provisa.api.rest.cypher_money import money_rows, number_properties
+
     graph_vars, involved = planned.graph_vars, planned.involved
     label_map, temp = planned.label_map, planned.temp
-    rows = take_overrun(_dict_rows(_executed))
+    # REQ-2171: a money column is its number, typed by the statement's result shape.
+    rows = take_overrun(await money_rows(_executed, planned.plan.result_shape))
 
     # Assemble & serialize
     _ser_result = _serialize_rows(
-        rows, graph_vars, assemble_rows, to_serializable, _answered_columns(_executed)
+        rows,
+        graph_vars,
+        assemble_rows,
+        to_serializable,
+        _answered_columns(_executed),
+        numbered=number_properties(label_map, planned.number_columns),
     )
     if isinstance(_ser_result, Response):
         return _ser_result
