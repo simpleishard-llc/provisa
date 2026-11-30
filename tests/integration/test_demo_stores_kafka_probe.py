@@ -31,7 +31,8 @@ pytestmark = [pytest.mark.integration]
 
 _REPO = Path(__file__).resolve().parents[2]
 _IMAGE = "confluentinc/cp-kafka:7.6.0"
-_CLUSTER_ID = "a2Fma2EtcHJvYmUtdGVzdDE"
+# 22 chars: unpadded url-safe base64 of 16 bytes, the form kafka-storage format requires.
+_CLUSTER_ID = "a2Fma2EtcHJvYmUtdGVzdA"
 _READY_S = 180
 
 
