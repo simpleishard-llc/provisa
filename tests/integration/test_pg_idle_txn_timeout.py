@@ -21,7 +21,7 @@ import time
 import pytest
 import sqlalchemy as sa
 
-from provisa.core.database import create_engine_from_url, pg_engine
+from provisa.core.database import create_engine_from_url, pg_engine, set_role_idle_txn_timeout
 
 pytestmark = [pytest.mark.integration]
 
@@ -58,5 +58,36 @@ def test_session_idle_in_transaction_is_terminated(docker_postgres):
         with pytest.raises(sa.exc.DBAPIError):
             conn.execute(sa.text("SELECT 1"))
         conn.close()
+    finally:
+        engine.dispose()
+
+
+def _plain_session_setting(pg) -> str:
+    """A session opened with NO client startup option, as PgBouncer opens its server connections."""
+    engine = sa.create_engine(_url(pg), poolclass=sa.pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            return conn.execute(sa.text("SHOW idle_in_transaction_session_timeout")).scalar()
+    finally:
+        engine.dispose()
+
+
+def test_server_side_default_binds_a_session_without_client_options(docker_postgres):
+    # REQ-2006: a store behind PgBouncer gets the timeout from the role, not from `options`.
+    set_role_idle_txn_timeout(_url(docker_postgres))
+    assert _plain_session_setting(docker_postgres) == "1min"
+
+
+def test_pgbouncer_flagged_store_session_reports_one_minute(docker_postgres):
+    # The server itself stands in for PgBouncer: the engine sends no startup option.
+    direct = f"{docker_postgres['host']}:{docker_postgres['port']}"
+    engine = create_engine_from_url(_url(docker_postgres) + f"?use_pgbouncer=true&direct={direct}")
+    try:
+        set_role_idle_txn_timeout(engine)
+        engine.dispose()  # pooled connections opened before the role setting do not carry it
+        with engine.connect() as conn:
+            assert (
+                conn.execute(sa.text("SHOW idle_in_transaction_session_timeout")).scalar() == "1min"
+            )
     finally:
         engine.dispose()

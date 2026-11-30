@@ -60,3 +60,27 @@ def test_pgbouncer_store_gets_no_startup_option():
 def test_create_engine_from_url_applies_it():
     engine = create_engine_from_url(URL)
     assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
+
+
+def test_set_role_idle_txn_timeout_alters_the_role_on_the_server(monkeypatch):
+    from contextlib import contextmanager
+
+    from provisa.core import database
+
+    seen = []
+
+    class Conn:
+        def execute(self, stmt):
+            seen.append(str(stmt))
+
+    @contextmanager
+    def fake_lock_connection(source):
+        seen.append(("direct", source))
+        yield Conn()
+
+    monkeypatch.setattr(database, "control_plane_lock_connection", fake_lock_connection)
+    database.set_role_idle_txn_timeout(URL)
+    assert seen == [
+        ("direct", URL),
+        "ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = 60000",
+    ]
