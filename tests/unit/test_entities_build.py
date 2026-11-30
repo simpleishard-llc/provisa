@@ -234,3 +234,43 @@ def test_every_statement_reaches_trino_through_provisas_transpiler():
     sql = refresh_statements(entity, [CRM], [], TARGETS, now="2026-11-30 10:00:00", dialect="trino")
     assert all("'g'" not in s for s in sql)
     assert any("REGEXP_REPLACE" in s.upper() for s in sql)
+
+
+def test_most_recent_survivorship_picks_the_spelling_seen_last_where_sources_date_their_rows(con):
+    # REQ-2281 (amended 2026-11-30): built when a source declares the column that dates its rows.
+    con.execute("ALTER TABLE customers ADD COLUMN updated_at TIMESTAMP")
+    con.execute("UPDATE customers SET updated_at = TIMESTAMP '2026-01-01 00:00:00'")
+    con.execute("ALTER TABLE accounts ADD COLUMN updated_at TIMESTAMP")
+    con.execute("UPDATE accounts SET updated_at = TIMESTAMP '2026-06-01 00:00:00'")
+    dated = [
+        SourceColumn(
+            domain_id=s.domain_id,
+            table_name=s.table_name,
+            table_ref=s.table_ref,
+            column_name=s.column_name,
+            dating_column="updated_at",
+        )
+        for s in (CRM, BILLING)
+    ]
+    entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_recent")
+    _refresh(con, at="2026-11-30 10:00:00", entity=entity, sources=dated)
+    # accounts dated its bob@x.com later than customers its Bob@X.com.
+    assert _hub(con)[0][2] == "bob@x.com"
+    con.execute("UPDATE customers SET updated_at = TIMESTAMP '2026-09-01 00:00:00'")
+    _refresh(con, at="2026-11-30 11:00:00", entity=entity, sources=dated)
+    assert _hub(con)[0][2] == "Bob@X.com"
+
+
+def test_most_recent_ranks_an_undated_source_after_every_dated_one(con):
+    con.execute("ALTER TABLE accounts ADD COLUMN updated_at TIMESTAMP")
+    con.execute("UPDATE accounts SET updated_at = TIMESTAMP '2020-01-01 00:00:00'")
+    billing = SourceColumn(
+        domain_id="billing",
+        table_name="accounts",
+        table_ref='"accounts"',
+        column_name="email",
+        dating_column="updated_at",
+    )
+    entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_recent")
+    _refresh(con, at="2026-11-30 10:00:00", entity=entity, sources=[CRM, billing])
+    assert _hub(con)[0][2] == "bob@x.com"

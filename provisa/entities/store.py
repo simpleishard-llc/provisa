@@ -364,7 +364,8 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
 
 async def declared_columns(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every column tagged ``entity:<name>`` (of entity ``name``, or of every entity): its entity,
-    its table's id, registered name, source, schema and domain, and the column."""
+    its table's id, registered name, source, schema and domain, the column that dates its rows
+    (``watermark_column``, None where it declares none), and the column."""
     from provisa.core.schema_org import registered_tables, tag_assignments
 
     stmt = (
@@ -376,6 +377,8 @@ async def declared_columns(conn: "Connection", name: str | None = None) -> list[
             registered_tables.c.source_id,
             registered_tables.c.schema_name,
             registered_tables.c.domain_id,
+            # REQ-2281 (amended 2026-11-30): the column that dates the table's rows, if declared.
+            registered_tables.c.watermark_column,
         )
         .join(registered_tables, tag_assignments.c.table_id == registered_tables.c.id)
         .where(

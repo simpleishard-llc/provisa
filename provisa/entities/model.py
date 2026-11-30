@@ -42,9 +42,11 @@ ENTITY_TAG = "entity"
 DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 
 #: REQ-2281: how the hub's canonical value is chosen among the values that resolve to one key: the
-#: value from a record of the entity (a table whose tagged column is unique) first, or the most
-#: complete (longest) value.
-SURVIVORSHIP: frozenset[str] = frozenset({"preferred_source", "most_complete"})
+#: value from a record of the entity (a table whose tagged column is unique) first, the most
+#: complete (longest) value, or the most recent: the value whose rows were dated last, where a
+#: source declares the column that dates its rows (amended 2026-11-30); a value from a source that
+#: declares none ranks after every dated one.
+SURVIVORSHIP: frozenset[str] = frozenset({"preferred_source", "most_complete", "most_recent"})
 
 
 def entity_tag_id(name: str) -> str:

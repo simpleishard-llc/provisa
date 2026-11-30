@@ -88,6 +88,7 @@ async def load_plans(
                     table_ref=await table_ref(c),
                     column_name=c["column_name"],
                     column_rules=tuple(rules.get((c["table_name"], c["column_name"]), [])),
+                    dating_column=c["watermark_column"],
                 ),
             )
             for c in columns

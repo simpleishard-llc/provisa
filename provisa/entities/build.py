@@ -45,14 +45,16 @@ from provisa.entities.normalize import effective_rules, normalize_sql
 @dataclass(frozen=True)
 class SourceColumn:
     """A column tagged ``entity:<name>``: its domain, its registered table name (what links
-    record), the SQL reference that reads the table on the serving engine, its column and the
-    formatting rules it adds."""
+    record), the SQL reference that reads the table on the serving engine, its column, the
+    formatting rules it adds, and the column that dates its table's rows when the table declares
+    one (its watermark column, REQ-260): what most-recent survivorship ranks by."""
 
     domain_id: str
     table_name: str
     table_ref: str
     column_name: str
     column_rules: tuple[str, ...] = ()
+    dating_column: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,8 @@ LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("norm_value", "TEXT"),
     ("score", "DOUBLE PRECISION"),
     ("preferred", "BOOLEAN"),
+    # When the value's rows were dated last, where its table dates its rows; else NULL.
+    ("seen_at", "TIMESTAMP"),
 )
 HUB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
@@ -151,6 +155,21 @@ def _link_exclusion(source: SourceColumn, exclusions: list[Exclusion]) -> str:
     return " OR ".join(parts)
 
 
+def _distinct_values(source: SourceColumn) -> str:
+    """Each distinct value of ``source``'s column as text, with when its rows were dated last."""
+    column = _ident(source.column_name)
+    raw = f"CAST({column} AS TEXT)"
+    if source.dating_column is None:
+        return (
+            f"SELECT DISTINCT {raw} AS raw, CAST(NULL AS TIMESTAMP) AS seen_at "
+            f"FROM {source.table_ref}"
+        )
+    return (
+        f"SELECT {raw} AS raw, CAST(MAX({_ident(source.dating_column)}) AS TIMESTAMP) AS seen_at "
+        f"FROM {source.table_ref} GROUP BY {raw}"
+    )
+
+
 def _source_links(entity: Entity, source: SourceColumn, exclusions: list[Exclusion]) -> str:
     column = _ident(source.column_name)
     rules = effective_rules(entity.rules, source.column_rules)
@@ -162,10 +181,10 @@ def _source_links(entity: Entity, source: SourceColumn, exclusions: list[Exclusi
         f"{_lit(source.table_name + '.' + source.column_name)} AS source_ref, "
         f"{_lit(source.table_name)} AS source_table, {_lit(source.column_name)} AS source_column, "
         "raw AS raw_value, k AS norm_value, CAST(1.0 AS DOUBLE PRECISION) AS score, "
-        "u.preferred AS preferred "
-        f"FROM (SELECT raw, {_alias_case(entity, 'n')} AS k "
-        f"FROM (SELECT raw, {normalize_sql('raw', rules)} AS n "
-        f"FROM (SELECT DISTINCT CAST({column} AS TEXT) AS raw FROM {source.table_ref}) d0) d1 "
+        "u.preferred AS preferred, seen_at "
+        f"FROM (SELECT raw, seen_at, {_alias_case(entity, 'n')} AS k "
+        f"FROM (SELECT raw, seen_at, {normalize_sql('raw', rules)} AS n "
+        f"FROM ({_distinct_values(source)}) d0) d1 "
         f"WHERE n IS NOT NULL{negatives}) v "
         f"CROSS JOIN (SELECT COUNT(DISTINCT {column}) = COUNT({column}) AS preferred "
         f"FROM {source.table_ref}) u"
@@ -225,6 +244,11 @@ def link_statements(
 
 
 def _ranking(entity: Entity) -> str:
+    if entity.survivorship == "most_recent":
+        return (
+            "seen_at DESC NULLS LAST, CASE WHEN preferred THEN 0 ELSE 1 END, "
+            "length(raw_value) DESC, raw_value"
+        )
     if entity.survivorship == "most_complete":
         return "length(raw_value) DESC, CASE WHEN preferred THEN 0 ELSE 1 END, raw_value"
     return "CASE WHEN preferred THEN 0 ELSE 1 END, length(raw_value) DESC, raw_value"
@@ -245,7 +269,7 @@ def hub_statements(
     out = [_create(hub, HUB_COLUMNS), f"DROP TABLE IF EXISTS {stage}"]
     if link_domains:
         links = " UNION ALL ".join(
-            f"SELECT hub_key, norm_value, raw_value, preferred FROM {targets.link_ref(d)} "
+            f"SELECT hub_key, norm_value, raw_value, preferred, seen_at FROM {targets.link_ref(d)} "
             f"WHERE entity = {_lit(entity.name)}"
             for d in sorted(link_domains)
         )
