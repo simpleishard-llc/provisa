@@ -171,6 +171,9 @@ tables:
   table: bought_together
   description: For each product, each other product its buyers also bought and how many of them
     did, from a Cypher query over who bought what
+  # Built into the demo's template and copied to each sandbox (REQ-2006, REQ-2031): its 16,000
+  # pairs, read from Neo4j at a sandbox's first graph step, held that step past the tour's wait.
+  cache_ttl: -1
   query_template: >-
     MATCH (p:Product)<-[:BOUGHT]-(c:Customer)-[:BOUGHT]->(o:Product)
     WHERE p <> o
