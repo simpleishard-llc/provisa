@@ -891,7 +891,10 @@ SWAGGER_UI_HTML = """\
         dom_id: "#swagger-ui",
         presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
         layout: "BaseLayout",
-        deepLinking: true,
+        // No deep links: the UI loads this page into a srcdoc frame (see swagger_ui_html), whose
+        // location is about:srcdoc, and the history entry a deep link writes on opening an
+        // operation is refused there (SecurityError on pushState).
+        deepLinking: false,
         tryItOutEnabled: true,
         requestInterceptor: (req) => {
           withIdentity(req.headers);

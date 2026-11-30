@@ -175,6 +175,9 @@ function buildMessageTemplate(
   return JSON.stringify(input, null, 2);
 }
 
+/** The rows NL's own row read returns (provisa/nl/executor.py), so the explorer runs the same read. */
+const NL_ROW_LIMIT = 20;
+
 interface GrpcHandoff {
   method: string;
   /** REQ-1159 (amended 2026-11-27): the method is a command's call (a command's Query it line),
@@ -216,13 +219,19 @@ function parseGrpcHandoff(
           include: (body?.include as string[]) ?? listArg(signature, /include=\[([^\]]*)\]/) ?? [],
         }
       : null;
+  // REQ-1929: NL "Open in gRPC" hands the call syntax alone, Query{Type}(read_mask=[...]): the row
+  // read it names is that read_mask (nested relation paths included) at NL's row limit, the
+  // request NL itself ran (provisa/nl/executor.py _execute_grpc_masked_read, limit=20).
+  const readMask = listArg(signature, /read_mask=\[([^\]]*)\]/);
+  const handedBody =
+    body ?? (readMask ? { read_mask: { paths: readMask }, limit: NL_ROW_LIMIT } : null);
   return {
     method: signature,
     command: false,
     byColumns: (body?.by as string[]) ?? listArg(signature, /\(by=\[([^\]]*)\]/),
     funcs: (body?.funcs as string[]) ?? listArg(signature, /funcs=\[([^\]]*)\]/),
     projection,
-    body,
+    body: handedBody,
     autoRun,
     seq,
   };
