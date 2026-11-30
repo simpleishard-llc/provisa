@@ -33,6 +33,12 @@ on:
         description: Publish each bundle once it is walked; false walks without publishing.
         type: boolean
         default: true
+      tests:
+        description: >-
+          demo_walk tests to run instead of the demo's visitor walk, by node id
+          (tests/integration/test_sandbox_supervised.py); empty walks the demo.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -140,12 +146,15 @@ jobs:
           PROVISA_TEST_DEMO_BUNDLES_DIR: dist/demos
           # A failed walk keeps its sandbox tier's whole server log here, uploaded below.
           PROVISA_TEST_LOG_DIR: results/walk
+          # A dispatch naming other demo_walk tests runs those instead, against this bundle.
+          TESTS: ${{ inputs.tests }}
         run: |
           bash scripts/ci/lanes/suite-prepare.sh
-          PROVISA_LANE_TESTS="tests/integration/test_sandbox_visitor_walk.py::test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it[$DEMO]" \
+          PROVISA_LANE_TESTS="${TESTS:-tests/integration/test_sandbox_visitor_walk.py::test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it[$DEMO]}" \
             uv run python scripts/ci/run_lane.py demo_walk
+      # On a failure; and on a dispatch naming its tests, whose measurements are kept there too.
       - name: Upload the walk's server log
-        if: failure()
+        if: failure() || inputs.tests != ''
         uses: actions/upload-artifact@v4
         with:
           name: walk-${{ matrix.demo }}

@@ -196,7 +196,11 @@ LANES: dict[str, Lane] = {
     # just built (PROVISA_TEST_DEMO_BUNDLES_DIR), before it is published: that job runs it with the
     # demo's node id. One test opens the demo's template, which lands its replicas first.
     "demo_walk": Lane(
-        ("tests/integration/test_sandbox_visitor_walk.py",),
+        (
+            "tests/integration/test_sandbox_visitor_walk.py",
+            # REQ-2006: the supervised tier, two demos' bundles; run by a dispatch naming it.
+            "tests/integration/test_sandbox_supervised.py",
+        ),
         "demo_walk and not requires_warehouse",
         clear_addopts=True,
         bound=DEMO_WALK_TIMEOUT_S,

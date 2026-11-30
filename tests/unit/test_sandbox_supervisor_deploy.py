@@ -148,3 +148,20 @@ def test_the_sandbox_vm_publishes_its_children_on_its_vpc_address():
     assert 'SANDBOX_PUBLISH="$(sandbox_vm_ip):8000"' in body
     bind = body.index('set_node_env PROVISA_SANDBOX_BIND_IP "${SANDBOX_PUBLISH%:*}"')
     assert bind < body.index("push_compose")
+
+
+def test_a_demo_bundles_dispatch_runs_the_supervised_walk_when_it_names_it():
+    import yaml
+
+    workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "demo-bundles.yml").read_text())
+    assert workflow[True]["workflow_dispatch"]["inputs"]["tests"]["default"] == ""
+    steps = workflow["jobs"]["bundle"]["steps"]
+    walk = next(s for s in steps if s.get("name") == "Walk the bundle as a visitor")
+    assert walk["env"]["TESTS"] == "${{ inputs.tests }}"
+    assert (
+        'PROVISA_LANE_TESTS="${TESTS:-tests/integration/test_sandbox_visitor_walk.py::'
+        in walk["run"]
+    )
+    from scripts.ci.run_lane import LANES
+
+    assert "tests/integration/test_sandbox_supervised.py" in LANES["demo_walk"].paths

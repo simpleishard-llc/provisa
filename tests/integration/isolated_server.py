@@ -188,6 +188,8 @@ class IsolatedServer:
         control_plane: str | ControlPlane = "postgres",
         materialize_store_url: str | None = None,
         app: str = "main:app",
+        factory: bool = False,
+        health: str = "/health",
         loop: str = "auto",
         env: dict[str, str] | None = None,
         auth: dict | None = None,
@@ -202,6 +204,11 @@ class IsolatedServer:
         # The ASGI app and uvicorn --loop. main:app installs uvloop itself (REQ-1867); a test that
         # needs asyncio's own loops passes tests.integration.stdlib_loop_app:app with loop=asyncio.
         self._app = app
+        # ``factory``: ``app`` names a function that returns the app (uvicorn --factory), as the
+        # sandbox machine's supervisor is started (provisa/sandbox_supervisor.py deployment_app).
+        # ``health``: the path that answers once it serves (the supervisor's is /live).
+        self._factory = factory
+        self._health = health
         self._loop = loop
         self._engine = engine
         self._await_flight = await_flight
@@ -354,6 +361,7 @@ class IsolatedServer:
                 "-m",
                 "uvicorn",
                 self._app,
+                *(["--factory"] if self._factory else []),
                 f"--loop={self._loop}",
                 "--host",
                 "127.0.0.1",
@@ -375,7 +383,7 @@ class IsolatedServer:
                     f"isolated server exited early (code {self._proc.returncode}):\n{_err[-3000:]}"
                 )
             try:
-                with urllib.request.urlopen(f"{self.base_url}/health", timeout=3):
+                with urllib.request.urlopen(f"{self.base_url}{self._health}", timeout=3):
                     break
             except Exception:
                 if time.monotonic() >= deadline:
