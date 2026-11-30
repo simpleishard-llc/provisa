@@ -139,5 +139,8 @@ def test_a_runtime_is_pointed_at_the_proxy():
         env = proxy.environment()
         assert env["HTTPS_PROXY"] == env["HTTP_PROXY"] == f"http://127.0.0.1:{proxy.port}"
         assert env["NODE_USE_ENV_PROXY"] == "1"
+        # REQ-2267 (amended 2026-11-30): Python's services module is pointed at it by name.
+        assert env["PROVISA_SERVICES_PROXY"] == env["HTTP_PROXY"]
+        assert proxy.services_environment() == {"PROVISA_SERVICES_PROXY": env["HTTP_PROXY"]}
     finally:
         proxy.stop()

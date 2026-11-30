@@ -23,10 +23,15 @@ in absolute form (Python), or through a ``CONNECT provisa-services:80`` tunnel, 
 Bun's and Deno's fetch open for a plain ``http://`` address too.
 
 The runtime is pointed at the proxy with ``HTTP_PROXY`` and ``HTTPS_PROXY`` (and Node 24's
-``NODE_USE_ENV_PROXY=1``, without which its built-in fetch ignores them).
+``NODE_USE_ENV_PROXY=1``, without which its built-in fetch ignores them), and Python's services
+module at it with ``PROVISA_SERVICES_PROXY``, which it uses for Provisa's services alone. A
+built-in code source's host (REQ-2267, amended 2026-11-30), which runs Provisa's own Python
+unsandboxed and calls its source's API directly, is given that variable only
+(:meth:`EgressProxy.services_environment`), naming a proxy whose allow-list is empty: it answers
+Provisa's services and refuses every other host.
 """
 
-# Requirements: REQ-1984, REQ-1993, REQ-885, REQ-2104
+# Requirements: REQ-1984, REQ-1993, REQ-885, REQ-2104, REQ-2267
 from __future__ import annotations
 
 import ipaddress
@@ -39,6 +44,10 @@ from collections.abc import Iterable
 from provisa.codesource import services
 
 log = logging.getLogger(__name__)
+
+#: The variable naming the proxy Python's services module sends Provisa's services calls through,
+#: and nothing else (provisa/python/services/provisa_services).
+SERVICES_PROXY_ENV = "PROVISA_SERVICES_PROXY"
 
 #: How long a proxied connection may wait to be accepted by its upstream.
 CONNECT_TIMEOUT_S = 30.0
@@ -104,9 +113,15 @@ class EgressProxy:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
+    def services_environment(self) -> dict[str, str]:
+        """What a runtime is given to send its calls to Provisa's services through the proxy,
+        and those alone."""
+        return {SERVICES_PROXY_ENV: self.url}
+
     def environment(self) -> dict[str, str]:
         """What a runtime is given to send its requests through the proxy."""
         return {
+            **self.services_environment(),
             "HTTP_PROXY": self.url,
             "HTTPS_PROXY": self.url,
             "http_proxy": self.url,
