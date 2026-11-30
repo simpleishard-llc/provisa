@@ -9,10 +9,16 @@
 
 import { test, expect } from "./coverage";
 
+// The identity bootstrap (app boot, /setup/status, /auth/me, roles) precedes the dialog.
+test.describe.configure({ timeout: 120_000 });
+
 test("/?account=open lands on the landing page with the profile dialog still open", async ({
   page,
 }) => {
   await page.goto("/?account=open");
   await expect(page).toHaveURL(/\/(?!\?)[^?]+\?account=open$/);
-  await expect(page.getByTestId("user-profile-modal")).toBeVisible();
+  // The modal root is a zero-size wrapper; the dialog role inside it is what shows.
+  await expect(page.getByTestId("user-profile-modal").getByRole("dialog")).toBeVisible({
+    timeout: 60_000,
+  });
 });

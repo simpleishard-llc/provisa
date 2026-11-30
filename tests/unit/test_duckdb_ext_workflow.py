@@ -111,6 +111,17 @@ def test_the_wheel_job_builds_each_platform_alone_and_retags_it():
     assert 'trap \'cp "$saved" "$pyproject"' in script
 
 
+def test_the_wheel_job_runs_when_the_patched_jobs_are_skipped():
+    # Without patched_extensions the patched jobs are skipped, and a job with no `if` is skipped
+    # with any skipped job upstream of it: runs 46261300959..46272699526 mirrored every platform
+    # and built no wheel, so no 0.4.0 wheel could reach a release.
+    jobs = _jobs()
+    assert jobs["wheel"]["needs"] == "mirror"
+    condition = jobs["wheel"]["if"]
+    assert "!cancelled()" in condition
+    assert "needs.mirror.result == 'success'" in condition
+
+
 def test_each_wheels_size_is_checked_before_attaching():
     steps = _steps("wheel")
     check = "Check each wheel is under PyPI's 100 MB limit"
