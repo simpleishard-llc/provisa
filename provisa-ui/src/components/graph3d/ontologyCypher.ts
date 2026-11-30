@@ -31,6 +31,10 @@ export interface Hop {
 export interface TermsGraph {
   label: string;
   links: string[];
+  /** The relationship types, none of them a term link, that also join two terms (a relationship a
+   * modeller registered from the terms to themselves, say): none today in the seed, read from the
+   * server's graph, so an untyped term-to-term hop is written only as far as it answers the same. */
+  otherLinks: string[];
   columns: Hop | null;
   columnTable: Hop | null;
   tables: Hop | null;
@@ -158,9 +162,14 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   const columns = labelOf(idOf(META.columns));
   const tablesLabel = labelOf(idOf(META.tables));
   const columnTable = hopOf(rels, tablesLabel, columns, null, "a column's table");
+  const termLinks = new Set(links);
+  const otherLinks = rels
+    .filter((r) => r.source === label && r.target === label && !termLinks.has(r.type))
+    .map((r) => r.type);
   return {
     label,
-    links: [...new Set(links)].sort(),
+    links: [...termLinks].sort(),
+    otherLinks: [...new Set(otherLinks)].sort(),
     columns: hopOf(rels, label, columns, TERM_REFS, "a term's columns"),
     // Served from the table to its columns: the hop reaches the table, against its direction.
     columnTable:
@@ -307,13 +316,7 @@ export function allHopsCypher(
   if (types === null) return statement(atRoots, graph, shown, null, true);
   // At no hop a link is drawn to another root alone (REQ-2136).
   if (depth === 0)
-    return statement(
-      atRoots,
-      graph,
-      shown,
-      `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among}`,
-      true,
-    );
+    return statement(atRoots, graph, shown, linkHop(graph, edgeTypes, `b.id IN ${among}`), true);
   // The terms the walk reaches, ``end``, from the roots (bound to ``from``), in the domains the
   // view keeps.
   const walked = (from: string, end: string) => {
@@ -330,7 +333,7 @@ export function allHopsCypher(
     walked("t", "a"),
     graph,
     shown,
-    `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE EXISTS { ${walked("u", "b")} }`,
+    linkHop(graph, edgeTypes, `EXISTS { ${walked("u", "b")} }`),
     true,
   );
 }
@@ -351,9 +354,29 @@ export function drawnCypher(
   const types = keptLinks(graph, edgeTypes);
   const start = `MATCH (a:${label}) WHERE a.id IN ${among}`;
   if (ids.length === 0) return `${start} RETURN a`;
-  const links =
-    types === null ? null : `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE b.id IN ${among}`;
+  const links = types === null ? null : linkHop(graph, edgeTypes, `b.id IN ${among}`);
   return statement(start, graph, shown, links, false);
+}
+
+/** The single hop ``a`` to a term ``b`` over the links the view keeps, binding ``r``, where ``cond``
+ * holds of ``b``. A walk of several hops stays typed (an untyped one runs through every relationship
+ * of every label between its ends). One hop between two terms is served by the term links and
+ * ``graph.otherLinks`` alone, so it is written as the shorter of: the kept types, ``[r:A|B]``; or no
+ * type, ``[r]``, with ``NOT type(r) IN [<the types left out>]`` when any is -- the link types the
+ * view filters out and ``otherLinks`` -- so that, when the view keeps every link type and no other
+ * type joins two terms, the hop names no type at all. The kept types win a tie. */
+function linkHop(graph: TermsGraph, edgeTypes: readonly string[], cond: string): string {
+  const types = keptLinks(graph, edgeTypes);
+  if (types === null) throw new Error("a hop over no link type the view keeps");
+  const kept = new Set(types.split("|"));
+  const left = [...graph.links.filter((t) => !kept.has(t)), ...graph.otherLinks].sort();
+  const label = graph.label;
+  const typed = `OPTIONAL MATCH (a)-[r:${types}]->(b:${label}) WHERE ${cond}`;
+  if (left.length === 0) return `OPTIONAL MATCH (a)-[r]->(b:${label}) WHERE ${cond}`;
+  const untyped =
+    `OPTIONAL MATCH (a)-[r]->(b:${label}) ` +
+    `WHERE NOT type(r) IN [${left.map(quoted).join(", ")}] AND ${cond}`;
+  return untyped.length < typed.length ? untyped : typed;
 }
 
 /** The term link types the view keeps, as a Cypher type alternation; null when it keeps none. */

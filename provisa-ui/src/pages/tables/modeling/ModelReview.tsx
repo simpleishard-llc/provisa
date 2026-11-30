@@ -21,7 +21,7 @@ import {
   useRegisterEntity,
   useRegisterFact,
   useTables,
-  useUpsertRelationship,
+  useCreateRelationships,
 } from "../../../hooks/useAdminQueries";
 import { serverMessage } from "../../../i18n/serverMessage";
 import type { ListedTable } from "../../../types/admin";
@@ -205,7 +205,7 @@ export function ModelReview({
   const { t } = useTranslation();
   const { registerEntity } = useRegisterEntity();
   const { registerFact } = useRegisterFact();
-  const { upsertRelationship } = useUpsertRelationship();
+  const { createRelationships } = useCreateRelationships();
   const { refetch: refetchTables } = useTables({ inPage: true });
   const [names, setNames] = useState<Names>(() => initialNames(plan));
   const [busy, setBusy] = useState(false);
@@ -238,7 +238,11 @@ export function ModelReview({
         await createPlan(plan, final, {
           registerEntity: localized(registerEntity),
           registerFact: localized(registerFact),
-          createRelationship: localized((input) => upsertRelationship(input, true)),
+          createRelationships: async (inputs) =>
+            (await createRelationships(inputs)).map(({ result }) => ({
+              success: result.success,
+              message: serverMessage(result, result.message),
+            })),
           // Registration may give a table an alias; a relationship names the table by it.
           virtualNames: async () => {
             const read = (await refetchTables()) as { data?: { tables?: ListedTable[] } };

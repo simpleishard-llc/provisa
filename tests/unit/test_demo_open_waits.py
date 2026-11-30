@@ -45,6 +45,7 @@ def builds(monkeypatch):
     monkeypatch.setattr(demo_templates, "template_builds", fresh)
     monkeypatch.setattr(demo_templates, "_LANDED_POLL_S", 0)
     monkeypatch.setattr(demo_templates, "_tried_ahead", set())
+    monkeypatch.setattr(demo_templates, "TEMPLATE_RETRY_DELAY_S", 0)
     monkeypatch.setattr(demo_sandbox, "_OPEN_POLL_S", 0)
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ("a", "b"))
     return fresh
@@ -151,14 +152,45 @@ def test_a_newer_version_pulled_since_the_start_is_built_ahead_too(node, monkeyp
     assert node.queued == ["a"]
 
 
-def test_a_demo_whose_stores_fail_does_not_keep_the_others_and_is_not_retried(node, caplog):
+def test_a_demo_whose_stores_fail_does_not_keep_the_others_and_is_asked_for_again_by_itself(
+    node, caplog
+):
+    """REQ-2006 (amended 2026-11-30): demos come back with no one acting. Stores that fail at the
+    tier's start (after a reboot, a store still starting) are asked for again by themselves, as a
+    template that fails to prepare is queued again: every TEMPLATE_RETRY_DELAY_S, at most
+    TEMPLATE_RETRIES times, each attempt logged with its cause."""
     node.failed["a"] = "pull access denied"
     asyncio.run(demo_templates.build_ahead(object()))
-    assert sorted(node.asked) == ["a", "b"]
+    retries = demo_templates.TEMPLATE_RETRIES
+    assert node.asked.count("a") == 1 + retries
+    assert node.asked.count("b") == 1
     assert node.queued == ["b"]
-    assert "pull access denied" in caplog.text
+    assert caplog.text.count("pull access denied") == 1 + retries
+    assert f"given up after {1 + retries} attempts" in caplog.text
     asyncio.run(demo_templates.build_ahead(object()))
-    assert sorted(node.asked) == ["a", "b"], "an open asks again; the tier does not, every pass"
+    assert node.asked.count("a") == 1 + retries, "a later pass does not start the attempts again"
+
+
+def test_stores_that_fail_once_at_the_start_come_up_on_the_next_ask_and_are_built(
+    node, monkeypatch
+):
+    """A reboot's first ask met a store still starting: the next ask brings them up, and the
+    template is prepared without a visitor's open."""
+    from provisa.core import demo_bundles
+
+    def _request(name):
+        node.asked.append(name)
+        if name == "a" and node.asked.count("a") == 1:
+            node.failed["a"] = "kafka: partitions with no leader"
+            return
+        node.failed.pop(name, None)
+        node.up.add(name)
+
+    monkeypatch.setattr(demo_bundles, "request", _request)
+    asyncio.run(demo_templates.build_ahead(object()))
+    assert node.asked.count("a") == 2
+    assert sorted(node.queued) == ["a", "b"]
+    assert demo_templates.template_builds.state_of("a") == "ready"
 
 
 def test_stores_that_never_come_up_are_given_up_on_by_name(node, monkeypatch, caplog):

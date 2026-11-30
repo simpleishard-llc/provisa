@@ -2416,6 +2416,14 @@ class TableRegistrationOutcome:  # REQ-2234
 
 
 @strawberry.type
+class RelationshipOutcome:  # REQ-1914
+    """One relationship of several created in one action: what its own creation answered."""
+
+    id: str
+    result: MutationResult
+
+
+@strawberry.type
 class BulkDeleteRefusal:  # REQ-2240
     """One row of a bulk delete its single delete refused: its name, why, and what still refers
     to it (none where the refusal was not over dependents)."""

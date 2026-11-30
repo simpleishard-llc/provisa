@@ -158,8 +158,8 @@ def test_a_sandbox_runtime_built_cloned_asks_for_the_cloned_build_and_none_other
         del org_id, env
         return None
 
-    async def _build(org_id, *, storage_url=None, model_cloned=False):
-        del org_id, storage_url
+    async def _build(org_id, *, storage_url=None, model_cloned=False, carried_views=None):
+        del org_id, storage_url, carried_views
         asked.append(model_cloned)
 
     monkeypatch.setattr(app, "_region_lane_of", _lane)

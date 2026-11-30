@@ -129,8 +129,10 @@ def _run_install_systemd(tmp_path: Path) -> tuple[subprocess.CompletedProcess, P
     unit.parent.mkdir()
     home = tmp_path / "home" / ".provisa"
     home.mkdir(parents=True)
-    body = _function("write_env_file") + _function("install_systemd").replace(
-        "/etc/systemd/system/provisa.service", str(unit)
+    body = (
+        _function("write_env_file")
+        + _function("write_unit_restart")
+        + _function("install_systemd").replace("/etc/systemd/system/provisa.service", str(unit))
     )
     script = (
         "ok() { :; }\n"
@@ -159,7 +161,9 @@ def test_install_systemd_runs_and_points_the_unit_at_the_env_file(tmp_path):
         "enable provisa",
         "restart provisa",
     ]
-    assert [p.name for p in unit.parent.iterdir()] == ["provisa.service"]
+    # The unit and its restart policy beside it (REQ-2006), no file left half-written.
+    assert sorted(p.name for p in unit.parent.iterdir()) == ["provisa.service", "provisa.service.d"]
+    assert "Restart=on-failure" in (unit.parent / "provisa.service.d" / "restart.conf").read_text()
 
 
 def test_install_systemd_never_leaves_an_empty_unit_when_it_fails(tmp_path):

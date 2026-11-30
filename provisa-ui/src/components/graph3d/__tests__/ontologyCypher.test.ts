@@ -44,6 +44,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
 const GRAPH: TermsGraph = {
   label: "Ontology:Terms",
   links: ["KIND_OF", "PART_OF", "RELATED_TO"],
+  otherLinks: [],
   columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
   columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
   tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
@@ -52,11 +53,65 @@ const GRAPH: TermsGraph = {
 };
 const NONE = TERMS_ONLY;
 
+// The hop to a linked term names no type when every link type is kept and no other type joins two
+// terms; otherwise the shorter of the kept types and the untyped hop leaving the rest out. A walk of
+// several hops stays typed: untyped, it runs through every label's relationships.
+describe("the hop over the term links", () => {
+  const MANY: TermsGraph = {
+    ...GRAPH,
+    links: ["ANTONYM_OF", "DERIVED_FROM", "KIND_OF", "PART_OF", "RELATED_TO", "REPLACES"],
+  };
+  const hop = (q: string) => q.slice(q.indexOf("OPTIONAL MATCH (a)-[r"), q.indexOf(" RETURN"));
+
+  it("names no type when the view keeps every link type", () => {
+    expect(hop(drawnCypher(MANY, [1, 2], [], NONE))).toBe(
+      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) WHERE b.id IN [1, 2]",
+    );
+    const walk = allHopsCypher(MANY, [7], 1, [], NONE);
+    expect(hop(walk)).toContain("OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) WHERE EXISTS {");
+    expect(walk).toContain("-[:ANTONYM_OF|DERIVED_FROM|KIND_OF|PART_OF|RELATED_TO|REPLACES*0..1]-");
+  });
+
+  it("writes the untyped hop leaving out the types filtered out when that is shorter", () => {
+    expect(
+      hop(
+        drawnCypher(
+          MANY,
+          [1, 2],
+          ["ANTONYM_OF", "DERIVED_FROM", "KIND_OF", "PART_OF", "REPLACES"],
+          NONE,
+        ),
+      ),
+    ).toBe(
+      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
+        "WHERE NOT type(r) IN ['RELATED_TO'] AND b.id IN [1, 2]",
+    );
+  });
+
+  it("writes the kept types when that is shorter", () => {
+    expect(hop(drawnCypher(MANY, [1, 2], ["KIND_OF", "PART_OF"], NONE))).toBe(
+      "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) WHERE b.id IN [1, 2]",
+    );
+    // One kept type of two: the NOT clause is longer than the type it would save.
+    const g: TermsGraph = { ...GRAPH, links: ["A", "B"] };
+    expect(hop(drawnCypher(g, [1], ["A"], NONE))).toBe(
+      "OPTIONAL MATCH (a)-[r:A]->(b:Ontology:Terms) WHERE b.id IN [1]",
+    );
+  });
+
+  it("keeps out a type that is not a term link but joins two terms", () => {
+    expect(hop(drawnCypher({ ...MANY, otherLinks: ["REPLACED_BY"] }, [1, 2], [], NONE))).toBe(
+      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
+        "WHERE NOT type(r) IN ['REPLACED_BY'] AND b.id IN [1, 2]",
+    );
+  });
+});
+
 describe("allHopsCypher", () => {
   it("walks a focus's term links to the walk's depth, answering terms and links once", () => {
     expect(allHopsCypher(GRAPH, [7], 4, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(a:Ontology:Terms) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
         "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(b) } " +
         "RETURN DISTINCT a, r, b",
     );
@@ -66,7 +121,7 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [16, 15], 2, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
         "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(b) " +
         "WHERE u.id IN [15, 16] } RETURN DISTINCT a, r, b",
     );
@@ -84,12 +139,12 @@ describe("allHopsCypher", () => {
   it("reads the roots and the links between them at no hop (no search, no focus)", () => {
     expect(allHopsCypher(GRAPH, [2, 1], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
         "WHERE b.id IN [1, 2] RETURN DISTINCT a, r, b",
     );
     expect(allHopsCypher(GRAPH, [7], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
         "WHERE b.id IN [7] RETURN DISTINCT a, r, b",
     );
   });
@@ -291,6 +346,9 @@ describe("termsCypherGraph", () => {
     expect(await termsCypherGraph("analyst")).toEqual({
       label: "Ontology:Terms",
       links: ["KIND_OF", "RELATED_TO"],
+      // The key from a term to a term (not a row of the term edges junction) is another type
+      // joining two terms: an untyped hop would take it too.
+      otherLinks: ["REPLACED_BY"],
       columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
       columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
       tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },

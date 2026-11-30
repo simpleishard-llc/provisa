@@ -1101,12 +1101,19 @@ async def test_converge_bumps_the_generation_so_the_query_path_rebuilds(fake_iso
     assert engine_wake.generation("org_acme") == 2
 
 
-async def test_release_stops_the_shard_and_forgets_it(fake_isolated_k8s):
+async def test_release_stops_the_shard_and_forgets_it(fake_isolated_k8s, monkeypatch):
     """A shard released because its org moved back to the shared lane is not coming back, so the
-    reaper must not be left measuring the idleness of something nobody dispatches to."""
+    reaper must not be left measuring the idleness of something nobody dispatches to. REQ-1459:
+    the release deprovisions the org's shard pair, which scales the primary to zero."""
+
+    async def deprovision(org_id: str) -> dict:
+        await fake_isolated_k8s.scale_shard_to_zero(k8s.isolated_shard(org_id))
+        return {"shard": k8s.isolated_shard(org_id), "state": "stopped", "standby": "absent"}
+
+    monkeypatch.setattr(engine_wake.k8s, "deprovision_isolated_shard", deprovision)
     await engine_wake.ensure_shard_awake("org_acme", lane="isolated", size="pro_s")
     assert "org_acme" in engine_wake._ready_seen
-    await engine_wake.release_shard("org_acme")
+    await engine_wake.release_isolated_shard("acme")
     assert fake_isolated_k8s.stops == ["org_acme"]
     assert "org_acme" not in engine_wake._ready_seen
     assert "org_acme" not in engine_wake._last_activity

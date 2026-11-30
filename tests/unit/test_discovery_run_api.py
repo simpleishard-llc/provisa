@@ -306,7 +306,9 @@ class _World:
         monkeypatch.setattr(
             discovery,
             "state",
-            SimpleNamespace(model_db=db, source_pools={}, source_types={}),
+            # The model's map of each source's type, as the running model holds it for the source
+            # _store registers: a table's source always has one (REQ-2251, is_native_read).
+            SimpleNamespace(model_db=db, source_pools={}, source_types={"pg": "postgresql"}),
         )
 
         async def profiled(conn, table_id, table_name):

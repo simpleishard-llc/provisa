@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The source types the federation engine's connectors reach that have no package of their own
-(REQ-2251)."""
+"""The source types the federation engine reaches that have no package of their own: its
+connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
 # Requirements: REQ-2251
 from __future__ import annotations
@@ -109,4 +109,8 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
     ),
     SourceDescriptor("airport", None, adapter_fetch=True, materialize_only=True),
+    # REQ-1328: the derived source's relations (views, entities, facts, metric views) are computed
+    # by the federation engine from the relations their definitions read. No connector, driver or
+    # dialect of its own: nothing reaches it but the engine.
+    SourceDescriptor("derived", None, seeded=True),
 )

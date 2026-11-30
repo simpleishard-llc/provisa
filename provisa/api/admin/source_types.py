@@ -20,7 +20,8 @@ and which are secrets.
 Where each part comes from:
 
 - the backend types: :class:`SourceType`; a member is offered by some entry, or is one of the
-  Supabase ``wrappers`` stubs nothing reaches yet (:data:`WRAPPER_STUBS`);
+  Supabase ``wrappers`` stubs nothing reaches yet (:data:`WRAPPER_STUBS`), or a type whose one
+  source Provisa seeds (:data:`SEEDED_TYPES`);
 - the brands: the GraphQL brands (provisa.graphql_remote.brands), the OpenAPI brands
   (provisa.openapi.brands) -- their labels, setup fields and credential kind -- and the Wikipedia
   and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata);
@@ -259,6 +260,10 @@ TYPE_ALIAS: dict[str, str] = {"graphql": "graphql_remote", "grpc": "grpc_remote"
 #: registrable but reached by no connector, dialect or driver yet -- the types whose descriptor
 #: says so (provisa/sources/source_descriptor.py, REQ-2251).
 WRAPPER_STUBS: frozenset[str] = types_with("stub")
+
+#: SourceType members no entry offers because Provisa seeds their one source itself: the derived
+#: source's type (REQ-1328, REQ-2251).
+SEEDED_TYPES: frozenset[str] = types_with("seeded")
 
 # ---------------------------------------------------------------------------------------------
 # Connection-field families (moved from the UI's constants.ts).
