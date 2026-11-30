@@ -115,8 +115,9 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          path: provisa-src
-          sparse-checkout: packaging/duckdb-ext
+          sparse-checkout: |
+            packaging/duckdb-ext
+            .github/actions/free-runner-disk
 
       # The pin and its patches are kept outside the workspace: the next checkout replaces it.
       - name: Read the pin
@@ -128,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/patched"
-          cp -R "provisa-src/packaging/duckdb-ext/$EXTENSION" "$RUNNER_TEMP/patched/"
+          cp -R "packaging/duckdb-ext/$EXTENSION" "$RUNNER_TEMP/patched/"
           "$PY" - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           pin = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "patched", os.environ["EXTENSION"], "pin.json")))
@@ -167,14 +168,24 @@ jobs:
 
       - name: Free disk space
         if: matrix.ci_platform == 'linux'
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+        uses: ./.github/actions/free-runner-disk
 
       - name: Check out the upstream source at the pinned commit
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.pin.outputs.repository }}
-          ref: ${{ steps.pin.outputs.commit }}
-          submodules: recursive
+          fetch-depth: 0
+
+      # A checkout names no ref of its own (test_ci_workflow_structure): the pinned commit is
+      # checked out here, with its submodules.
+      - name: Check out the pinned commit
+        shell: bash
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$COMMIT"
+          git submodule update --init --recursive
 
       - name: Apply the patches
         shell: bash
