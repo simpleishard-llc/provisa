@@ -1,0 +1,149 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281: the entity hubs and link tables in the runtime -- served by every schema build once
+built, refreshed on the serving engine, and the schema rebuilt when a refresh first builds a hub.
+
+* :func:`register_entity_tables` -- the schema build's step: each built hub and link table is added
+  to the build's tables, and each generated relationship to its relationships, before the schema
+  is built from them; the routes that read them from the store are published with the build's.
+* :func:`refresh_entities` -- one refresh of every entity in service (or the ones named), on the
+  bound org environment's engine (:mod:`provisa.entities.runner`).
+"""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+
+from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanBook
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.entities.plans import TaggedColumn
+
+log = logging.getLogger(__name__)
+
+#: Each org environment's refresh record, by (org, env).
+_BOOKS: dict[tuple[str, str], ScanBook] = {}
+
+
+def _bound() -> tuple[str, str]:
+    from provisa.core.request_context import active_env, require_current_org
+
+    return require_current_org(), active_env()
+
+
+def scan_book() -> ScanBook:
+    """The bound org environment's refresh record."""
+    return _BOOKS.setdefault(_bound(), ScanBook())
+
+
+def entity_store(state: Any, reason: str) -> EntityStore:
+    """Where the bound org environment's hubs and link tables are written: through the store broker
+    for an embedded DuckDB-file store, else as the engine's SQL into its store."""
+    runtime = state.federation_engine
+    broker = runtime.mv_store_broker()
+    if broker is not None:
+        return BrokerStore(runtime, broker, reason=reason)
+    backend = runtime.engine.backend
+    return EngineStore(runtime, catalog=backend.replica_read_catalog(state), reason=reason)
+
+
+async def register_entity_tables(
+    conn: "Connection", tables: list[dict], relationships: list[dict], naming_rules: list[dict]
+) -> None:
+    """Add each built hub and link table to ``tables``, and each relationship the entity tags
+    generate to ``relationships``; publish them for the replica routes."""
+    from provisa.api.app import state
+    from provisa.entities import served, store
+
+    entities = await store.list_entities(conn)
+    declared = await store.declared_columns(conn)
+    hubs, links = served.served_candidates(entities, declared)
+    built = await _built_ids(state, conn)
+    rows, rels = served.build_rows(
+        entities,
+        declared,
+        registered=relationships,
+        naming_rules=naming_rules,
+        built=lambda t: t.id in built,
+    )
+    tables.extend(rows)
+    relationships.extend(rels)
+    org_id, env = _bound()
+    served.publish(org_id, env, [t for t in [*hubs, *links] if t.id in built])
+
+
+async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> str | None:
+    """The domain's change signal: its tagged tables' input token (``mv.input_signals``), None
+    when one of them offers none."""
+    from provisa.mv.input_signals import gather_input_signals, input_token
+    from provisa.mv.models import TableIdentity
+
+    del domain_id
+    inputs = list({TableIdentity(t.source_id, t.schema_name, t.table_name): None for t in tagged})
+    return input_token(await gather_input_signals(state.federation_engine, inputs), inputs)
+
+
+async def _built_ids(state: Any, conn: "Connection") -> set[int]:
+    """The ids of the hubs and link tables standing in the store now."""
+    from provisa.entities import served, store
+
+    hubs, links = served.served_candidates(
+        await store.list_entities(conn), await store.declared_columns(conn)
+    )
+    writer = entity_store(state, "built tables")
+    return {t.id for t in [*hubs, *links] if await writer.exists(t)}
+
+
+async def refresh_entities(names: "set[str] | None" = None) -> bool:
+    """Refresh every entity in service (or those ``names``) on the bound org environment's engine.
+    Rebuilds the schema when the hubs and link tables standing in the store are no longer those
+    it serves (a refresh built a hub, or a domain's first link table), so it serves them; True
+    then."""
+    from provisa.api.app import _rebuild_schemas, state
+    from provisa.entities.plans import load_plans
+    from provisa.entities.runner import refresh_plan
+    from provisa.mv.models import TableIdentity
+
+    runtime = state.federation_engine
+
+    async def table_ref(column: dict) -> str:
+        return await runtime.read_ref(
+            TableIdentity(column["source_id"], column["schema_name"], column["table_name"])
+        )
+
+    assert state.model_db is not None, "an org's entities are its model"
+    async with state.model_db.acquire() as conn:
+        plans = await load_plans(conn, table_ref)
+    book = scan_book()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    for plan in plans:
+        if names is not None and plan.entity.name not in names:
+            continue
+        writer = entity_store(state, plan.entity.name)
+        await refresh_plan(
+            plan,
+            writer,
+            book=book,
+            now=now,
+            signals=lambda d, tagged: _signal(state, d, tagged),
+        )
+    from provisa.entities import served
+
+    async with state.model_db.acquire() as conn:
+        built = await _built_ids(state, conn)
+    if built == {t.id for t in served.served(*_bound())}:
+        return False
+    await _rebuild_schemas(cause="entity refresh built a table")
+    return True

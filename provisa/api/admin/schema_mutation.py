@@ -4759,7 +4759,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return refused
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
-        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        if not await entity_tag_gate.after_change(model):  # REQ-2281: the relationship, the links
+            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4858,7 +4859,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 params={"tag": input.tag_id, "objectKey": model.object_key()},
             )
         await _refresh_config_tags()
-        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        if not await entity_tag_gate.after_change(model):  # REQ-2281: retires the relationship
+            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",

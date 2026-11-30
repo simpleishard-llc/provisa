@@ -122,6 +122,19 @@ async def list_entities(request: Request) -> dict:
     }
 
 
+def _scan(name: str) -> dict:
+    """The entity's last refresh, as the page's scan status column shows it."""
+    from provisa.api import _entity_tables
+
+    status = _entity_tables.scan_book().status(name)
+    return {
+        "state": status.state,
+        "refreshed_at": status.refreshed_at,
+        "domains": list(status.domains),
+        "error": status.error,
+    }
+
+
 def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
@@ -132,6 +145,7 @@ def _public(entity: dict) -> dict:
         "survivorship": entity["survivorship"],
         "owner": entity["created_by"],
         "created_at": entity["created_at"].isoformat() if entity["created_at"] else None,
+        "scan": _scan(entity["name"]),
     }
 
 
@@ -308,6 +322,21 @@ async def exclude(request: Request, name: str) -> dict:
         except EntityRefused as exc:
             raise _refused(exc) from exc
     return {"id": exclusion_id}
+
+
+@router.post("/{name}/refresh")
+async def refresh_entity(request: Request, name: str) -> dict:
+    """Refresh the entity's hub and links now; the schema is rebuilt when the refresh first built
+    one of its tables."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        if await store.get_entity(cast("Connection", conn), name) is None:
+            raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
+    rebuilt = await _entity_tables.refresh_entities({name})
+    return {"name": name, "schema_rebuilt": rebuilt, "scan": _scan(name)}
 
 
 @router.post("/exclusions/{exclusion_id}/reverse")

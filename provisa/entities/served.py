@@ -282,3 +282,30 @@ def served(org_id: str, env: str) -> tuple[ServedTable, ...]:
     """The hubs and link tables ``org_id``'s environment ``env`` serves (none before its first
     build)."""
     return _SERVED.get((org_id, env), ())
+
+
+def entity_routes(
+    engine: Any, backend: Any, state: Any, *, read_catalog: str | None
+) -> dict[Any, Any]:
+    """The replica routes of the hubs and link tables the bound org environment serves: each read
+    of a served table's registered name is addressed to the store table the refresh writes."""
+    from provisa.core.request_context import active_env, require_current_org
+    from provisa.federation.replica_address import ReplicaRoute, engine_table_keys
+
+    catalog = state.source_catalogs[DERIVED_SOURCE_ID]
+    routes: dict[Any, Any] = {}
+    for table in served(require_current_org(), active_env()):
+        address = backend.replica_address(
+            state,
+            source_id=DERIVED_SOURCE_ID,
+            schema_name=table.schema_name,
+            table_name=table.table_name,
+        )
+        route = ReplicaRoute(
+            source_id=DERIVED_SOURCE_ID,
+            table_name=table.table_name,
+            target=(read_catalog, address.schema, address.table),
+        )
+        for key in engine_table_keys(engine, catalog, table.schema_name, table.table_name):
+            routes[key] = route
+    return routes

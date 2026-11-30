@@ -3953,6 +3953,11 @@ async def _rebuild_schemas_impl(
         from provisa.api._ontology_classes import register_class_tables
 
         await register_class_tables(conn, tables)
+        # REQ-2281: each built entity hub and link table, and the relationships the entity tags
+        # generate, before the routes that read them from the store are published below.
+        from provisa.api._entity_tables import register_entity_tables
+
+        await register_entity_tables(conn, tables, relationships, naming_rules)
 
         # Schema-currency reconcile (REQ-846/932): converge this environment's own landing tables
         # to the registered shape before introspection reads them. Boot and post-mutation registration

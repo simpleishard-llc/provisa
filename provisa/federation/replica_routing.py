@@ -569,7 +569,12 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
     # Reads go to a replica only once it exists: a promoted table is served when its first
     # build has completed in this engine's store.
     tables = _served_from_replica(engine, registry, registry.serving)
-    if tables or registry.synthetic:
+    # REQ-2281: the entity hubs and link tables the last schema build served, read from the store.
+    from provisa.core.request_context import active_env, require_current_org
+    from provisa.entities.served import entity_routes, served as served_entity_tables
+
+    entity_tables = served_entity_tables(require_current_org(), active_env())
+    if tables or registry.synthetic or entity_tables:
         # The store's catalog dials no source, but naming it may open the store (a native engine
         # attaches it on first use): off the event loop, so a slow store holds no request on this
         # worker (REQ-1882).
@@ -658,6 +663,8 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
             routes[key] = ReplicaRoute(
                 source_id=src.id, table_name=reg["table_name"], target=target
             )
+    if entity_tables:
+        routes.update(entity_routes(engine, backend, state, read_catalog=read_catalog))
     return ReplicaRoutes(
         engine_name=engine.name,
         routes=routes,

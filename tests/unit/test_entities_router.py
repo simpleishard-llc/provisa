@@ -205,3 +205,47 @@ async def test_the_tables_page_reads_which_entity_a_column_feeds(plane):
     await _create(term_id)
     shown = await entities_router.tagged_columns(_request("entity_steward"))  # type: ignore[arg-type]
     assert shown == {str(ids["customers"]): {"email": "party"}}
+
+
+async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import ScanBook, ScanStatus
+
+    term_id, _ids = plane
+    await _create(term_id)
+    book = ScanBook()
+    book.statuses["party"] = ScanStatus("built", "2026-11-30 10:00:00", ("crm",))
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+    listed = await entities_router.list_entities(_request("entity_reader"))  # type: ignore[arg-type]
+    detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    expected = {
+        "state": "built",
+        "refreshed_at": "2026-11-30 10:00:00",
+        "domains": ["crm"],
+        "error": None,
+    }
+    assert listed["entities"][0]["scan"] == expected
+    assert detail["scan"] == expected
+
+
+async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+    asked: list[object] = []
+
+    async def refresh(names=None) -> bool:
+        asked.append(names)
+        return True
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
+    out = await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert asked == [{"party"}]
+    assert out["schema_rebuilt"] is True
+    with pytest.raises(ApiError) as refused:
+        await entities_router.refresh_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as missing:
+        await entities_router.refresh_entity(_request("entity_steward"), "nobody")  # type: ignore[arg-type]
+    assert missing.value.status_code == 404

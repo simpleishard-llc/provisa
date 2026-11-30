@@ -20,6 +20,8 @@ relationships in the column's own domain; a caller without it raises an ordinary
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import TYPE_CHECKING, Any
 
 from provisa.api.admin.capabilities import holds_right_in_domains
@@ -31,6 +33,8 @@ if TYPE_CHECKING:
     from strawberry.types.info import Info as StrawberryInfo
 
     from provisa.core.database import Connection
+
+log = logging.getLogger(__name__)
 
 
 def governs(model: Any) -> bool:
@@ -101,3 +105,37 @@ async def carry_out_request(info: "StrawberryInfo", payload: dict) -> MutationRe
         )
     # The decider holds the right, so the mutation applies the tag rather than raising a request.
     return await Mutation().assign_tag(info, input)  # pyright: ignore[reportCallIssue]
+
+
+_REFRESHES: set["asyncio.Task[None]"] = set()
+
+
+def running_refreshes() -> list["asyncio.Task[None]"]:
+    """The entity refreshes tag changes started that have not finished."""
+    return list(_REFRESHES)
+
+
+async def _refresh(name: str) -> None:
+    from provisa.api import _entity_tables
+
+    try:
+        await _entity_tables.refresh_entities({name})
+    except Exception:
+        # The mutation has its answer; the refresh's failure is the entity's scan status
+        # (runner.refresh_plan records it), shown on the Entities page, and logged here.
+        log.exception("entity %r: refresh after a tag change failed", name)
+
+
+async def after_change(model: Any) -> bool:
+    """After an entity tag was put on a column or taken off: the schema is rebuilt at once, so the
+    generated relationship is served or retired, and the entity is refreshed in the background, so
+    its links follow the tag. False, doing nothing, for any other tag."""
+    if not governs(model):
+        return False
+    from provisa.api.admin import schema_helpers
+
+    await schema_helpers._rebuild_schemas()
+    task = asyncio.create_task(_refresh(model.tag_id.split(":", 1)[1]))
+    _REFRESHES.add(task)
+    task.add_done_callback(_REFRESHES.discard)
+    return True
