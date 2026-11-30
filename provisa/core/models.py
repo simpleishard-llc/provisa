@@ -2551,6 +2551,9 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
     # REQ-2141: the rows this edge joins are the same entity -- two tables one class term grounds,
     # joined one-to-one on a key of each (repositories/identity.py).
     same_entity: bool = False
+    # REQ-2281: generated from an entity:<name> column tag (provisa.entities.relationships), never
+    # registered: the tag is its approval, and taking the tag off retires it.
+    generated: bool = False
     # REQ-1586: junction-backed edge. When via_table is set the join traverses that associative
     # table (source_column = via.via_source_column, via.via_target_column = target_column) and the
     # junction's remaining columns become the relationship's attributes. via_type_column/value

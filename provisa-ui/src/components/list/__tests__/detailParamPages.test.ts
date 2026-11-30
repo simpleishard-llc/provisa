@@ -70,6 +70,10 @@ const PAGES: Record<DetailPage, { file: string; call: string; marks?: true }> = 
     call: 'useRememberedDetail(\n    "classification",',
   },
   sync: { file: "components/admin/syncing/SyncingTab.tsx", call: 'useRememberedDetail("sync",' },
+  entities: {
+    file: "pages/context/EntitiesPage.tsx",
+    call: 'useRememberedDetail(\n    "entities",',
+  },
   secrets: {
     file: "components/admin/SecretsTab.tsx",
     call: 'useRememberedDetail(vault === "org" ? "secrets" : "mySecrets",',

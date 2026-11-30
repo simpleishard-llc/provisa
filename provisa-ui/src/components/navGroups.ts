@@ -159,6 +159,8 @@ export const NAV_GROUPS: NavGroup[] = [
         labelKey: "navBar.itemClassificationKinds",
         capability: "glossary_read",
       },
+      // REQ-2281: the entities built from tags, a shared map of which records are the same thing.
+      { to: "/context/entities", labelKey: "navBar.itemEntities", capability: "glossary_read" },
       // REQ-2185: the reference library; everyone browses what they may read.
       { to: "/context/documents", labelKey: "navBar.itemDocuments", capability: "glossary_read" },
       // REQ-2247: every outside system kept in step with Provisa, moved out of Admin with its

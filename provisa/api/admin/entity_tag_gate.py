@@ -1,0 +1,102 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 DECLARATION, on the tag surface: an ``entity:<name>`` tag on a column.
+
+The tag is refused by name on a column that is not a varchar. Applying it is the right to create
+relationships in the column's own domain; a caller without it raises an ordinary request
+(``entity_tag``) instead, decided by those who hold that right, whose approval applies the tag
+(and with it the generated relationship). Taking the tag off is the same right.
+"""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from provisa.api.admin.capabilities import holds_right_in_domains
+from provisa.api.admin.types import MutationResult
+from provisa.entities.declare import DECLARE_RIGHT, REQUEST_TYPE, is_entity_tag, refuse_non_varchar
+from provisa.entities.model import EntityRefused
+
+if TYPE_CHECKING:
+    from strawberry.types.info import Info as StrawberryInfo
+
+    from provisa.core.database import Connection
+
+
+def governs(model: Any) -> bool:
+    """Whether this gate, not the ordinary tag right, decides assignment ``model``."""
+    return model.object_type == "column" and is_entity_tag(model.tag_id)
+
+
+async def _column_domain(conn: "Connection", model: Any) -> str:
+    from provisa.api.admin.domain_guard import table_domain
+
+    assert model.table_id is not None  # _assignment_target_problem: a column names its table
+    return await table_domain(conn, model.table_id)
+
+
+async def assign_gate(
+    info: "StrawberryInfo", conn: "Connection", model: Any, input: Any
+) -> MutationResult | None:
+    """None when the caller may put the entity tag ``model`` names on its column now; else the
+    answer: the refusal of a non-varchar column, or the request raised for the column's stewards."""
+    from provisa.api.admin.schema_common import _queue_creation_request
+
+    try:
+        await refuse_non_varchar(conn, model.tag_id, model.table_id, model.column_name)
+    except EntityRefused as refused:
+        return MutationResult(
+            success=False, message=str(refused), code=refused.code, params=refused.params
+        )
+    if holds_right_in_domains(info, DECLARE_RIGHT, {await _column_domain(conn, model)}):
+        return None
+    return await _queue_creation_request(info, REQUEST_TYPE, input)
+
+
+async def require_unassign(info: "StrawberryInfo", conn: "Connection", model: Any) -> None:
+    """Taking an entity tag off retires its relationship: the same right as applying it."""
+    from provisa.api.admin.capabilities import require_right_in_domains
+
+    require_right_in_domains(info, DECLARE_RIGHT, {await _column_domain(conn, model)})
+
+
+async def carry_out_request(info: "StrawberryInfo", payload: dict) -> MutationResult:
+    """Apply the entity tag an approved ``entity_tag`` request asks for. The decider holds the
+    right in the column's domain, or the tag is not applied."""
+    from provisa.api.admin.schema_mutation import Mutation
+    from provisa.api.admin.types import TagAssignmentInput
+
+    input = TagAssignmentInput(**payload)
+    if not is_entity_tag(input.tag_id) or input.object_type != "column":
+        return MutationResult(
+            success=False,
+            message="An entity_tag request carries an entity tag on a column",
+            code="entity.bad_request_payload",
+            params={"tag": input.tag_id},
+        )
+    from provisa.api.admin.schema_mutation import _get_pool
+
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        from provisa.api.admin.domain_guard import table_domain
+
+        assert input.table_id is not None
+        domain = await table_domain(conn, input.table_id)
+    if not holds_right_in_domains(info, DECLARE_RIGHT, {domain}):
+        return MutationResult(
+            success=False,
+            message=f"Applying an entity tag needs {DECLARE_RIGHT!r} in domain {domain!r}",
+            code="auth.domain_denied",
+            params={"domain": domain, "right": DECLARE_RIGHT},
+        )
+    # The decider holds the right, so the mutation applies the tag rather than raising a request.
+    return await Mutation().assign_tag(info, input)  # pyright: ignore[reportCallIssue]

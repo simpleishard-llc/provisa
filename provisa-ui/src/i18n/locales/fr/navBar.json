@@ -85,6 +85,7 @@
     "itemOntology": "Ontologie",
     "itemContextHealth": "Santé du contexte",
     "itemDocuments": "Documents",
-    "itemContextSync": "Synchronisation du contexte"
+    "itemContextSync": "Synchronisation du contexte",
+    "itemEntities": "Entités"
   }
 }

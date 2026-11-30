@@ -1,0 +1,62 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+
+"""REQ-2281 GOVERNANCE: a reader sees a domain's links only by reading that domain's link table;
+column visibility on an input column applies to the links drawn from it; references in domains
+the reader cannot read show as a count, or not at all when the entity's disclosure hides them."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+from provisa.entities.references import Link, references
+
+CRM = Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0)
+BILLING = Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0)
+
+
+def _sees_all(_t: str, _c: str) -> bool:
+    return True
+
+
+def test_a_reader_of_one_domain_sees_one_reference_and_a_count_of_one_more():
+    seen = references(
+        [CRM, BILLING],
+        reads_domain=lambda d: d == "crm",
+        sees_column=_sees_all,
+        disclosure="count",
+    )
+    assert seen.grouped == {"crm": {"customers": {"email": [CRM]}}}
+    assert seen.hidden_count == 1
+
+
+def test_hidden_disclosure_shows_not_even_the_count():
+    seen = references(
+        [CRM, BILLING],
+        reads_domain=lambda d: d == "crm",
+        sees_column=_sees_all,
+        disclosure="hidden",
+    )
+    assert seen.grouped == {"crm": {"customers": {"email": [CRM]}}}
+    assert seen.hidden_count is None
+
+
+def test_a_link_from_a_column_the_reader_cannot_see_is_not_shown():
+    seen = references(
+        [CRM, BILLING],
+        reads_domain=lambda _d: True,
+        sees_column=lambda t, _c: t != "accounts",
+        disclosure="count",
+    )
+    assert seen.grouped == {"crm": {"customers": {"email": [CRM]}}}
+    assert seen.hidden_count == 0
+
+
+def test_a_reader_of_every_domain_sees_every_reference_grouped():
+    seen = references(
+        [CRM, BILLING], reads_domain=lambda _d: True, sees_column=_sees_all, disclosure="count"
+    )
+    assert set(seen.grouped) == {"crm", "billing"}
+    assert seen.hidden_count == 0

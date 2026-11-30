@@ -85,6 +85,7 @@
     "itemOntology": "本体",
     "itemContextHealth": "上下文健康状况",
     "itemDocuments": "文档",
-    "itemContextSync": "上下文同步"
+    "itemContextSync": "上下文同步",
+    "itemEntities": "实体"
   }
 }

@@ -63,7 +63,8 @@
       "orgSecrets": "Guarde los secretos de la organización por nombre. Un valor entra y nunca vuelve a salir.",
       "mySecrets": "Guarde sus propios secretos por nombre, para los orígenes y las claves que conecta.",
       "import": "Importe una configuración de Hasura v2 o Hasura DDN en el modelo.",
-      "tags": "Defina las etiquetas que indican qué es un objeto, qué lo rige y en qué punto de su flujo de trabajo y su ciclo de vida se encuentra."
+      "tags": "Defina las etiquetas que indican qué es un objeto, qué lo rige y en qué punto de su flujo de trabajo y su ciclo de vida se encuentra.",
+      "contextEntities": "Vea las entidades construidas a partir de columnas etiquetadas y cree una a partir de un término del glosario."
     }
   }
 }

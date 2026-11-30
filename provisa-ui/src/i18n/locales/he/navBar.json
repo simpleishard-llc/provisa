@@ -85,6 +85,7 @@
     "itemOntology": "אונטולוגיה",
     "itemContextHealth": "תקינות ההקשר",
     "itemDocuments": "מסמכים",
-    "itemContextSync": "סנכרון הקשר"
+    "itemContextSync": "סנכרון הקשר",
+    "itemEntities": "ישויות"
   }
 }

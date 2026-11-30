@@ -63,7 +63,8 @@
       "orgSecrets": "Bewaar de secrets van de organisatie op naam. Een waarde gaat erin en komt er nooit meer uit.",
       "mySecrets": "Bewaar eigen secrets op naam, voor de bronnen en sleutels die je koppelt.",
       "import": "Importeer een Hasura v2- of Hasura DDN-configuratie in het model.",
-      "tags": "Definieer de tags die aangeven wat een object is, wat erop van toepassing is en waar het staat in zijn workflow en levenscyclus."
+      "tags": "Definieer de tags die aangeven wat een object is, wat erop van toepassing is en waar het staat in zijn workflow en levenscyclus.",
+      "contextEntities": "Bekijk de entiteiten die uit getagde kolommen zijn gebouwd en maak er een van een glossariumterm."
     }
   }
 }

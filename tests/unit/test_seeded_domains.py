@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The domains every org's control plane is seeded with are the system's own: no domain, meta and
-ops. A demo's domains (the pet store's shelter) are its config's. A seeded shelter appeared in
+"""The domains every org's control plane is seeded with are the system's own: no domain, meta,
+ops, ontology, and the Entities domain every org holds (REQ-2281). A demo's domains (the pet store's shelter) are its config's. A seeded shelter appeared in
 every org and in every other demo, where the browser's domain filter counted it among the
 domains to show or hide."""
 
@@ -24,7 +24,7 @@ SCHEMA_SQL = Path(__file__).resolve().parents[2] / "provisa" / "core" / "schema.
 
 
 def test_only_the_systems_own_domains_are_seeded() -> None:
-    assert SEEDED_DOMAIN_IDS == {"", "meta", "ops", "ontology"}
+    assert SEEDED_DOMAIN_IDS == {"", "meta", "ops", "ontology", "entities"}
 
 
 def test_schema_sql_seeds_the_same_domains() -> None:

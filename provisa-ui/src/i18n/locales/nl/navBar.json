@@ -85,6 +85,7 @@
     "itemOntology": "Ontologie",
     "itemContextHealth": "Contextstatus",
     "itemDocuments": "Documenten",
-    "itemContextSync": "Contextsynchronisatie"
+    "itemContextSync": "Contextsynchronisatie",
+    "itemEntities": "Entiteiten"
   }
 }

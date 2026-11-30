@@ -85,6 +85,7 @@
     "itemOntology": "オントロジー",
     "itemContextHealth": "コンテキストの健全性",
     "itemDocuments": "ドキュメント",
-    "itemContextSync": "コンテキスト同期"
+    "itemContextSync": "コンテキスト同期",
+    "itemEntities": "エンティティ"
   }
 }

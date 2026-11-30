@@ -176,6 +176,12 @@ def ontology_name(term_name: str) -> str | None:  # REQ-2163
     return name if re.fullmatch(r"[a-z][a-z0-9_]*", name) else None
 
 
+def entity_relationship_type(entity_name: str) -> str:  # REQ-2281
+    """The Cypher type of the relationship an entity generates from each source table to its hub:
+    ``IS_`` and the entity's name in upper snake case (party is ``IS_PARTY``)."""
+    return "IS_" + re.sub(r"[^A-Za-z0-9]+", "_", entity_name).strip("_").upper()
+
+
 # Pure string -> string, and asked for every column of every table each role's schema and context
 # name (a schema rebuild and a role's compile): a repeated name is answered from the memo.
 @functools.lru_cache(maxsize=65536)

@@ -107,7 +107,7 @@ def seeded_domains() -> frozenset[str]:
     """The system domains: seeded into every model store, and kept across a replace-mode load."""
     from provisa.core.db import SEEDED_DOMAIN_IDS
 
-    return SEEDED_DOMAIN_IDS | frozenset(domain_policy.system_domain_ids())
+    return SEEDED_DOMAIN_IDS | frozenset(domain_policy.kept_domain_ids())
 
 
 async def _sources(conn: "Connection") -> list[dict[str, Any]]:

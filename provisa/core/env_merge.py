@@ -332,7 +332,7 @@ def _retire_domains(merged: Tree, source: Tree, paths: list[str], stamp: dict[st
     retired a second time: one retirement, the one that travelled."""
     from provisa.core import domain_policy
 
-    keep = set(domain_policy.system_domain_ids())
+    keep = set(domain_policy.kept_domain_ids())
     pending = [p for p in sorted(paths) if not merged[p].get("retired")]
     while True:
         free = [p for p in pending if _domain_id_of(p) not in keep and not _held(merged, p)]
