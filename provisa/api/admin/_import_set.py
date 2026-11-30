@@ -59,9 +59,9 @@ async def table_import_set_refusal(conn: Any, model: Any) -> MutationResult | No
 
 async def table_arguments_refusal(conn: Any, model: Any) -> MutationResult | None:  # REQ-2061
     """A failing MutationResult when ``model`` fixes arguments and its source takes none by name
-    (config_loader._ARGUMENT_SOURCE_TYPES), or is a Jira table that is no form (REQ-2069): its
+    (config_loader.takes_arguments), or is a Jira table that is no form (REQ-2069): its
     arguments are its project and issue type; None otherwise."""
-    from provisa.core.config_loader import _ARGUMENT_SOURCE_TYPES
+    from provisa.core.config_loader import takes_arguments
     from provisa.core.repositories import source as source_repo
 
     row = await source_repo.get(conn, model.source_id)
@@ -81,7 +81,7 @@ async def table_arguments_refusal(conn: Any, model: Any) -> MutationResult | Non
         return None
     if not model.arguments:
         return None
-    if stype in _ARGUMENT_SOURCE_TYPES:
+    if takes_arguments(stype):
         return None
     return MutationResult(
         success=False,

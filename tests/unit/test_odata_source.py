@@ -687,12 +687,12 @@ async def test_an_odata_table_replicates_whole_through_the_code_loader(
     saving, monkeypatch, service
 ):
     from provisa.events.app_wiring import build_adapter_loaders
-    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
+    from provisa.core.source_type_descriptor import types_with
     from provisa.federation.engine import build_duckdb_engine
 
     engine = SimpleNamespace(engine=build_duckdb_engine())
     loaders = build_adapter_loaders(SimpleNamespace(federation_engine=engine), engine)
-    assert "odata" in loaders and "odata" in _ADAPTER_FETCH_ONLY
+    assert "odata" in loaders and "odata" in types_with("adapter_fetch")
     ready, mapping = await _saved(saving, monkeypatch, service.root)
     service.page_size = 5
     source = SimpleNamespace(id="od-src", type=SimpleNamespace(value="odata"), mapping=mapping)

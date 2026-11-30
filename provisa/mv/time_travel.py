@@ -208,7 +208,7 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     ``"snapshot"`` (an Iceberg or Delta table, REQ-372), ``"plain"`` (any other relation the
     model has), or None (none it has)."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
-    from provisa.core.source_registry import TIME_TRAVEL_SOURCES  # noqa: PLC0415
+    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
     from provisa.mv.bitemporal_tables import versioned_table_rows  # noqa: PLC0415
 
@@ -228,7 +228,7 @@ def relation_kind(table: Any, state: Any, gov: Any, ctx: Any) -> str | None:
     if tid in versioned_table_rows(rows) or tid in captured_table_rows(rows):
         return "bitemporal"
     meta = next((m for m in ctx.tables.values() if m.table_id == tid), None)
-    if meta is not None and meta.source_type in TIME_TRAVEL_SOURCES:
+    if meta is not None and meta.source_type in types_with("time_travel"):
         return "snapshot"
     return "plain"
 
@@ -260,12 +260,12 @@ def read_snapshots(sql: str, ctx: Any, travel: Any) -> str:
     travel = as_travel(travel)
     if not travel.travels():
         return sql
-    from provisa.core.source_registry import TIME_TRAVEL_SOURCES  # noqa: PLC0415
+    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
 
     lake = {
         (m.catalog_name.lower(), m.schema_name.lower(), m.table_name.lower())
         for m in ctx.tables.values()
-        if m.source_type in TIME_TRAVEL_SOURCES
+        if m.source_type in types_with("time_travel")
     }
     if not lake:
         return sql
@@ -298,7 +298,7 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     ``"snapshot"`` (as :func:`relation_kind` decides for a statement's reference); a relation that
     keeps no versions is absent. A GraphQL field takes the arguments its relation's kind does."""
     from provisa.compiler.view_expand import view_key  # noqa: PLC0415
-    from provisa.core.source_registry import TIME_TRAVEL_SOURCES  # noqa: PLC0415
+    from provisa.core.source_type_descriptor import types_with  # noqa: PLC0415
     from provisa.mv.bitemporal_capture import captured_table_rows  # noqa: PLC0415
     from provisa.mv.bitemporal_tables import versioned_table_rows  # noqa: PLC0415
 
@@ -312,7 +312,7 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
             table.get("view_sql") and view_key(table["schema_name"], table["table_name"]) in views
         ):
             kinds[table["id"]] = "bitemporal"
-        elif source_types.get(table["source_id"]) in TIME_TRAVEL_SOURCES:
+        elif source_types.get(table["source_id"]) in types_with("time_travel"):
             kinds[table["id"]] = "snapshot"
     return kinds
 

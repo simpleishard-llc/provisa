@@ -16,11 +16,8 @@ and that transpile() produces valid output for each.
 
 import pytest
 
+from provisa.core.source_type_descriptor import dialects, types_with
 from provisa.core.models import SourceType
-from provisa.core.source_registry import (
-    SOURCE_TO_DIALECT,
-    LAKE_ONLY_SOURCES,
-)
 from provisa.federation.trino_connectors import TRINO_CONNECTORS, trino_connector_name
 from provisa.transpiler.router import VIRTUAL_SOURCES
 from provisa.transpiler.transpile import transpile
@@ -44,44 +41,42 @@ _LIMIT_SELECT = 'SELECT "id" FROM "public"."orders" LIMIT 100 OFFSET 0'
 
 class TestSourceToDialectMapping:
     def test_all_new_source_types_have_dialect(self):
-        """Every Phase AA1 source type must be in SOURCE_TO_DIALECT."""
+        """Every Phase AA1 source type must be in dialects()."""
         for src_type in _NEW_DIALECTS:
-            assert src_type in SOURCE_TO_DIALECT, (
-                f"Source type {src_type!r} missing from SOURCE_TO_DIALECT"
-            )
+            assert src_type in dialects(), f"Source type {src_type!r} missing from dialects()"
 
     def test_clickhouse_dialect(self):
-        assert SOURCE_TO_DIALECT["clickhouse"] == "clickhouse"
+        assert dialects()["clickhouse"] == "clickhouse"
 
     def test_mariadb_maps_to_mysql_dialect(self):
         # MariaDB is MySQL wire-compatible; SQLGlot uses mysql dialect
-        assert SOURCE_TO_DIALECT["mariadb"] == "mysql"
+        assert dialects()["mariadb"] == "mysql"
 
     def test_redshift_dialect(self):
-        assert SOURCE_TO_DIALECT["redshift"] == "redshift"
+        assert dialects()["redshift"] == "redshift"
 
     def test_databricks_dialect(self):
-        assert SOURCE_TO_DIALECT["databricks"] == "databricks"
+        assert dialects()["databricks"] == "databricks"
 
     def test_hive_dialect(self):
-        assert SOURCE_TO_DIALECT["hive"] == "hive"
+        assert dialects()["hive"] == "hive"
 
     def test_druid_dialect(self):
-        assert SOURCE_TO_DIALECT["druid"] == "druid"
+        assert dialects()["druid"] == "druid"
 
     def test_exasol_dialect(self):
-        assert SOURCE_TO_DIALECT["exasol"] == "exasol"
+        assert dialects()["exasol"] == "exasol"
 
     def test_singlestore_dialect(self):
-        assert SOURCE_TO_DIALECT["singlestore"] in ("singlestore", "mysql")
+        assert dialects()["singlestore"] in ("singlestore", "mysql")
 
     def test_existing_dialects_unchanged(self):
         """Phase AA1 must not break existing dialect mappings."""
-        assert SOURCE_TO_DIALECT["postgresql"] == "postgres"
-        assert SOURCE_TO_DIALECT["mysql"] == "mysql"
-        assert SOURCE_TO_DIALECT["snowflake"] == "snowflake"
-        assert SOURCE_TO_DIALECT["bigquery"] == "bigquery"
-        assert SOURCE_TO_DIALECT["duckdb"] == "duckdb"
+        assert dialects()["postgresql"] == "postgres"
+        assert dialects()["mysql"] == "mysql"
+        assert dialects()["snowflake"] == "snowflake"
+        assert dialects()["bigquery"] == "bigquery"
+        assert dialects()["duckdb"] == "duckdb"
 
     def test_source_type_enum_covers_new_types(self):
         """SourceType enum must include all new dialect source types."""
@@ -108,12 +103,12 @@ class TestTranspileClickhouse:
 
 class TestTranspileMariaDB:
     def test_simple_select(self):
-        sql = transpile(_SIMPLE_SELECT, SOURCE_TO_DIALECT["mariadb"], generated=False)
+        sql = transpile(_SIMPLE_SELECT, dialects()["mariadb"], generated=False)
         assert "SELECT" in sql
         assert "orders" in sql
 
     def test_where_clause(self):
-        sql = transpile(_WHERE_SELECT, SOURCE_TO_DIALECT["mariadb"], generated=False)
+        sql = transpile(_WHERE_SELECT, dialects()["mariadb"], generated=False)
         assert "WHERE" in sql
 
 
@@ -193,12 +188,12 @@ class TestTranspileExasol:
 
 class TestTranspileSinglestore:
     def test_simple_select(self):
-        dialect = SOURCE_TO_DIALECT["singlestore"]
+        dialect = dialects()["singlestore"]
         sql = transpile(_SIMPLE_SELECT, dialect, generated=False)
         assert "SELECT" in sql
 
     def test_where_clause(self):
-        dialect = SOURCE_TO_DIALECT["singlestore"]
+        dialect = dialects()["singlestore"]
         sql = transpile(_WHERE_SELECT, dialect, generated=False)
         assert "WHERE" in sql
 
@@ -208,19 +203,19 @@ class TestTranspileAllNewDialects:
 
     @pytest.mark.parametrize("source_type", sorted(_NEW_DIALECTS))
     def test_select_produces_output(self, source_type):
-        dialect = SOURCE_TO_DIALECT[source_type]
+        dialect = dialects()[source_type]
         sql = transpile(_SIMPLE_SELECT, dialect, generated=False)
         assert sql.strip(), f"transpile produced empty output for {source_type!r}"
 
     @pytest.mark.parametrize("source_type", sorted(_NEW_DIALECTS))
     def test_where_produces_output(self, source_type):
-        dialect = SOURCE_TO_DIALECT[source_type]
+        dialect = dialects()[source_type]
         sql = transpile(_WHERE_SELECT, dialect, generated=False)
         assert "WHERE" in sql
 
     @pytest.mark.parametrize("source_type", sorted(_NEW_DIALECTS))
     def test_limit_produces_output(self, source_type):
-        dialect = SOURCE_TO_DIALECT[source_type]
+        dialect = dialects()[source_type]
         sql = transpile(_LIMIT_SELECT, dialect, generated=False)
         assert "LIMIT" in sql
 
@@ -239,8 +234,8 @@ class TestTrinoOnlySources:
 
     @pytest.mark.parametrize("source_type", sorted(_TRINO_ONLY))
     def test_no_dialect_entry(self, source_type):
-        assert source_type not in SOURCE_TO_DIALECT, (
-            f"{source_type!r} must not have a SOURCE_TO_DIALECT entry (TRINO_ONLY)"
+        assert source_type not in dialects(), (
+            f"{source_type!r} must not have a dialects() entry (TRINO_ONLY)"
         )
 
     @pytest.mark.parametrize("source_type", sorted(_TRINO_ONLY))
@@ -251,7 +246,7 @@ class TestTrinoOnlySources:
 
     @pytest.mark.parametrize("source_type", sorted(_TRINO_ONLY))
     def test_in_trino_only_sources_set(self, source_type):
-        assert source_type in LAKE_ONLY_SOURCES
+        assert source_type in types_with("lake") and source_type not in dialects()
 
     @pytest.mark.parametrize("source_type", sorted(_TRINO_ONLY))
     def test_source_type_enum_covers_trino_only(self, source_type):

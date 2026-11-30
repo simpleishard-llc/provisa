@@ -365,7 +365,7 @@ async def test_native_columns_tidb():
 
 # ── saphana-as-a-source (REQ-1753) ──────────────────────────────────────────────────────────────
 # saphana was reachable only as the whole active engine (_RDB_KINDS) before REQ-1753 added it to
-# registry.py's _SQLALCHEMY_FALLBACK; these three dispatch branches were the other half — without
+# its descriptor's sqlalchemy_driver; these three dispatch branches were the other half — without
 # them a registered saphana source's schema/table/column pickers stayed empty forever, same class
 # of bug as tidb/duckdb above (REQ-1749/1750).
 @pytest.mark.asyncio

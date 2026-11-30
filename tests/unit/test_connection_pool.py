@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.pool import SourcePool
 from provisa.executor.result import QueryResult
@@ -119,17 +119,17 @@ class TestSourcePoolPureLogic:
 class TestSourceDialectMap:
     """REQ-1755: SourcePool.add() used to consult its own copy of the source-type -> SQLGlot-
     dialect map, which had drifted from the canonical one (core/source_registry.py's
-    SOURCE_TO_DIALECT) — missing cockroachdb/yugabytedb/greenplum/tidb entirely (none of their
+    dialects()) — missing cockroachdb/yugabytedb/greenplum/tidb entirely (none of their
     own names are real SQLGlot dialects) and mapping singlestore to "mysql" instead of its own
-    real dialect. Now delegates to SOURCE_TO_DIALECT directly; these tests exercise that map
+    real dialect. Now delegates to dialects() directly; these tests exercise that map
     through dialect_for(), not a second copy of it."""
 
     def test_dialect_for_wire_compatible_types(self):
         sp = SourcePool()
-        sp._dialects["cr"] = SOURCE_TO_DIALECT.get("cockroachdb", "cockroachdb")
-        sp._dialects["yb"] = SOURCE_TO_DIALECT.get("yugabytedb", "yugabytedb")
-        sp._dialects["gp"] = SOURCE_TO_DIALECT.get("greenplum", "greenplum")
-        sp._dialects["td"] = SOURCE_TO_DIALECT.get("tidb", "tidb")
+        sp._dialects["cr"] = dialects().get("cockroachdb", "cockroachdb")
+        sp._dialects["yb"] = dialects().get("yugabytedb", "yugabytedb")
+        sp._dialects["gp"] = dialects().get("greenplum", "greenplum")
+        sp._dialects["td"] = dialects().get("tidb", "tidb")
         assert sp.dialect_for("cr") == "postgres"
         assert sp.dialect_for("yb") == "postgres"
         assert sp.dialect_for("gp") == "postgres"
@@ -138,7 +138,7 @@ class TestSourceDialectMap:
     def test_every_mapped_dialect_is_a_real_sqlglot_dialect(self):
         import sqlglot
 
-        for source_type, dialect in SOURCE_TO_DIALECT.items():
+        for source_type, dialect in dialects().items():
             try:
                 sqlglot.transpile("SELECT 1", write=dialect)
             except Exception as exc:  # pragma: no cover - failure path, asserted below

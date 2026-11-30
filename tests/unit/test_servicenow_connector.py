@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.core.catalog import _build_catalog_properties
 from provisa.core.models import Source, SourceType
 from provisa.federation import pgwire_replica as pr
@@ -116,7 +117,7 @@ def test_secrets_are_resolved_at_use(tmp_path, monkeypatch):
 
 def test_bundle_is_pgwire_servicenow():
     assert rd.bundle_spec_for("servicenow").artifact_name == "pgwire-servicenow"
-    assert "servicenow" in pr.PGWIRE_REPLICA_TYPES
+    assert "servicenow" in types_with("pgwire_replica")
 
 
 # -- Trino catalog -----------------------------------------------------------------

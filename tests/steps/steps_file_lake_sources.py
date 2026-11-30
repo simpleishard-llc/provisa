@@ -27,7 +27,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.context import build_context
-from provisa.core.source_registry import TIME_TRAVEL_SOURCES
+from provisa.core.source_type_descriptor import types_with
 from provisa.file_source.source import (
     FileSourceConfig,
     TableDefinition,
@@ -123,7 +123,7 @@ def _build_lake_ctx(source_type: str, time_travel: dict[int, str] | None = None)
 
 @given("an Iceberg table read with as_recorded at query time")
 def given_iceberg_table_read_with_as_recorded(shared_data):
-    assert "iceberg" in TIME_TRAVEL_SOURCES and "postgresql" not in TIME_TRAVEL_SOURCES
+    assert "iceberg" in types_with("time_travel") and "postgresql" not in types_with("time_travel")
     shared_data["read"] = '{ events(as_recorded: "2024-01-15T12:00:00") { id ts } }'
 
 

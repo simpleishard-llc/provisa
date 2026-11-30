@@ -1309,9 +1309,9 @@ async def restart_source_server(model) -> None:
     stype = _source_type(model)
     # REQ-1946: the write pool was connected to the server just stopped; the server is started
     # again from the source, and the next write opens its pool on it.
-    from provisa.executor.writable import PGWIRE_SERVER_WRITTEN
+    from provisa.executor.writable import has_pgwire_server_write
 
-    if stype in PGWIRE_SERVER_WRITTEN:
+    if has_pgwire_server_write(stype):
         from provisa.api.app import state as _state
         from provisa.api.data.pgwire_write import start_write_server
         from provisa.core.secrets_store import bound_to_request_org as _bound

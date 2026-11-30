@@ -61,10 +61,10 @@ def _store_dialect(dsn: str) -> str | None:
     """The sqlglot dialect of the store ``dsn`` names."""
     from sqlalchemy import make_url
 
-    from provisa.core.source_registry import SOURCE_TO_DIALECT
+    from provisa.core.source_type_descriptor import dialects
 
     backend = make_url(dsn).get_backend_name()
-    return SOURCE_TO_DIALECT.get({"mssql": "sqlserver"}.get(backend, backend))
+    return dialects().get({"mssql": "sqlserver"}.get(backend, backend))
 
 
 def source_sql(table: Any, columns: list[str], predicate: str, dialect: str | None) -> str:

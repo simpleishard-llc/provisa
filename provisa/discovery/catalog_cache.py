@@ -29,6 +29,7 @@ from sqlalchemy import delete as _delete, func, select
 
 from provisa.core.held_sizes import held
 from provisa.core.schema_org import source_catalog_cache
+from provisa.core.source_type_descriptor import types_with
 
 log = logging.getLogger(__name__)
 
@@ -238,7 +239,7 @@ async def fetch_schema_columns(
     if source_type in COLUMNS_PER_TABLE_KINDS:
         return await registered_columns(source_id, schema_name)
     if source_type in pgwire_replica.BUNDLE_MODEL_TYPES or (
-        source_type in pgwire_replica.PGWIRE_REPLICA_TYPES
+        source_type in types_with("pgwire_replica")
         and state.federation_engine.engine.native_store is not None
     ):
         source = await _source_for_introspection(source_id)

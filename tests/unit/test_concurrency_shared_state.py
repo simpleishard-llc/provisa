@@ -186,7 +186,7 @@ class TestAdapterCacheRace:
                     "get_adapter returned >1 module for one type"
                 )
         finally:
-            R._ADAPTER_MAP.pop("_race_probe", None)
+            R._REGISTERED.pop("_race_probe", None)
             R._loaded.pop("_race_probe", None)
 
 

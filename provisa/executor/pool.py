@@ -17,7 +17,7 @@ Pools created at startup, destroyed on shutdown.
 from __future__ import annotations
 
 from provisa.core.connection_loop import CrossLoopLock
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.registry import create_driver
 from provisa.executor.result import QueryResult
@@ -94,7 +94,7 @@ class SourcePool:  # REQ-052, REQ-053
                 dialect = driver.dialect
                 self._vector[source_id] = None
             else:
-                dialect = SOURCE_TO_DIALECT.get(source_type, source_type)
+                dialect = dialects().get(source_type, source_type)
                 self._vector[source_id] = await detect_vector_capability(dialect, driver)
             self._drivers[source_id] = driver
             self._dialects[source_id] = dialect

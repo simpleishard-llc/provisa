@@ -543,7 +543,7 @@ class DuckDBFilesConnector(_DuckDBPgwireConnector):  # REQ-1690
     ignoring the source's actual file format) predates REQ-1690's pgwire bridge and was never
     converted — verified live: an xlsx-only ``files`` source silently only ever matched/read csv,
     because the extension in ``source.path`` was never consulted. ``files`` is one of
-    ``strategy.py``'s ``_CONNECTOR_PGWIRE_REPLICA`` types (with sharepoint/splunk): its only real
+    ``pgwire_replica`` types (with sharepoint/splunk): its only real
     reader is the bundled Calcite ``FileSchemaFactory`` (POI-backed — csv, json, and xlsx/xls all
     supported natively), attached live via ``_DuckDBPgwireConnector`` exactly like those two.
     """
@@ -1160,7 +1160,7 @@ class PgDuckdbMotherDuckConnector(Connector):  # REQ-1868
 
 class _PgPgwireConnector(Connector):  # REQ-1730
     """Attach a connector-pgwire-replica source (files/sharepoint/splunk, ``strategy.py``'s
-    ``_CONNECTOR_PGWIRE_REPLICA``) into a Postgres engine LIVE via postgres_fdw, pointed at the
+    ``pgwire_replica``) into a Postgres engine LIVE via postgres_fdw, pointed at the
     source's own bundled Calcite pgwire server instead of a real remote Postgres.
 
     The pgwire bridge (``pgwire_replica.py``) is nothing but a real Postgres wire endpoint — DuckDB
