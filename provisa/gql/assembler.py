@@ -706,7 +706,7 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "id": obj.id,
             "label": obj.label,
             "tableLabel": obj.table_label,
-            "properties": obj.properties,
+            "properties": to_serializable(obj.properties, keep_values=keep_values),
         }
     if isinstance(obj, Edge):
         return {
@@ -714,16 +714,16 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "start": obj.start_node.id,
             "end": obj.end_node.id,
             "type": obj.type,
-            "properties": obj.properties,
-            "startNode": to_serializable(obj.start_node),
-            "endNode": to_serializable(obj.end_node),
+            "properties": to_serializable(obj.properties, keep_values=keep_values),
+            "startNode": to_serializable(obj.start_node, keep_values=keep_values),
+            "endNode": to_serializable(obj.end_node, keep_values=keep_values),
             # REQ-1586: omitted entirely on an FK/PK edge, so a consumer tests presence, not null.
             **({} if obj.junction_table is None else {"junctionTable": obj.junction_table}),
         }
     if isinstance(obj, Path):
         return {
-            "nodes": [to_serializable(n) for n in obj.nodes],
-            "edges": [to_serializable(e) for e in obj.edges],
+            "nodes": [to_serializable(n, keep_values=keep_values) for n in obj.nodes],
+            "edges": [to_serializable(e, keep_values=keep_values) for e in obj.edges],
         }
     if isinstance(obj, dict):
         return {k: to_serializable(v, keep_values=keep_values) for k, v in obj.items()}
