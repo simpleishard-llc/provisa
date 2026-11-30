@@ -20,6 +20,7 @@ import { ProfileClassificationsModal } from "./ProfileClassificationsModal";
 import { ProfileConstraintsModal } from "./ProfileConstraintsModal";
 import { ProfileRunsModal } from "./ProfileRunsModal";
 import { useProfileRunsParam } from "./useProfileRunsParam";
+import { useProfileReviewParam } from "./useProfileReviewParam";
 import { ProfileTerrain } from "./profile3d/terrain/ProfileTerrain";
 
 const RUN_KEY = new Set(["run_id", "run_time"]);
@@ -83,17 +84,19 @@ export function SanitizedProfilePanel({
 }) {
   const { t } = useTranslation();
   const [view, setView] = useState<"table" | "terrain">("table");
-  const [open, setOpen] = useState<"constraints" | "classifications" | null>(null);
   // REQ-2277: the runs dialog is the URL's: `?profile=` with `?table=` naming this panel's table,
   // the page showing several tables' profiles.
   const runs = useProfileRunsParam(true);
   const runsOpen = mode === "owner" && runs.profile !== null && runs.tableId === profile.tableId;
+  // REQ-2277: so is a review of the latest run, `?review=` with `?table=`.
+  const reviews = useProfileReviewParam(true);
+  const open = mode === "owner" && reviews.tableId === profile.tableId ? reviews.review : null;
   const rows = profile.results?.columns ?? [];
   const result: ProfileRows = {
     columns: rows.length > 0 ? ["run_time", ...Object.keys(rows[0])] : [],
     rows: rows.map((r) => ({ run_time: profile.run?.run_time ?? "", ...r })),
   };
-  const close = () => setOpen(null);
+  const close = reviews.close;
   return (
     <div data-testid={testId}>
       <Group gap="xs" justify="space-between" wrap="wrap">
@@ -119,10 +122,18 @@ export function SanitizedProfilePanel({
             >
               {t("profilerPanel.viewRuns")}
             </Button>
-            <Button size="xs" variant="light" onClick={() => setOpen("constraints")}>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() => reviews.open("constraints", profile.tableId)}
+            >
               {t("profilerPanel.constraints")}
             </Button>
-            <Button size="xs" variant="light" onClick={() => setOpen("classifications")}>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() => reviews.open("classifications", profile.tableId)}
+            >
               {t("profilerPanel.classifications")}
             </Button>
           </Group>

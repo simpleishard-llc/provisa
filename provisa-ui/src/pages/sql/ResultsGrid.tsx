@@ -38,11 +38,12 @@ import { formatCell } from "./formatCell";
 import { downloadXlsx, type ProvenanceEntry, type XlsxLabels } from "./exportXlsx";
 import type { ResultsGridState } from "./useResultsGrid";
 import { useScreenGrid } from "../../mcp/screenState";
-import { TraceDetailsModal } from "../../components/telemetry/TraceDetailsModal";
+import { useDialogParam } from "../../components/modal/useDialogParam";
 import {
   TELEMETRY_ID_RE,
+  TELEMETRY_PARAM,
   telemetryIdKind,
-  type TelemetryIdKind,
+  telemetryParamValue,
 } from "../../components/telemetry/traceDetails";
 import { Tip } from "../../components/Tip";
 
@@ -96,7 +97,8 @@ export function ResultsGrid({
     partial: rowsPartial,
   });
   // Trace/span ids in any column drill down to the full span record.
-  const [detail, setDetail] = useState<{ kind: TelemetryIdKind; id: string } | null>(null);
+  // REQ-2277 rule 4: a trace's or span's details open by the URL; the shell draws the dialog.
+  const telemetry = useDialogParam(TELEMETRY_PARAM);
   const [exporting, setExporting] = useState(false);
   const {
     sorts,
@@ -646,7 +648,7 @@ export function ResultsGrid({
                                 component="button"
                                 type="button"
                                 inherit
-                                onClick={() => setDetail({ kind, id: text })}
+                                onClick={() => telemetry.open(telemetryParamValue(kind, text))}
                               >
                                 {text}
                               </Anchor>
@@ -664,9 +666,6 @@ export function ResultsGrid({
           </table>
         )}
       </div>
-      {detail !== null && (
-        <TraceDetailsModal kind={detail.kind} id={detail.id} onClose={() => setDetail(null)} />
-      )}
     </div>
   );
 }

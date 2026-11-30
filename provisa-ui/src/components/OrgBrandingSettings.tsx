@@ -17,7 +17,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
-import { Button, ColorInput, Group, Image, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import {
+  Button,
+  ColorInput,
+  FileButton,
+  Group,
+  Image,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+} from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { notifications } from "@mantine/notifications";
 import type { OrgBranding } from "../api/branding";
@@ -43,7 +53,12 @@ export function OrgBrandingSettings({
   const [hasLogo, setHasLogo] = useState(false);
   // Bumped after every logo write so the preview <img> refetches instead of showing the old bytes.
   const [logoVersion, setLogoVersion] = useState(0);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const resetFile = useRef<() => void>(null);
+  // The picker's hidden file input, named for assistive tech and found by tests.
+  const logoInput = {
+    "aria-label": t("orgBranding.logoLabel"),
+    "data-testid": "branding-logo-input",
+  };
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
 
   useEffect(() => {
@@ -183,27 +198,28 @@ export function OrgBrandingSettings({
               {t("orgBranding.noLogo")}
             </Text>
           )}
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/svg+xml,image/webp"
-            style={{ display: "none" }}
-            data-testid="branding-logo-input"
-            onChange={(e) => {
-              const file = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (file) void handleUpload(file);
-            }}
-          />
           <Group gap="xs">
-            <Button
-              variant="default"
-              size="compact-sm"
-              onClick={() => fileRef.current?.click()}
-              data-testid="branding-logo-upload"
+            <FileButton
+              resetRef={resetFile}
+              accept="image/png,image/jpeg,image/svg+xml,image/webp"
+              inputProps={logoInput}
+              onChange={(file) => {
+                // Cleared so the same file can be chosen again after a failed upload.
+                resetFile.current?.();
+                if (file) void handleUpload(file);
+              }}
             >
-              {hasLogo ? t("orgBranding.replaceLogo") : t("orgBranding.uploadLogo")}
-            </Button>
+              {(props) => (
+                <Button
+                  {...props}
+                  variant="default"
+                  size="compact-sm"
+                  data-testid="branding-logo-upload"
+                >
+                  {hasLogo ? t("orgBranding.replaceLogo") : t("orgBranding.uploadLogo")}
+                </Button>
+              )}
+            </FileButton>
             {hasLogo && (
               <Button
                 variant="light"

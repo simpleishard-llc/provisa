@@ -49,8 +49,9 @@ const TABLE_VIEW = {
   param: "table",
   tab: { param: "section", first: "identity" },
   // `column` marks a column row, `open` names a table by source.table, `tab` is a Columns tab;
-  // REQ-2277: `profile` and `profileView` are the table's profile runs dialog and its result.
-  alsoClears: ["column", "open", "tab", "profile", "profileView"],
+  // REQ-2277: `profile` and `profileView` are the table's profile runs dialog and its result,
+  // `review` a review of its latest run.
+  alsoClears: ["column", "open", "tab", "profile", "profileView", "review"],
   alsoNames: ["open"],
 } as const;
 
@@ -69,11 +70,12 @@ export const DETAIL_VIEWS = {
   },
   metrics: { route: "/metrics", param: "metric" },
   // REQ-2158: a linked contract is the linked product's; REQ-2277: so is a dataset's profile runs
-  // dialog (`table` names the dataset).
+  // dialog and a review of its latest run (`table` names the dataset), and the product's quality
+  // claims and a checker's rules.
   products: {
     route: "/data-products",
     param: "product",
-    alsoClears: ["contract", "table", "profile", "profileView"],
+    alsoClears: ["contract", "table", "profile", "profileView", "review", "dq", "rules"],
   },
   // A role and a derived role share the page's list and its one panel: opening one closes the other.
   roles: {
