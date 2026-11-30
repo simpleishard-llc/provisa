@@ -7,6 +7,7 @@
     "addSource": "Connect a database, file, API or service as a source of tables.",
     "addCommand": "Define a command: an action callers run, such as a write or a function call.",
     "addRole": "Add a role that is granted rights, or one derived from a user attribute.",
+    "addRlsRule": "Add a row-level security rule: a filter that limits the rows a role reads or writes.",
     "addDataProduct": "Publish tables as a data product with an owner, output ports and a contract.",
     "productMap": "Draw every data product, its tables and the links between them as one graph.",
     "addMetric": "Define a metric: a named measure every query computes the same way.",

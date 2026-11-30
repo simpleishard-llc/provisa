@@ -14,7 +14,7 @@ import type { ResultRedirect } from "../../types/resultRedirect";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Box, Button, Table } from "@mantine/core";
+import { ActionIcon, Badge, Box, Button, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { entityName } from "../../components/entityName";
 import { History, BarChart2, Maximize2 } from "lucide-react";
@@ -215,15 +215,16 @@ export function ResultsPanel({
         ) : (
           <div className="analyze-panes-wrap" style={{ height: "100%" }}>
             <Tip text={t("sqlResultsPanel.resultsExpand")} named>
-              <button
-                type="button"
+              <ActionIcon
+                variant="subtle"
+                size="sm"
                 className="analyze-expand"
                 onClick={() => setResultsExpanded(true)}
                 aria-label={t("sqlResultsPanel.resultsExpand")}
                 data-testid="results-expand"
               >
                 <Maximize2 size={12} />
-              </button>
+              </ActionIcon>
             </Tip>
             <ResultsGrid
               grid={grid}
@@ -817,15 +818,16 @@ export function ResultsPanel({
                   side by side so a node in the graph can be found in the list without scrolling. */}
             <div className="analyze-panes-wrap">
               <Tip text={t("sqlResultsPanel.analyzeExpand")} named>
-                <button
-                  type="button"
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
                   className="analyze-expand"
                   onClick={() => setAnalyzeExpanded(true)}
                   aria-label={t("sqlResultsPanel.analyzeExpand")}
                   data-testid="analyze-expand"
                 >
                   <Maximize2 size={12} />
-                </button>
+                </ActionIcon>
               </Tip>
               <AnalyzePanes plan={analyzePlan} />
             </div>

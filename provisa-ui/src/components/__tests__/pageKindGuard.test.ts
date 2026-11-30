@@ -15,15 +15,17 @@
 //   PageTitle (pageHelpGuard proves a "title" placement draws one; pageHeaderGuard holds the header);
 // - a bespoke control (a canvas, a graph, a 3D scene, a diagram, the GraphiQL editor) drawn by a
 //   management page anywhere but inside a work surface embedded in it (EMBEDDED_WORK_SURFACES);
-// - a hand-made form control (<button>, <input>, <select>, <textarea>) drawn by any page, outside
-//   the shared components that are the standard ones, and, on a work surface, outside the part of
-//   it that is its bespoke control (a file that draws the canvas, graph or scene itself, or one of
-//   SURFACE_CONTROLS).
+// - a hand-made form control (<button>, <input>, <textarea>, or a <select> not styled as the forms'
+//   native select, className "form-select", which the shared form layout takes through
+//   useRequiredFields' `native`) drawn by any page, outside the shared components that are the
+//   standard ones, and, on a work surface, outside the part of it that is its bespoke control (a
+//   file that draws the canvas, graph or scene itself, or one of SURFACE_CONTROLS).
 // A page is followed into every component it draws through a local import.
 
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
+import ts from "typescript";
 import { EMBEDDED_WORK_SURFACES, WORK_SURFACE_FILES } from "../../lib/workSurfaces";
 import { PAGE_HELP } from "../pageHelpRegistry";
 import { PAGE_ROUTES, SRC, appComponentFile, drawnClosure } from "./appRoutes";
@@ -63,7 +65,7 @@ const SURFACE_CONTROLS: Readonly<Record<string, string>> = {
 /** Libraries that draw a bespoke control. */
 const BESPOKE_LIB =
   /(?:from\s*|import\()\s*["'](cytoscape[^"']*|elkjs[^"']*|three[^"']*|graphql-voyager[^"']*|mermaid|graphiql[^"']*|@graphiql\/[^"']*)["']/;
-const RAW_CONTROL = /<(button|input|select|textarea)[\s>]/g;
+const RAW_TAGS = new Set(["button", "input", "select", "textarea"]);
 
 function read(file: string): string {
   return readFileSync(file, "utf8");
@@ -107,9 +109,26 @@ export function drawsBespoke(file: string, source = read(file)): boolean {
 
 /** The hand-made form controls in a source, as "line: <tag". */
 export function rawControls(source: string): string[] {
-  return [...source.matchAll(RAW_CONTROL)].map(
-    (m) => `${source.slice(0, m.index).split("\n").length}: <${m[1]}`,
-  );
+  const sf = ts.createSourceFile("x.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const found: string[] = [];
+  const visit = (n: ts.Node): void => {
+    if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+      const tag = n.tagName.getText();
+      const className = n.attributes.properties.find(
+        (a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText() === "className",
+      )?.initializer;
+      const formSelect =
+        tag === "select" && className !== undefined && ts.isStringLiteral(className)
+          ? /\bform-select\b/.test(className.text)
+          : false;
+      if (RAW_TAGS.has(tag) && !formSelect) {
+        found.push(`${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: <${tag}`);
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return found;
 }
 
 const rel = (path: string) => relative(SRC, path);
@@ -178,6 +197,9 @@ describe("two kinds of page (REQ-2277 rule 1)", () => {
     expect(rawControls(`const X = () => (\n  <div>\n    <select value={v}>\n</select></div>);`)).toEqual([
       "3: <select",
     ]);
+    expect(rawControls(`const X = () => <input type="file" hidden />;`)).toEqual(["1: <input"]);
+    // The forms' native select is the standard one (useRequiredFields' native).
+    expect(rawControls(`const X = () => <select className="form-select" value={v} />;`)).toEqual([]);
     expect(rawControls(`const X = () => <Button onClick={f}>Go</Button>;`)).toEqual([]);
   });
 });

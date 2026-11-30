@@ -7,6 +7,7 @@
     "addSource": "Koppel een database, bestand, API of dienst als bron van tabellen.",
     "addCommand": "Definieer een opdracht: een actie die aanroepers uitvoeren, zoals een schrijfactie of een functieaanroep.",
     "addRole": "Voeg een rol toe die rechten krijgt, of een rol die is afgeleid van een gebruikersattribuut.",
+    "addRlsRule": "Voeg een beveiligingsregel op rijniveau toe: een filter dat beperkt welke rijen een rol leest of schrijft.",
     "addDataProduct": "Publiceer tabellen als dataproduct met een eigenaar, output ports en een contract.",
     "productMap": "Teken elk dataproduct, zijn tabellen en de koppelingen ertussen als één graaf.",
     "addMetric": "Definieer een metric: een benoemde maat die elke query op dezelfde manier berekent.",
