@@ -130,7 +130,20 @@ async def _execute_cypher(
     result = await _execute_plan(plan, app_state)
     if result.redirect is not None:
         raise _Delivered(result.redirect)
-    rows = take_overrun([dict(zip(result.column_names, row)) for row in result.rows])
+    # REQ-2171: money is a number, typed by the compiled statement's result shape (or the engine's
+    # own column type), never by the value.
+    from provisa.executor.serialize import number_value
+
+    columns_money = await _money_columns(result, plan.result_shape)
+    rows = take_overrun(
+        [
+            {
+                name: number_value(v, name) if is_money else v
+                for name, v, is_money in zip(result.column_names, row, columns_money, strict=True)
+            }
+            for row in result.rows
+        ]
+    )
     assembled = assemble_rows(rows, graph_vars)
     columns = list(rows[0].keys()) if rows else []
     return {"columns": columns, "rows": [to_serializable(r) for r in assembled]}
@@ -226,7 +239,7 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     if result.redirect is not None:
         raise _Delivered(result.redirect)
     columns = list(result.column_names)
-    money = await _money_columns(result)
+    money = await _money_columns(result, result.result_shape)
     rows = [
         {
             name: number_value(v, name) if is_money else v
@@ -237,13 +250,13 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     return {"columns": columns, "rows": rows}
 
 
-async def _money_columns(result: "QueryResult") -> list[bool]:  # REQ-2171
+async def _money_columns(result: "QueryResult", result_shape: Any) -> list[bool]:  # REQ-2171
     """For each result column, whether it is money: the governed statement's result shape (a
     registered column's subtype, or an expression money's operators decide) or the engine's own
     type for it names money. Written as its number, as every JSON surface writes it."""
     from provisa.transpiler.pg_money import MONEY
 
-    shape = None if result.result_shape is None else await result.result_shape()
+    shape = None if result_shape is None else await result_shape()
     declared = dict(shape or [])
     types = result.column_types or [None] * len(result.column_names)
     return [
