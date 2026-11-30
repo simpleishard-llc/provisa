@@ -47,7 +47,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 import yaml
@@ -516,11 +516,32 @@ def prefetch_connector_bundles() -> None:
             log.exception("connector bundle %s %s is not staged", spec.artifact_name, spec.version)
 
 
-def embedding_models() -> list[Any]:  # list[VectorModelConfig]
-    """The local (huggingface) embedding models this process's demos (:func:`own_demos`) declare
-    and enable, once each: the sonnets and cloudpolicy demos', which their search tables embed a
-    phrase with. Under process-per-sandbox a template's process its own demo's, a visitor
-    sandbox's none.
+async def sandbox_demo(pool: Any, org_id: str) -> PublishedDemo:
+    """The published demo sandbox ``org_id`` was opened from, read from its record in the
+    control plane (``demo_sandboxes``, written before the sandbox's process is started). A sandbox
+    with no record, or whose demo is no longer published, is refused by name."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_admin import demo_sandboxes
+
+    async with pool.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(demo_sandboxes.c.demo).where(demo_sandboxes.c.org_id == org_id)
+            )
+        ).fetchone()
+    if row is None:
+        raise RuntimeError(f"Sandbox {org_id!r} has no demo_sandboxes record")
+    return published_demo(row[0])
+
+
+def embedding_models(
+    demos: Iterable[PublishedDemo] | None = None,
+) -> list[Any]:  # list[VectorModelConfig]
+    """The local (huggingface) embedding models that ``demos`` (this process's own,
+    :func:`own_demos`, when not given) declare and enable, once each: the sonnets and cloudpolicy
+    demos', which their search tables embed a phrase with. Under process-per-sandbox a template's process its own
+    demo's; a visitor sandbox's process names the demo it was opened from (:func:`sandbox_demo`).
 
     Read from each demo's own configuration file, whether or not its stores are up: a bundled
     tier starts no demo's stores at boot, and a model left to the first search that needs it
@@ -529,7 +550,7 @@ def embedding_models() -> list[Any]:  # list[VectorModelConfig]
     from provisa.core.models import VectorModelConfig
 
     seen: dict[str, Any] = {}
-    for demo in own_demos().values():
+    for demo in own_demos().values() if demos is None else demos:
         raw = read_config_with_includes(demo.directory / "config.yaml")
         for declared in raw.get("vector_models", []):
             model = VectorModelConfig(**declared)
@@ -538,9 +559,9 @@ def embedding_models() -> list[Any]:  # list[VectorModelConfig]
     return list(seen.values())
 
 
-def load_embedding_models() -> None:
-    """Load the demos' local embedding models into this process now, outside any request, so a
-    visitor's first search finds them loaded. Importing sentence-transformers and loading a model
+def load_embedding_models(demos: Iterable[PublishedDemo] | None = None) -> None:
+    """Load the local embedding models of ``demos`` (this process's own when not given) into this
+    process now, outside any request, so a visitor's first search finds them loaded. Importing sentence-transformers and loading a model
     took a hosted tier's first search past its 60s request timeout, every time the node started.
     A model that cannot be loaded is logged by name; the request that needs it then loads it
     (``HuggingFaceLocalProvider.embed``)."""
@@ -550,7 +571,7 @@ def load_embedding_models() -> None:
 
     log = logging.getLogger(__name__)
     provider = HuggingFaceLocalProvider()
-    for model in embedding_models():
+    for model in embedding_models(demos):
         try:
             provider.load(model)
             log.info("embedding model %s: loaded", model.id)

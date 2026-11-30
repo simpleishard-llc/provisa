@@ -483,9 +483,57 @@ def test_a_visitor_sandbox_process_prefetches_nothing(monkeypatch, demos):
     assert _prefetched() == ([], [])
 
 
+async def test_a_visitor_sandbox_process_loads_the_models_of_the_demo_it_was_opened_from(
+    monkeypatch, demos, startup
+):
+    from provisa.vector.providers import HuggingFaceLocalProvider
+
+    _supervised(monkeypatch, SANDBOX_A)
+    loaded: list[str] = []
+    monkeypatch.setattr(
+        HuggingFaceLocalProvider, "load", lambda self, model: loaded.append(model.id)
+    )
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    # Exactly its demo's models, and no connector bundle (the template's process has those).
+    assert startup == ["demo-embedding-models"]
+    startup.targets["demo-embedding-models"]()
+    assert loaded == ["weblogs-mpnet"]
+
+
+async def test_a_sandbox_without_a_record_is_refused_by_name(monkeypatch, demos):
+    _supervised(monkeypatch, SANDBOX_A)
+    with pytest.raises(RuntimeError, match=SANDBOX_A):
+        await demo_templates.sandbox_demo(_RegistryPool(None), SANDBOX_A)
+
+
+def test_a_template_process_prefetches_its_own_demos_bundles_and_models(monkeypatch, demos):
+    _supervised(monkeypatch, "sbxtplfiles")
+    assert _prefetched() == (["pgwire-file"], ["files-minilm"])
+
+
 def test_the_one_tier_process_prefetches_every_demos(monkeypatch, demos):
     _one_process(monkeypatch)
     assert _prefetched() == (["pgwire-file", "pgwire-jira"], ["files-minilm", "weblogs-mpnet"])
+
+
+class _RegistryPool:
+    """The control plane's pool, its demo_sandboxes record naming ``demo`` (none when None)."""
+
+    def __init__(self, demo: str | None = "weblogs") -> None:
+        self.demo = demo
+
+    def acquire(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return None
+
+    async def execute_core(self, _query):
+        row = None if self.demo is None else (self.demo,)
+        return SimpleNamespace(fetchone=lambda: row)
 
 
 @pytest.fixture
@@ -493,11 +541,16 @@ def startup(monkeypatch):
     """The tier's startup seeding, each thread and reap it started recorded, nothing run."""
     from provisa.api.app import state
 
-    done: list[str] = []
+    class _Done(list):
+        targets: dict[str, Any] = {}
+
+    done = _Done()
+    done.targets = {}
 
     class _Thread:
         def __init__(self, *, target: Any, daemon: bool, name: str) -> None:
             self.name = name
+            done.targets[name] = target
 
         def start(self) -> None:
             done.append(self.name)
@@ -512,16 +565,16 @@ def startup(monkeypatch):
     monkeypatch.setattr("threading.Thread", _Thread)
     monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
     monkeypatch.setattr(demo_templates, "ensure_demo_templates", _templates)
-    monkeypatch.setattr(state, "admin_db", object(), raising=False)
+    monkeypatch.setattr(state, "admin_db", _RegistryPool(), raising=False)
     return done
 
 
-async def test_a_visitor_sandbox_process_starts_no_prefetch_and_reaps_nothing(
+async def test_a_visitor_sandbox_process_starts_no_bundle_prefetch_and_reaps_nothing(
     monkeypatch, demos, startup
 ):
     _supervised(monkeypatch, SANDBOX_A)
     await app_startup._seed_demo_templates(logging.getLogger(__name__))
-    assert startup == []
+    assert startup == ["demo-embedding-models"]
 
 
 async def test_a_template_process_prefetches_and_leaves_the_reaping_to_the_designated_one(

@@ -952,6 +952,7 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
     """On the sandbox tier: the template org of every published demo, built at deploy time so a
     visitor's sandbox is a copy of data landed before they arrived."""
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    import functools
     import threading
 
     from provisa.api.demo_templates import (
@@ -959,8 +960,10 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
         load_embedding_models,
         own_demos,
         prefetch_connector_bundles,
+        sandbox_demo,
     )
     from provisa.api.sandbox_process import supervised
+    from provisa.api.sandbox_tier import is_template_org, own_org
 
     if state.admin_db is None:
         raise RuntimeError("The demo templates need the control-plane registry, which is not bound")
@@ -975,6 +978,17 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
         # Their embedding models likewise: importing and loading one outlasted a search's timeout.
         threading.Thread(
             target=load_embedding_models, daemon=True, name="demo-embedding-models"
+        ).start()
+    elif (own := own_org()) is not None and not is_template_org(own):
+        # A visitor sandbox's process preloads the embedding models of the demo it was opened from
+        # (REQ-2006, amended 2026-11-30), so its visitor's first search does not load one on demand.
+        # Its connector bundles stay with its template's process: they are staged on the node's
+        # disk (the runtime-deps cache), which every process of the node reads.
+        demo = await sandbox_demo(state.admin_db, own)
+        threading.Thread(
+            target=functools.partial(load_embedding_models, [demo]),
+            daemon=True,
+            name="demo-embedding-models",
         ).start()
     if not supervised():
         # A release changed since the tier last started: its visitors' sandboxes have the old
