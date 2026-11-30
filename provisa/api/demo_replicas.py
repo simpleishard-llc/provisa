@@ -85,11 +85,12 @@ def store_identity(org_id: str, store: str | None = None) -> str:
     in its embedded file -- or in ``store``, its region's (REQ-2068, demo_region_seed)."""
     from types import SimpleNamespace
 
+    from provisa.api.sandbox_tier import SANDBOX_ENGINE_KIND
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.federation.engine import build_engine, embedded_store_dsn
     from provisa.federation.replica_builds import store_identity as build_identity
 
-    engine = build_engine("duckdb")
+    engine = build_engine(SANDBOX_ENGINE_KIND)
     engine.pin_materialize_store(store if store is not None else embedded_store_dsn(org_id))
     # Read as the build reads it: with org_id bound, not whichever org the caller is bound to --
     # the regions tier's boot org runs an engine of its own, the template org does not.

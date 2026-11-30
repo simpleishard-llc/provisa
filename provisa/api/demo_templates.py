@@ -601,20 +601,33 @@ def demo_roles(template_org: str) -> list[str]:
 
 
 def replicated_tables(config: Any) -> list[Any]:
-    """The tables of a demo's configuration that are always read from a replica -- replicated
-    always (``replicate: 0``), load-protected, or never expiring (``cache_ttl: -1``, REQ-2031),
-    on the table or its source (replica_routing.table_floor, unpromoted): a template is landed
-    when each of these is, its seed carries them and each sandbox is given its copy. A demo's own
-    sources are read live and land nothing; its views have no replica either."""
-    from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.federation.replica_routing import table_floor
+    """Every table of a demo's configuration that any read of it -- a table's, a view's, a tour
+    step's -- reads from a replica (REQ-2006, amended 2026-11-30): a template is landed when each
+    of these is, its seed carries them and each sandbox is given its copy, so no read in a demo
+    waits on a replica build.
 
+    Decided as the read path decides it (replica_routing.reads_replica), on the engine every
+    template and sandbox runs on (sandbox_tier.SANDBOX_ENGINE_KIND), before any table is promoted
+    for being busy (a promoted table is read live while it builds): a table the operator puts on
+    its replica -- replicated always (``replicate: 0``), load-protected, never expiring
+    (``cache_ttl: -1``, REQ-2031) -- and one the engine cannot read in place (an API table, a
+    source with no live attach), whose first read would otherwise build it in the visitor's
+    sandbox. Of those, only a whole copy is landed (replica_converge.whole_copy): a pushed, row-level
+    or parameterized table's rows are fetched as reads ask, never built ahead. A view has no replica
+    of its own: its inputs are tables here."""
+    from provisa.api.sandbox_tier import SANDBOX_ENGINE_KIND
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.replica_converge import whole_copy
+    from provisa.federation.replica_routing import judging_engine, reads_replica
+
+    engine = judging_engine(SANDBOX_ENGINE_KIND)
     sources = {source.id: source for source in config.sources}
     return [
         table
         for table in config.tables
         if table.source_id != DERIVED_SOURCE_ID
-        and table_floor(sources[table.source_id], table, promoted=False) is not None
+        and reads_replica(sources[table.source_id], table, engine, promoted=False)
+        and whole_copy(sources[table.source_id], table, engine)
     ]
 
 
@@ -1611,8 +1624,9 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
             log.error("demo template %s: replicas failed to land: %s", demo.name, failed)
             _seeding_failures[demo.name] = f"replicas failed to land: {failed}"
             return False
-        # Every table of a demo is replicated always (template_seed): its template is ready when
-        # each one has a landed replica, whether or not convergence has asked for all yet.
+        # REQ-2006 (amended 2026-11-30): its template is ready when every table any read of the
+        # demo reads from a replica has a landed one (replicated_tables), whether or not
+        # convergence has asked for all yet.
         if landed >= declared:
             break
         if waiting != said:
@@ -1745,8 +1759,9 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
 
 async def _replica_progress(rt) -> tuple[int, list[str], int, str]:
     """How many of the template's replicas have landed, the tables whose last build failed, how
-    many replicated tables its demo's configuration declares (replicated_tables: not its views,
-    and not the built-in tables every org registers), and what it waits on, table by table."""
+    many tables of its demo's configuration are read from a replica (replicated_tables: not its
+    views, and not the built-in tables every org registers), and what it waits on, table by
+    table."""
     from provisa.federation import replica_state
 
     from provisa.api.demo_replicas import LANDED, landing_here

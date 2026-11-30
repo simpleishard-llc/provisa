@@ -140,7 +140,7 @@ def home_keeps_replica(source: Any, table: Any, region: Any) -> bool:
     (RLS on the reader's attributes and region), never asking for a replica that was never meant
     to exist. A table it promotes for being busy is read live meanwhile, so it is judged
     unpromoted."""
-    return reads_replica(source, table, _judging_engine(region.engine_kind), promoted=False)
+    return reads_replica(source, table, judging_engine(region.engine_kind), promoted=False)
 
 
 def home_keeps_by_key(source: Any, table: Any, region: Any) -> bool:
@@ -151,16 +151,16 @@ def home_keeps_by_key(source: Any, table: Any, region: Any) -> bool:
     from provisa.federation.strategy import engine_attaches
     from provisa.jdbc_source.attach import reach_type
 
-    engine = _judging_engine(region.engine_kind)
+    engine = judging_engine(region.engine_kind)
     return bool(getattr(table, "row_materialize", False)) and not engine_attaches(
         engine, reach_type(source, engine)
     )
 
 
 @functools.cache
-def _judging_engine(kind: str) -> Any:
-    """The engine of ``kind``, built once per process to judge another region's replicas by (it
-    runs nothing)."""
+def judging_engine(kind: str) -> Any:
+    """The engine of ``kind``, built once per process to judge replicas by -- another region's, or
+    a demo template's (it runs nothing)."""
     from provisa.federation.engine import build_engine
 
     return build_engine(kind)

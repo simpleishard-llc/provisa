@@ -51,16 +51,31 @@ def test_a_table_that_never_expires_is_one_a_template_serves_from_its_replica(mo
 
 
 def test_a_never_expiring_table_on_a_source_that_does_not_is_served_from_its_replica():
-    """The table's own cache_ttl decides, over its source's."""
+    """The table's own cache_ttl decides, over its source's. A PostgreSQL source the sandbox's
+    engine reads in place, so only the never-expiring table is read from a replica."""
     from provisa.api.demo_templates import replicated_tables
+    from provisa.core.models import Source, Table
 
-    source = SimpleNamespace(id="crm", cache_ttl=300, replicate=None, load_protected=None)
-    kept = SimpleNamespace(
-        source_id="crm", table_name="accounts", cache_ttl=-1, replicate=None, load_protected=None
+    source = Source(
+        id="crm",
+        type="postgresql",
+        host="crm-db",
+        port=5432,
+        database="crm",
+        username="reader",
+        password="reader",
+        cache_ttl=300,
     )
-    live = SimpleNamespace(
-        source_id="crm", table_name="leads", cache_ttl=None, replicate=None, load_protected=None
+    columns = [{"name": "id", "data_type": "integer", "is_primary_key": True, "visible_to": ["r"]}]
+    kept = Table(
+        source_id="crm",
+        domain_id="crm",
+        schema="public",
+        table="accounts",
+        cache_ttl=-1,
+        columns=columns,
     )
+    live = Table(source_id="crm", domain_id="crm", schema="public", table="leads", columns=columns)
     config = SimpleNamespace(sources=[source], tables=[kept, live])
     assert replicated_tables(config) == [kept]
 

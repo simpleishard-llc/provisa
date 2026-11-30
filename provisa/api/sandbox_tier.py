@@ -40,6 +40,7 @@ from provisa.core.org_ids import (
 )
 
 __all__ = [
+    "SANDBOX_ENGINE_KIND",
     "SANDBOX_PREFIX",
     "TEMPLATE_PREFIX",
     "is_demo_sandbox",
@@ -51,6 +52,11 @@ __all__ = [
     "serves_sandboxes",
     "template_org_id",
 ]
+
+
+#: The engine every demo sandbox and demo template runs on, whatever the deployment's orgs run on
+#: (app._build_org_runtime): what decides which of a demo's tables are read from a replica.
+SANDBOX_ENGINE_KIND = "duckdb"
 
 
 def template_org_id(demo: str) -> str:

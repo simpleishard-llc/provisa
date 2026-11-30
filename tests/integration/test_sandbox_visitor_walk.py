@@ -238,6 +238,18 @@ def _all_roles(tier, token: dict[str, str]) -> str:
     return ",".join(r["id"] for r in roles)
 
 
+#: What a read answers when the replica it needs is still being built (app's ReplicaBuilding
+#: handler: 504 data.replica_building; its message wherever another front door relays it).
+_STILL_BUILDING = ("data.replica_building", "is still being built")
+
+
+def _waits_on_a_replica(resp: httpx.Response) -> bool:
+    """REQ-2006 (amended 2026-11-30): no read in a demo waits on a replica build -- every replica
+    any of its tables, views or tour steps reads is landed in its template and carried into the
+    sandbox. Whether ``resp`` says the read waited on one."""
+    return any(said in resp.text for said in _STILL_BUILDING)
+
+
 def _answered(what: str, resp: httpx.Response, sql: str | None = None) -> tuple[str, Any]:
     """A step's request, answered as its page shows it: with rows, or a spec or schema -- or, for a
     step reading a materialized view outside its read window, the refusal naming that view, which
@@ -301,6 +313,8 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
         answers = list(pool.map(ask, range(_AT_ONCE)))
     said = []
     for resp, took in answers:
+        if _waits_on_a_replica(resp):
+            raise _failed(tier, f"{first['name']} at once waited on a replica: {resp.text[:1500]}")
         if resp.status_code == 503 and resp.json().get("code") == "data.view_outside_load_window":
             said.append(f"refused outside {resp.json()['params']['view']}'s read window")
         elif resp.status_code == 200 and not resp.json().get("errors"):
@@ -371,6 +385,9 @@ class Walk:
                 headers=self.headers(sql=sql is not None),
                 timeout=300,
             )
+            if _waits_on_a_replica(resp):
+                # Not retried: the step's read waited on a build its template should have landed.
+                raise _failed(self.tier, f"{what} waited on a replica: {resp.text[:2000]}")
             try:
                 said, answer = _answered(what, resp, sql)
                 self.walked.append(said)
