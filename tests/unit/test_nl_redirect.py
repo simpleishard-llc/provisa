@@ -208,7 +208,7 @@ def _stub_cypher(monkeypatch, plan, result):
     )
     monkeypatch.setattr(
         "provisa.gql.label_map.CypherLabelMap.from_schema",
-        classmethod(lambda cls, *a, **k: SimpleNamespace(nodes={})),
+        classmethod(lambda cls, *a, **k: SimpleNamespace(nodes={}, relationships={}, aliases={})),
     )
     monkeypatch.setattr("provisa.cypher.parser.parse_cypher", lambda q, lm: None)
     monkeypatch.setattr("provisa.cypher.params.collect_param_names", lambda q: [])
@@ -288,7 +288,9 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
     )
     monkeypatch.setattr(
         "provisa.gql.label_map.CypherLabelMap.from_schema",
-        classmethod(lambda cls, *a, **k: SimpleNamespace(nodes={"Order": nm})),
+        classmethod(
+            lambda cls, *a, **k: SimpleNamespace(nodes={"Order": nm}, relationships={}, aliases={})
+        ),
     )
     monkeypatch.setattr(
         executor, "_get_ctx", lambda state, role: SimpleNamespace(number_columns={(7, "price")})
@@ -306,3 +308,52 @@ async def test_a_money_property_of_a_returned_node_is_a_number_in_nl_cypher(monk
     )
     written = json.loads(json.dumps(out, default=_json_default))
     assert written["rows"][0]["o"]["properties"] == {"price": 12.34, "total": "5.60", "name": "a"}
+
+
+async def test_a_money_attribute_of_a_returned_relationship_is_a_number_in_nl_cypher(monkeypatch):
+    # REQ-2171
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.result import QueryResult
+    from provisa.gql.translator_types import GraphVarKind
+    from provisa.nl.job import _json_default
+
+    edge = {
+        "id": "e1",
+        "type": "PLACED",
+        "startNode": {"id": "1"},
+        "endNode": {"id": "2"},
+        "properties": {"fee": Decimal("1.50"), "note": "x"},
+        "junctionTable": "placements",
+    }
+    result = QueryResult(rows=[(edge,)], column_names=["r"])
+    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    rm = SimpleNamespace(
+        via=SimpleNamespace(table_name="placements", number_attributes=frozenset({"fee"}))
+    )
+    monkeypatch.setattr(
+        "provisa.gql.label_map.CypherLabelMap.from_schema",
+        classmethod(
+            lambda cls, *a, **k: SimpleNamespace(
+                nodes={}, relationships={"k": rm}, aliases={"PLACED": [rm]}
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "provisa.gql.translator.cypher_to_sql",
+        lambda *a, **k: (
+            SimpleNamespace(sql=lambda dialect: "SELECT 1"),
+            None,
+            {"r": GraphVarKind.EDGE},
+        ),
+    )
+    out = await executor.execute(
+        "MATCH ()-[r:PLACED]->() RETURN r",
+        "cypher",
+        "analyst",
+        SimpleNamespace(roles={}),
+        deliver=None,
+    )
+    written = json.loads(json.dumps(out, default=_json_default))
+    assert written["rows"][0]["r"]["properties"] == {"fee": 1.5, "note": "x"}

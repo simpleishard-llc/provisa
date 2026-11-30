@@ -148,7 +148,8 @@ async def _execute_cypher(
     # REQ-2171: a number-declared property (money) of a returned node or relationship is its
     # number too, typed by the label's registered column (the model the node was built from).
     numbered = _number_properties(label_map, ctx)
-    assembled = [_number_graph_values(r, numbered) for r in assembled]
+    numbered_edges = _number_attributes(label_map)
+    assembled = [_number_graph_values(r, numbered, numbered_edges) for r in assembled]
     columns = list(rows[0].keys()) if rows else []
     return {"columns": columns, "rows": [to_serializable(r) for r in assembled]}
 
@@ -166,7 +167,24 @@ def _number_properties(label_map: Any, ctx: Any) -> dict[str, frozenset[str]]:  
     }
 
 
-def _number_graph_values(value: Any, numbered: dict[str, frozenset[str]]) -> Any:  # REQ-2171
+def _number_attributes(label_map: Any) -> dict[str, frozenset[str]]:  # REQ-2171
+    """Each junction table's relationship attributes declared a number (``JunctionMapping.
+    number_attributes``), by the table name an edge reads from (``Edge.junction_table``)."""
+    out: dict[str, frozenset[str]] = {}
+    for rms in (
+        *label_map.relationships.values(),
+        *(r for rs in label_map.aliases.values() for r in rs),
+    ):
+        if rms.via is not None:
+            out[rms.via.table_name] = (
+                out.get(rms.via.table_name, frozenset()) | rms.via.number_attributes
+            )
+    return out
+
+
+def _number_graph_values(
+    value: Any, numbered: dict[str, frozenset[str]], numbered_edges: dict[str, frozenset[str]]
+) -> Any:  # REQ-2171
     """``value`` with every Node's and Edge's number-declared property written as its number,
     through nested rows, lists, paths and an edge's end nodes."""
     from provisa.executor.serialize import number_value
@@ -179,17 +197,20 @@ def _number_graph_values(value: Any, numbered: dict[str, frozenset[str]]) -> Any
             value.properties[prop] = number_value(value.properties[prop], prop)
         return value
     if isinstance(value, Edge):
-        _number_graph_values(value.start_node, numbered)
-        _number_graph_values(value.end_node, numbered)
+        _number_graph_values(value.start_node, numbered, numbered_edges)
+        _number_graph_values(value.end_node, numbered, numbered_edges)
+        if value.junction_table is not None:
+            for prop in numbered_edges[value.junction_table].intersection(value.properties):
+                value.properties[prop] = number_value(value.properties[prop], prop)
         return value
     if isinstance(value, Path):
         for element in (*value.nodes, *value.edges):
-            _number_graph_values(element, numbered)
+            _number_graph_values(element, numbered, numbered_edges)
         return value
     if isinstance(value, dict):
-        return {k: _number_graph_values(v, numbered) for k, v in value.items()}
+        return {k: _number_graph_values(v, numbered, numbered_edges) for k, v in value.items()}
     if isinstance(value, list):
-        return [_number_graph_values(v, numbered) for v in value]
+        return [_number_graph_values(v, numbered, numbered_edges) for v in value]
     return value
 
 
