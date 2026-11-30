@@ -149,6 +149,11 @@ def test_stage_writes_the_layer_inputs(tmp_path, monkeypatch):
     assert "lemminflect==0.2.3" in (out / "requirements.txt").read_text().splitlines()
     assert (out / "Dockerfile").read_text() == deploy_deps.layer_dockerfile()
     assert (out / "deploy_deps.py").read_text() == _HELPER.read_text()
+    for rel in deploy_deps.EXT_BUILD_SOURCES:
+        assert (out / "ext-src" / rel).exists(), rel
+    assert (out / "ext-src" / "packaging" / "duckdb-ext" / "collect.py").read_text() == (
+        _REPO / "packaging" / "duckdb-ext" / "collect.py"
+    ).read_text()
 
 
 def test_the_layer_installs_the_set_and_records_its_fingerprint():
@@ -168,6 +173,69 @@ def test_the_layer_stages_the_duckdb_extensions_with_the_pushed_code():
     check = layer.index("python -m provisa.federation.duckdb_extensions ")
     assert layer.index("pip install --no-cache-dir --no-deps") < stage < check
     assert check < layer.index(f"cp /tmp/provisa-deps/fingerprint {deploy_deps.RECORD_PATH}")
+
+
+def _collect():
+    """packaging/duckdb-ext/collect.py, the platform labels the wheels are built for."""
+    spec = importlib.util.spec_from_file_location(
+        "duckdb_ext_collect", _REPO / "packaging" / "duckdb-ext" / "collect.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_layer_stages_from_wheels_it_built_not_from_the_index():
+    """The cause of the 2026-11-30 failure: the layer's stage fetched provisa-duckdb-ext
+    0.4.0.1 from the release's Pages index, which holds a release only once it is published, and
+    pip found no version for it. The layer builds the image platform's wheels from the pushed
+    checkout first and gives the stage that directory as find-links."""
+    layer = deploy_deps.layer_dockerfile()
+    assert f"COPY ext-src {deploy_deps.EXT_SRC}\n" in layer
+    label = layer.index(f"deploy_deps.py ext-label {deploy_deps.EXT_SRC}")
+    mirror = layer.index("python scripts/ci/mirror_duckdb_extensions.py")
+    build = layer.index("bash scripts/ci/build_duckdb_ext_wheels.sh")
+    stage = layer.index(
+        f"PIP_FIND_LINKS={deploy_deps.EXT_WHEELS} python -m provisa.federation.stage_duckdb_extensions"
+    )
+    assert layer.index("pip install --no-cache-dir --no-deps") < label < mirror < build < stage
+    assert f'{deploy_deps.EXT_WHEELS} "$label"' in layer[build:stage]
+    # The build tools stay out of the image's site-packages; the layer removes them with its inputs.
+    assert "pip install --no-cache-dir --target /tmp/provisa-deps/tools build wheel" in layer
+    assert layer.rstrip().endswith("rm -rf /tmp/provisa-deps")
+
+
+def test_the_layer_build_sources_exist_and_the_build_script_takes_them_from_its_directory():
+    for rel in deploy_deps.EXT_BUILD_SOURCES:
+        assert (_REPO / rel).exists(), rel
+    build = (_REPO / "scripts" / "ci" / "build_duckdb_ext_wheels.sh").read_text()
+    assert "collect=packaging/duckdb-ext/collect.py" in build
+
+
+def test_the_label_is_the_collect_platform_of_the_images_duckdb():
+    collect = _collect()
+    assert deploy_deps.ext_label("linux_amd64", collect.PLATFORMS) == "linux-x64"
+    assert deploy_deps.ext_label("linux_arm64", collect.PLATFORMS) == "linux-arm64"
+    with pytest.raises(ValueError, match="linux_riscv64"):
+        deploy_deps.ext_label("linux_riscv64", collect.PLATFORMS)
+
+
+def test_ext_label_reads_this_interpreters_duckdb(tmp_path):
+    import duckdb
+
+    collect = _collect()
+    con = duckdb.connect()
+    (platform,) = con.execute("PRAGMA platform").fetchall()[0]
+    con.close()
+    deploy_deps._copy_ext_build_sources(_REPO, tmp_path / "ext-src")
+    result = subprocess.run(
+        [sys.executable, str(_HELPER), "ext-label", str(tmp_path / "ext-src")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == deploy_deps.ext_label(platform, collect.PLATFORMS)
 
 
 # --- the per-node plan -------------------------------------------------------------------------
@@ -276,7 +344,13 @@ def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
 
 
 def _run_push_deps(
-    tmp_path: Path, *, have: str, check_rc: int = 0, import_rc: int = 0, ext_rc: int = 0
+    tmp_path: Path,
+    *,
+    have: str,
+    check_rc: int = 0,
+    import_rc: int = 0,
+    ext_rc: int = 0,
+    build_rc: int = 0,
 ) -> tuple[subprocess.CompletedProcess, str]:
     stage = tmp_path / "stage"
     (stage / "deps").mkdir(parents=True)
@@ -295,8 +369,10 @@ def _run_push_deps(
             f"CHECK_RC={check_rc}",
             f"IMPORT_RC={import_rc}",
             f"EXT_RC={ext_rc}",
+            f"BUILD_RC={build_rc}",
             _assignment("DEPS_RECORD"),
             _assignment("DEPS_DIR"),
+            _assignment("DEPS_BUILD_LOG"),
             _assignment("IMAGE_TARBALL"),
             _assignment("OVERLAY_DIR"),
             'DEPS_RECREATE=""',
@@ -306,6 +382,8 @@ def _run_push_deps(
             '  case "$1" in',
             '    *"docker inspect"*) echo "provisa/provisa:local" ;;',
             '    *"--entrypoint cat"*) [ -n "$HAVE" ] || return 1; echo "$HAVE" ;;',
+            '    *"docker build"*) return "$BUILD_RC" ;;',
+            '    *"tail -n 80"*) echo "ERROR: No matching distribution found" ;;',
             '    *"deploy_deps.py check"*) return "$CHECK_RC" ;;',
             '    *"import provisa.api.app"*) return "$IMPORT_RC" ;;',
             '    *"-m provisa.federation.duckdb_extensions"*) return "$EXT_RC" ;;',
@@ -330,8 +408,8 @@ def test_a_node_without_the_set_gets_it_built_saved_and_recreated(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "scp " + str(tmp_path / "stage" / "deps.tgz") + " /tmp/provisa-deps.tgz" in log
     assert (
-        "docker build --quiet --build-arg BASE=provisa/provisa:local -t provisa/provisa:local "
-        "/tmp/provisa-deps" in log
+        "docker build --progress=plain --build-arg BASE=provisa/provisa:local "
+        "-t provisa/provisa:local /tmp/provisa-deps > /tmp/provisa-deps-build.log 2>&1" in log
     )
     assert (
         "docker save provisa/provisa:local | gzip > /root/.provisa/images/provisa-local.tar.gz.new"
@@ -343,6 +421,18 @@ def test_a_node_without_the_set_gets_it_built_saved_and_recreated(tmp_path):
     assert "-m provisa.federation.duckdb_extensions" in log
     assert "import provisa.api.app" in log
     assert "RECREATE=test-node" in result.stdout
+
+
+def test_a_failed_layer_build_prints_its_output_and_stops_the_deploy(tmp_path):
+    """2026-11-30: a --quiet build failed naming only its RUN line. The deploy prints the tail of
+    the build's log, which names the command that exited, and stops before saving or verifying."""
+    result, log = _run_push_deps(tmp_path, have="", build_rc=1)
+    assert result.returncode == 1
+    assert "sudo tail -n 80 /tmp/provisa-deps-build.log" in log
+    assert "ERROR: No matching distribution found" in result.stderr
+    assert "the layer build failed" in result.stderr
+    assert "docker save" not in log and "deploy_deps.py check" not in log
+    assert "RECREATE" not in result.stdout
 
 
 def test_a_node_whose_image_holds_the_set_is_only_verified(tmp_path):
