@@ -54,9 +54,9 @@ _REVIEWS = _INSIDER.parent.parent / "reviews" / "config.yaml"
 
 
 def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkeypatch):
-    """The reviews tour's graph step joins the ratings pipeline and the Cypher table of what was
-    bought together: both are built into the template, so a sandbox's first graph step reads its
-    copy and never waits on MongoDB's pipeline or Neo4j's 16,000 pairs."""
+    """The reviews tour's graph step joins the Cypher table of what was bought together: it is
+    built into the template, so a sandbox's first graph step reads its copy and never waits on
+    Neo4j's 16,000 pairs."""
     from provisa.api.demo_templates import replicated_tables
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_bundles import store_namespaces
@@ -66,7 +66,6 @@ def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkey
         monkeypatch.setenv(name, value)
     config = parse_config_dict(read_config_with_includes(_REVIEWS))
     assert sorted((t.source_id, t.table_name) for t in replicated_tables(config)) == [
-        ("catalog", "ratings_by_product"),
         ("purchases", "bought_together"),
     ]
 
