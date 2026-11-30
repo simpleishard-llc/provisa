@@ -68,6 +68,7 @@
     "keyMatchOnly": "仅凭键匹配得分，因此默认不勾选。",
     "hiddenByFilter_one": "筛选器隐藏了 {{count}} 行。",
     "hiddenByFilter_other": "筛选器隐藏了 {{count}} 行。",
-    "editAria": "编辑 {{name}}"
+    "editAria": "编辑 {{name}}",
+    "needsColumns": "其来源未指明列：请在“编辑”中选择列后再接受。"
   }
 }

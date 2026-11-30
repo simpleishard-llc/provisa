@@ -662,13 +662,16 @@ class DiscoveredRelationship:
     """A relationship between two of the code's tables (generated or hand-written): each row of
     ``source_table`` relates to the rows of ``target_table`` whose ``target_column`` equals its
     ``source_column``; ``cardinality`` is ``many-to-one``, ``one-to-many`` or ``one-to-one``, as
-    seen from the source table. ``name`` names it among the code's relationships."""
+    seen from the source table. ``name`` names it among the code's relationships. Both columns
+    None (REQ-2192): the code knows the two tables are related but not on which columns (an OData
+    navigation property with no referential constraint); it is offered as a relationship
+    candidate for the steward to supply the columns, and never written as a relationship."""
 
     name: str
     source_table: str
-    source_column: str
+    source_column: str | None
     target_table: str
-    target_column: str
+    target_column: str | None
     cardinality: str = "many-to-one"
     description: str = ""
 

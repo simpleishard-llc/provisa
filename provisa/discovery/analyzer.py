@@ -31,6 +31,19 @@ class RelationshipCandidate:  # REQ-018, REQ-612
     suggested_name: str = ""
 
 
+@dataclass(frozen=True)
+class UnpairedCandidate:  # REQ-2192
+    """Two tables a source's code declares related without saying on which columns (an OData
+    navigation property with no referential constraint): offered for the steward to supply the
+    columns. ``source_table_id`` is its many side (``cardinality`` as seen from it)."""
+
+    source_table_id: int
+    target_table_id: int
+    cardinality: str
+    reasoning: str
+    suggested_name: str = ""
+
+
 #: Where a list of relationships can open: a ``[`` before an object or before its own end. A
 #: bracket in prose (``[Note]``) or one inside an element is not taken for the list.
 _LIST_OPENING = re.compile(r"\[(?=\s*[{\]])")

@@ -68,6 +68,7 @@
     "keyMatchOnly": "Nur nach seiner Schlüsselübereinstimmung bewertet, daher ist es anfangs nicht markiert.",
     "hiddenByFilter_one": "{{count}} Zeile wird vom Filter ausgeblendet.",
     "hiddenByFilter_other": "{{count}} Zeilen werden vom Filter ausgeblendet.",
-    "editAria": "{{name}} bearbeiten"
+    "editAria": "{{name}} bearbeiten",
+    "needsColumns": "Die Quelle nennt keine Spalten: Wählen Sie sie unter Bearbeiten, um sie zu akzeptieren."
   }
 }

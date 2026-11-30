@@ -68,6 +68,7 @@
     "keyMatchOnly": "Punteggio dato solo dalla corrispondenza di chiavi, quindi non parte selezionata.",
     "hiddenByFilter_one": "{{count}} riga è nascosta dal filtro.",
     "hiddenByFilter_other": "{{count}} righe sono nascoste dal filtro.",
-    "editAria": "Modifica {{name}}"
+    "editAria": "Modifica {{name}}",
+    "needsColumns": "La sua origine non indica colonne: sceglile in Modifica per accettarla."
   }
 }

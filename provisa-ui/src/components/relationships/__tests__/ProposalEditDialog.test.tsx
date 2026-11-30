@@ -9,15 +9,16 @@
 // permission from the copyright holder.
 
 // REQ-2262: the relationship review's per-row edit dialog sets a candidate's name and cardinality
-// before it is accepted.
+// before it is accepted. REQ-2192: a candidate naming no columns has them supplied here.
 
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithProviders } from "../../../test-utils/render";
 import { ProposalEditDialog } from "../ProposalEditDialog";
 import { ProposalsTable } from "../ProposalsTable";
 import type { RunProposal } from "../../../api/admin";
-import type { RunProposalsState } from "../useRunProposals";
+import type { RowEdit, RunProposalsState } from "../useRunProposals";
 
 const proposal: RunProposal = {
   id: 7,
@@ -43,6 +44,7 @@ const proposal: RunProposal = {
   acceptable: true,
   reduced_information: false,
   admitted_on_key_values: false,
+  needs_columns: false,
   dimension: null,
   via: null,
 };
@@ -54,6 +56,7 @@ describe("ProposalEditDialog", () => {
       <ProposalEditDialog
         name="orders-customers"
         cardinality="many-to-one"
+        columns={null}
         edit={undefined}
         onSave={onSave}
         onClose={() => {}}
@@ -70,6 +73,7 @@ describe("ProposalEditDialog", () => {
       <ProposalEditDialog
         name="orders-customers"
         cardinality="many-to-one"
+        columns={null}
         edit={{ name: "x" }}
         onSave={onSave}
         onClose={() => {}}
@@ -87,6 +91,7 @@ describe("ProposalEditDialog", () => {
       <ProposalEditDialog
         name="d"
         cardinality={null}
+        columns={null}
         edit={undefined}
         onSave={() => {}}
         onClose={() => {}}
@@ -100,6 +105,7 @@ describe("ProposalEditDialog", () => {
       <ProposalEditDialog
         name="a"
         cardinality="many-to-one"
+        columns={null}
         edit={undefined}
         onSave={() => {}}
         onClose={() => {}}
@@ -139,11 +145,126 @@ describe("a row's Edit action", () => {
         state={state}
         tableDomainById={{ 10: "sales", 20: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers" }}
+        tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
         newRun={null}
       />,
     );
     expect(screen.getByTestId("proposal-cardinality-7")).toHaveTextContent("one-to-many");
     fireEvent.click(screen.getByTestId("proposal-edit-7"));
     expect(screen.getByTestId("proposal-edit-name")).toBeInTheDocument();
+  });
+});
+
+// REQ-2192: a candidate naming its two tables and no columns (an OData navigation property with
+// no referential constraint) has its columns supplied by the steward before it is accepted.
+describe("a candidate naming no columns", () => {
+  const unpaired: RunProposal = {
+    ...proposal,
+    id: 9,
+    kind: "foreign_keys",
+    source_column: null,
+    target_column: null,
+    score: 1,
+    confidence: 1,
+    suggested_name: "Orders_Customer",
+    needs_columns: true,
+  };
+  const choices = {
+    source: { table: "orders", columns: ["id", "customer_id"] },
+    target: { table: "customers", columns: ["id", "name"] },
+  };
+
+  it("is saved only once the steward has chosen both columns", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    renderWithProviders(
+      <ProposalEditDialog
+        name="Orders_Customer"
+        cardinality="many-to-one"
+        columns={choices}
+        edit={undefined}
+        onSave={onSave}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("proposal-edit-save")).toBeDisabled();
+    await user.click(screen.getByTestId("proposal-edit-source-column"));
+    await user.click(await screen.findByRole("option", { name: "customer_id", hidden: true }));
+    expect(screen.getByTestId("proposal-edit-save")).toBeDisabled();
+    await user.click(screen.getByTestId("proposal-edit-target-column"));
+    await user.click(await screen.findByRole("option", { name: "name", hidden: true }));
+    fireEvent.click(screen.getByTestId("proposal-edit-save"));
+    expect(onSave).toHaveBeenCalledWith({ source_column: "customer_id", target_column: "name" });
+  });
+
+  function stateWith(edits: Map<number, RowEdit>, toggleAccept = vi.fn()): RunProposalsState {
+    return {
+      proposals: [unpaired],
+      shown: [unpaired],
+      scoreFilter: null,
+      setScoreFilter: () => {},
+      threshold: 0.7,
+      keptAt: 0.7,
+      setThreshold: () => {},
+      accept: new Set(),
+      edits,
+      setEdit: vi.fn(),
+      notAgain: new Set(),
+      toggleAccept,
+      toggleNotAgain: () => {},
+      toggleAcceptAll: () => {},
+      apply: async () => {},
+      applying: false,
+      failures: [],
+      applied: null,
+      error: "",
+    };
+  }
+
+  const table = (state: RunProposalsState) =>
+    renderWithProviders(
+      <ProposalsTable
+        state={state}
+        tableDomainById={{ 10: "sales", 20: "sales" }}
+        tableNameById={{ 10: "orders", 20: "customers" }}
+        tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
+        newRun={null}
+      />,
+    );
+
+  it("lists its tables, says its columns are needed, and cannot be ticked until they are", () => {
+    table(stateWith(new Map()));
+    const row = screen.getByTestId("proposal-9");
+    expect(row).toHaveTextContent("sales.orders");
+    expect(row).toHaveTextContent("sales.customers");
+    expect(row).toHaveTextContent("choose them in Edit");
+    expect(screen.queryByTestId("list-select-9")).toBeNull();
+  });
+
+  it("offers each table's columns in its edit dialog and ticks it once they are supplied", async () => {
+    const user = userEvent.setup();
+    const state = stateWith(new Map());
+    table(state);
+    fireEvent.click(screen.getByTestId("proposal-edit-9"));
+    expect(screen.getByTestId("proposal-edit-name")).toHaveValue("Orders_Customer");
+    await user.click(screen.getByTestId("proposal-edit-source-column"));
+    await user.click(await screen.findByRole("option", { name: "customer_id", hidden: true }));
+    await user.click(screen.getByTestId("proposal-edit-target-column"));
+    await user.click(await screen.findByRole("option", { name: "name", hidden: true }));
+    fireEvent.click(screen.getByTestId("proposal-edit-save"));
+    expect(state.setEdit).toHaveBeenCalledWith(9, {
+      source_column: "customer_id",
+      target_column: "name",
+    });
+    expect(state.toggleAccept).toHaveBeenCalledWith(9);
+  });
+
+  it("shows the supplied columns and can be ticked", () => {
+    table(stateWith(new Map([[9, { source_column: "customer_id", target_column: "id" }]])));
+    const row = screen.getByTestId("proposal-9");
+    expect(row).toHaveTextContent("sales.orders.customer_id");
+    expect(row).toHaveTextContent("sales.customers.id");
+    expect(row).not.toHaveTextContent("choose them in Edit");
+    expect(screen.getByTestId("list-select-9")).toBeInTheDocument();
   });
 });

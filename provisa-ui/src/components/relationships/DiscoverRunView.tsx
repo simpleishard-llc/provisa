@@ -35,6 +35,8 @@ import type { RunProposalsState } from "./useRunProposals";
 export interface SuggestionActions {
   tableDomainById: Record<string, string>;
   tableNameById: Record<string, string>;
+  /** REQ-2192: each table's column names, offered where a proposal names no columns. */
+  tableColumnsById: Record<string, string[]>;
   /** Told after an Apply decided something, with how many proposals it accepted: relationships
    *  and suggestions have changed. */
   onApplied: (accepted: number) => void;
@@ -192,6 +194,7 @@ export function DiscoverRunView({
           state={proposals}
           tableDomainById={suggestions.tableDomainById}
           tableNameById={suggestions.tableNameById}
+          tableColumnsById={suggestions.tableColumnsById}
           newRun={
             <>
               <Button variant="default" onClick={onNewRun} data-testid="discover-new-run">

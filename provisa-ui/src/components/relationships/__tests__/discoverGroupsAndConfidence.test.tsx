@@ -67,6 +67,7 @@ const proposal: RunProposal = {
   acceptable: true,
   reduced_information: false,
   admitted_on_key_values: false,
+  needs_columns: false,
   dimension: null,
   via: null,
 };
@@ -100,6 +101,7 @@ describe("proposals table", () => {
         state={state}
         tableDomainById={{ 10: "sales", 20: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers" }}
+        tableColumnsById={{ 10: ["id", "customer_id"], 20: ["id", "name"] }}
         newRun={null}
       />,
     );
@@ -124,6 +126,7 @@ describe("a junction suggestion", () => {
         state={{ ...state, proposals: [p], shown: [p] }}
         tableDomainById={{ 10: "sales", 20: "sales", 30: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers", 30: "order_customers" }}
+        tableColumnsById={{ 10: ["id"], 20: ["id"], 30: ["order_id", "customer_id"] }}
         newRun={null}
       />,
     );
@@ -166,6 +169,7 @@ describe("the Rel type column", () => {
         state={{ ...state, proposals: rows, shown: rows }}
         tableDomainById={{ 10: "sales", 20: "sales", 30: "sales" }}
         tableNameById={{ 10: "orders", 20: "customers", 30: "order_customers" }}
+        tableColumnsById={{ 10: ["id"], 20: ["id"], 30: ["order_id", "customer_id"] }}
         newRun={null}
       />,
     );

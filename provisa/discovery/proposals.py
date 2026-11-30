@@ -20,12 +20,13 @@ against it. One that names no two compared columns (:data:`ACCEPTABLE`) is liste
 and cannot be decided.
 """
 
-# Requirements: REQ-413, REQ-1586
+# Requirements: REQ-413, REQ-1586, REQ-2192
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, insert, select, update
@@ -34,7 +35,7 @@ from provisa.core.join_through import VIA_CARDINALITY, Hop, Through, existing, q
 from provisa.core.schema_org import discovery_run_proposals as rows_t
 from provisa.core.schema_org import relationship_candidates as candidates_t
 from provisa.discovery import candidates as candidates_repo
-from provisa.discovery.analyzer import RelationshipCandidate
+from provisa.discovery.analyzer import RelationshipCandidate, UnpairedCandidate
 from provisa.discovery.context import hybrid, likely_coincidence
 from provisa.discovery.direction import ColumnRef, Kind, Proposal
 
@@ -94,11 +95,16 @@ class Recorded:
     #: is then None.
     through: Through | None = None
     confidence: float | None = None
+    #: REQ-2192: two tables the source's code declares related on no columns; ``proposal`` is
+    #: then None, and the reviewer supplies the columns on accepting it.
+    unpaired: UnpairedCandidate | None = None
 
 
 def _values(run_id: int, r: Recorded) -> dict[str, Any]:
     if r.through is not None:
         return _junction_values(run_id, r)
+    if r.unpaired is not None:
+        return _unpaired_values(run_id, r)
     p = r.proposal
     return {
         "run_id": run_id,
@@ -145,6 +151,51 @@ def _junction_values(run_id: int, r: Recorded) -> dict[str, Any]:
         "via_source_column": t.via_source_column,
         "via_target_column": t.via_target_column,
     }
+
+
+def _unpaired_values(run_id: int, r: Recorded) -> dict[str, Any]:
+    u = r.unpaired
+    assert u is not None
+    return {
+        "run_id": run_id,
+        "kind": r.kind,
+        "source_table_id": u.source_table_id,
+        "source_column": None,
+        "target_table_id": u.target_table_id,
+        "target_column": None,
+        "confidence": 1.0,  # declared by the source, as a foreign key is
+        "scored": None,
+        "score": None,
+        "cardinality": u.cardinality,
+        "measure": None,
+        "reasoning": u.reasoning,
+        "suggested_name": u.suggested_name or None,
+        "left_out": r.left_out,
+        "answer": None,
+        "via_table_id": None,
+        "via_source_column": None,
+        "via_target_column": None,
+    }
+
+
+def needs_columns(row: Any) -> bool:
+    """REQ-2192: the proposal names two tables and no columns: the reviewer supplies them."""
+    return row.source_table_id is not None and row.source_column is None
+
+
+async def rejected_unpaired(conn: "Connection") -> set[frozenset[int]]:
+    """REQ-2192: the pairs of tables a proposal naming no columns was marked not to be
+    recommended again for: later runs leave such a proposal of theirs out."""
+    rows = (
+        await conn.execute_core(
+            select(rows_t.c.source_table_id, rows_t.c.target_table_id).where(
+                rows_t.c.decision == "rejected",
+                rows_t.c.source_table_id.is_not(None),
+                rows_t.c.source_column.is_(None),
+            )
+        )
+    ).fetchall()
+    return {frozenset((int(r[0]), int(r[1]))) for r in rows}
 
 
 def _hop(p: Proposal) -> Hop:
@@ -381,6 +432,8 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
         "reason": row.left_out,
         "answer": row.answer,
         "decidable": decidable(row.left_out),
+        # REQ-2192: it names no columns; accepting it takes the two the reviewer supplies.
+        "needs_columns": needs_columns(row),
         "acceptable": acceptable(row.left_out, shared),
         # REQ-1986: one of its tables is never read, so no values were compared.
         "reduced_information": bool(ends & never_read),
@@ -450,9 +503,18 @@ class NotDecidable(ValueError):
     """A proposal that cannot be accepted or marked, and why."""
 
 
-async def undecided(conn: "Connection", run_id: int, proposal_id: int) -> Any:
+#: REQ-2192: the columns a reviewer supplies for a proposal that names none: (source, target).
+Columns = tuple[str, str]
+
+
+async def undecided(
+    conn: "Connection", run_id: int, proposal_id: int, columns: Columns | None = None
+) -> Any:
     """The proposal's row, refused by name when it cannot be decided: not among the run's
-    undecided proposals, left out for a reason no reviewer decides, or its pair already decided."""
+    undecided proposals, left out for a reason no reviewer decides, or its pair already decided.
+    REQ-2192: ``columns`` are those a reviewer supplies for a proposal naming none, the row then
+    carrying them; refused for one that names its own, and each must be a registered column of
+    its table."""
     row = (
         await conn.execute_core(
             select(rows_t).where(rows_t.c.id == proposal_id, rows_t.c.run_id == run_id)
@@ -462,6 +524,15 @@ async def undecided(conn: "Connection", run_id: int, proposal_id: int) -> Any:
         raise NotDecidable(f"Proposal {proposal_id} is not among the run's undecided proposals")
     if not decidable(row.left_out):
         raise NotDecidable(f"Proposal {proposal_id} cannot be decided: it is {row.left_out}")
+    if columns is not None:
+        if not needs_columns(row):
+            raise NotDecidable(
+                f"Proposal {proposal_id} names its own columns; none are supplied for it"
+            )
+        await _registered_columns(conn, proposal_id, row, columns)
+        row = SimpleNamespace(
+            **row._mapping, **{"source_column": columns[0], "target_column": columns[1]}
+        )
     # REQ-413 (amended 2026-11-16): a pair once accepted or marked not to be recommended again
     # keeps that decision; storing the proposal would reopen it as pending.
     rc = candidates_t
@@ -480,10 +551,36 @@ async def undecided(conn: "Connection", run_id: int, proposal_id: int) -> Any:
     return row
 
 
-async def _candidate_of(conn: "Connection", run_id: int, proposal_id: int) -> int:
+async def _registered_columns(conn: "Connection", proposal_id: int, row: Any, columns: Columns):
+    """REQ-2192: each supplied column a registered column of its end's table, refused by name."""
+    from provisa.core.schema_org import table_columns
+
+    for table_id, column in ((row.source_table_id, columns[0]), (row.target_table_id, columns[1])):
+        found = (
+            await conn.execute_core(
+                select(table_columns.c.id).where(
+                    table_columns.c.table_id == table_id, table_columns.c.column_name == column
+                )
+            )
+        ).first()
+        if found is None:
+            raise NotDecidable(
+                f"Proposal {proposal_id}: {column!r} is no registered column of table {table_id}"
+            )
+
+
+async def _candidate_of(
+    conn: "Connection", run_id: int, proposal_id: int, columns: Columns | None = None
+) -> int:
     """The proposal as a suggestion of its run: the stored suggestion it already is, or one
-    stored now, with its measured cardinality and score."""
-    row = await undecided(conn, run_id, proposal_id)
+    stored now, with its measured cardinality and score. REQ-2192: one naming no columns is
+    stored on the ``columns`` its reviewer supplied, refused by name without them."""
+    row = await undecided(conn, run_id, proposal_id, columns)
+    if row.source_column is None:
+        raise NotDecidable(
+            f"Proposal {proposal_id} names no columns: supply its source and target columns "
+            "to accept it"
+        )
     (candidate_id,) = await candidates_repo.store_candidates(
         conn,
         [
@@ -509,11 +606,13 @@ async def accept(
     proposal_id: int,
     name: str | None,
     cardinality: str | None = None,
+    columns: Columns | None = None,
 ) -> str:
     """Accept one proposal of the run as a suggestion is accepted
-    (:func:`provisa.discovery.candidates.accept`); the relationship it became."""
+    (:func:`provisa.discovery.candidates.accept`); the relationship it became. ``columns``
+    (REQ-2192): those the reviewer supplied for a proposal naming none."""
     async with conn.transaction():
-        candidate_id = await _candidate_of(conn, run_id, proposal_id)
+        candidate_id = await _candidate_of(conn, run_id, proposal_id, columns)
         accepted = await candidates_repo.accept(conn, candidate_id, name, cardinality)
         await conn.execute_core(
             update(rows_t)
@@ -576,8 +675,12 @@ async def not_again(conn: "Connection", run_id: int, proposal_id: int) -> None:
     """Mark one proposal of the run not to be recommended again: it is rejected, as a suggestion
     is (:func:`provisa.discovery.candidates.reject`), so later runs leave it out."""
     async with conn.transaction():
-        candidate_id = await _candidate_of(conn, run_id, proposal_id)
-        await candidates_repo.reject(conn, candidate_id, NOT_AGAIN)
+        row = await undecided(conn, run_id, proposal_id)
+        if not needs_columns(row):
+            candidate_id = await _candidate_of(conn, run_id, proposal_id)
+            await candidates_repo.reject(conn, candidate_id, NOT_AGAIN)
+        # REQ-2192: one naming no columns is no pair to store; its decided row is what later
+        # runs leave its two tables out by (:func:`rejected_unpaired`).
         await conn.execute_core(
             update(rows_t).where(rows_t.c.id == proposal_id).values(decision="rejected")
         )

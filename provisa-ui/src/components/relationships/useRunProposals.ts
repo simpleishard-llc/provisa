@@ -51,6 +51,8 @@ export const keyMatchOnly = (p: RunProposal): boolean =>
 export function startsAccepted(p: RunProposal, threshold: number): boolean {
   return (
     p.acceptable &&
+    // REQ-2192: one naming no columns waits for the reviewer to supply them.
+    !p.needs_columns &&
     (p.reason === null || p.reason === "below_threshold") &&
     !keyMatchOnly(p) &&
     !p.likely_coincidence &&
@@ -63,10 +65,21 @@ const ticked = (proposals: RunProposal[], threshold: number) =>
   new Set(proposals.filter((p) => startsAccepted(p, threshold)).map((p) => p.id));
 
 /** A candidate's name and cardinality as edited before accepting it; a field left out keeps the
- *  run's own (REQ-2262). */
+ *  run's own (REQ-2262). REQ-2192: the columns supplied for a proposal that names none. */
 export interface RowEdit {
   name?: string;
   cardinality?: string;
+  source_column?: string;
+  target_column?: string;
+}
+
+/** Whether a row can be ticked to accept: it is acceptable, and one naming no columns has had
+ *  both supplied in its edit dialog (REQ-2192). */
+export function readyToAccept(p: RunProposal, edit: RowEdit | undefined): boolean {
+  return (
+    p.acceptable &&
+    (!p.needs_columns || (edit?.source_column !== undefined && edit.target_column !== undefined))
+  );
 }
 
 export interface RunProposalsState {
@@ -230,7 +243,7 @@ export function useRunProposals(
       try {
         const results: DecisionResult[] = await applyRunDecisions(shown.runId, {
           accept: chosen(accept)
-            .filter((p) => p.acceptable && listed.has(p.id))
+            .filter((p) => readyToAccept(p, edits.get(p.id)) && listed.has(p.id))
             .map((p) => ({ id: p.id, ...edits.get(p.id) })),
           not_again: chosen(notAgain).map((p) => p.id),
         });

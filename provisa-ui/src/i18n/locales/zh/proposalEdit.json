@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "编辑候选项",
     "name": "关系名称",
-    "cardinality": "基数"
+    "cardinality": "基数",
+    "sourceColumn": "{{table}} 的列",
+    "targetColumn": "所连接的 {{table}} 的列"
   }
 }
