@@ -43,7 +43,7 @@ import {
 import {
   useRegisterTable,
   useUpsertMetric,
-  useUpsertRelationship,
+  useCreateRelationships,
 } from "../../hooks/useAdminQueries";
 import { useAuth } from "../../context/AuthContext";
 import type { MutationResult } from "../../types/admin";
@@ -64,7 +64,7 @@ export function OssieInterchangePanel() {
   const { t } = useTranslation();
   const { actingRoles } = useAuth();
   const { registerTable } = useRegisterTable();
-  const { upsertRelationship } = useUpsertRelationship();
+  const { createRelationships } = useCreateRelationships();
   const { upsertMetric } = useUpsertMetric();
   const resetFile = useRef<() => void>(null);
   // The picker's hidden file input, named for assistive tech and found by tests.
@@ -172,12 +172,13 @@ export function OssieInterchangePanel() {
           }),
         );
       }
-      for (const rel of proposals.relationships) {
-        const key: ItemKey = `rel:${rel.name}`;
-        if (!checked.has(key)) continue;
-        outcome[key] = await attempt(() =>
-          upsertRelationship(
-            {
+      // Every checked relationship in one action, built once; each answers for itself (REQ-1914).
+      // An imported relationship is a new one.
+      const rels = proposals.relationships.filter((rel) => checked.has(`rel:${rel.name}`));
+      if (rels.length > 0) {
+        try {
+          const answered = await createRelationships(
+            rels.map((rel) => ({
               id: rel.name,
               sourceTableId: rel.from,
               targetTableId: rel.to,
@@ -185,10 +186,15 @@ export function OssieInterchangePanel() {
               sourceColumn: rel.from_columns.join(","),
               targetColumn: rel.to_columns.join(","),
               cardinality: "many-to-one",
-            },
-            true, // an imported relationship is a new one
-          ),
-        );
+            })),
+          );
+          rels.forEach((rel, i) => {
+            outcome[`rel:${rel.name}`] = answered[i].result;
+          });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          for (const rel of rels) outcome[`rel:${rel.name}`] = { success: false, message };
+        }
       }
       for (const m of proposals.metrics) {
         const key: ItemKey = `metric:${m.name}`;

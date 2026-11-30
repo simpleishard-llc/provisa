@@ -402,9 +402,9 @@ describe("a Data Vault's satellites are related to what they describe", () => {
         order.push(`table ${String(i.name)}`);
         return { success: true, message: "" };
       }),
-      createRelationship: vi.fn(async (i: Record<string, unknown>) => {
-        order.push(`relationship ${String(i.id)}`);
-        return { success: true, message: "" };
+      createRelationships: vi.fn(async (inputs: Record<string, unknown>[]) => {
+        order.push(...inputs.map((i) => `relationship ${String(i.id)}`));
+        return inputs.map(() => ({ success: true, message: "" }));
       }),
       // Registration gave the hub an alias under the org's naming rules.
       virtualNames: vi.fn(async () => ({ hub_customer: "hubCustomer" })),
@@ -413,7 +413,9 @@ describe("a Data Vault's satellites are related to what they describe", () => {
     const firstRel = order.findIndex((o) => o.startsWith("relationship"));
     expect(order.slice(0, firstRel).every((o) => o.startsWith("table"))).toBe(true);
     expect(order.slice(firstRel).every((o) => o.startsWith("relationship"))).toBe(true);
-    expect(api.createRelationship.mock.calls.map(([i]) => i)).toEqual([
+    // REQ-1914: every relationship in one action, built once.
+    expect(api.createRelationships).toHaveBeenCalledTimes(1);
+    expect(api.createRelationships.mock.calls[0][0]).toEqual([
       {
         id: "sat_customer_order_effectivity__lnk_customer_order",
         sourceTableId: "sat_customer_order_effectivity",
@@ -447,22 +449,47 @@ describe("a Data Vault's satellites are related to what they describe", () => {
     ]);
   });
 
-  it("a refused relationship stops the rest", async () => {
+  it("a refused relationship is named and the others are created", async () => {
     const names = Object.fromEntries(plan.tables.map((x) => [x.id, x.name]));
     const api = {
       registerEntity: vi.fn(async () => ({ success: true, message: "" })),
       registerFact: vi.fn(async () => ({ success: true, message: "" })),
-      createRelationship: vi.fn(async () => ({ success: false, message: "id taken" })),
+      createRelationships: vi.fn(async () => [
+        { success: true, message: "" },
+        { success: false, message: "id taken" },
+        { success: true, message: "" },
+      ]),
       virtualNames: vi.fn(async () => ({})),
     };
     const rows = await createPlan(plan, names, api);
-    expect(api.createRelationship).toHaveBeenCalledTimes(1);
-    expect(rows.filter((r) => r.primitive === "relationship").map((r) => r.status)).toEqual([
-      "failed",
-      "notReached",
-      "notReached",
+    expect(api.createRelationships).toHaveBeenCalledTimes(1);
+    expect(
+      rows.filter((r) => r.primitive === "relationship").map((r) => [r.status, r.message]),
+    ).toEqual([
+      ["created", undefined],
+      ["failed", "id taken"],
+      ["created", undefined],
     ]);
-    expect(rows.find((r) => r.status === "failed")?.message).toBe("id taken");
+  });
+
+  it("a call that raises fails every relationship it carried, by its message", async () => {
+    const names = Object.fromEntries(plan.tables.map((x) => [x.id, x.name]));
+    const api = {
+      registerEntity: vi.fn(async () => ({ success: true, message: "" })),
+      registerFact: vi.fn(async () => ({ success: true, message: "" })),
+      createRelationships: vi.fn(async (): Promise<{ success: boolean; message: string }[]> => {
+        throw new Error("network down");
+      }),
+      virtualNames: vi.fn(async () => ({})),
+    };
+    const rows = await createPlan(plan, names, api);
+    expect(
+      rows.filter((r) => r.primitive === "relationship").map((r) => [r.status, r.message]),
+    ).toEqual([
+      ["failed", "network down"],
+      ["failed", "network down"],
+      ["failed", "network down"],
+    ]);
   });
 });
 
@@ -479,7 +506,9 @@ describe("creating a plan", () => {
         calls.push(["fact", i]);
         return { success: true, message: "" };
       }),
-      createRelationship: vi.fn(async () => ({ success: true, message: "" })),
+      createRelationships: vi.fn(async (inputs: Record<string, unknown>[]) =>
+        inputs.map(() => ({ success: true, message: "" })),
+      ),
       virtualNames: vi.fn(async () => ({})),
     };
     const names = { "dim:d1": "customer", "dim:d2": "dim_product", fact: "sales" };
@@ -526,13 +555,15 @@ describe("creating a plan", () => {
           : { success: true, message: "" },
       ),
       registerFact: vi.fn(async () => ({ success: true, message: "" })),
-      createRelationship: vi.fn(async () => ({ success: true, message: "" })),
+      createRelationships: vi.fn(async (inputs: Record<string, unknown>[]) =>
+        inputs.map(() => ({ success: true, message: "" })),
+      ),
       virtualNames: vi.fn(async () => ({})),
     };
     const rows = await createPlan(plan, names, api);
     expect(api.registerFact).not.toHaveBeenCalled();
     // Nothing is related once a table was refused: those relationships are reported, not made.
-    expect(api.createRelationship).not.toHaveBeenCalled();
+    expect(api.createRelationships).not.toHaveBeenCalled();
     expect(rows.filter((r) => r.primitive === "relationship").map((r) => r.status)).toEqual([
       "notReached",
       "notReached",
@@ -554,11 +585,13 @@ describe("creating a plan", () => {
     const api = {
       registerEntity: vi.fn(async () => ({ success: true, message: "" })),
       registerFact: vi.fn(async () => ({ success: true, message: "" })),
-      createRelationship: vi.fn(async () => ({ success: true, message: "" })),
+      createRelationships: vi.fn(async (inputs: Record<string, unknown>[]) =>
+        inputs.map(() => ({ success: true, message: "" })),
+      ),
       virtualNames: vi.fn(async () => ({})),
     };
     await createPlan(plan, Object.fromEntries(plan.tables.map((x) => [x.id, x.name])), api);
-    expect(api.createRelationship).not.toHaveBeenCalled();
+    expect(api.createRelationships).not.toHaveBeenCalled();
     expect(api.virtualNames).not.toHaveBeenCalled();
   });
 

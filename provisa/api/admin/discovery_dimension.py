@@ -170,7 +170,10 @@ async def accept(
     one a side already joins) and the relationships of the sides not yet joined to it, then
     record the proposal accepted. The dimension's name is returned."""
     from provisa.api.admin import schema_mutation_ops as ops
-    from provisa.api.admin.schema_mutation import _save_relationship_as_caller
+    from provisa.api.admin.schema_mutation import (
+        _save_relationship_as_caller,
+        relationships_built_once,
+    )
 
     row = await proposals_repo.undecided(conn, run_id, proposal_id)
     try:
@@ -200,22 +203,26 @@ async def accept(
         view_id = dimension_id = await _registered(conn, planned)
     made: list[str] = []
     try:
-        edges = [dimension.edge(planned, side) for side in planned.joining]
-        for edge, named in zip(
-            edges, await _edge_names(conn, planned, dimension_id, edges), strict=True
-        ):
-            _made(
-                await _save_relationship_as_caller(info, _edge_input(edge, named), creating=True),
-                f"The relationship {named.rel_id}",
-            )
-            made.append(named.rel_id)
-        # REQ-1586: the two sides joined to each other through the dimension, made as every
-        # junction-backed relationship between two ends is.
-        joined = dimension.through(planned, dimension_id)
-        if await join_through.existing(conn, joined) is None:
-            result, joined_id = await join_through.create(info, conn, joined, None)
-            _made(result, f"The relationship {joined_id}")
-            made.append(joined_id)
+        # REQ-1914: the dimension's relationships build once, after the last.
+        async with relationships_built_once():
+            edges = [dimension.edge(planned, side) for side in planned.joining]
+            for edge, named in zip(
+                edges, await _edge_names(conn, planned, dimension_id, edges), strict=True
+            ):
+                _made(
+                    await _save_relationship_as_caller(
+                        info, _edge_input(edge, named), creating=True
+                    ),
+                    f"The relationship {named.rel_id}",
+                )
+                made.append(named.rel_id)
+            # REQ-1586: the two sides joined to each other through the dimension, made as every
+            # junction-backed relationship between two ends is.
+            joined = dimension.through(planned, dimension_id)
+            if await join_through.existing(conn, joined) is None:
+                result, joined_id = await join_through.create(info, conn, joined, None)
+                _made(result, f"The relationship {joined_id}")
+                made.append(joined_id)
         await proposals_repo.accepted_as(conn, run_id, proposal_id, planned.name)
     except Exception:
         await _undo(conn, made, view_id)
