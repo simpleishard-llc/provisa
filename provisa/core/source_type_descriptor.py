@@ -193,6 +193,17 @@ def types_with(fact: str) -> frozenset[str]:
     return frozenset(name for name, d in descriptors().items() if getattr(d, fact))
 
 
+def seeded_type_refusal(source_type: str) -> str | None:
+    """The refusal of registering a source of ``source_type``, naming it, when its descriptor is
+    ``seeded`` (Provisa seeds its one source itself, REQ-2251); None otherwise."""
+    if source_type not in types_with("seeded"):
+        return None
+    return (
+        f"source type {source_type!r} is seeded: Provisa seeds its one source itself, "
+        "so a source of this type is not registered"
+    )
+
+
 @cache
 def declared(fact: str) -> Mapping[str, Any]:
     """Each type that declares the valued ``fact`` (a field of :class:`SourceDescriptor` that is

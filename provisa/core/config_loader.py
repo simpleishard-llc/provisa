@@ -615,6 +615,14 @@ async def _handle_openapi_table(
     await register_openapi_endpoint(conn, tbl, spec=spec, ttl=src.cache_ttl or 300)
 
 
+def _validate_seeded_sources(config: ProvisaConfig) -> None:  # REQ-2251
+    """A source of a seeded type is Provisa's own; a configuration declaring one is refused."""
+    for src in config.sources:
+        refusal = std.seeded_type_refusal(src.type.value)
+        if refusal is not None:
+            raise ValueError(f"source {src.id!r}: {refusal}")
+
+
 def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-1683
     """A neo4j source names host, port and database; a sparql source's host is its endpoint URL;
     a table under either carries the query it runs, and no other table carries one."""
@@ -1675,6 +1683,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_profilers(config)  # REQ-1934
     _validate_probe_type(config)
     _validate_watermark_columns(config)
+    _validate_seeded_sources(config)
     _validate_neo4j_sources(config)
     _validate_table_arguments(config)
     _validate_row_materialize(config)
