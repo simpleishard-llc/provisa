@@ -63,7 +63,7 @@ def test_a_failed_start_is_tried_again_every_30_seconds_without_limit(tmp_path):
 
 def test_first_launch_writes_the_policy_beside_the_unit_before_systemd_reloads():
     body = _function(_FIRST_LAUNCH.read_text(), "install_systemd")
-    assert re.search(r"^\s*write_unit_restart$", body, re.M)
+    assert re.search(r'^\s*write_unit_restart "\$\{unit\}\.d"$', body, re.M)
     assert body.index("write_unit_restart") < body.index("systemctl daemon-reload")
     # The unit stays a oneshot that stays active: Restart= applies to its failed start only.
     assert "Type=oneshot" in body and "RemainAfterExit=yes" in body

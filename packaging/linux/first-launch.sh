@@ -1387,7 +1387,7 @@ write_env_file() {
 # containers, so no docker restart policy brings them back. Its own function, so that
 # scripts/deploy-cloud.sh renders and pushes it to nodes set up before it existed.
 write_unit_restart() {
-  local dir="${1:-/etc/systemd/system/provisa.service.d}"
+  local dir="${1:?the drop-in directory of the unit}"
   mkdir -p "$dir"
   cat > "$dir/restart.conf" <<'CONF'
 # Written by first-launch.sh (write_unit_restart); scripts/deploy-cloud.sh keeps it current.
@@ -1449,7 +1449,7 @@ WantedBy=multi-user.target
 UNIT
   chmod 644 "$unit_tmp"
   mv -f "$unit_tmp" "$unit"
-  write_unit_restart
+  write_unit_restart "${unit}.d"
   systemctl daemon-reload
   systemctl enable provisa
   # restart, not `enable --now`: on a version-change re-provision the stack is already
