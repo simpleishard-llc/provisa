@@ -1403,9 +1403,12 @@ def test_graphql_field_execution_redispatches_a_moved_coordinator():
     # A GraphQL field is executed by the one pipeline's terminal, whose chokepoint re-resolves.
     assert "await _execute_plan(plan, state)" in inspect.getsource(endpoint_module._executed)
     src = inspect.getsource(_pipeline._execute_plan_in_org)
-    assert "readdress_lost_coordinator(exc, state)" in src, (
+    assert "dispatch_recovering_lost_coordinator(" in src, (
+        "the pipeline's terminal is not dispatched through the lost-coordinator seam"
+    )
+    assert "lambda: _run_plan_terminal(plan, state)" in src
+    seam = inspect.getsource(engine_wake.dispatch_recovering_lost_coordinator)
+    assert "readdress_lost_coordinator(exc, state)" in seam, (
         "a lost coordinator is never re-resolved on the pipeline's terminal"
     )
-    assert src.count("await _run_plan_terminal(plan, state)") == 2, (
-        "the redispatch after re-resolution is missing"
-    )
+    assert seam.count("return await run()") == 3, "the redispatch after re-resolution is missing"

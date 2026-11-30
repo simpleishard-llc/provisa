@@ -51,12 +51,15 @@ import contextlib
 import logging
 import os
 import time
-from typing import Any
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
 
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.federation import k8s_provisioner as k8s
 
 log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 # Per shard: the lock that makes a wake happen once for N concurrent queries, when the shard was
 # last SEEN ready, when it last served traffic, and the in-flight stop task the reaper started.
@@ -719,6 +722,103 @@ async def readdress_lost_coordinator(exc: BaseException, state: Any) -> bool:
         before,
     )
     return True
+
+
+# REQ-1459: per isolated org, when this process last finished recovering its engine (monotonic
+# time). A query whose dial failed BEFORE that moment failed against the coordinator the recovery
+# replaced, so it redispatches without recovering a second time.
+_recovered_at: dict[str, float] = {}
+
+
+def _recover_lock(org_id: str) -> CrossLoopLock:
+    return _lock_for(f"isolated-recover:{org_id}")
+
+
+async def recover_isolated_coordinator(
+    exc: BaseException, state: Any, *, dispatched_at: float
+) -> bool:
+    """REQ-1459: recover an isolated org's dead engine after a dial that reached nothing. Redispatch?
+
+    Outside Kubernetes an isolated org's coordinator is a container this process created
+    (``isolated_provisioner``). One that died refuses the dial, and nothing else brings it back: the
+    REQ-2073 reissue only notices a coordinator that answers with a new start. So the refused dial is
+    what triggers recovery — :func:`isolated_provisioner.recover_isolated_engine`, the cold start
+    without the Pro HA add-on or the repoint to its standby with it — and then the org's runtime is
+    rebuilt for the environment this query reads, which rebinds its terminal to the recovered
+    coordinator (``terminal_conn_kwargs`` resolves ``isolated_engine_endpoint``) and reissues its
+    catalogs there from the org's config. The query that died in flight on the old coordinator is
+    lost and the client retries it, which is the contract REQ-1459 publishes; a dial that reached no
+    coordinator ran no statement, so it is dispatched once more.
+
+    ``dispatched_at`` is when the failed dial was made: N queries that fail against the same dead
+    coordinator recover it once, and those that dialed before a recovery finished redispatch on it.
+    """
+    if k8s.provisioning_available():
+        return False
+    from provisa.federation import isolated_provisioner
+
+    if not isolated_provisioner.provisioning_available():
+        return False
+    if not _is_lost_coordinator(exc):
+        return False
+
+    from provisa.api.org_runtime import runtime_key
+    from provisa.core.request_context import active_env, require_current_org
+
+    org_id = require_current_org()
+    env = active_env()
+    runtime = state.org_registry.get(runtime_key(org_id, env))
+    if runtime is None:
+        raise RuntimeError(
+            f"org {org_id!r} environment {env!r} is bound for this query but has no built "
+            "runtime — the engine it dialed cannot be recovered"
+        )
+    # Only a coordinator this process provisions: an org that runs its own (REQ-1412/REQ-1418) is
+    # not this control plane's to restart, and a shared-lane org's terminal is not the org's.
+    if not runtime.isolated_engine or runtime.engine_endpoint is not None:
+        return False
+    if runtime.engine_url is not None:
+        return False
+
+    async with _recover_lock(org_id):
+        last = _recovered_at.get(org_id)
+        if last is not None and last > dispatched_at:
+            return True
+        # REQ-1459: recovery is the requirement on a dead isolated engine. standby=False until the
+        # commerce seam says which orgs hold the Pro HA add-on; that seam changes only this value.
+        await isolated_provisioner.recover_isolated_engine(
+            org_id, standby=False, size=await isolated_wake_size(state, org_id)
+        )
+        from provisa.api.app import ensure_org_runtime
+
+        state.org_registry.invalidate(runtime_key(org_id, env))
+        log.warning(
+            "rebuilding org %s environment %s runtime: its dedicated engine was recovered",
+            org_id,
+            env,
+        )
+        await ensure_org_runtime(org_id, env)
+        _recovered_at[org_id] = time.monotonic()
+    return True
+
+
+async def dispatch_recovering_lost_coordinator(state: Any, run: Callable[[], Awaitable[_T]]) -> _T:
+    """Await ``run()``; on a dial that reached no coordinator, repair the address and run it again.
+
+    The query path's one dispatch seam for a lost coordinator: a shard that moved under Kubernetes
+    (:func:`readdress_lost_coordinator`, REQ-1448) or an isolated engine that died
+    (:func:`recover_isolated_coordinator`, REQ-1459). Anything else is raised unchanged, and so is
+    a dial failure neither can repair.
+    """
+    dispatched_at = time.monotonic()
+    try:
+        return await run()
+    except Exception as exc:
+        if await readdress_lost_coordinator(exc, state):
+            return await run()
+        if await recover_isolated_coordinator(exc, state, dispatched_at=dispatched_at):
+            return await run()
+        raise
 
 
 async def _rebuild_env_runtime(state: Any, org_id: str, env: str, shard: str, current: int) -> None:
