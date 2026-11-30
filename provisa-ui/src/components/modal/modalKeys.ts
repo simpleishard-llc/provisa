@@ -20,7 +20,7 @@ export function isMacPlatform(userAgent: string): boolean {
 }
 
 export function submitKeyLabel(mac: boolean): string {
-  return mac ? "\u2318\u21B5" : "Ctrl+\u21B5";
+  return mac ? "\u2318\u23CE" : "Ctrl+Enter";
 }
 
 /** Detected once, when the module loads. */

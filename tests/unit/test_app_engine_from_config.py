@@ -10,9 +10,11 @@
 
 """REQ-2269: the application's deployment engine is the config file's ``federation_engine``.
 
-The deployment engine is built when ``provisa.api.app`` is imported (``state = AppState()``), so
-the persisted-config provider the engine layer reads must be registered before that. Imported in a
-fresh interpreter: the module's state is built once per process.
+The deployment engine is built on its first use, never when ``provisa.api.app`` is imported: an
+import reads no configuration (the cloud deploy's dependency check imports the module in a
+container with none). The persisted-config provider the engine layer reads is registered at
+import, so it is in place before the engine is built. Each case runs in a fresh interpreter: the
+module's state is built once per process.
 """
 
 from __future__ import annotations
@@ -50,3 +52,16 @@ def test_config_federation_engine_selects_the_deployment_engine(tmp_path: Path) 
 
 def test_config_without_an_engine_gets_the_embedded_default(tmp_path: Path) -> None:
     assert _engine_on_import(tmp_path, "sources: []\n") == "duckdb"
+
+
+def test_import_reads_no_configuration() -> None:
+    env = {k: v for k, v in os.environ.items() if k not in ("PROVISA_CONFIG", "PROVISA_ENGINE")}
+    out = subprocess.run(
+        [sys.executable, "-c", "import provisa.api.app"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr[-4000:]

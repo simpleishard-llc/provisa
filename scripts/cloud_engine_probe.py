@@ -19,7 +19,12 @@ address; the address is the one the app dials (``configured_engine_endpoint``); 
 there as the app's engine principal for the bootstrap org. Trino gives every coordinator start a
 random id that is also the suffix of each query id it issues (``trino_lifecycle.coordinator_start``),
 so a query id ending in the id that coordinator reports proves the statement was answered by the
-pinned engine at that address, not merely that something answered."""
+pinned engine at that address, not merely that something answered.
+
+The probe is a process of its own, so it loads what the app's startup loads before a wake: the
+platform fake key (REQ-1494), which waking a provisioned shard hands to it (k8s_provisioner's
+fake-key Secret). It is read from the platform control plane the app uses, opened from the
+container's own config, exactly as the app's startup reads it (``platform_key.ensure``)."""
 
 from __future__ import annotations
 
@@ -29,6 +34,36 @@ import sys
 #: Seconds the statement and the coordinator read may take. The wake has already waited out a cold
 #: start, so this bounds a coordinator that is up but slow to answer its first statement.
 _ANSWER_TIMEOUT = 240
+
+
+async def _load_platform_fake_key() -> None:
+    """The platform fake key, held by this process as the app's startup holds it (app.py: the
+    platform plane from the config's control_plane section, bound for deployment settings, then
+    ``platform_key.ensure``)."""
+    from provisa.core import deployment_settings
+    from provisa.core.config_loader import load_control_plane
+    from provisa.core.config_location import config_path_str
+    from provisa.core.control_plane import bring_up_platform
+    from provisa.core.database import create_engine_from_url
+    from provisa.fakes import platform_key
+    from provisa.fakes.digest import set_key
+
+    cp = load_control_plane(config_path_str())
+    # The app's own platform plane, already laid out by the running app: connected, not initialised.
+    db = await bring_up_platform(
+        create_engine_from_url(cp.resolved_platform_url(), pool_size=1, max_overflow=0),
+        org_id=cp.resolved_org_id(),
+        initialise=False,
+    )
+    deployment_settings.bind(db)
+    set_key(platform_key.ensure(db))
+
+
+async def _wake(shard: str) -> None:
+    from provisa.federation import engine_wake
+
+    await _load_platform_fake_key()
+    await engine_wake.ensure_shard_awake(shard)
 
 
 def main(argv: list[str]) -> int:
@@ -45,7 +80,7 @@ def main(argv: list[str]) -> int:
         print(f"the app selects engine {kind!r}, not the pinned {pin!r}", file=sys.stderr)
         return 1
     shard = engine_wake.boot_shard()
-    asyncio.run(engine_wake.ensure_shard_awake(shard))
+    asyncio.run(_wake(shard))
     host, port = configured_engine_endpoint()
     kwargs = {
         "host": host,

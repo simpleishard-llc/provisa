@@ -144,7 +144,30 @@ describe("modal shortcuts (REQ-2369)", () => {
   it("names the key by platform", () => {
     expect(isMacPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe(true);
     expect(isMacPlatform("Mozilla/5.0 (X11; Linux x86_64)")).toBe(false);
-    expect(submitKeyLabel(true)).toBe("⌘↵");
-    expect(submitKeyLabel(false)).toBe("Ctrl+↵");
+    expect(submitKeyLabel(true)).toBe("\u2318\u23CE");
+    expect(submitKeyLabel(false)).toBe("Ctrl+Enter");
+  });
+
+  it("shows each hint as plain muted text, not as a key cap", async () => {
+    render(
+      <ModalLayout opened onClose={() => {}} title="T">
+        <FormFooter onSave={() => {}} onCancel={() => {}} />
+      </ModalLayout>,
+    );
+    const save = await screen.findByRole("button", { name: /save/i });
+    const cancel = await screen.findByRole("button", { name: /cancel/i });
+    for (const [button, keys] of [
+      [save, submitKeyLabel(IS_MAC)],
+      [cancel, "Esc"],
+    ] as const) {
+      expect(button.querySelector("kbd, .mantine-Kbd-root")).toBeNull();
+      const hint = button.querySelector<HTMLElement>(".modal-key-hint");
+      expect(hint?.tagName).toBe("SPAN");
+      expect(hint?.textContent).toBe(keys);
+      expect(hint?.classList.contains("mantine-Text-root")).toBe(true);
+      expect(hint?.style.color).toBe("inherit");
+      expect(hint?.style.opacity).toBe("0.7");
+      expect(hint?.dataset.size).toBe("sm");
+    }
   });
 });

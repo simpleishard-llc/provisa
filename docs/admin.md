@@ -446,7 +446,19 @@ The left panel lists every registered table in the `ops` domain, sorted by alias
 
 **Deleting.** The trash icon appears only for custom reports. Seeded management views cannot be deleted from this interface.
 
+### What tags are for
+
+A tag is a named label you apply to a table, column, source, role, row rule or other object. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
+
+**Ad hoc workflows.** A workflow tag is an ordered set of steps, each carrying an assignee. Assigning the tag to an object puts the object at the first step. The assignee completes it and the object moves to the next. Steps record who acted, when and a note, so the history is the workflow's audit trail. Example: a `pending-steward-review` workflow with two steps, `open` then `reviewed`. Apply it to every table that lacks a domain owner. The Tags report shows each table at its current step and flags the overdue ones.
+
+**Policy traceability.** A tag's definition can cite the library document section that justifies the tag's existence, and each assignment can cite why that tag belongs on a particular object. When the cited section's text changes after the citation was made, the citation is flagged for review. Example: a `customer-data` governance tag whose definition cites section 2.1 of your data classification policy. Assign it to `customers.email`. When section 2.1 is revised, `meta.tag_citations` marks that citation as `drifted`, and `meta.policy_coverage` lists every column and table that falls under that policy clause.
+
+**Development state.** Tags are queryable data. A `needs-docs` lifecycle tag on a column whose glossary term is missing shows up in `tags_report` alongside every other tag assignment. Query it in SQL, ask Polly, or walk to it from a table in the Cypher explorer.
+
 ### Tags report
+
+Use `tags_report` to monitor workflow progress, track development state and find objects where required tags are missing or citations have drifted.
 
 `tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. It does not yet show attestations, gates or the people behind each tag, and it shows the present state only.
 
@@ -461,6 +473,8 @@ You see a row exactly when the tag admin would show you that assignment. A tag o
 Group by `base_tag_id` to see each tag's quality, or by `domain_id` or `object_key` to see what needs attention there.
 
 ### Tags, library sections and objects
+
+Query these four views to trace which policy sections govern which objects, and to find which citations need attention after a document is revised.
 
 Four meta tables connect the reference library to the model. You query them through SQL, GraphQL or Cypher like any other meta table, and Polly and MCP clients read them the same way.
 

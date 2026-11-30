@@ -63,7 +63,7 @@
       "orgSecrets": "Guarde os segredos da organização por nome. Um valor entra e nunca mais sai.",
       "mySecrets": "Guarde os seus próprios segredos por nome, para as fontes e chaves que você conecta.",
       "import": "Importe uma configuração do Hasura v2 ou do Hasura DDN para o modelo.",
-      "tags": "Defina as tags e as categorias de tags que identificam tabelas, colunas e outros objetos."
+      "tags": "Defina as tags que indicam o que é um objeto, o que o rege e em que ponto ele está no seu fluxo de trabalho e ciclo de vida."
     }
   }
 }
