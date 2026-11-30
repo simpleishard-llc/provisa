@@ -6622,7 +6622,6 @@
   "hi/replicaBuild.json::replicaBuild.method.stream_batches": "streamed in batches",
   "hi/replicaBuild.json::replicaBuild.none": "No replica has been built for this table.",
   "hi/replicaBuild.json::replicaBuild.note.andMore": "{{ids}} and {{more}} more",
-  "hi/replicaBuild.json::replicaBuild.note.column_not_landed": "Column {{column}} ({{subtype}}) is not in this replica: {{reader}} has no way to read it as a {{subtype}}, so it is left out, and a read of it is refused.",
   "hi/replicaBuild.json::replicaBuild.note.indexes_not_planned": "This replica is complete and readable, but its indexes could not be planned, so it is read without them until it is built again: {{reason}}",
   "hi/replicaBuild.json::replicaBuild.note.mailboxes_at_quota": "Mailboxes left out, because they are at their storage quota and Microsoft will not track their changes until space is freed: {{total}}. They are: {{accounts}}",
   "hi/replicaBuild.json::replicaBuild.note.mailboxes_failed": "Mailboxes whose read failed part way: {{total}}. What was read of them is kept and their read continues at the next refresh. They are: {{accounts}}",

@@ -52,7 +52,6 @@
       "mailboxes_failed": "Caixas de correio cuja leitura falhou no meio: {{total}}. O que foi lido delas é mantido e a leitura continua na próxima atualização. São: {{accounts}}",
       "place_not_kept": "Esta réplica está completa, mas o ponto alcançado pela leitura não pôde ser mantido, então a próxima verificação de alterações pedirá a leitura novamente: {{reason}}",
       "indexes_not_planned": "Esta réplica está completa e legível, mas seus índices não puderam ser planejados, então ela é lida sem eles até ser construída novamente: {{reason}}",
-      "column_not_landed": "A coluna {{column}} ({{subtype}}) não está nesta réplica: {{reader}} não tem como lê-la como {{subtype}}, então ela é omitida, e uma leitura dela é recusada.",
       "andMore": "{{ids}} e mais {{more}}",
       "other": "A última compilação registrou: {{code}}"
     },

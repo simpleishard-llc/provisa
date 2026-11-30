@@ -52,7 +52,6 @@
       "mailboxes_failed": "Buzones cuya lectura falló a mitad: {{total}}. Lo que se leyó de ellos se conserva y su lectura continúa en la próxima actualización. Son: {{accounts}}",
       "place_not_kept": "Esta réplica está completa, pero no se pudo guardar hasta dónde llegó su lectura, así que la próxima comprobación de cambios volverá a pedir la lectura: {{reason}}",
       "indexes_not_planned": "Esta réplica está completa y es legible, pero no se pudieron planificar sus índices, así que se lee sin ellos hasta que se vuelva a construir: {{reason}}",
-      "column_not_landed": "La columna {{column}} ({{subtype}}) no está en esta réplica: {{reader}} no tiene forma de leerla como {{subtype}}, así que se omite, y una lectura de ella se rechaza.",
       "andMore": "{{ids}} y {{more}} más",
       "other": "La última compilación anotó: {{code}}"
     },

@@ -52,7 +52,6 @@
       "mailboxes_failed": "Postfächer, deren Lesen mittendrin fehlgeschlagen ist: {{total}}. Was von ihnen gelesen wurde, bleibt erhalten, und das Lesen wird bei der nächsten Aktualisierung fortgesetzt. Es sind: {{accounts}}",
       "place_not_kept": "Dieses Replikat ist vollständig, aber der Stand, den sein Lesevorgang erreicht hat, konnte nicht gespeichert werden. Die nächste Änderungsprüfung fordert den Lesevorgang daher erneut an: {{reason}}",
       "indexes_not_planned": "Dieses Replikat ist vollständig und lesbar, aber seine Indizes konnten nicht geplant werden. Es wird daher ohne sie gelesen, bis es neu erstellt wird: {{reason}}",
-      "column_not_landed": "Die Spalte {{column}} ({{subtype}}) ist nicht in diesem Replikat: {{reader}} kann sie nicht als {{subtype}} lesen. Sie wird daher weggelassen, und ein Lesezugriff auf sie wird abgelehnt.",
       "andMore": "{{ids}} und {{more}} weitere",
       "other": "Der letzte Build hat vermerkt: {{code}}"
     },

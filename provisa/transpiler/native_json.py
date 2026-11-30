@@ -326,7 +326,7 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.replace(marked[0])
 
 
-def source_projection(columns: list, dialect: str, left_out: frozenset[str] = frozenset()) -> str:
+def source_projection(columns: list, dialect: str) -> str:
     """The select list that reads a source table's rows for landing (REQ-1965): ``*`` for a table
     with no natively nested or subtyped column; otherwise every data column by name, each natively
     nested one through this backend's to-JSON expression under its own name -- so the store
@@ -334,18 +334,12 @@ def source_projection(columns: list, dialect: str, left_out: frozenset[str] = fr
     the registered columns (``name``, ``native_filter_type``, the three hidden attributes and the
     subtype).
 
-    REQ-2171: a subtyped column is read in its subtype's own form (``ir_types.landing_form``); one
-    in ``left_out`` -- which a reader of its source has no such form for -- is not read at all."""
+    REQ-2171: a subtyped column is read in its subtype's own form (``ir_types.landing_form``), or
+    as its text where the dialect has none: landing is total (REQ-2337)."""
     from provisa.core.ir_types import landing_form
 
-    data = [
-        c
-        for c in columns
-        if getattr(c, "native_filter_type", None) is None and c.name not in left_out
-    ]
-    if not left_out and not any(
-        getattr(c, "native_type", None) or getattr(c, "subtype", None) for c in data
-    ):
+    data = [c for c in columns if getattr(c, "native_filter_type", None) is None]
+    if not any(getattr(c, "native_type", None) or getattr(c, "subtype", None) for c in data):
         return "*"
     parts: list[str] = []
     for c in data:
@@ -354,10 +348,6 @@ def source_projection(columns: list, dialect: str, left_out: frozenset[str] = fr
         subtype = getattr(c, "subtype", None)
         if subtype:
             form = landing_form(subtype, dialect)
-            if form is None:
-                raise ValueError(
-                    f"column {c.name}: a {subtype} has no form to be landed in from {dialect}"
-                )
             parts.append(f"{form.format(col=quoted)} AS {quoted}")
             continue
         if not natively_nested(native):

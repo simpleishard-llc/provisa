@@ -321,7 +321,6 @@ def test_a_landing_reads_a_column_of_a_type_with_no_form_as_text():
     )
     args = resolve_landing_args(_source(), table, platform="duckdb")
     assert args.columns == [("id", "integer"), ("lsn", "text"), ("tz", "text")]
-    assert args.not_landed == ()
 
 
 def _table(*columns):

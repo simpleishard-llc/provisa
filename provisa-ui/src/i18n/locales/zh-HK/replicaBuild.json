@@ -52,7 +52,6 @@
       "mailboxes_failed": "讀取中途失敗的郵箱：{{total}} 個。已讀取的部分會保留，下次重新整理時繼續讀取。它們是：{{accounts}}",
       "place_not_kept": "此複本已完成，但無法保存讀取所到達的位置，因此下一次變更檢查會再次要求讀取：{{reason}}",
       "indexes_not_planned": "此複本已完成且可讀，但無法規劃其索引，因此在重新建構前會在沒有索引的情況下讀取：{{reason}}",
-      "column_not_landed": "欄位 {{column}}（{{subtype}}）不在此複本中：{{reader}} 無法將其讀取為 {{subtype}}，因此已省略，對它的讀取會被拒絕。",
       "andMore": "{{ids}} 以及另外 {{more}} 封",
       "other": "上次建置的備註:{{code}}"
     },

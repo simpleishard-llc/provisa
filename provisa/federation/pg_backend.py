@@ -136,12 +136,8 @@ class PgBackend(NativeEngineBackend):
             address=address,
             columns=args.columns,
             # REQ-1965: a natively array/struct/map column is copied as PostgreSQL's own JSON;
-            # REQ-2171: a subtyped one in its own form, and one not landed left out.
-            projection=source_projection(
-                table.columns,
-                "postgres",
-                frozenset(name for name, _subtype, _reader in args.not_landed),
-            ),
+            # REQ-2171: a subtyped one in its own form.
+            projection=source_projection(table.columns, "postgres"),
             where=landing_where(table, lambda: "postgres"),  # REQ-2062
         )
 
