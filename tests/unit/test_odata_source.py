@@ -167,6 +167,7 @@ _COMPARE = re.compile(r"^(\w+) (eq|ne|gt|ge|lt|le) (.+)$")
 _FUNCTION = re.compile(r"^(contains|startswith|endswith)\((\w+),'(.*)'\)$")
 _SUBSTRINGOF = re.compile(r"^substringof\('(.*)',(\w+)\)$")  # V2's contains
 _V2_TYPED = re.compile(r"^(datetime|datetimeoffset|guid)'(.*)'$")
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}(T.*)?$")
 
 
 def _v2_date(iso: str) -> str:
@@ -188,6 +189,8 @@ def _value(text: str):
         return _value(text[:-1])
     if text.startswith("'"):
         return text[1:-1].replace("''", "'")
+    if _ISO.match(text):  # a V4 Date or DateTimeOffset: compared as the ISO text the data holds
+        return text
     if text in ("true", "false"):
         return text == "true"
     if text == "null":
@@ -247,12 +250,16 @@ def _holds(entity: dict, text: str) -> bool:
 class Service:
     """An OData V4 service over HTTP (V2 with ``v2``: its $metadata, literals and response shape).
     ``ignore_filter``: it answers as if no $filter was sent; ``page_size``: its server-driven page
-    (a nextLink, or V2's __next, beyond it); every request is recorded, with its headers."""
+    (a nextLink, or V2's __next, beyond it); ``refused``: the query options it answers 400 to,
+    with its own message; ``ignored``: those it answers as if they were not sent; every request
+    is recorded, with its headers."""
 
     def __init__(self, v2: bool = False) -> None:
         self.requests: list[dict] = []
         self.ignore_filter = False
         self.page_size: int | None = None
+        self.refused: set[str] = set()
+        self.ignored: set[str] = set()
         self.v2 = v2
         self.metadata = METADATA_V2 if v2 else METADATA
         service = self
@@ -294,6 +301,10 @@ class Service:
             rows = CUSTOMERS
         else:
             return 404, {"error": {"code": "404", "message": f"no resource {path}"}}
+        refused = sorted(self.refused & set(options))
+        if refused:
+            return 400, self._error(f"the query option {refused[0]} is not supported")
+        options = {k: v for k, v in options.items() if k not in self.ignored}
         if "$filter" in options and not self.ignore_filter:
             if "Bogus" in options["$filter"]:
                 message = "Bogus is not a property"
@@ -303,11 +314,14 @@ class Service:
                     }
                 return 400, {"error": {"code": "400", "message": message}}
             rows = [r for r in rows if _holds(r, options["$filter"])]
+        if "$orderby" in options:
+            column, _, direction = options["$orderby"].partition(" ")
+            rows = sorted(rows, key=lambda r: r[column], reverse=direction == "desc")
+        counted = len(rows)
         skip = int(options.get("$skiptoken") or options.get("$skip") or 0)
         rows = rows[skip:]
         if "$top" in options:
             rows = rows[: int(options["$top"])]
-        total = len(rows)
         body: dict = {}
         if self.page_size is not None and len(rows) > self.page_size:
             rows = rows[: self.page_size]
@@ -321,12 +335,20 @@ class Service:
             wanted = options["$select"].split(",")
             rows = [{k: r[k] for k in wanted} for r in rows]
         if self.v2:
-            return 200, self._v2_body(path, rows, body, total)
+            inline = options.get("$inlinecount") == "allpages"
+            return 200, self._v2_body(path, rows, body, counted if inline else None)
+        if options.get("$count") == "true":
+            body["@odata.count"] = counted
         return 200, {"@odata.context": "$metadata#x", "value": rows, **body}
 
-    def _v2_body(self, path: str, rows: list[dict], body: dict, total: int) -> dict:
+    def _error(self, message: str) -> dict:
+        if self.v2:  # V2's error message is an object
+            return {"error": {"code": "400", "message": {"lang": "en", "value": message}}}
+        return {"error": {"code": "400", "message": message}}
+
+    def _v2_body(self, path: str, rows: list[dict], body: dict, total: int | None) -> dict:
         """V2's verbose JSON: d.results, each entity with its __metadata and its dates as
-        /Date(ms)/, an absolute __next and the __count."""
+        /Date(ms)/, an absolute __next and, asked for by $inlinecount, the __count."""
         results = [
             {
                 "__metadata": {"uri": f"{self.root}{path[4:]}", "type": "Shop.Entity"},
@@ -337,7 +359,9 @@ class Service:
             }
             for r in rows
         ]
-        d: dict = {"results": results, "__count": str(total)}
+        d: dict = {"results": results}
+        if total is not None:
+            d["__count"] = str(total)
         if "@odata.nextLink" in body:
             d["__next"] = f"{self.root}/{body['@odata.nextLink']}"
         return {"d": d}
@@ -936,3 +960,109 @@ def test_v2_response_shapes_and_dates_are_read():
     assert value_of("Edm.DateTime", "/Date(1767348000000)/") == utc
     shifted = value_of("Edm.DateTimeOffset", "/Date(1767348000000+0060)/")
     assert shifted == utc and shifted.utcoffset() == datetime.timedelta(hours=1)
+
+
+# -- Detect: small real requests per table, ticking what passed ---------------------------------------
+
+
+def _checks(detection) -> dict[tuple[str, str | None], object]:
+    return {(c.capability, c.column): c for c in detection.checks}
+
+
+_ORDER_FILTERABLE = {"OrderID", "CustomerID", "Amount", "Weight", "Shipped", "Placed", "Note"}
+
+
+@pytest.mark.parametrize("v2", [False, True], ids=["v4", "v2"])
+async def test_detect_ticks_every_capability_the_service_answers(v2, service, service_v2):
+    from provisa.odata_source.detect import detect_uri
+
+    svc = service_v2 if v2 else service
+    svc.page_size = 5  # the service pages itself: a next-page link beyond five rows
+    version, found = await detect_uri(svc.root, None)
+    assert version == ("2.0" if v2 else "4.0")
+    orders = next(t for t in found if t.table == "Orders")
+    failed = [(c.capability, c.column, c.reason) for c in orders.checks if not c.passed]
+    assert failed == []
+    checks = _checks(orders)
+    assert {k for k in checks if k[0] != "filter"} == {
+        ("top", None),
+        ("skip", None),
+        ("select", None),
+        ("orderby", None),
+        ("count", None),
+        ("nextlink", None),
+    }
+    assert {col for cap, col in checks if cap == "filter"} == _ORDER_FILTERABLE
+    assert orders.capability == Capability(frozenset(_ORDER_FILTERABLE), True, True)
+    assert orders.paging
+    # Every request but the paging one is bounded to one row.
+    data = [r for r in _data_requests(svc) if r["path"] == "/svc/Orders"]
+    assert sum("$top" not in r["options"] for r in data) == 1
+    # Customers: a $filter and $skip the service answers are ticked whatever $metadata declares.
+    customers = next(t for t in found if t.table == "Customers")
+    assert customers.capability.skip and customers.capability.top
+
+
+@pytest.mark.parametrize("v2", [False, True], ids=["v4", "v2"])
+async def test_detect_shows_each_failure_with_the_services_own_error(v2, service, service_v2):
+    from provisa.odata_source.detect import detect_uri
+
+    svc = service_v2 if v2 else service
+    count = "$inlinecount" if v2 else "$count"
+    svc.refused = {"$orderby", count}
+    svc.ignored = {"$skip", "$select"}
+    svc.ignore_filter = True
+    _, found = await detect_uri(svc.root, None)
+    orders = next(t for t in found if t.table == "Orders")
+    checks = _checks(orders)
+    assert checks[("top", None)].passed
+    assert not checks[("orderby", None)].passed
+    assert checks[("orderby", None)].reason == (
+        "the service answered 400: the query option $orderby is not supported"
+    )
+    assert checks[("count", None)].reason == (
+        f"the service answered 400: the query option {count} is not supported"
+    )
+    assert checks[("skip", None)].reason == "$skip=1 answered the first row again"
+    assert checks[("select", None)].reason.startswith("$select=OrderID also answered ")
+    assert checks[("filter", "CustomerID")].reason == "$filter=CustomerID ne 'C1' was not applied"
+    assert checks[("nextlink", None)].reason == "the service answered all 12 rows in one page"
+    # Nothing that failed is ticked, and a table with neither a next-page link nor $skip pages not.
+    assert orders.capability == Capability(frozenset(), True, False)
+    assert not orders.paging
+
+
+async def test_a_filter_the_service_errors_on_is_not_ticked_and_says_why(service):
+    from provisa.odata_source.detect import detect_uri
+
+    service.refused = {"$filter"}
+    _, found = await detect_uri(f"{service.root}/Customers", None)
+    (customers,) = found
+    reasons = {c.column: c.reason for c in customers.checks if c.capability == "filter"}
+    assert reasons == {
+        name: "the service answered 400: the query option $filter is not supported"
+        for name in ("CustomerID", "Name", "Since")
+    }
+    assert customers.capability.filterable == frozenset()
+
+
+async def test_detect_through_the_admin_api_sends_the_forms_auth(service, monkeypatch):
+    from provisa.api.admin import odata_source_admin as admin
+
+    service.page_size = 5
+    found = await admin.detect(
+        admin.ODataSourceDetectInput(uri=service.root, auth_type="bearer", token="tok-1")
+    )
+    assert found.version == "4.0"
+    orders = next(t for t in found.tables if t.table == "Orders")
+    assert orders.paging and orders.capability.top and orders.capability.skip
+    assert sorted(orders.capability.filterable) == sorted(_ORDER_FILTERABLE)
+    assert all(c.passed for c in orders.checks)
+    assert {r["headers"].get("Authorization") for r in _data_requests(service)} == {"Bearer tok-1"}
+
+
+def test_an_unknown_auth_type_is_refused_by_name():
+    from provisa.api.admin import odata_source_admin as admin
+
+    with pytest.raises(ValueError, match="auth type 'oauth' is unknown"):
+        admin.auth_of(admin.ODataSourceDetectInput(uri="http://x", auth_type="oauth"))
