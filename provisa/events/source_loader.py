@@ -1467,6 +1467,15 @@ def _mongodb_columns(table: Any) -> list[tuple[str, str]]:
     ]
 
 
+def _mongodb_database(source: Any, table: Any) -> str:
+    """The database a table is read from: the source's, its secret references resolved here at use
+    as the live read resolves them (``mongodb.pipeline_table.read``), else the table's schema."""
+    from provisa.core.secrets import resolve_secrets
+
+    database = getattr(source, "database", None)
+    return resolve_secrets(database) if database else table.schema_name
+
+
 def make_mongodb_loader() -> AdapterLoader:
     """Build the MongoDB row-fetch (REQ-1730): the table's registered data columns, projected from
     ``<database>.<collection>`` over pymongo and landed like any other fetched source. Wired only on
@@ -1481,7 +1490,7 @@ def make_mongodb_loader() -> AdapterLoader:
 
     async def _load(source: Any, table: Any) -> list[dict]:
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table is read by running its pipeline.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1499,7 +1508,7 @@ def make_mongodb_loader() -> AdapterLoader:
         from provisa.mongodb.fetch import iter_row_batches
 
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table's replica is its pipeline's rows.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1529,7 +1538,7 @@ def make_mongodb_keyed_loader() -> AdapterKeyedLoader:
         if not keys:
             return []
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         columns = _mongodb_columns(table)
         if not columns:
             return []
