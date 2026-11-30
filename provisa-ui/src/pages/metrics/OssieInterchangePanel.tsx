@@ -25,6 +25,7 @@ import {
   Checkbox,
   Code,
   Divider,
+  FileButton,
   Group,
   Text,
   Title,
@@ -65,7 +66,9 @@ export function OssieInterchangePanel() {
   const { registerTable } = useRegisterTable();
   const { upsertRelationship } = useUpsertRelationship();
   const { upsertMetric } = useUpsertMetric();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const resetFile = useRef<() => void>(null);
+  // The picker's hidden file input, named for assistive tech and found by tests.
+  const fileInput = { "aria-label": t("ossiePanel.import"), "data-testid": "ossie-file-input" };
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
   const [proposals, setProposals] = useState<OssieImportProposals | null>(null);
@@ -274,29 +277,30 @@ export function OssieInterchangePanel() {
           </Tip>
           {/* The opener of the review is hidden while the review is open. */}
           {!proposals && (
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<Upload size={13} />}
-              loading={importing}
-              onClick={() => fileInputRef.current?.click()}
-              data-testid="ossie-import"
+            <FileButton
+              resetRef={resetFile}
+              accept=".yaml,.yml,.json,text/yaml,application/json"
+              inputProps={fileInput}
+              onChange={(file) => {
+                // Cleared so the same file can be chosen again.
+                resetFile.current?.();
+                if (file) void handleFileChosen(file);
+              }}
             >
-              {t("ossiePanel.import")}
-            </Button>
+              {(props) => (
+                <Button
+                  {...props}
+                  size="xs"
+                  variant="default"
+                  leftSection={<Upload size={13} />}
+                  loading={importing}
+                  data-testid="ossie-import"
+                >
+                  {t("ossiePanel.import")}
+                </Button>
+              )}
+            </FileButton>
           )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".yaml,.yml,.json,text/yaml,application/json"
-            style={{ display: "none" }}
-            data-testid="ossie-file-input"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (file) void handleFileChosen(file);
-            }}
-          />
         </Group>
       </Group>
       <Text size="xs" c="dimmed" mt="xs" data-testid="export-governance-line">

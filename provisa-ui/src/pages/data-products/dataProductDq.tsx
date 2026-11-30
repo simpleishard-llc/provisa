@@ -14,7 +14,7 @@
 // away, every row opening the checker's results. A dataset with checks shows a DQ icon coloured by
 // their latest result.
 
-import { useState } from "react";
+import { useDialogParam } from "../../components/modal/useDialogParam";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Badge, Group, List, Table, Text, UnstyledButton } from "@mantine/core";
@@ -111,6 +111,9 @@ function ClaimRows({ checks, testId }: { checks: ProductDqEntry[]; testId: strin
   );
 }
 
+/** REQ-2277 rule 4: the open list of a product's promises or expectations, `?dq=<kind>`. */
+const DQ_PARAM = "dq";
+
 /** Promises (on Output Ports) or Expectations (on Inputs): the count and the summary status, and
  * the list one click away. */
 export function ClaimsCallout({
@@ -123,13 +126,14 @@ export function ClaimsCallout({
   testId: string;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const dialog = useDialogParam(DQ_PARAM);
+  const open = dialog.value === kind;
   if (checks.length === 0) return null;
   const status = dqStatus(checks);
   return (
     <>
       <UnstyledButton
-        onClick={() => setOpen(true)}
+        onClick={() => dialog.open(kind)}
         className="dp-claims"
         data-testid={testId}
         data-status={status ?? undefined}
@@ -151,7 +155,7 @@ export function ClaimsCallout({
       </UnstyledButton>
       <ModalLayout
         opened={open}
-        onClose={() => setOpen(false)}
+        onClose={() => dialog.close()}
         title={t(`dataProductCore.${kind}Title`)}
         size="xl"
         data-testid={`${testId}-modal`}

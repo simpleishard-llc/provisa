@@ -53,6 +53,13 @@ def test_existing_options_are_kept():
     assert "idle_in_transaction_session_timeout=60000" in opts
 
 
+def test_url_options_are_kept_with_the_timeout():
+    engine = pg_engine(URL + "?options=-csearch_path%3Dorg_x,public", use_pgbouncer=False)
+    cargs = _connect_args(engine)
+    assert "-csearch_path=org_x,public" in cargs["options"]
+    assert "idle_in_transaction_session_timeout=60000" in cargs["options"]
+
+
 def test_pgbouncer_store_gets_no_startup_option():
     assert "options" not in _connect_args(pg_engine(URL, use_pgbouncer=True))
 

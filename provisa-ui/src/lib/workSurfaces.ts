@@ -16,8 +16,14 @@
 
 export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
   Explore: ["pages/McpExplorePage.tsx"],
-  // The Ontology page (its term list, Ontology View and imports) and the lineage graph.
-  "the ontology and graph views": ["components/admin/GlossaryTab.tsx", "pages/LineagePage.tsx"],
+  // The Ontology page (its term list, Ontology View and imports), the lineage graph and the schema
+  // explorer's graph of the query schema.
+  "the ontology and graph views": [
+    "pages/context/OntologyPage.tsx",
+    "components/admin/GlossaryTab.tsx",
+    "pages/LineagePage.tsx",
+    "pages/SchemaExplorer.tsx",
+  ],
   "data products": ["pages/DataProductsPage.tsx"],
   "dashboard-like pages": ["pages/context/ContextHealthPage.tsx"],
   "the query editors": [
@@ -29,7 +35,39 @@ export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
     "pages/JsonApiPage.tsx",
     "pages/ODataPage.tsx",
     "pages/OpenApiPage.tsx",
+    // The Python and notebook editors.
+    "pages/DataSciencePage.tsx",
   ],
+};
+
+/**
+ * A work surface drawn inside an object management page: the page keeps the standard anatomy, and
+ * this one component of it is the surface, which alone may carry the bespoke control it is for
+ * (REQ-2277 rule 1). Each names the work surface of the list it is one of, and its control.
+ */
+export const EMBEDDED_WORK_SURFACES: Readonly<
+  Record<string, { surface: keyof typeof WORK_SURFACES; control: string }>
+> = {
+  "components/erd/ErdView.tsx": {
+    surface: "the ontology and graph views",
+    control: "the ERD: the tables and relationships of /tables and /relationships as a graph",
+  },
+  "pages/security/RoleCapabilities.tsx": {
+    surface: "the ontology and graph views",
+    control: "a role's graph of what it holds and inherits",
+  },
+  "pages/tables/profile3d/terrain/ProfileTerrain.tsx": {
+    surface: "the ontology and graph views",
+    control: "the terrain plot of a table's latest profile run",
+  },
+  "pages/tables/ProfileRunsModal.tsx": {
+    surface: "the ontology and graph views",
+    control: "a profile run's plots: terrain, relations map, joint cloud and drift strata",
+  },
+  "components/SqlModelingModal.tsx": {
+    surface: "the query editors",
+    control: "the SQL modeling workbench's join canvas",
+  },
 };
 
 /** Every component file that draws a work surface, under src/. */

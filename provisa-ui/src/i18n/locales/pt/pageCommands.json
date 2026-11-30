@@ -7,6 +7,7 @@
     "addSource": "Conecte um banco de dados, arquivo, API ou serviço como fonte de tabelas.",
     "addCommand": "Defina um command: uma ação que os chamadores executam, como uma gravação ou uma chamada de função.",
     "addRole": "Adicione uma função que recebe direitos, ou uma derivada de um atributo do usuário.",
+    "addRlsRule": "Adicione uma regra de segurança em nível de linha: um filtro que limita as linhas que uma função lê ou grava.",
     "addDataProduct": "Publique tabelas como um produto de dados com um proprietário, portas de saída e um contrato.",
     "productMap": "Desenhe cada produto de dados, suas tabelas e os vínculos entre eles como um único grafo.",
     "addMetric": "Defina uma métrica: uma medida nomeada que toda consulta calcula da mesma forma.",

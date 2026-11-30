@@ -7,6 +7,7 @@
     "addSource": "Verbinden Sie eine Datenbank, Datei, API oder einen Dienst als Quelle von Tabellen.",
     "addCommand": "Definieren Sie einen Befehl: eine Aktion, die Aufrufer ausführen, etwa ein Schreibvorgang oder ein Funktionsaufruf.",
     "addRole": "Fügen Sie eine Rolle hinzu, der Rechte erteilt werden, oder eine, die aus einem Benutzerattribut abgeleitet wird.",
+    "addRlsRule": "Fügen Sie eine Zeilensicherheitsregel hinzu: einen Filter, der die Zeilen begrenzt, die eine Rolle liest oder schreibt.",
     "addDataProduct": "Veröffentlichen Sie Tabellen als Datenprodukt mit einem Eigentümer, Output Ports und einem Vertrag.",
     "productMap": "Zeichnen Sie jedes Datenprodukt, seine Tabellen und die Verbindungen zwischen ihnen als einen Graphen.",
     "addMetric": "Definieren Sie eine Metrik: eine benannte Kennzahl, die jede Abfrage gleich berechnet.",

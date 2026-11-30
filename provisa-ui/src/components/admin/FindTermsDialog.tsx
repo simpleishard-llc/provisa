@@ -544,6 +544,8 @@ export function FindTermsDialog({
   domainOptions,
   domainsEnabled,
   defaultDomains,
+  openScan,
+  onOpenScan,
   onClose,
   onGlossaryChanged,
 }: {
@@ -551,6 +553,11 @@ export function FindTermsDialog({
   domainOptions: ComboboxData;
   domainsEnabled: boolean;
   defaultDomains: string[];
+  /** REQ-2277 rule 4: the scan whose review is shown, as the dialog's deep link names it; null
+   *  while the dialog shows the scan form and the scans made so far. */
+  openScan: number | null;
+  /** Shows a scan's review, or the list again (null). */
+  onOpenScan: (scanId: number | null) => void;
   onClose: () => void;
   onGlossaryChanged: () => void;
 }) {
@@ -558,7 +565,6 @@ export function FindTermsDialog({
   const [documents, setDocuments] = useState<ScannableDocument[] | null>(null);
   // Null until the first read returns, so the list never claims "nothing scanned" before it knows.
   const [scans, setScans] = useState<Scan[] | null>(null);
-  const [openScan, setOpenScan] = useState<number | null>(null);
   const [problem, setProblem] = useState("");
   // REQ-2253: only the documents and scans of the navbar filter's selection are offered.
   const viewDomains = useViewDomains();
@@ -601,7 +607,7 @@ export function FindTermsDialog({
         ? { table: s.source_table }
         : { document_id: s.document_id! };
       const { scan } = await startScan(again, s.domains, viewDomains);
-      setOpenScan(scan.id);
+      onOpenScan(scan.id);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     }
@@ -620,7 +626,7 @@ export function FindTermsDialog({
           scanId={openScan}
           terms={terms}
           onBack={() => {
-            setOpenScan(null);
+            onOpenScan(null);
             void load();
           }}
           onGlossaryChanged={onGlossaryChanged}
@@ -633,7 +639,7 @@ export function FindTermsDialog({
               domainOptions={domainOptions}
               domainsEnabled={domainsEnabled}
               defaultDomains={defaultDomains}
-              onStarted={(scan) => setOpenScan(scan.id)}
+              onStarted={(scan) => onOpenScan(scan.id)}
             />
           )}
           {problem && (
@@ -644,7 +650,7 @@ export function FindTermsDialog({
           <Stack gap="xs">
             <Title order={5}>{t("findTerms.scansTitle")}</Title>
             {scans !== null && (
-              <ScanList scans={scans} onOpen={setOpenScan} onRescan={(s) => void rescan(s)} />
+              <ScanList scans={scans} onOpen={onOpenScan} onRescan={(s) => void rescan(s)} />
             )}
           </Stack>
         </Stack>

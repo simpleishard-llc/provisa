@@ -17,6 +17,7 @@ import { fetchProfilers, runProfileNow, type Profiler } from "../../api/profiler
 import { CollapsibleSection } from "./CollapsibleSection";
 import { ProfileRunsModal } from "./ProfileRunsModal";
 import { useProfileRunsParam } from "./useProfileRunsParam";
+import { useProfileReviewParam } from "./useProfileReviewParam";
 import { requiredParamColumns } from "../../components/nativeParams";
 import { ProfileClassificationsModal } from "./ProfileClassificationsModal";
 import { ProfileConstraintsModal } from "./ProfileConstraintsModal";
@@ -44,8 +45,8 @@ export function ProfilerPanel({
   const [runMessage, setRunMessage] = useState<{ ok: boolean; text: string } | null>(null);
   // REQ-2277: the runs dialog is open while the URL has `?profile=`.
   const runs = useProfileRunsParam();
-  const [constraintsOpen, setConstraintsOpen] = useState(false);
-  const [classificationsOpen, setClassificationsOpen] = useState(false);
+  // REQ-2277: a review of the latest run is open while the URL has `?review=`.
+  const reviews = useProfileReviewParam();
 
   const memberOf = editingTable.profilerSourceId ?? null;
   // Loaded when needed — to show a member's schedule, or when the picker opens — so an editor of a
@@ -155,7 +156,7 @@ export function ProfilerPanel({
                 variant="light"
                 data-testid="profiler-constraints"
                 disabled={unsaved}
-                onClick={() => setConstraintsOpen(true)}
+                onClick={() => reviews.open("constraints")}
               >
                 {t("profilerPanel.constraints")}
               </Button>
@@ -164,7 +165,7 @@ export function ProfilerPanel({
                 variant="light"
                 data-testid="profiler-classifications"
                 disabled={unsaved}
-                onClick={() => setClassificationsOpen(true)}
+                onClick={() => reviews.open("classifications")}
               >
                 {t("profilerPanel.classifications")}
               </Button>
@@ -185,18 +186,18 @@ export function ProfilerPanel({
       {runs.profile !== null && (
         <ProfileRunsModal tableId={editingTable.id} tableName={editingTable.tableName} />
       )}
-      {constraintsOpen && (
+      {reviews.review === "constraints" && (
         <ProfileConstraintsModal
           tableId={editingTable.id}
           tableName={editingTable.tableName}
-          onClose={() => setConstraintsOpen(false)}
+          onClose={reviews.close}
         />
       )}
-      {classificationsOpen && (
+      {reviews.review === "classifications" && (
         <ProfileClassificationsModal
           tableId={editingTable.id}
           tableName={editingTable.tableName}
-          onClose={() => setClassificationsOpen(false)}
+          onClose={reviews.close}
         />
       )}
     </div>

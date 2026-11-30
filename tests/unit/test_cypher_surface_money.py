@@ -142,6 +142,45 @@ def test_flight_answers_a_money_value_as_the_string_of_its_digits(monkeypatch):
     assert node["properties"]["price"] == 12.34
 
 
+def test_flight_serializes_a_decoded_map_node_holding_a_decimal(monkeypatch):
+    # REQ-1961: a node's sized-numeric property is the string of its exact digits, as at top level.
+    from provisa.api.flight import server
+
+    captured = {}
+    monkeypatch.setattr(server, "record_batch_stream", lambda t, w: captured.setdefault("t", t))
+    node = {
+        "id": "1",
+        "label": "Order",
+        "tableLabel": "Order",
+        "properties": {"qty": Decimal("3.50")},
+    }
+    server.ProvisaFlightServer._cypher_stream([{"o": node}], {"o": GraphVarKind.NODE}, [])
+    value = json.loads(captured["t"].column("o").to_pylist()[0])
+    assert value["properties"]["qty"] == "3.50"
+
+
+def test_to_serializable_writes_a_graph_element_decimal_as_its_digits():
+    from provisa.gql.assembler import Edge, Node, Path, to_serializable
+
+    a = Node(id="1", label="A", table_label="A", properties={"qty": Decimal("3.50")})
+    b = Node(id="2", label="B", table_label="B", properties={})
+    e = Edge(id="e", type="T", start_node=a, end_node=b, properties={"w": Decimal("0.10")})
+    s = to_serializable(e)
+    assert s["properties"] == {"w": "0.10"}
+    assert s["startNode"]["properties"] == {"qty": "3.50"}
+    assert to_serializable(Path(nodes=[a], edges=[e]))["nodes"][0]["properties"] == {"qty": "3.50"}
+    assert json.dumps(to_serializable(a))
+    assert to_serializable(a, keep_values=True)["properties"]["qty"] == Decimal("3.50")
+
+
+async def test_a_sized_numeric_property_of_a_decoded_map_node_is_its_digits_in_cypher_http():
+    # REQ-1961: not money (not a registered money column), so the string of its exact digits.
+    node = dict(_NODE, properties={"qty": Decimal("3.50")})
+    result = QueryResult(rows=[(node,)], column_names=["o"])
+    rows = await _http_rows(result, _plan(None), {"o": GraphVarKind.NODE})
+    assert rows[0]["o"]["properties"] == {"qty": "3.50"}
+
+
 async def test_a_money_attribute_of_a_relationship_is_a_number_in_cypher_http():
     # REQ-2171: a junction attribute declared a number is typed by its junction table, not the
     # value (qty is not).

@@ -7,6 +7,7 @@
     "addSource": "Collega un database, un file, un’API o un servizio come origine di tabelle.",
     "addCommand": "Definisci un comando: un’azione eseguita dai chiamanti, come una scrittura o una chiamata di funzione.",
     "addRole": "Aggiungi un ruolo a cui vengono concessi diritti, o uno derivato da un attributo utente.",
+    "addRlsRule": "Aggiungi una regola di sicurezza a livello di riga: un filtro che limita le righe che un ruolo legge o scrive.",
     "addDataProduct": "Pubblica tabelle come prodotto dati con un proprietario, output port e un contratto.",
     "productMap": "Disegna ogni prodotto dati, le sue tabelle e i collegamenti tra loro come un unico grafo.",
     "addMetric": "Definisci una metrica: una misura con nome che ogni query calcola allo stesso modo.",

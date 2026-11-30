@@ -13,6 +13,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { User, Compass, ChevronDown } from "lucide-react";
 import { ActionIcon, Badge, Button, Menu, Stack, Text } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
+import { useDialogParam } from "./modal/useDialogParam";
 import { useTranslation } from "react-i18next";
 import { FormFooter } from "./form/FormLayout";
 import { BrandMark } from "./BrandMark";
@@ -79,7 +80,9 @@ export function NavBar() {
       : t("navBar.tourStart");
   const { setNode: setSubnavExtraNode } = useSubnavExtraSlot();
   const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
-  const [profileOpen, setProfileOpen] = useState(false);
+  // REQ-2277 rule 4: the viewer's own profile is an object's detail, so it has a deep link,
+  // `?account=open`, on any page.
+  const account = useDialogParam("account");
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const navRef = useRef<HTMLElement>(null);
@@ -368,7 +371,7 @@ export function NavBar() {
                   )}
                 </Menu.Label>
               )}
-              <Menu.Item onClick={() => setProfileOpen(true)}>{t("navBar.profile")}</Menu.Item>
+              <Menu.Item onClick={() => account.open()}>{t("navBar.profile")}</Menu.Item>
               {/* REQ-1327: no Settings entry. For an admin it opened the same page as Admin, so
                   Admin (below the divider) is the one way into administration. */}
               {/* REQ-1469: the plan, the running bill and the next charge are the org's
@@ -458,7 +461,7 @@ export function NavBar() {
           <RoutePageHelp placement="subnav" />
         </nav>
       )}
-      {profileOpen && <UserProfileModal onClose={() => setProfileOpen(false)} />}
+      {account.value !== null && <UserProfileModal onClose={() => account.close()} />}
       {RELEASE_NOTES && (
         <WhatsNewModal
           notes={RELEASE_NOTES}

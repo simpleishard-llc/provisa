@@ -18,90 +18,14 @@
 //   the page's own header.
 
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import i18n from "../../i18n";
 import { PAGE_HELP } from "../pageHelpRegistry";
 import { activeGroupId } from "../navGroups";
 import { docsTargetProblem } from "./docsSite";
+import { PAGE_ROUTES, appComponentFile, drawnFiles } from "./appRoutes";
 
-const SRC = resolve(__dirname, "../..");
-const APP = readFileSync(resolve(SRC, "App.tsx"), "utf8");
-
-/** Elements a route's element wraps its page in, never the page itself. */
-const WRAPPERS = /Gate$|^Suspense$|^NotAuthorized$|^PageLoading$/;
-/** A route whose element only sends the reader on: it has no page of its own. */
-const REDIRECTS = new Set(["Navigate", "HomeEntry", "AdminEntry"]);
-/** Routes drawn outside the shell's pages: the demo opener, and the catch-all for signed-out use. */
-const OUTSIDE_SHELL = new Set(['"*"', "{DEMO_ROUTE}"]);
-/** Routes whose element is empty because their page is mounted once beside the routes, so it
- *  keeps its state (the Python worker and the notebook) while the reader is elsewhere. */
-const MOUNTED_BESIDE: Record<string, string> = {
-  "/python": "DataScienceHost",
-  "/notebook": "DataScienceHost",
-};
-
-interface PageRoute {
-  path: string;
-  component: string;
-}
-
-/** The first page component drawn in `seg`, past the gates and wrappers. */
-function firstPage(seg: string): string {
-  return [...seg.matchAll(/<([A-Z][A-Za-z]*)/g)]
-    .map((m) => m[1])
-    .filter((t) => t !== "Route" && !WRAPPERS.test(t))[0];
-}
-
-/** Every page route of App.tsx with the component that draws it. */
-function pageRoutes(): PageRoute[] {
-  const out: PageRoute[] = [];
-  // Routes written one by one.
-  const starts = [...APP.matchAll(/path=/g)].map((m) => m.index);
-  starts.forEach((start, i) => {
-    const seg = APP.slice(start, starts[i + 1] ?? start + 3000);
-    const raw = /^path=(\{[^}]*\}|"[^"]*")/.exec(seg)![1];
-    if (OUTSIDE_SHELL.has(raw) || raw === "{path}") return;
-    const page = firstPage(seg);
-    if (!REDIRECTS.has(page)) out.push({ path: raw.slice(1, -1), component: page });
-  });
-  // The admin rights table: [path, right] pairs mapped onto one element.
-  const table = /\{\(\s*\[([\s\S]*?)\]\s*as const\s*\)\.map\(\(\[path, capability\]\)/.exec(APP)!;
-  const tablePage = firstPage(APP.slice(table.index + table[0].length));
-  for (const m of table[1].matchAll(/\[\s*"(\/[^"]+)"\s*,/g)) {
-    out.push({ path: m[1], component: tablePage });
-  }
-  // Paths mapped onto an empty element, their page mounted beside the routes.
-  const list = /\{\[((?:\s*"\/[^"]+",?)+)\s*\]\.map\(\(path\)/.exec(APP)!;
-  for (const m of list[1].matchAll(/"(\/[^"]+)"/g)) {
-    out.push({ path: m[1], component: MOUNTED_BESIDE[m[1]] });
-  }
-  return out;
-}
-
-/** The source file a component of App.tsx is lazily imported from. */
-function appComponentFile(component: string): string {
-  const m = new RegExp(`const ${component} = lazyPage\\(\\(\\) =>\\s*import\\("([^"]+)"\\)`).exec(
-    APP,
-  );
-  if (m === null) throw new Error(`App.tsx does not lazy-load ${component}`);
-  return resolve(SRC, `${m[1]}.tsx`);
-}
-
-/** A file's source, and the files of the components it draws that it imports locally. */
-function drawnFiles(file: string): string[] {
-  const src = readFileSync(file, "utf8");
-  const children: string[] = [];
-  for (const m of src.matchAll(/import \{([^}]+)\} from "(\.[^"]+)"/g)) {
-    const names = m[1].split(",").map((n) => n.trim().replace(/^type /, ""));
-    if (!names.some((n) => new RegExp(`<${n}[\\s/>]`).test(src))) continue;
-    const child = resolve(dirname(file), `${m[2]}.tsx`);
-    if (existsSync(child)) children.push(child);
-  }
-  return [file, ...children];
-}
-
-const ROUTES = pageRoutes();
+const ROUTES = PAGE_ROUTES;
 
 describe("page help registry (REQ-2277 rule 8)", () => {
   it("reads the route table", () => {
