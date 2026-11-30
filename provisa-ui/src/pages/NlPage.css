@@ -1,28 +1,42 @@
 /* REQ-2277: the NL surface in the Explore shell. The question and its notes above; the three
  * answers (SQL, Cypher, GraphQL) side by side below, edge to edge with single dividers. */
 .nl-main {
-  overflow-y: auto;
+  overflow: hidden;
   gap: 0.75rem;
   padding-top: 0.75rem;
 }
 
-.nl-branches {
+/* The six answers (3 columns by 2 rows) take all the height below the question; each panel's body
+ * scrolls inside itself (.result-panel__body). */
+.nl-main > .nl-branches {
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   border-top: 1px solid var(--border);
-  min-height: 200px;
-  max-height: 400px;
 }
-.nl-branches > .result-panel + .result-panel {
+.nl-branches > .result-panel:nth-child(n + 4) {
+  border-top: 1px solid var(--border);
+}
+.nl-branches > .result-panel:not(:nth-child(3n + 1)) {
   border-inline-start: 1px solid var(--border);
 }
 @media (max-width: 62em) {
-  .nl-branches {
-    grid-template-columns: minmax(0, 1fr);
-    max-height: none;
+  /* One column: the page scrolls and each panel keeps a readable height. */
+  .nl-main {
+    overflow-y: auto;
   }
-  .nl-branches > .result-panel + .result-panel {
+  .nl-main > .nl-branches {
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(16rem, auto);
+  }
+  .nl-branches > .result-panel:not(:nth-child(3n + 1)) {
     border-inline-start: none;
+  }
+  .nl-branches > .result-panel:nth-child(n + 2) {
     border-top: 1px solid var(--border);
   }
 }
