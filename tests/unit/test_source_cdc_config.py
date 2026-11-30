@@ -21,9 +21,12 @@ from provisa.kafka.avro_registry import RegistrySettings
 from provisa.api.data.subscribe import (
     _build_cdc_config,
     _resolve_provider_type,
-    _CDC_DEBEZIUM_SOURCE_TYPES,
 )
-from provisa.core.config_loader import _validate_change_signal, _validate_table_live_delivery
+from provisa.core.config_loader import (
+    debezium_captured_types,
+    _validate_change_signal,
+    _validate_table_live_delivery,
+)
 from provisa.core.models import Source, SourceCdcConfig, SourceType
 
 
@@ -131,7 +134,7 @@ class TestProviderRouting:
     def test_postgres_no_strategy_never_routes_to_debezium(self):
         state = SimpleNamespace(cdc_sources={"s1": _source_with_cdc("postgresql")})
         assert _resolve_provider_type("postgresql", "s1", self._tbl(), state) == "postgresql"
-        assert "postgresql" not in _CDC_DEBEZIUM_SOURCE_TYPES
+        assert "postgresql" not in debezium_captured_types()
 
     def test_build_cdc_config_reads_source_transport(self):
         state = SimpleNamespace(

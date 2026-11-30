@@ -3555,7 +3555,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         # silently fell back to postgres dialect for the DIRECT route of ANY source created here
         # (mariadb/tidb included), compiling ANSI-double-quoted SQL for a MySQL-wire server that
         # rejects it. model.dialect (core/models.py's Source.dialect) is the SAME
-        # SOURCE_TO_DIALECT-backed property app_loaders.py's config-load path already uses.
+        # descriptor-backed property app_loaders.py's config-load path already uses.
         state.source_dialects[input.id] = model.dialect or ""
         if model.federation_hints:
             # Mirrors _populate_source_catalog_names in app_loaders.py: the config path publishes

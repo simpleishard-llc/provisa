@@ -46,7 +46,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from provisa.executor.writable import (
-    API_WRITTEN,
+    is_api_written,
     resolve_write_path,
     write_refused_forms,
     write_returns_rows,
@@ -85,7 +85,7 @@ def table_write_ops(
         return frozenset()
     if resolve_write_path(source_type, engine) is None:
         return frozenset()
-    if source_type in API_WRITTEN:
+    if is_api_written(source_type):
         from provisa.core.canonical_mail import WRITABLE_COLUMNS
 
         return frozenset(WRITE_OPS) if table.get("table_name") in WRITABLE_COLUMNS else frozenset()

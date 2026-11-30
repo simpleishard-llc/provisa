@@ -103,7 +103,7 @@ async def handle_api_query(  # REQ-119, REQ-295, REQ-297, REQ-298, REQ-299, REQ-
         if loc is None:
             # REQ-1730: an engine with no cache catalog of its own (Trino) caches in the catalog
             # it reads the source through (state.source_catalogs; openapi is REQ-826
-            # _MATERIALIZE_ONLY) — engine_cache.cache_location's rule.
+            # materialize_only) — engine_cache.cache_location's rule.
             from provisa.api.app import state as _state
 
             _cc = getattr(source, "cache_catalog", None) if source else None

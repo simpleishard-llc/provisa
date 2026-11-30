@@ -76,7 +76,7 @@ class TableMeta:
 def extracts_paths(source_type: str, table: str) -> bool:  # REQ-151, REQ-152
     """Whether a path column of ``table``, on a source of ``source_type``, is served as the
     extraction from its JSON column (a SQL database) rather than by its name (a source whose
-    connector resolves the path), as the type declares (``core.source_registry.PATH_COLUMNS``).
+    connector resolves the path), as the type declares (its descriptor's ``path_columns``).
     A table whose source type is not known, or declares neither, cannot say which, and is
     refused."""
     from provisa.core.source_registry import PATHS_EXTRACTED, path_columns

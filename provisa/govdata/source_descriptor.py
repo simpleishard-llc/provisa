@@ -15,4 +15,13 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("govdata", None),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "govdata",
+        None,
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+        row_materialize_refused="a govdata source is read live on every request and is never replicated",
+    ),
+)

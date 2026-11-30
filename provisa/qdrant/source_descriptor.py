@@ -24,5 +24,14 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("qdrant", "qdrant", live_only=True, read_once_per_statement=_read_once),
+    SourceDescriptor(
+        "qdrant",
+        "qdrant",
+        live_only=True,
+        read_once_per_statement=_read_once,
+        driver="provisa.qdrant.direct:QdrantDriver",
+        path_columns="resolved",
+        write_returns_no_rows=True,
+        write_refused_forms=frozenset({"delete_using", "merge", "truncate", "update_from"}),
+    ),
 )

@@ -270,3 +270,9 @@ class SqlAlchemyResultStream(DirectResultStream):  # REQ-1190
     def __del__(self) -> None:
         if self._conn is not None:
             self._release(completed=False)
+
+
+def trino_driver() -> SQLAlchemyDriver:  # REQ-2251: the trino descriptor's driver
+    """A remote Trino/Presto coordinator read as a SOURCE through the trino.sqlalchemy dialect
+    (the URL's database part is the catalog), then landed."""
+    return SQLAlchemyDriver("trino")

@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.core.models import Source, SourceType
 from provisa.federation import askamerica as aa
 from provisa.federation import pgwire_replica as pr
@@ -161,7 +162,7 @@ def test_the_key_is_a_secret_reference(monkeypatch):
 
 def test_bundle_is_pgwire_govdata():
     assert rd.bundle_spec_for("govdata").artifact_name == "pgwire-govdata"
-    assert "govdata" in pr.PGWIRE_REPLICA_TYPES
+    assert "govdata" in types_with("pgwire_replica")
 
 
 def test_the_server_is_started_with_what_the_key_resolves_to():

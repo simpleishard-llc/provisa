@@ -19,10 +19,9 @@ import pytest
 
 from provisa.api.data import pgwire_write
 from provisa.core.models import Source, SourceType
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects, types_with
 from provisa.executor.drivers.registry import has_driver
 from provisa.executor.writable import (
-    PGWIRE_SERVER_WRITTEN,
     WritePath,
     is_written_through_pgwire_server,
     resolve_write_path,
@@ -59,8 +58,9 @@ def _salesforce() -> Source:
 
 
 def test_the_types_written_through_their_server():
-    assert PGWIRE_SERVER_WRITTEN == {"sharepoint", "salesforce", "servicenow", "jira"}
-    assert PGWIRE_SERVER_WRITTEN <= pr.PGWIRE_REPLICA_TYPES
+    written = types_with("pgwire_server_written")
+    assert written == {"sharepoint", "salesforce", "servicenow", "jira"}
+    assert written <= types_with("pgwire_replica")
 
 
 @pytest.mark.parametrize("source_type", ["sharepoint", "salesforce", "servicenow", "jira"])
@@ -94,7 +94,7 @@ def test_a_files_or_splunk_source_takes_no_writes(source_type, build):
 
 @pytest.mark.parametrize("source_type", ["sharepoint", "salesforce"])
 def test_the_server_takes_postgresql(source_type):
-    assert SOURCE_TO_DIALECT[source_type] == "postgres"
+    assert dialects()[source_type] == "postgres"
 
 
 @pytest.mark.parametrize("source_type", ["sharepoint", "salesforce"])

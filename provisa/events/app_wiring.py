@@ -237,7 +237,7 @@ def build_adapter_loaders(state: Any, engine: Any) -> dict[str, Any]:
     # nothing for any OTHER engine to attach).
     loaders["firebird"] = make_firebird_loader()
     loaders["airport"] = make_airport_loader()
-    # REQ-1745: rss has no engine connector on ANY engine (it's poll-only, _MATERIALIZE_ONLY with
+    # REQ-1745: rss has no engine connector on ANY engine (it's poll-only, materialize_only with
     # no ATTACH/SCAN mechanism) — unconditional, matching sqlite/dq above rather than the
     # engine_attaches-gated entries below (which exist for types some engine DOES attach live).
     loaders["rss"] = make_rss_loader()

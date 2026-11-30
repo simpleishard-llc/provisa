@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.core.models import SourceType
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers import athena as driver_mod
 from provisa.executor.drivers.registry import create_driver, has_driver
 from provisa.federation import athena
@@ -28,7 +28,7 @@ from provisa.federation import athena
 
 def test_athena_is_a_source_type_with_its_own_dialect_and_driver():
     assert SourceType.athena.value == "athena"
-    assert SOURCE_TO_DIALECT["athena"] == "athena"
+    assert dialects()["athena"] == "athena"
     assert has_driver("athena")
     assert isinstance(create_driver("athena"), driver_mod.AthenaDriver)
 

@@ -8,7 +8,7 @@
 """Unit tests for DuckDBFilesConnector (REQ-1690): a hand-rolled Python ``read_csv_auto`` scanner
 here predated REQ-1690's pgwire bridge and was never converted (verified live: an xlsx-only
 ``files`` source silently only ever matched/read csv, because the extension in ``source.path`` was
-never consulted) — ``files`` is one of ``strategy.py``'s ``_CONNECTOR_PGWIRE_REPLICA`` types (with
+never consulted) — ``files`` is one of ``pgwire_replica`` types (with
 sharepoint/splunk), attached LIVE via ``_DuckDBPgwireConnector`` exactly like those two. The old
 CSV-specific scan behavior this file used to test (camelCase header aliasing, missing-file
 wildcard fallback) moved into the bundled Calcite ``FileSchemaFactory`` (LINQ4J-side, not

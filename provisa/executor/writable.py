@@ -39,7 +39,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import declared, dialects, types_with
 from provisa.executor.drivers.registry import (
     has_driver,
     has_native_driver,
@@ -58,19 +58,12 @@ class WritePath(str, Enum):  # REQ-229, REQ-842
     API = "api"  # REQ-1994: a mail source's calendar and task writes, made through its API
 
 
-# REQ-1946: the source types written through their own bundled pgwire server. ``files`` and
-# ``splunk`` have such a server too, and it reads only. REQ-1954: ServiceNow's tables are written
-# through its server as well, and REQ-2069: Jira's forms and links.
-PGWIRE_SERVER_WRITTEN: frozenset[str] = frozenset(
-    {"sharepoint", "salesforce", "servicenow", "jira"}
-)
-# The types of those whose server returns the rows a write wrote (REQ-1954): the ServiceNow
-# server answers each write with the record the instance holds after it; the Jira server does the
-# same, by each issue's key (REQ-2069).
-PGWIRE_SERVER_RETURNS_ROWS: frozenset[str] = frozenset({"servicenow", "jira"})
-#: REQ-1994: the source types whose writes are made through the provider's API by
-#: ``federation.mail_write`` -- the events, attendees and tasks of a mail source.
-API_WRITTEN: frozenset[str] = frozenset({"google_workspace", "microsoft_365"})
+# What each source type can write is its descriptor's (REQ-2251): ``pgwire_server_written``
+# (REQ-1946: written through its own bundled pgwire server; ``files`` and ``splunk`` have such a
+# server too, and it reads only), ``pgwire_server_returns_rows`` (REQ-1954, REQ-2069: that server
+# answers each write with the rows it wrote), ``api_written`` (REQ-1994: the events, attendees and
+# tasks of a mail source, written through the provider's API by ``federation.mail_write``),
+# ``write_returns_no_rows``, ``runs_with_write`` and ``write_refused_forms`` (below).
 
 
 # Whether a write on each route can hand back the rows it wrote (a ``RETURNING`` clause). The
@@ -107,40 +100,45 @@ _ROUTE_REFUSED_FORMS: dict[WritePath, frozenset[str]] = {
 }
 
 
-# REQ-1981: what a source type's own SQL lacks, beside its route's. Athena has no RETURNING, so a
-# write returns no rows; nor ON CONFLICT, UPDATE ... FROM, DELETE ... USING or TRUNCATE (MERGE it
-# takes, on an Iceberg table: ``write_capability``).
-# REQ-2000: a Qdrant write returns no rows; it takes ON CONFLICT on the point id as an upsert (its
-# driver refuses any other conflict clause by name), and none of UPDATE ... FROM, DELETE ... USING,
-# MERGE or TRUNCATE.
-_TYPE_RETURNS_NO_ROWS: frozenset[str] = frozenset({"athena", "qdrant"})
+# What a source type's own SQL lacks, beside its route's, is its descriptor's. REQ-1981: Athena has
+# no RETURNING, so a write returns no rows (``write_returns_no_rows``); nor ON CONFLICT, UPDATE ...
+# FROM, DELETE ... USING or TRUNCATE (``write_refused_forms``; MERGE it takes, on an Iceberg table:
+# ``write_capability``). REQ-2000: a Qdrant write returns no rows; it takes ON CONFLICT on the point
+# id as an upsert (its driver refuses any other conflict clause by name), and none of UPDATE ...
+# FROM, DELETE ... USING, MERGE or TRUNCATE.
 # REQ-039: the source types whose own SQL runs a WITH-led write -- a leading WITH on an UPDATE or
-# DELETE, and a data-modifying statement inside a CTE -- on a direct route. Every other type, and
-# the engine route (Trino and DuckDB take neither), refuses ``with_write`` and is written in two
-# steps. MySQL and its kin, SQLite, DuckDB, SQL Server, Oracle, Snowflake, BigQuery, ClickHouse,
-# Databricks, Redshift and Greenplum (whose writable CTEs are not those of a current PostgreSQL)
-# are among them.
-_TYPE_RUNS_WITH_WRITE: frozenset[str] = frozenset({"postgresql", "cockroachdb", "yugabytedb"})
+# DELETE, and a data-modifying statement inside a CTE -- on a direct route (``runs_with_write``).
+# Every other type, and the engine route (Trino and DuckDB take neither), refuses ``with_write`` and
+# is written in two steps. MySQL and its kin, SQLite, DuckDB, SQL Server, Oracle, Snowflake,
+# BigQuery, ClickHouse, Databricks, Redshift and Greenplum (whose writable CTEs are not those of a
+# current PostgreSQL) are among them.
 _DIRECT_ROUTES: frozenset[WritePath] = frozenset({WritePath.NATIVE, WritePath.SQLALCHEMY})
-_TYPE_REFUSED_FORMS: dict[str, frozenset[str]] = {
-    "athena": frozenset({"on_conflict", "update_from", "delete_using", "truncate"}),
-    "qdrant": frozenset({"update_from", "delete_using", "merge", "truncate"}),
-}
+
+
+def is_api_written(source_type: str | None) -> bool:
+    """Whether ``source_type``'s writes are made through the provider's API (REQ-1994)."""
+    return source_type in types_with("api_written")
+
+
+def has_pgwire_server_write(source_type: str | None) -> bool:
+    """Whether ``source_type`` is written through its own bundled pgwire server (REQ-1946),
+    whatever drivers this process has."""
+    return source_type in types_with("pgwire_server_written")
 
 
 def is_written_through_pgwire_server(source_type: str) -> bool:
     """Whether ``source_type``'s write route is its own pgwire server — the ONE predicate that
     decides it (REQ-1946). The server speaks the PostgreSQL wire, so the route needs that driver."""
-    return source_type in PGWIRE_SERVER_WRITTEN and has_native_driver("postgresql")
+    return has_pgwire_server_write(source_type) and has_native_driver("postgresql")
 
 
 def sqlglot_write_dialect(source_type: str) -> str | None:
     """The SQLGlot write dialect for ``source_type``, or None when SQLGlot cannot emit it.
 
-    Resolves the source type to its dialect name (SOURCE_TO_DIALECT) and confirms SQLGlot
+    Resolves the source type to its dialect name (its descriptor's) and confirms SQLGlot
     recognizes it — an unmapped type, or a name SQLGlot does not know, yields None (no guess).
     """
-    dialect = SOURCE_TO_DIALECT.get(source_type)
+    dialect = dialects().get(source_type)
     if dialect is None:
         return None
     from sqlglot.dialects.dialect import Dialect
@@ -159,7 +157,7 @@ def is_writable(source_type: str) -> bool:
 
 def writable_source_types() -> list[str]:
     """Every source type the direct write path can mutate (both gates satisfied)."""
-    return [t for t in SOURCE_TO_DIALECT if is_writable(t)]
+    return [t for t in dialects() if is_writable(t)]
 
 
 def _writes_upstream(connector: object) -> bool:
@@ -206,7 +204,7 @@ def resolve_write_path(
         return WritePath.SQLALCHEMY
     if is_written_through_pgwire_server(source_type):
         return WritePath.PGWIRE
-    if source_type in API_WRITTEN:
+    if is_api_written(source_type):
         return WritePath.API
     if engine is not None and is_writable_via_engine(source_type, engine):
         return WritePath.ENGINE
@@ -221,24 +219,26 @@ def is_writable_on(source_type: str, engine: FederationEngine | None = None) -> 
 def write_returns_rows(source_type: str, engine: FederationEngine | None = None) -> bool:
     """Whether a write to ``source_type`` can return the rows it wrote — the flag of its write
     route (``_ROUTE_RETURNS_WRITTEN_ROWS``), or on the pgwire route its own server's
-    (``PGWIRE_SERVER_RETURNS_ROWS``), unless the type's own SQL cannot (``_TYPE_RETURNS_NO_ROWS``).
+    (``pgwire_server_returns_rows``), unless the type's own SQL cannot (``write_returns_no_rows``).
     A source with no write route returns none."""
     route = resolve_write_path(source_type, engine)
-    if route is None or source_type in _TYPE_RETURNS_NO_ROWS:
+    if route is None or source_type in types_with("write_returns_no_rows"):
         return False
     return _ROUTE_RETURNS_WRITTEN_ROWS[route] or (
-        route is WritePath.PGWIRE and source_type in PGWIRE_SERVER_RETURNS_ROWS
+        route is WritePath.PGWIRE and source_type in types_with("pgwire_server_returns_rows")
     )
 
 
 def write_refused_forms(source_type: str, engine: FederationEngine | None = None) -> frozenset[str]:
     """The statement forms (``WRITE_FORMS``) a write to ``source_type`` does not carry — its
-    write route's own (``_ROUTE_REFUSED_FORMS``) and its type's (``_TYPE_REFUSED_FORMS``). A source
+    write route's own (``_ROUTE_REFUSED_FORMS``) and its type's (``write_refused_forms``). A source
     with no write route refuses none here: it takes no write at all."""
     route = resolve_write_path(source_type, engine)
     if route is None:
         return frozenset()
-    refused = _ROUTE_REFUSED_FORMS[route] | _TYPE_REFUSED_FORMS.get(source_type, frozenset())
-    if route not in _DIRECT_ROUTES or source_type not in _TYPE_RUNS_WITH_WRITE:
+    refused = _ROUTE_REFUSED_FORMS[route] | declared("write_refused_forms").get(
+        source_type, frozenset()
+    )
+    if route not in _DIRECT_ROUTES or source_type not in types_with("runs_with_write"):
         refused |= {"with_write"}  # REQ-039: written in two steps
     return refused

@@ -15,4 +15,4 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("dbt", None),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("dbt", None, materialize_only=True),)

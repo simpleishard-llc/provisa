@@ -116,16 +116,16 @@ _PG_FK_TYPES = ("postgresql", "postgres")
 async def _constraint_driver(source_pools, source_type_lower: str, source_id: str):
     """``(driver, close)`` for reading ``source_id``'s declared constraints as PostgreSQL: the
     source's pooled driver, or — for a source read through its bundled Calcite pgwire server
-    (``pgwire_replica.PGWIRE_REPLICA_TYPES``) — a connection to that server, the endpoint the
+    (its descriptor's ``pgwire_replica``) — a connection to that server, the endpoint the
     engines attach. ``(None, None)`` for a source that is neither. Raises
     ``SourceStillStartingError`` while a server has not begun listening."""
     if source_type_lower in _PG_FK_TYPES:
         if not source_pools.has(source_id):
             return None, None
         return source_pools.get(source_id), None
-    from provisa.federation.pgwire_replica import PGWIRE_REPLICA_TYPES
+    from provisa.core.source_type_descriptor import types_with
 
-    if source_type_lower not in PGWIRE_REPLICA_TYPES:
+    if source_type_lower not in types_with("pgwire_replica"):
         return None, None
     import asyncio
 

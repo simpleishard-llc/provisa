@@ -1039,12 +1039,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         actual SELECT time) is UNCHANGED — it still waits the full SERVER_READY_SECONDS, since a
         query has no useful way to proceed without the attach either way."""
         from provisa.federation.pgwire_replica import (
-            PGWIRE_REPLICA_TYPES,
             _source_type as _pgwire_source_type,
             ensure_endpoint_for_discovery,
         )
 
-        if _pgwire_source_type(source) not in PGWIRE_REPLICA_TYPES:
+        from provisa.core.source_type_descriptor import types_with
+
+        if _pgwire_source_type(source) not in types_with("pgwire_replica"):
             return
         ensure_endpoint_for_discovery(source)
 
