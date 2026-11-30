@@ -531,7 +531,7 @@ async def undecided(
             )
         await _registered_columns(conn, proposal_id, row, columns)
         row = SimpleNamespace(
-            **row._mapping, **{"source_column": columns[0], "target_column": columns[1]}
+            **{**row._mapping, "source_column": columns[0], "target_column": columns[1]}
         )
     # REQ-413 (amended 2026-11-16): a pair once accepted or marked not to be recommended again
     # keeps that decision; storing the proposal would reopen it as pending.
