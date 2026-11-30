@@ -31,13 +31,17 @@ from provisa.api.errors import ApiError
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
 #: A child: answers /live, its pid, and the org and telemetry folder its environment names; exits
-#: at once with CHILD_EXIT when that is set.
+#: at once with CHILD_EXIT when that is set, and never answers when CHILD_HANG is.
 _CHILD = """
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 if os.environ.get("CHILD_EXIT"):
     sys.exit(int(os.environ["CHILD_EXIT"]))
+if os.environ.get("CHILD_HANG"):
+    import time
+
+    time.sleep(3600)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -169,9 +173,34 @@ async def test_a_process_that_never_starts_is_left_stopped_and_refused_by_its_ex
     with pytest.raises(SupervisorError) as refused:
         await supervisor.ensure(SANDBOX_A)
     assert refused.value.status == 502
-    assert "exited with 3" in str(refused.value)
-    assert f"{sandbox_supervisor.MAX_RESTARTS} times" in str(refused.value)
+    assert refused.value.code == "sandbox.process_failed"
+    assert str(refused.value) == (
+        f"The sandbox process for {SANDBOX_A!r} exited {sandbox_supervisor.MAX_RESTARTS} times "
+        "in a row before it was ready, the last time with exit code 3"
+    )
     assert SANDBOX_A not in supervisor.routes()
+
+
+async def test_a_process_stopped_before_it_was_ready_is_refused_as_stopped_not_as_an_exit(
+    tmp_path,
+):
+    """Its sandbox reaped or closed while its open waits: it never exited on its own, so the
+    refusal says it was stopped, not that it exited (with no code, no times)."""
+    supervisor = _supervisor(tmp_path, env={"CHILD_HANG": "1"})
+    waiting = asyncio.create_task(supervisor.ensure(SANDBOX_A))
+    for _ in range(100):
+        if supervisor.routes().get(SANDBOX_A, {}).get("pid") is not None:
+            break
+        await asyncio.sleep(0.05)
+    assert await supervisor.stop(SANDBOX_A)
+    with pytest.raises(SupervisorError) as refused:
+        await waiting
+    assert refused.value.status == 409
+    assert refused.value.code == "sandbox.process_stopped"
+    assert str(refused.value) == (
+        f"The sandbox process for {SANDBOX_A!r} was stopped before it was ready: its sandbox "
+        "was closed or reaped meanwhile"
+    )
 
 
 async def test_past_its_cap_an_unknown_or_a_foreign_org_is_refused_by_name(tmp_path):

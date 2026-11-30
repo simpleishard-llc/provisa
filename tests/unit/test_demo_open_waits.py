@@ -411,7 +411,7 @@ def _startup(monkeypatch, *, sandbox_tier: bool) -> list[str]:
         prepared.append("demo templates")
         return {}
 
-    async def _reaped():
+    async def _reaped(_started):
         return []
 
     async def _sandbox_org(_pool):

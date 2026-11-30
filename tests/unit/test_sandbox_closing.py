@@ -113,12 +113,9 @@ async def test_the_endpoint_marks_nothing_on_a_named_sandbox(plane, endpoint):
     assert _closing_at(plane, NAMED_ORG) is None
 
 
-async def test_a_release_change_reaps_the_open_visitors_sandboxes_and_keeps_named_ones(
-    plane, monkeypatch, tmp_path
-):
-    """A visitor's sandbox opened under the release before has its schema (no migrations): the
-    tier's start reaps it, once, and records this release; a named sandbox is kept."""
-    reaped: list[str] = []
+def _release(monkeypatch, tmp_path, reaped: list[str]) -> dict[str, str]:
+    """The release the tier runs, which the test changes, its mark under ``tmp_path``; each reap
+    recorded in ``reaped``."""
 
     async def _reap(org_id: str) -> None:
         reaped.append(org_id)
@@ -128,10 +125,59 @@ async def test_a_release_change_reaps_the_open_visitors_sandboxes_and_keeps_name
     monkeypatch.setattr("provisa.core.org_files.data_dir", lambda: tmp_path)
     monkeypatch.setattr("provisa.core.demo_bundles.running_provisa", lambda: release["now"])
     monkeypatch.setattr("provisa.api.demo_region_seed.regional", lambda: False)
+    return release
+
+
+def _opened_at(plane, org: str, at: datetime) -> None:
+    with plane.engine().begin() as conn:
+        conn.execute(
+            sa.update(schema_admin.demo_sandboxes)
+            .where(schema_admin.demo_sandboxes.c.org_id == org)
+            .values(created_at=at)
+        )
+
+
+async def test_a_release_change_reaps_the_open_visitors_sandboxes_and_keeps_named_ones(
+    plane, monkeypatch, tmp_path
+):
+    """A visitor's sandbox opened under the release before has its schema (no migrations): the
+    tier's start reaps it, once, and records this release; a named sandbox is kept."""
+    reaped: list[str] = []
+    _release(monkeypatch, tmp_path, reaped)
+    started = datetime.now(UTC) + timedelta(seconds=1)  # both opened before this start
     (tmp_path / "sandbox-release").write_text("0.1.0a499\n")
-    assert await demo_sandbox.reap_visitors_of_another_release() == [VISITOR_ORG]
+    assert await demo_sandbox.reap_visitors_of_another_release(started) == [VISITOR_ORG]
     assert reaped == [VISITOR_ORG]
     assert (tmp_path / "sandbox-release").read_text().strip() == "0.1.0a500"
     # The same release starting again reaps nothing.
-    assert await demo_sandbox.reap_visitors_of_another_release() == []
+    assert await demo_sandbox.reap_visitors_of_another_release(started) == []
+    assert reaped == [VISITOR_ORG]
+
+
+async def test_a_visitors_sandbox_opened_since_the_tier_started_is_never_reaped_as_another_releases(
+    plane, monkeypatch, tmp_path
+):
+    """REQ-2006 (amended 2026-11-30): under a supervisor the release's reap runs at the designated
+    process's first housekeeping pass, a minute or more after the tier started, when visitors may
+    be opening sandboxes. One opened since the tier started is this release's, whatever the mark
+    says: reaping it mid-open dropped its schema, folder and record under the open (demo walk run
+    46489292208: FileNotFoundError, ProgrammingError, its process exiting 3 for want of its record)."""
+    reaped: list[str] = []
+    _release(monkeypatch, tmp_path, reaped)
+    started = datetime.now(UTC)
+    _opened_at(plane, VISITOR_ORG, started - timedelta(hours=1))
+    opening = "sbx-opening"
+    with plane.engine().begin() as conn:
+        conn.execute(sa.insert(schema_admin.orgs).values(id=opening, name=opening))
+        conn.execute(
+            sa.insert(schema_admin.demo_sandboxes).values(
+                org_id=opening,
+                demo="sonnets",
+                kind="visitor",
+                user_id=demo_sandbox.visitor_user_id(opening),
+                created_at=started + timedelta(seconds=5),
+            )
+        )
+    # No mark yet: the tier's first start of this release.
+    assert await demo_sandbox.reap_visitors_of_another_release(started) == [VISITOR_ORG]
     assert reaped == [VISITOR_ORG]

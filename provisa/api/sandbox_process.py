@@ -244,7 +244,7 @@ async def template_here(request: Request) -> dict[str, Any]:
 async def housekeep_here(request: Request) -> dict[str, Any]:
     """The supervisor designates this template's process for the tier's once-only work
     (demo_sandbox.housekeep), with when it last saw any of its processes asked for and whether
-    templates are being prepared; the sandboxes reaped."""
+    templates are being prepared, and when it started; the sandboxes reaped."""
     from datetime import datetime
 
     from provisa.api.demo_sandbox import housekeep
@@ -254,7 +254,11 @@ async def housekeep_here(request: Request) -> dict[str, Any]:
     _require_key(request)
     _require_template_process()
     body = await request.json()
-    reaped = await housekeep(datetime.fromisoformat(body["last_used"]), bool(body["busy"]))
+    reaped = await housekeep(
+        datetime.fromisoformat(body["last_used"]),
+        bool(body["busy"]),
+        datetime.fromisoformat(body["started"]),
+    )
     return {"reaped": reaped}
 
 

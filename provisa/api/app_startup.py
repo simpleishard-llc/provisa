@@ -1014,9 +1014,12 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
     if not supervised():
         # A release changed since the tier last started: its visitors' sandboxes have the old
         # schema. Under a supervisor its designated process does this (demo_sandbox.housekeep).
+        from datetime import UTC, datetime
+
         from provisa.api.demo_sandbox import reap_visitors_of_another_release
 
-        for org_id in await reap_visitors_of_another_release():
+        # This process is the tier, starting now: every sandbox open is of an earlier start.
+        for org_id in await reap_visitors_of_another_release(datetime.now(UTC)):
             _log.info("demo sandbox %s reaped: opened under an earlier release", org_id)
     for demo, outcome in (await ensure_demo_templates(state.admin_db)).items():
         _log.info("demo template %s: %s", demo, outcome)

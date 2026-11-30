@@ -171,8 +171,10 @@ class Supervisor:
         self._children: dict[str, Child] = {}
         self._lock = asyncio.Lock()
         self._clock = clock
+        #: When this supervisor started, the tier's start: wall-clock seconds.
+        self._started_at = clock()
         #: When any child was last asked for, or this supervisor started: wall-clock seconds.
-        self._used_at = clock()
+        self._used_at = self._started_at
 
     @property
     def key(self) -> str:
@@ -224,6 +226,10 @@ class Supervisor:
         child = self._children.get(org)
         if child is not None:
             child.used_at = now
+
+    def started(self) -> datetime:
+        """When this supervisor started: every sandbox opened since is this release's."""
+        return datetime.fromtimestamp(self._started_at, UTC)
 
     def last_used(self) -> datetime:
         """When any child was last asked for, or this supervisor started."""
@@ -357,11 +363,21 @@ class Supervisor:
 
 
 def _gave_up(child: Child) -> SupervisorError:
+    """Why a call waiting for ``child`` gets no process: it exited ``MAX_RESTARTS`` times in a row
+    before it was ready and was left stopped, or it was stopped (:meth:`Supervisor.stop`: its
+    sandbox closed or reaped) while the call waited."""
+    if child.failures >= MAX_RESTARTS:
+        return SupervisorError(
+            502,
+            "sandbox.process_failed",
+            f"The sandbox process for {child.org!r} exited {child.failures} times in a row "
+            f"before it was ready, the last time with exit code {child.exit_code}",
+        )
     return SupervisorError(
-        502,
-        "sandbox.process_failed",
-        f"The sandbox process for {child.org!r} exited with {child.exit_code} "
-        f"{child.failures} times before it was ready",
+        409,
+        "sandbox.process_stopped",
+        f"The sandbox process for {child.org!r} was stopped before it was ready: its sandbox was "
+        "closed or reaped meanwhile",
     )
 
 
@@ -404,7 +420,13 @@ class Housekeeping:
         if port is None:
             log.warning("no demo template's process is ready; the tier's reaper waits for one")
             return None
-        body = {"last_used": self._supervisor.last_used().isoformat(), "busy": self._busy()}
+        body = {
+            "last_used": self._supervisor.last_used().isoformat(),
+            "busy": self._busy(),
+            # The release's reap spares every sandbox opened since: it runs a minute and more
+            # after the tier started, while visitors may be opening sandboxes.
+            "started": self._supervisor.started().isoformat(),
+        }
         return await self._housekeep(port, body)
 
     async def run(self, every_s: float = HOUSEKEEP_S) -> None:

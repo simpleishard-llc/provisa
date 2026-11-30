@@ -253,11 +253,13 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         registry.stop()
 
 
-def _open(demo: str) -> dict:
-    """What the demos page sends when a visitor opens the demo, from a visitor's own client."""
+def _open(tier: _Tier, demo: str) -> dict:
+    """What the demos page sends when a visitor opens the demo, from a visitor's own client; a
+    refused open keeps the supervisor's log (its children's with it) beside the run's results."""
     with _client() as client:
         opened = client.post(f"/public/demos/{demo}", timeout=600)
-    assert opened.status_code == 200, f"opening {demo}: {opened.status_code} {opened.text}"
+    if opened.status_code != 200:
+        raise tier.failed(f"opening {demo}: {opened.status_code} {opened.text}")
     return opened.json()
 
 
@@ -284,7 +286,7 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
         free = _places_free(client, _WALKED)
         with _PeakRss(other_template) as landing:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                opened = list(pool.map(lambda _: _open(_WALKED), range(2)))
+                opened = list(pool.map(lambda _: _open(tier, _WALKED), range(2)))
             during = _status(client, _OTHER)["state"]
             sandboxes = [o["org_id"] for o in opened]
             assert len(set(sandboxes)) == 2, opened

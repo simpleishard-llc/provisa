@@ -1008,11 +1008,16 @@ def _release_mark() -> Path:
     return data_dir() / ("sandbox-release-regions" if regional() else "sandbox-release")
 
 
-async def reap_visitors_of_another_release() -> list[str]:
+async def reap_visitors_of_another_release(started: datetime) -> list[str]:
     """At the tier's start: once the release has changed since its last start, every open
     visitor's sandbox has the old release's schema (no migrations), and a column added since fails
     its reads. Each is reaped; its tab opens a fresh one from the rebuilt template. A named
-    sandbox, a signed-in person's, is kept. This release is then recorded. The sandboxes reaped."""
+    sandbox, a signed-in person's, is kept. This release is then recorded. The sandboxes reaped.
+
+    ``started``: when the tier started. A sandbox opened since is this release's: under a
+    supervisor this runs at the designated process's first housekeeping pass, while visitors may
+    be opening sandboxes, and one reaped mid-open lost its schema, folder and record under the
+    open (REQ-2006, amended 2026-11-30)."""
     from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.sandbox_tier import is_this_nodes_sandbox
     from provisa.core.demo_bundles import running_provisa
@@ -1024,7 +1029,9 @@ async def reap_visitors_of_another_release() -> list[str]:
     async with _admin_pool().acquire() as conn:
         rows = (
             await conn.execute_core(
-                select(demo_sandboxes.c.org_id).where(demo_sandboxes.c.kind == VISITOR)
+                select(demo_sandboxes.c.org_id).where(
+                    demo_sandboxes.c.kind == VISITOR, demo_sandboxes.c.created_at < started
+                )
             )
         ).fetchall()
     reaped = []
@@ -1042,17 +1049,18 @@ async def reap_visitors_of_another_release() -> list[str]:
     return reaped
 
 
-async def housekeep(supervisor_used: datetime, busy: bool) -> list[str]:
+async def housekeep(supervisor_used: datetime, busy: bool, started: datetime) -> list[str]:
     """Under process-per-sandbox (REQ-2006, amended 2026-11-30), in the one process the supervisor
     designates (sandbox_supervisor.Housekeeping), once a minute: what the single tier process's
     startup and scheduler ran once -- the visitors' sandboxes of an earlier release reaped (once per
     release, by its mark), the sandboxes past their expiry reaped, and the VM suspended when the
     tier is idle. The VM's idle window counts from ``supervisor_used``, when the supervisor last saw
     any of its processes asked for (each sandbox's requests, each open), or from now while
-    templates are being prepared (``busy``). The sandboxes reaped."""
+    templates are being prepared (``busy``). ``started``: when the supervisor started, the tier's
+    start. The sandboxes reaped."""
     from provisa import sandbox_wake
 
-    reaped = await reap_visitors_of_another_release()
+    reaped = await reap_visitors_of_another_release(started)
     reaped += await reap_expired()
     if sandbox_wake.SANDBOX_INSTANCE is not None:
         from provisa.scheduler.jobs import stop_idle_sandbox_vm

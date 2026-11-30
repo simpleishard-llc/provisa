@@ -298,14 +298,17 @@ async def test_the_tiers_once_only_work_runs_in_one_designated_process(superviso
     keeping = sandbox_supervisor.Housekeeping(
         supervisor, idle_s=lambda: 3600.0, busy=lambda: busy["now"], housekeep=_housekeep
     )
+    started = supervisor.started().isoformat()
+    supervisor.clock.now += 120  # the passes run a minute and more after the supervisor started
     await keeping.step()
     busy["now"] = True
     await keeping.step()
     used = supervisor.last_used().isoformat()
-    # The first ready template's process, once a pass; no other child.
+    # The first ready template's process, once a pass; no other child. Each pass says when the
+    # tier started: a sandbox opened since is never reaped as an earlier release's.
     assert posted == [
-        (ports[TEMPLATE_A], {"last_used": used, "busy": False}),
-        (ports[TEMPLATE_A], {"last_used": used, "busy": True}),
+        (ports[TEMPLATE_A], {"last_used": used, "busy": False, "started": started}),
+        (ports[TEMPLATE_A], {"last_used": used, "busy": True, "started": started}),
     ]
     await supervisor.stop(TEMPLATE_A)
     await keeping.step()
@@ -373,8 +376,8 @@ def housekeeper(monkeypatch):
 
     done: list[Any] = []
 
-    async def _of_another_release() -> list[str]:
-        done.append("release")
+    async def _of_another_release(started: datetime) -> list[str]:
+        done.append(("release before", started))
         return [SANDBOX_B]
 
     async def _expired() -> list[str]:
@@ -396,14 +399,16 @@ async def test_the_designated_process_reaps_and_counts_the_vm_idle_from_the_supe
 ):
     _supervised(monkeypatch, TEMPLATE_A)
     used = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
-    answer = await _post_housekeep({"last_used": used.isoformat(), "busy": False})
+    started = datetime(2026, 11, 30, 11, 0, tzinfo=UTC)
+    body = {"last_used": used.isoformat(), "busy": False, "started": started.isoformat()}
+    answer = await _post_housekeep(body)
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
-    assert housekeeper == ["release", "expired", ("vm idle since", used)]
+    assert housekeeper == [("release before", started), "expired", ("vm idle since", used)]
 
     housekeeper.clear()
     before = datetime.now(UTC)
-    answer = await _post_housekeep({"last_used": used.isoformat(), "busy": True})
+    answer = await _post_housekeep({**body, "busy": True})
     assert answer.status_code == 200, answer.text
     # Templates being prepared: the tier is in use now.
     assert housekeeper[-1][1] >= before
@@ -412,7 +417,8 @@ async def test_the_designated_process_reaps_and_counts_the_vm_idle_from_the_supe
 async def test_the_housekeeping_route_is_refused_without_the_key_or_outside_a_template(
     monkeypatch, housekeeper
 ):
-    body = {"last_used": datetime.now(UTC).isoformat(), "busy": False}
+    now = datetime.now(UTC).isoformat()
+    body = {"last_used": now, "busy": False, "started": now}
     _supervised(monkeypatch, TEMPLATE_A)
     assert (await _post_housekeep(body, key="not-the-key")).status_code == 404
     _supervised(monkeypatch, SANDBOX_A)
@@ -448,7 +454,8 @@ async def test_the_bearer_gate_passes_housekeeping_to_its_key_check(monkeypatch,
     """The supervisor carries its children's key, never a bearer: the gate leaves the call to the
     route's key check, which accepts the key and refuses its absence."""
     _supervised(monkeypatch, TEMPLATE_A)
-    body = {"last_used": datetime.now(UTC).isoformat(), "busy": False}
+    now = datetime.now(UTC).isoformat()
+    body = {"last_used": now, "busy": False, "started": now}
     keyed = await _post_housekeep_through_auth(body, {sandbox_process.KEY_HEADER: KEY})
     assert keyed.status_code == 200, keyed.text
     assert keyed.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
@@ -598,7 +605,9 @@ def startup(monkeypatch):
         def start(self) -> None:
             done.append(self.name)
 
-    async def _of_another_release() -> list[str]:
+    async def _of_another_release(started: datetime) -> list[str]:
+        # The one tier process starts now: no sandbox open is of this start.
+        assert abs((datetime.now(UTC) - started).total_seconds()) < 60
         done.append("reaped at start")
         return []
 
