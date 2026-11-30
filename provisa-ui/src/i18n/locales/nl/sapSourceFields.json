@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "Systeem-URL",
+    "systemUrlHint": "Waar het systeem /sap/opu/odata aanbiedt, zoals https://sandbox.api.sap.com/s4hanacloud.",
+    "sapClient": "Client",
+    "sapClientHint": "Drie cijfers, bij elk verzoek verzonden als sap-client. Leeg: de standaardclient.",
+    "authName": {
+      "basic": "Gebruiker en wachtwoord",
+      "header": "API-sleutel",
+      "oauth2_client_credentials": "OAuth-clientreferenties"
+    },
+    "credential": {
+      "basic": "Wachtwoord",
+      "header": "API-sleutel (verzonden in {{header}})",
+      "oauth2_client_credentials": "Clientgeheim"
+    },
+    "tokenUrl": "Token-URL",
+    "clientId": "Client-ID",
+    "listServices": "Services weergeven",
+    "service": "Service",
+    "serviceHint": "De services die de catalogus van het systeem vermeldt. Er een kiezen vult de service-URL in.",
+    "noServices": "Geen service komt overeen."
+  }
+}

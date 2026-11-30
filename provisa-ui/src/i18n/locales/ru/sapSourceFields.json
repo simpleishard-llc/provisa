@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "URL системы",
+    "systemUrlHint": "Где система предоставляет /sap/opu/odata, например https://sandbox.api.sap.com/s4hanacloud.",
+    "sapClient": "Мандант",
+    "sapClientHint": "Три цифры, передаются как sap-client в каждом запросе. Пусто: мандант по умолчанию.",
+    "authName": {
+      "basic": "Пользователь и пароль",
+      "header": "Ключ API",
+      "oauth2_client_credentials": "Учетные данные клиента OAuth"
+    },
+    "credential": {
+      "basic": "Пароль",
+      "header": "Ключ API (передается в {{header}})",
+      "oauth2_client_credentials": "Секрет клиента"
+    },
+    "tokenUrl": "URL токена",
+    "clientId": "ID клиента",
+    "listServices": "Показать сервисы",
+    "service": "Сервис",
+    "serviceHint": "Сервисы, которые перечисляет каталог системы. Выбор сервиса заполняет URL сервиса.",
+    "noServices": "Нет подходящих сервисов."
+  }
+}

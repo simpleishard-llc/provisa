@@ -91,6 +91,7 @@ import { LOGS, logsMapping } from "./sources/logs";
 import { COSMOSDB, cosmosHints } from "./sources/cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./sources/jdbcSource";
 import { ODATA_SOURCE, odataMappingJson } from "./sources/odataSource";
+import { SAP, SAP_AUTH_TYPES, sapHints, sapMappingJson } from "./sources/sapSource";
 import { excelHintsOf, filesMappingJson, repeatedNames } from "./sources/excelHints";
 import { KAFKA, kafkaCredentials, kafkaHints } from "./sources/kafka";
 import { QDRANT, qdrantHints } from "./sources/qdrant";
@@ -580,7 +581,8 @@ export function SourcesPage() {
     setForm(type === WIKIDATA ? wikidataPreset(pickedForm) : pickedForm);
     // REQ-229: hive_s3 DECLARES S3 storage — the Storage Authentication select offers only "aws"
     // for this type (SourceFormFields.tsx), so default straight to it instead of "none".
-    setAuthType(type === "hive_s3" ? "aws" : "none");
+    // REQ-1923: SAP takes no anonymous caller; its form starts at the first auth it takes.
+    setAuthType(type === "hive_s3" ? "aws" : type === SAP ? SAP_AUTH_TYPES[0] : "none");
     setAuthFields(offered ? connectorFields(offered) : {});
     setBrandSetup(brandSetupDefaults(type));
     resetSpFields();
@@ -840,68 +842,71 @@ export function SourcesPage() {
                   ? wikipediaHints(authFields) // REQ-1960: the server makes these the files source's crawl
                   : form.type === WIKIDATA
                     ? wikidataHints() // REQ-1923: the server gives it the query service endpoint
-                    : form.type === "athena"
-                      ? athenaHints(authFields) // REQ-1981
-                      : form.type === SNOWFLAKE
-                        ? snowflakeHints(authFields)
-                        : form.type === DATABRICKS
-                          ? databricksHints(authFields)
-                          : form.type === BIGQUERY
-                            ? bigqueryHints(authType, authFields)
-                            : // REQ-990: a CSV/Parquet file in an object store carries that store's credentials,
-                              // the store named by its path (S3, GCS HMAC keys, an Azure account key).
-                              CLOUD_FILE_TYPES.has(form.type) && objectStoreOf(fileLocationOf(form))
-                              ? objectStoreHints(objectStoreOf(fileLocationOf(form))!, authFields)
-                              : // delta_lake/iceberg: DuckDB's _s3_secret_ddl (connector_duckdb.py) reads S3 creds
-                                // from federation_hints, never from mapping — unlike hive, which keeps its
-                                // storage.aws creds in mapping (Trino's hive connector props). Only "aws" is wired
-                                // here: DuckDB's delta_scan/iceberg_scan have no azure/gcs SECRET support yet. The
-                                // region is saved with them (it was shown and then dropped). An iceberg source also
-                                // saves its catalog (REQ-990), whatever its storage authentication.
-                                form.type === "iceberg"
-                                ? {
-                                    ...(authType === "aws"
-                                      ? objectStoreHints("S3", authFields)
-                                      : {}),
-                                    ...icebergCatalogHints(authFields),
-                                  }
-                                : form.type === "delta_lake" && authType === "aws"
-                                  ? objectStoreHints("S3", authFields)
-                                  : form.type === EXASOL
-                                    ? exasolHints(authType, authFields)
-                                    : form.type === SQLSERVER
-                                      ? sqlserverHints(authType)
-                                      : MSSQL_WAREHOUSES.has(form.type)
-                                        ? mssqlWarehouseHints(form.type, authType, authFields)
-                                        : form.type === HIVESERVER2
-                                          ? hiveserver2Hints(authFields) // REQ-1731
-                                          : form.type === WEBSOCKET
-                                            ? websocketHints({
-                                                useSsl: wsUseSsl,
-                                                subscribePayload: wsSubscribePayload,
-                                                eventPath: wsEventPath,
-                                                reconnectInterval: wsReconnectInterval,
-                                              }) // REQ-1739
-                                            : form.type === RSS
-                                              ? rssHints({
-                                                  feedUrl: rssFeedUrl,
-                                                  pollInterval: rssPollInterval,
-                                                  useSsl: rssUseSsl,
+                    : form.type === SAP
+                      ? sapHints() // REQ-1923, REQ-2192: an OData source of the SAP brand
+                      : form.type === "athena"
+                        ? athenaHints(authFields) // REQ-1981
+                        : form.type === SNOWFLAKE
+                          ? snowflakeHints(authFields)
+                          : form.type === DATABRICKS
+                            ? databricksHints(authFields)
+                            : form.type === BIGQUERY
+                              ? bigqueryHints(authType, authFields)
+                              : // REQ-990: a CSV/Parquet file in an object store carries that store's credentials,
+                                // the store named by its path (S3, GCS HMAC keys, an Azure account key).
+                                CLOUD_FILE_TYPES.has(form.type) &&
+                                  objectStoreOf(fileLocationOf(form))
+                                ? objectStoreHints(objectStoreOf(fileLocationOf(form))!, authFields)
+                                : // delta_lake/iceberg: DuckDB's _s3_secret_ddl (connector_duckdb.py) reads S3 creds
+                                  // from federation_hints, never from mapping — unlike hive, which keeps its
+                                  // storage.aws creds in mapping (Trino's hive connector props). Only "aws" is wired
+                                  // here: DuckDB's delta_scan/iceberg_scan have no azure/gcs SECRET support yet. The
+                                  // region is saved with them (it was shown and then dropped). An iceberg source also
+                                  // saves its catalog (REQ-990), whatever its storage authentication.
+                                  form.type === "iceberg"
+                                  ? {
+                                      ...(authType === "aws"
+                                        ? objectStoreHints("S3", authFields)
+                                        : {}),
+                                      ...icebergCatalogHints(authFields),
+                                    }
+                                  : form.type === "delta_lake" && authType === "aws"
+                                    ? objectStoreHints("S3", authFields)
+                                    : form.type === EXASOL
+                                      ? exasolHints(authType, authFields)
+                                      : form.type === SQLSERVER
+                                        ? sqlserverHints(authType)
+                                        : MSSQL_WAREHOUSES.has(form.type)
+                                          ? mssqlWarehouseHints(form.type, authType, authFields)
+                                          : form.type === HIVESERVER2
+                                            ? hiveserver2Hints(authFields) // REQ-1731
+                                            : form.type === WEBSOCKET
+                                              ? websocketHints({
+                                                  useSsl: wsUseSsl,
+                                                  subscribePayload: wsSubscribePayload,
+                                                  eventPath: wsEventPath,
+                                                  reconnectInterval: wsReconnectInterval,
                                                 }) // REQ-1739
-                                              : form.type === "sparql"
-                                                ? sparqlHints(authFields) // REQ-1740
-                                                : // A type with no dedicated branch above has no UI field this form could
-                                                  // ever reconstruct its federation_hints from -- falling through to {}
-                                                  // unconditionally wiped them on every edit (confirmed: kaggle_owner/
-                                                  // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
-                                                  // the next edit of that same csv/parquet source). Preserve verbatim
-                                                  // instead when editing such a type; a brand-new source has nothing yet.
-                                                  editingSourceId && editingSourceHintsJson
-                                                  ? (JSON.parse(editingSourceHintsJson) as Record<
-                                                      string,
-                                                      string
-                                                    >)
-                                                  : {};
+                                              : form.type === RSS
+                                                ? rssHints({
+                                                    feedUrl: rssFeedUrl,
+                                                    pollInterval: rssPollInterval,
+                                                    useSsl: rssUseSsl,
+                                                  }) // REQ-1739
+                                                : form.type === "sparql"
+                                                  ? sparqlHints(authFields) // REQ-1740
+                                                  : // A type with no dedicated branch above has no UI field this form could
+                                                    // ever reconstruct its federation_hints from -- falling through to {}
+                                                    // unconditionally wiped them on every edit (confirmed: kaggle_owner/
+                                                    // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
+                                                    // the next edit of that same csv/parquet source). Preserve verbatim
+                                                    // instead when editing such a type; a brand-new source has nothing yet.
+                                                    editingSourceId && editingSourceHintsJson
+                                                    ? (JSON.parse(editingSourceHintsJson) as Record<
+                                                        string,
+                                                        string
+                                                      >)
+                                                    : {};
       // REQ-147: a Kafka source always says, so one moved back to a plain cluster holds no settings.
       const federationHintsJson =
         form.type === KAFKA || Object.keys(federationHints).length > 0
@@ -944,44 +949,46 @@ export function SourcesPage() {
                 ? codeMappingJson(form.type, heldBy ? heldFields(codeFields, heldBy) : codeFields) // REQ-1984, REQ-1993
                 : form.type === ODATA_SOURCE
                   ? odataMappingJson(authType, authFields) // REQ-2192
-                  : form.type === "cloudops"
-                    ? cloudopsMappingJson(authFields) // REQ-1947
-                    : form.type === "sparql"
-                      ? sparqlMappingJson(authFields, authType) // REQ-2138
-                      : form.type === GOOGLE_WORKSPACE
-                        ? JSON.stringify(gwMapping(authFields)) // REQ-1923
-                        : form.type === MICROSOFT_365
-                          ? JSON.stringify(m365Mapping(authFields)) // REQ-1923
-                          : form.type === LOGS
-                            ? JSON.stringify(logsMapping(authFields)) // REQ-1996
-                            : form.type === "salesforce"
-                              ? salesforceMappingJson(authFields) // REQ-1946
-                              : form.type === "quickbooks"
-                                ? quickbooksMappingJson(authFields) // REQ-2197
-                                : form.type === SHAREPOINT
-                                  ? JSON.stringify(
-                                      sharepointMapping({
-                                        authType: spAuthType,
-                                        certPath: spCertPath,
-                                        certPassword: spCertPassword,
-                                        username: spUsername,
-                                        password: spPassword,
-                                      }),
-                                    )
-                                  : form.type === SPLUNK
+                  : form.type === SAP
+                    ? sapMappingJson(authType, authFields) // REQ-1923, REQ-2192
+                    : form.type === "cloudops"
+                      ? cloudopsMappingJson(authFields) // REQ-1947
+                      : form.type === "sparql"
+                        ? sparqlMappingJson(authFields, authType) // REQ-2138
+                        : form.type === GOOGLE_WORKSPACE
+                          ? JSON.stringify(gwMapping(authFields)) // REQ-1923
+                          : form.type === MICROSOFT_365
+                            ? JSON.stringify(m365Mapping(authFields)) // REQ-1923
+                            : form.type === LOGS
+                              ? JSON.stringify(logsMapping(authFields)) // REQ-1996
+                              : form.type === "salesforce"
+                                ? salesforceMappingJson(authFields) // REQ-1946
+                                : form.type === "quickbooks"
+                                  ? quickbooksMappingJson(authFields) // REQ-2197
+                                  : form.type === SHAREPOINT
                                     ? JSON.stringify(
-                                        splunkMapping({
-                                          disableSsl: splunkDisableSsl,
-                                          authMode: splunkAuthMode,
+                                        sharepointMapping({
+                                          authType: spAuthType,
+                                          certPath: spCertPath,
+                                          certPassword: spCertPassword,
+                                          username: spUsername,
+                                          password: spPassword,
                                         }),
                                       )
-                                    : form.type === GOOGLE_SHEETS
-                                      ? JSON.stringify(googleSheetsMapping(authFields))
-                                      : HIVE_TYPES.has(form.type)
-                                        ? JSON.stringify(
-                                            hiveMapping(form.type, authType, authFields),
-                                          )
-                                        : undefined;
+                                    : form.type === SPLUNK
+                                      ? JSON.stringify(
+                                          splunkMapping({
+                                            disableSsl: splunkDisableSsl,
+                                            authMode: splunkAuthMode,
+                                          }),
+                                        )
+                                      : form.type === GOOGLE_SHEETS
+                                        ? JSON.stringify(googleSheetsMapping(authFields))
+                                        : HIVE_TYPES.has(form.type)
+                                          ? JSON.stringify(
+                                              hiveMapping(form.type, authType, authFields),
+                                            )
+                                          : undefined;
       const sourcePayload = {
         ...coreForm,
         ...authCredentials,
@@ -1024,7 +1031,7 @@ export function SourcesPage() {
           // same routing here or the engine ATTACHes `None` at query time.
           form.type === "firebird" || form.type === "duckdb"
             ? form.database || null
-            : form.type === ODATA_SOURCE
+            : form.type === ODATA_SOURCE || form.type === SAP
               ? form.path // REQ-2192: the URI the interpreter offers its tables from
               : form.type === WIKIPEDIA
                 ? // REQ-1960: where the crawl's files land; empty lets the server give the source a

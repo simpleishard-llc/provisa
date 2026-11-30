@@ -170,3 +170,65 @@ def test_an_address_that_is_not_an_http_or_https_url_is_refused(ps, monkeypatch,
         ps.cache.get("rates")
     assert raised.value.service == "cache" and raised.value.status == 0
     assert "is not an http:// or https:// address" in str(raised.value)
+
+
+# -- REQ-2267 (amended 2026-11-30): Provisa's services through the services-only proxy ------------
+
+
+class _Proxy:
+    """A proxy answering every request itself: each request's target kept, ``{}`` answered."""
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+        served = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 -- http.server's name
+                served.seen.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, format, *args) -> None:  # noqa: A002 -- the base method's name
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def test_a_call_to_provisas_services_goes_through_the_services_proxy_alone(ps, monkeypatch):
+    proxy = _Proxy()
+    try:
+        monkeypatch.setenv("PROVISA_SERVICES", f"http://provisa-services/{TOKEN}")
+        monkeypatch.setenv("PROVISA_SERVICES_PROXY", proxy.url)
+        # The process's own proxy, were one set, is not the services': it is never used for them.
+        for name in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(name, "http://127.0.0.1:1")
+        # Nor does a bypass list send them direct, where the name resolves nowhere.
+        monkeypatch.setenv("no_proxy", "*")
+        monkeypatch.setenv("NO_PROXY", "*")
+        assert ps.settings.all() == {}
+        assert proxy.seen == [f"http://provisa-services/{TOKEN}/settings"]
+    finally:
+        proxy.server.shutdown()
+
+
+def test_a_call_to_provisas_services_with_no_services_proxy_raises_naming_it(ps, monkeypatch):
+    monkeypatch.setenv("PROVISA_SERVICES", f"http://provisa-services/{TOKEN}")
+    monkeypatch.delenv("PROVISA_SERVICES_PROXY", raising=False)
+    with pytest.raises(ps.ServiceError) as raised:
+        ps.cache.get("rates")
+    assert raised.value.service == "cache" and raised.value.status == 0
+    assert "PROVISA_SERVICES_PROXY" in str(raised.value)
+
+
+def test_a_services_proxy_that_is_not_an_http_address_is_refused_by_name(ps, monkeypatch):
+    monkeypatch.setenv("PROVISA_SERVICES", f"http://provisa-services/{TOKEN}")
+    monkeypatch.setenv("PROVISA_SERVICES_PROXY", "127.0.0.1:9")
+    with pytest.raises(ps.ServiceError) as raised:
+        ps.cache.get("rates")
+    assert raised.value.service == "cache" and raised.value.status == 0
+    assert "$PROVISA_SERVICES_PROXY is not an http:// address" in str(raised.value)

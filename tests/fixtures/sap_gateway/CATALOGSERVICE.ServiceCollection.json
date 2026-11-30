@@ -1,0 +1,150 @@
+{
+ "d": {
+  "results": [
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('MD_BUSINESSPARTNER_SRV_0001')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('MD_BUSINESSPARTNER_SRV_0001')",
+     "type": "CATALOGSERVICE.Service"
+    },
+    "ID": "MD_BUSINESSPARTNER_SRV_0001",
+    "Description": "OData service for Business Partner Master Data",
+    "Title": "MD_BUSINESSPARTNER_SRV",
+    "Author": "GHOSHROH",
+    "TechnicalServiceVersion": 1,
+    "MetadataUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/MD_BUSINESSPARTNER_SRV/$metadata",
+    "TechnicalServiceName": "MD_BUSINESSPARTNER_SRV",
+    "ImageUrl": "",
+    "ServiceUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/MD_BUSINESSPARTNER_SRV",
+    "UpdatedDate": "/Date(1531160635000)/",
+    "ReleaseStatus": "",
+    "Category": "",
+    "IsSapService": true,
+    "ServiceType": "UI",
+    "EntitySets": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('MD_BUSINESSPARTNER_SRV_0001')/EntitySets"
+     }
+    },
+    "TagCollection": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('MD_BUSINESSPARTNER_SRV_0001')/TagCollection"
+     }
+    },
+    "Annotations": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('MD_BUSINESSPARTNER_SRV_0001')/Annotations"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_SALES_ORDER_SRV_0001')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_SALES_ORDER_SRV_0001')",
+     "type": "CATALOGSERVICE.Service"
+    },
+    "ID": "API_SALES_ORDER_SRV_0001",
+    "Description": "Remote API for SD Sales Order",
+    "Title": "API_SALES_ORDER_SRV",
+    "Author": "RGU",
+    "TechnicalServiceVersion": 1,
+    "MetadataUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/$metadata",
+    "TechnicalServiceName": "API_SALES_ORDER_SRV",
+    "ImageUrl": "",
+    "ServiceUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV",
+    "UpdatedDate": "/Date(1512576289000)/",
+    "ReleaseStatus": "RELEASED",
+    "Category": "",
+    "IsSapService": true,
+    "ServiceType": "WEB_API",
+    "EntitySets": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_SALES_ORDER_SRV_0001')/EntitySets"
+     }
+    },
+    "TagCollection": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_SALES_ORDER_SRV_0001')/TagCollection"
+     }
+    },
+    "Annotations": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_SALES_ORDER_SRV_0001')/Annotations"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_BUSINESS_PARTNER_0001')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_BUSINESS_PARTNER_0001')",
+     "type": "CATALOGSERVICE.Service"
+    },
+    "ID": "API_BUSINESS_PARTNER_0001",
+    "Description": "Remote API for Business Partner",
+    "Title": "API_BUSINESS_PARTNER",
+    "Author": "SRIDHARM",
+    "TechnicalServiceVersion": 1,
+    "MetadataUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_BUSINESS_PARTNER/$metadata",
+    "TechnicalServiceName": "API_BUSINESS_PARTNER",
+    "ImageUrl": "",
+    "ServiceUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_BUSINESS_PARTNER",
+    "UpdatedDate": "/Date(1529256560000)/",
+    "ReleaseStatus": "RELEASED",
+    "Category": "",
+    "IsSapService": true,
+    "ServiceType": "WEB_API",
+    "EntitySets": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_BUSINESS_PARTNER_0001')/EntitySets"
+     }
+    },
+    "TagCollection": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_BUSINESS_PARTNER_0001')/TagCollection"
+     }
+    },
+    "Annotations": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_BUSINESS_PARTNER_0001')/Annotations"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_PRODUCT_SRV_0001')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_PRODUCT_SRV_0001')",
+     "type": "CATALOGSERVICE.Service"
+    },
+    "ID": "API_PRODUCT_SRV_0001",
+    "Description": "Remote API for Product Master",
+    "Title": "API_PRODUCT_SRV",
+    "Author": "SAN",
+    "TechnicalServiceVersion": 1,
+    "MetadataUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_PRODUCT_SRV/$metadata",
+    "TechnicalServiceName": "API_PRODUCT_SRV",
+    "ImageUrl": "",
+    "ServiceUrl": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_PRODUCT_SRV",
+    "UpdatedDate": "/Date(1529256555000)/",
+    "ReleaseStatus": "RELEASED",
+    "Category": "",
+    "IsSapService": true,
+    "ServiceType": "WEB_API",
+    "EntitySets": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_PRODUCT_SRV_0001')/EntitySets"
+     }
+    },
+    "TagCollection": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_PRODUCT_SRV_0001')/TagCollection"
+     }
+    },
+    "Annotations": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/IWFND/CATALOGSERVICE;v=2/ServiceCollection('API_PRODUCT_SRV_0001')/Annotations"
+     }
+    }
+   }
+  ]
+ }
+}

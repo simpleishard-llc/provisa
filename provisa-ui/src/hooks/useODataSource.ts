@@ -68,6 +68,12 @@ export interface ODataSourceDetectInput {
   password: string;
   token: string;
   header: string;
+  tokenUrl: string;
+  clientId: string;
+  clientSecret: string;
+  /** The source's brand (sap), empty for a plain OData source, and its client setting. */
+  brand: string;
+  sapClient: string;
 }
 
 export function useDetectODataSource() {

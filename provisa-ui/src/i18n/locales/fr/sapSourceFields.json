@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "URL du système",
+    "systemUrlHint": "Où le système sert /sap/opu/odata, comme https://sandbox.api.sap.com/s4hanacloud.",
+    "sapClient": "Mandant",
+    "sapClientHint": "Trois chiffres, envoyés comme sap-client à chaque requête. Vide : celui par défaut.",
+    "authName": {
+      "basic": "Utilisateur et mot de passe",
+      "header": "Clé d'API",
+      "oauth2_client_credentials": "Identifiants client OAuth"
+    },
+    "credential": {
+      "basic": "Mot de passe",
+      "header": "Clé d'API (envoyée dans {{header}})",
+      "oauth2_client_credentials": "Secret client"
+    },
+    "tokenUrl": "URL du jeton",
+    "clientId": "ID client",
+    "listServices": "Lister les services",
+    "service": "Service",
+    "serviceHint": "Les services que liste le catalogue du système. En choisir un remplit l'URL du service.",
+    "noServices": "Aucun service ne correspond."
+  }
+}

@@ -27,7 +27,8 @@ Provisa it is not there, and code that imports it is tested by mocking it.
     ps.answer_cut("orders", max_pages=10, rows=1000)  # the read's rows stop at its page limit
     frame = ps.spark.session("spark_jobs").sql("SELECT id FROM sales.orders")  # REQ-2225
 
-Each call is made to ``$PROVISA_SERVICES`` through the worker's egress proxy, naming the call it
+Each call is made to ``$PROVISA_SERVICES`` through the worker's egress proxy
+(``$PROVISA_SERVICES_PROXY``, used for these calls alone), naming the call it
 serves, so what it does is recorded against the request that called the code. A refusal is raised
 as :class:`ServiceError`, naming the service; with no ``$PROVISA_SERVICES`` every call raises it.
 The same calls, by the same names, are Node's ``@provisa/services`` (provisa/node/services.mjs),
@@ -159,6 +160,42 @@ def _base(service: str) -> str:
     return base
 
 
+#: The host name of Provisa's services to a worker: answered by its egress proxy, resolving nowhere
+#: (provisa/codesource/services.py's SERVICES_HOST).
+_SERVICES_HOST = "provisa-services"
+
+
+def _opener(service: str, base: str) -> Callable[..., Any]:
+    """How a call to ``base`` is sent. REQ-2267 (amended 2026-11-30): a worker's services
+    (``http://provisa-services/...``) are reached through ``$PROVISA_SERVICES_PROXY``, the egress
+    proxy that answers them, and that proxy is used for them alone -- a built-in source's own calls
+    go direct. A developer's address (the instance's) is called as any URL is."""
+    if urllib.parse.urlsplit(base).hostname != _SERVICES_HOST:
+        return urllib.request.urlopen
+    proxy = os.environ.get("PROVISA_SERVICES_PROXY")
+    if not proxy:
+        raise ServiceError(
+            service,
+            0,
+            "Provisa's services are reached only through a worker's egress proxy "
+            "($PROVISA_SERVICES_PROXY is not set)",
+        )
+    if not proxy.startswith("http://") or not urllib.parse.urlsplit(proxy).netloc:
+        raise ServiceError(
+            service, 0, f"$PROVISA_SERVICES_PROXY is not an http:// address: {proxy!r}"
+        )
+    # The request is set to the proxy itself rather than through a ProxyHandler, whose bypass test
+    # (no_proxy, or macOS's "exclude simple hostnames") could send it direct, where the name
+    # resolves nowhere; no proxy from the environment is consulted.
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def send(request: urllib.request.Request, timeout: float) -> Any:
+        request.set_proxy(urllib.parse.urlsplit(proxy).netloc, "http")
+        return direct.open(request, timeout=timeout)
+
+    return send
+
+
 def _send(service: str, method: str, path: str, payload: Any = None) -> tuple[int, bytes]:
     headers = {"Content-Type": "application/json"} if payload is not None else {}
     held = _call.get()
@@ -170,15 +207,17 @@ def _send(service: str, method: str, path: str, payload: Any = None) -> tuple[in
     inside = _transport.get()
     if inside is not None:
         return inside(method, path, data, headers)
+    base = _base(service)
+    send = _opener(service, base)
     request = urllib.request.Request(
-        f"{_base(service)}/{path}",
+        f"{base}/{path}",
         data=data,
         headers=headers,
         method=method,
     )
     try:
         # nosec B310 - the URL is $PROVISA_SERVICES's, checked to be http(s):// in _base
-        with urllib.request.urlopen(request, timeout=300) as answered:  # nosec B310
+        with send(request, timeout=300) as answered:  # nosec B310
             return answered.status, answered.read()
     except urllib.error.HTTPError as refused:
         return refused.code, refused.read()
@@ -648,13 +687,17 @@ class DiscoveredQuery:
 @dataclass(frozen=True)
 class DiscoveredCommand:
     """A generated command: its ``parameters`` type, and what it returns -- the rows of a
-    ``table``, one value of the type ``returns``, or nothing when it names neither."""
+    ``table``, one value of the type ``returns``, or nothing when it names neither. ``binds``
+    (REQ-2100): the writes it carries out, each ``(operation, table)`` -- ``insert``, ``update`` or
+    ``delete`` and a table of the code's -- as a hand-written command's ``@insert <table>`` tag
+    lines state them."""
 
     name: str
     parameters: type | None = None
     returns: Any = None
     table: str | None = None
     description: str = ""
+    binds: Sequence[tuple[str, str]] = ()
 
 
 @dataclass(frozen=True)

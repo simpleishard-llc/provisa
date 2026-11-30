@@ -30,6 +30,11 @@
       "nextlink": "下一頁連結"
     },
     "checkPassed": "{{check}}：通過",
-    "checkFailed": "{{check}}：未通過（{{reason}}）"
+    "checkFailed": "{{check}}：未通過（{{reason}}）",
+    "writeName": {
+      "insert": "插入",
+      "update": "更新",
+      "delete": "刪除"
+    }
   }
 }

@@ -421,7 +421,11 @@ class _Discovery:
                 returns = self.reader.tree(item.returns)
             else:
                 returns = {"kind": "undefined"}
-            entry = self._entry(item.name, [kind], [], item.description)
+            # REQ-2100: a generated command's writes, as a hand-written one's tag lines state them.
+            # A query (a DiscoveredQuery) writes nothing.
+            written = item.binds if kind == "command" else ()
+            binds = [{"tag": op, "text": table} for op, table in written]
+            entry = self._entry(item.name, [kind], binds, item.description)
             entry["signatures"] = [{"parameters": parameters, "returns": returns}]
             entry["handler"] = handler
             out.append(entry)

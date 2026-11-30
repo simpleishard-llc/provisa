@@ -40,6 +40,7 @@ from provisa.api.admin.odata_source_admin import (
     ODataSourceDetectInput,
     ODataSourceDetectionType,
 )
+from provisa.api.admin.sap_source_admin import SapServicesInput, SapServiceType
 import strawberry
 from sqlalchemy import select, update
 from strawberry.types.info import Info as StrawberryInfo
@@ -174,6 +175,7 @@ from provisa.api.admin.schema_common import (  # noqa: E402
     restart_source_server,
     _remove_view_mv,
     _expand_wikipedia_if_needed,
+    _preset_odata_brand_if_needed,
     _preset_wikidata_if_needed,
     google_workspace_refusal,
     excel_hints_refusal,
@@ -3166,6 +3168,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         return await detect(input)
 
     @strawberry.mutation
+    async def list_sap_services(
+        self, info: StrawberryInfo, input: SapServicesInput
+    ) -> list[SapServiceType]:  # REQ-2192, REQ-1923
+        """The services an SAP system's catalog service lists, from the SAP source's form, so the
+        steward picks the one the source reads. Nothing is saved."""
+        from provisa.api.admin.capabilities import require_capability
+        from provisa.api.admin.sap_source_admin import list_services
+
+        require_capability(info, "source_registration")
+        return await list_services(input)
+
+    @strawberry.mutation
     async def set_servicenow_api(
         self, info: StrawberryInfo, source_id: str, namespace: str, name: str, added: bool
     ) -> MutationResult:
@@ -3501,6 +3515,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _wikidata_refusal = _preset_wikidata_if_needed(input)
                 if _wikidata_refusal is not None:
                     return _wikidata_refusal
+                # REQ-1923, REQ-2192: an OData source whose hints name a brand (SAP) takes it.
+                _brand_refusal = _preset_odata_brand_if_needed(input)
+                if _brand_refusal is not None:
+                    return _brand_refusal
                 # REQ-1923: a Google Workspace source's settings are checked before it exists.
                 _workspace_refusal = google_workspace_refusal(
                     input
@@ -3930,6 +3948,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             _wikidata_refusal = _preset_wikidata_if_needed(input)
             if _wikidata_refusal is not None:
                 return _wikidata_refusal
+            # REQ-1923, REQ-2192: an edited branded OData source keeps its brand.
+            _brand_refusal = _preset_odata_brand_if_needed(input)
+            if _brand_refusal is not None:
+                return _brand_refusal
             _workspace_refusal = google_workspace_refusal(
                 input
             ) or await google_workspace_organisation_refusal(input)  # REQ-1923

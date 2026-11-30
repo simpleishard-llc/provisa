@@ -30,6 +30,11 @@
       "nextlink": "次ページのリンク"
     },
     "checkPassed": "{{check}}: 合格",
-    "checkFailed": "{{check}}: 不合格（{{reason}}）"
+    "checkFailed": "{{check}}: 不合格（{{reason}}）",
+    "writeName": {
+      "insert": "挿入",
+      "update": "更新",
+      "delete": "削除"
+    }
   }
 }

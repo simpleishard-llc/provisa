@@ -634,6 +634,7 @@ def test_the_worker_is_given_nothing_of_the_servers(monkeypatch, held_org):
         "http_proxy",
         "https_proxy",
         "NODE_USE_ENV_PROXY",
+        "PROVISA_SERVICES_PROXY",
     }
     assert command.env["PROVISA_HOST_LIB"] == packages
     assert "not-for-a-check" not in json.dumps(command.env)
