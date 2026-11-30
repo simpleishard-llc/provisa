@@ -336,7 +336,7 @@ jobs:
       - name: Summarise
         if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         run: |
-          cat "$RUNNER_TEMP/report/function-support-$LEG.md" >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python scripts/conformance/step_summary.py "$RUNNER_TEMP/report/function-support-$LEG.md" "$GITHUB_STEP_SUMMARY"
           cp "$RUNNER_TEMP/provisa/server.log" "$RUNNER_TEMP/report/server-$LEG.log"
 
       # Why the leg left no result, which the merge puts on the report beside it: the step that
@@ -422,7 +422,7 @@ jobs:
             --in "$RUNNER_TEMP/legs" \
             --out scripts/conformance/function_support.json \
             --out-md "$RUNNER_TEMP/function-support.md" || status=$?
-          cat "$RUNNER_TEMP/function-support.md" >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python scripts/conformance/step_summary.py "$RUNNER_TEMP/function-support.md" "$GITHUB_STEP_SUMMARY"
           .venv/bin/python scripts/conformance/fill_docs.py scripts/conformance/function_support.json
           exit "$status"
 
@@ -439,7 +439,7 @@ jobs:
             --in scripts/conformance/function_support.json \
             --out-json scripts/conformance/polyfill-check.json \
             --out-md scripts/conformance/polyfill-check.md || status=$?
-          cat scripts/conformance/polyfill-check.md >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python scripts/conformance/step_summary.py scripts/conformance/polyfill-check.md "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       - name: Upload the data file and the pages
