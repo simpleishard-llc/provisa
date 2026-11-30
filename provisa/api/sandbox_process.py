@@ -44,6 +44,9 @@ WARM_PATH = "/internal/sandbox-process/warm"
 #: turn to prepare it here (provisa/sandbox_template_order.py).
 TEMPLATE_PATH = "/internal/sandbox-process/template"
 PREPARE_PATH = "/internal/sandbox-process/template/prepare"
+#: The supervisor has its designated process run the tier's once-only work here: the reapers and
+#: the VM idle stop (sandbox_supervisor.Housekeeping).
+HOUSEKEEP_PATH = "/internal/sandbox-process/housekeep"
 #: The header the supervisor's key travels in.
 KEY_HEADER = "x-provisa-sandbox-key"
 #: How long a template's process waits for the supervisor and then for the sandbox's own process
@@ -235,6 +238,24 @@ async def template_here(request: Request) -> dict[str, Any]:
     _require_key(request)
     _require_template_process()
     return preparation_report()
+
+
+@router.post(HOUSEKEEP_PATH)
+async def housekeep_here(request: Request) -> dict[str, Any]:
+    """The supervisor designates this template's process for the tier's once-only work
+    (demo_sandbox.housekeep), with when it last saw any of its processes asked for and whether
+    templates are being prepared; the sandboxes reaped."""
+    from datetime import datetime
+
+    from provisa.api.demo_sandbox import housekeep
+
+    if not supervised():
+        raise ApiError(404, "sandbox.not_found", "Not found")
+    _require_key(request)
+    _require_template_process()
+    body = await request.json()
+    reaped = await housekeep(datetime.fromisoformat(body["last_used"]), bool(body["busy"]))
+    return {"reaped": reaped}
 
 
 @router.post(PREPARE_PATH)

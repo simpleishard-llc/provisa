@@ -137,6 +137,11 @@ class TemplateOrder:
     def failed(self) -> set[str]:
         return set(self._failed)
 
+    def busy(self) -> bool:
+        """Whether templates are being prepared or wait to be: the tier is at work, as the single
+        tier process's building_ahead says (demo_templates.building_ahead)."""
+        return bool(self._waiting or self._preparing or self._launching)
+
     # ── what it is told ───────────────────────────────────────────────────────
 
     def prefer(self, name: str) -> None:

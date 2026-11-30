@@ -965,6 +965,12 @@ async def reap(org_id: str) -> None:
     from provisa.api.admin.orgs_router import _admin_pool, destroy_org
     from provisa.core import org_files
 
+    if supervised():
+        # Its own process goes first (REQ-2006, amended 2026-11-30): it holds its DuckDB file, and
+        # a file is never open in two processes, nor deleted under the one serving it.
+        from provisa.api import sandbox_process
+
+        await sandbox_process.stop(org_id)
     async with _admin_pool().acquire() as conn:
         row = (
             await conn.execute_core(
@@ -1033,6 +1039,25 @@ async def reap_visitors_of_another_release() -> list[str]:
         reaped.append(org_id)
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text(running + "\n")
+    return reaped
+
+
+async def housekeep(supervisor_used: datetime, busy: bool) -> list[str]:
+    """Under process-per-sandbox (REQ-2006, amended 2026-11-30), in the one process the supervisor
+    designates (sandbox_supervisor.Housekeeping), once a minute: what the single tier process's
+    startup and scheduler ran once -- the visitors' sandboxes of an earlier release reaped (once per
+    release, by its mark), the sandboxes past their expiry reaped, and the VM suspended when the
+    tier is idle. The VM's idle window counts from ``supervisor_used``, when the supervisor last saw
+    any of its processes asked for (each sandbox's requests, each open), or from now while
+    templates are being prepared (``busy``). The sandboxes reaped."""
+    from provisa import sandbox_wake
+
+    reaped = await reap_visitors_of_another_release()
+    reaped += await reap_expired()
+    if sandbox_wake.SANDBOX_INSTANCE is not None:
+        from provisa.scheduler.jobs import stop_idle_sandbox_vm
+
+        await stop_idle_sandbox_vm(datetime.now(UTC) if busy else supervisor_used)
     return reaped
 
 

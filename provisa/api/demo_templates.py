@@ -478,14 +478,15 @@ async def write_declared_settings(model_db: Any, seed: Any) -> None:  # REQ-2006
 
 
 def connector_bundles() -> list[Any]:  # list[BundleSpec]
-    """The connector bundle of every source the published demos read through one (the files
-    demo's file connector), once each."""
+    """The connector bundle of every source this process's demos (:func:`own_demos`) read through
+    one (the files demo's file connector), once each: under process-per-sandbox a template's
+    process its own demo's, a visitor sandbox's none."""
     from provisa.federation.pgwire_replica import _source_type
     from provisa.runtime_deps.pgwire_bundles import BUNDLE_CONNECTOR, bundle_spec_for
 
     types = {
         _source_type(source)
-        for demo in published_demos().values()
+        for demo in own_demos().values()
         if demo.stores_ready
         for source in template_seed(demo.template_org).sources
     }
@@ -516,8 +517,10 @@ def prefetch_connector_bundles() -> None:
 
 
 def embedding_models() -> list[Any]:  # list[VectorModelConfig]
-    """The local (huggingface) embedding models the published demos declare and enable, once
-    each: the sonnets and cloudpolicy demos', which their search tables embed a phrase with.
+    """The local (huggingface) embedding models this process's demos (:func:`own_demos`) declare
+    and enable, once each: the sonnets and cloudpolicy demos', which their search tables embed a
+    phrase with. Under process-per-sandbox a template's process its own demo's, a visitor
+    sandbox's none.
 
     Read from each demo's own configuration file, whether or not its stores are up: a bundled
     tier starts no demo's stores at boot, and a model left to the first search that needs it
@@ -526,7 +529,7 @@ def embedding_models() -> list[Any]:  # list[VectorModelConfig]
     from provisa.core.models import VectorModelConfig
 
     seen: dict[str, Any] = {}
-    for demo in published_demos().values():
+    for demo in own_demos().values():
         raw = read_config_with_includes(demo.directory / "config.yaml")
         for declared in raw.get("vector_models", []):
             model = VectorModelConfig(**declared)

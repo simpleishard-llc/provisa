@@ -1,0 +1,609 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006 (amended 2026-11-30): under process-per-sandbox, what the single tier process ran once
+runs once -- the reapers and the VM idle stop in the one process the supervisor designates, the
+demos' connector bundles and embedding models in each template's process for its own demo only --
+reaping a sandbox stops its process before its folder goes, a sandbox's process idle past the
+idle limit is stopped by the supervisor, and the supervisor reads the settings page's stored
+values. Without a supervisor the tier process does all of it, as before."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import sys
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import create_engine, insert
+
+from provisa.api import app_startup, demo_sandbox, demo_templates, sandbox_process
+from provisa.api.errors import ApiError
+from provisa.core import deployment_settings, settings_registry
+from provisa import sandbox_supervisor
+from provisa.sandbox_supervisor import OPEN_KEY_ENV, Supervisor
+
+pytestmark = pytest.mark.unit
+
+KEY = "the-supervisors-key"
+TEMPLATE_A, TEMPLATE_B = "sbxtplchurn", "sbxtplweblogs"
+SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"
+
+_CHILD = """
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+
+def _supervised(monkeypatch, org: str) -> None:
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    monkeypatch.setenv("PROVISA_SANDBOX_SUPERVISOR_URL", "http://supervisor.test:9300")
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", org)
+    monkeypatch.setenv(OPEN_KEY_ENV, KEY)
+
+
+def _one_process(monkeypatch) -> None:
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    for var in ("PROVISA_SANDBOX_SUPERVISOR_URL", "PROVISA_SANDBOX_ORG"):
+        monkeypatch.delenv(var, raising=False)
+
+
+# ── 1. the reapers and the VM idle stop, once for the tier ────────────────────
+
+
+class _Scheduler:
+    def __init__(self) -> None:
+        self.jobs: list[str] = []
+        self.started = False
+
+    def add_job(self, _func: Any, **kwargs: Any) -> None:
+        self.jobs.append(kwargs["id"])
+
+    def start(self) -> None:
+        self.started = True
+
+
+@pytest.fixture
+def scheduler(monkeypatch):
+    from provisa import sandbox_wake
+    from provisa.api.app import state
+
+    made = _Scheduler()
+    monkeypatch.setattr("provisa.scheduler.jobs.new_scheduler", lambda _holders: made)
+    monkeypatch.setattr(app_startup, "_scheduler_holders", lambda _state: None)
+    monkeypatch.setattr(state, "_scheduler", getattr(state, "_scheduler", None), raising=False)
+    monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", "sandbox-vm")
+    monkeypatch.setenv("PROVISA_SANDBOX_IDLE_STOP_SECONDS", "900")
+    return made
+
+
+@pytest.mark.parametrize("org", [TEMPLATE_A, SANDBOX_A])
+def test_no_supervised_process_schedules_the_reaper_or_the_vm_idle_stop(
+    monkeypatch, scheduler, org
+):
+    _supervised(monkeypatch, org)
+    app_startup._start_scheduler(logging.getLogger(__name__))
+    assert scheduler.started
+    assert "sandbox_reap" not in scheduler.jobs
+    assert "sandbox_vm_idle_stop" not in scheduler.jobs
+    assert "sandbox_late_templates" in scheduler.jobs  # its own template's, as before
+
+
+def test_the_one_tier_process_schedules_the_reaper_and_the_vm_idle_stop(monkeypatch, scheduler):
+    _one_process(monkeypatch)
+    app_startup._start_scheduler(logging.getLogger(__name__))
+    assert scheduler.started
+    assert {"sandbox_reap", "sandbox_vm_idle_stop"} <= set(scheduler.jobs)
+
+
+class _Rows:
+    def fetchone(self) -> None:
+        return None  # no record left: the folder and the org are still removed
+
+
+class _Conn:
+    async def __aenter__(self) -> "_Conn":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> bool:
+        return False
+
+    async def execute_core(self, _statement: Any) -> _Rows:
+        return _Rows()
+
+
+class _Pool:
+    def acquire(self) -> _Conn:
+        return _Conn()
+
+
+@pytest.fixture
+def reaping(monkeypatch, tmp_path):
+    """Reaping SANDBOX_A, each step recorded with whether its folder was still there."""
+    from provisa.core import model_change, org_files
+
+    folder = tmp_path / "orgs" / SANDBOX_A
+    folder.mkdir(parents=True)
+    (folder / "store.duckdb").write_bytes(b"")
+    steps: list[tuple[str, bool]] = []
+
+    async def _stop(org_id: str) -> None:
+        steps.append((f"process of {org_id} stopped", folder.exists()))
+
+    async def _destroy(org_id: str) -> None:
+        steps.append((f"org {org_id} destroyed", folder.exists()))
+
+    @contextlib.asynccontextmanager
+    async def _scope(_what: str):
+        yield
+
+    monkeypatch.setattr(sandbox_process, "stop", _stop)
+    monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: _Pool())
+    monkeypatch.setattr("provisa.api.admin.orgs_router.destroy_org", _destroy)
+    monkeypatch.setattr(model_change, "scope", _scope)
+    monkeypatch.setattr(org_files, "folder", lambda org_id: tmp_path / "orgs" / org_id)
+    monkeypatch.setattr("provisa.security.sandbox_egress.forget", lambda _org: None)
+    return steps, folder
+
+
+async def test_reaping_a_supervised_sandbox_stops_its_process_before_its_folder_goes(
+    monkeypatch, reaping
+):
+    steps, folder = reaping
+    _supervised(monkeypatch, TEMPLATE_A)
+    await demo_sandbox.reap(SANDBOX_A)
+    assert steps == [
+        (f"process of {SANDBOX_A} stopped", True),
+        (f"org {SANDBOX_A} destroyed", True),
+    ]
+    assert not folder.exists()
+
+
+async def test_reaping_in_the_one_tier_process_stops_no_process(monkeypatch, reaping):
+    steps, folder = reaping
+    _one_process(monkeypatch)
+    await demo_sandbox.reap(SANDBOX_A)
+    assert steps == [(f"org {SANDBOX_A} destroyed", True)]
+    assert not folder.exists()
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _free_ports(count: int) -> range:
+    import socket
+
+    # Each test process from its own start: two xdist workers probing one range race for it.
+    for first in range(43000 + (os.getpid() % 1000) * 8, 60000, count):
+        sockets = []
+        try:
+            for port in range(first, first + count):
+                sock = socket.socket()
+                sock.bind(("127.0.0.1", port))
+                sockets.append(sock)
+        except OSError:
+            continue
+        finally:
+            for sock in sockets:
+                sock.close()
+        return range(first, first + count)
+    raise RuntimeError("no free port range")
+
+
+async def _probe(port: int) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            return (await client.get(f"http://127.0.0.1:{port}/live")).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+@pytest.fixture
+async def supervisor(tmp_path):
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD)
+    clock = _Clock()
+    made = Supervisor(
+        lambda _org, port: [sys.executable, str(script), str(port)],
+        _free_ports(5),
+        _probe,
+        admit=lambda _org: None,
+        max_children=5,
+        ready_timeout_s=20.0,
+        env=dict(os.environ),
+        clock=clock,
+    )
+    made.clock = clock  # type: ignore[attr-defined]
+    try:
+        yield made
+    finally:
+        await made.stop_all()
+
+
+async def test_a_sandbox_process_idle_past_the_limit_is_stopped_by_the_supervisor(supervisor):
+    clock = supervisor.clock
+    for org in (TEMPLATE_A, SANDBOX_A, SANDBOX_B):
+        await supervisor.ensure(org)
+    clock.now += 3000
+    supervisor.note_use(SANDBOX_A)  # a request reached it
+    clock.now += 700
+    assert await supervisor.stop_idle(3600) == [SANDBOX_B]
+    # A template's process is kept: a sandbox's open starts from it.
+    assert set(supervisor.routes()) == {TEMPLATE_A, SANDBOX_A}
+    assert supervisor.last_used() == datetime.fromtimestamp(clock.now - 700, UTC)
+
+
+async def test_the_supervisors_surface_counts_a_request_as_use(supervisor):
+    from provisa.sandbox_supervisor import build_app
+
+    clock = supervisor.clock
+    await supervisor.ensure(SANDBOX_A)
+    await supervisor.ensure(SANDBOX_B)
+    clock.now += 4000
+    transport = httpx.ASGITransport(app=build_app(supervisor))
+    async with httpx.AsyncClient(transport=transport, base_url="http://supervisor") as client:
+        assert (await client.put(f"/children/{SANDBOX_A}")).status_code == 200
+    assert await supervisor.stop_idle(3600) == [SANDBOX_B]
+    assert supervisor.last_used() == datetime.fromtimestamp(clock.now, UTC)
+
+
+async def test_the_tiers_once_only_work_runs_in_one_designated_process(supervisor):
+    for org in (TEMPLATE_B, SANDBOX_A, TEMPLATE_A):
+        await supervisor.ensure(org)
+    supervisor.note_use(SANDBOX_A)
+    ports = supervisor.ports()
+    posted: list[tuple[int, dict]] = []
+
+    async def _housekeep(port: int, body: dict) -> dict:
+        posted.append((port, body))
+        return {"reaped": []}
+
+    busy = {"now": False}
+    keeping = sandbox_supervisor.Housekeeping(
+        supervisor, idle_s=lambda: 3600.0, busy=lambda: busy["now"], housekeep=_housekeep
+    )
+    await keeping.step()
+    busy["now"] = True
+    await keeping.step()
+    used = supervisor.last_used().isoformat()
+    # The first ready template's process, once a pass; no other child.
+    assert posted == [
+        (ports[TEMPLATE_A], {"last_used": used, "busy": False}),
+        (ports[TEMPLATE_A], {"last_used": used, "busy": True}),
+    ]
+    await supervisor.stop(TEMPLATE_A)
+    await keeping.step()
+    assert posted[-1][0] == ports[TEMPLATE_B]
+
+
+async def test_with_no_template_process_ready_nothing_is_designated(supervisor):
+    await supervisor.ensure(SANDBOX_A)
+
+    async def _housekeep(port: int, body: dict) -> dict:
+        raise AssertionError("a sandbox's own process is never designated")
+
+    keeping = sandbox_supervisor.Housekeeping(
+        supervisor, idle_s=lambda: 3600.0, busy=lambda: False, housekeep=_housekeep
+    )
+    assert await keeping.step() is None
+
+
+def test_the_templates_order_says_when_the_tier_is_at_work():
+    from provisa.sandbox_template_order import TemplateOrder
+
+    async def _never(*_args: Any) -> Any:
+        raise AssertionError("not called")
+
+    demos = [SimpleNamespace(name="churn", order=None)]
+    order = TemplateOrder(
+        demos=lambda: demos,
+        children=dict,
+        start=_never,
+        stop=_never,
+        grant=_never,
+        report=_never,
+        at_once=1,
+    )
+    assert not order.busy()
+    order._take_published()
+    assert order.busy()  # waiting for its turn
+
+
+def _child_app() -> FastAPI:
+    app = FastAPI()
+    app.include_router(sandbox_process.router)
+
+    @app.exception_handler(ApiError)
+    async def _refused(_request: Any, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            {"detail": exc.detail, "code": exc.code, "params": exc.params},
+            status_code=exc.status_code,
+        )
+
+    return app
+
+
+async def _post_housekeep(body: dict, key: str = KEY) -> httpx.Response:
+    transport = httpx.ASGITransport(app=_child_app(), raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://child") as client:
+        return await client.post(
+            sandbox_process.HOUSEKEEP_PATH, json=body, headers={sandbox_process.KEY_HEADER: key}
+        )
+
+
+@pytest.fixture
+def housekeeper(monkeypatch):
+    from provisa import sandbox_wake
+
+    done: list[Any] = []
+
+    async def _of_another_release() -> list[str]:
+        done.append("release")
+        return [SANDBOX_B]
+
+    async def _expired() -> list[str]:
+        done.append("expired")
+        return [SANDBOX_A]
+
+    async def _stop_vm(since: datetime) -> None:
+        done.append(("vm idle since", since))
+
+    monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
+    monkeypatch.setattr(demo_sandbox, "reap_expired", _expired)
+    monkeypatch.setattr("provisa.scheduler.jobs.stop_idle_sandbox_vm", _stop_vm)
+    monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", "sandbox-vm")
+    return done
+
+
+async def test_the_designated_process_reaps_and_counts_the_vm_idle_from_the_supervisors_use(
+    monkeypatch, housekeeper
+):
+    _supervised(monkeypatch, TEMPLATE_A)
+    used = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+    answer = await _post_housekeep({"last_used": used.isoformat(), "busy": False})
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
+    assert housekeeper == ["release", "expired", ("vm idle since", used)]
+
+    housekeeper.clear()
+    before = datetime.now(UTC)
+    answer = await _post_housekeep({"last_used": used.isoformat(), "busy": True})
+    assert answer.status_code == 200, answer.text
+    # Templates being prepared: the tier is in use now.
+    assert housekeeper[-1][1] >= before
+
+
+async def test_the_housekeeping_route_is_refused_without_the_key_or_outside_a_template(
+    monkeypatch, housekeeper
+):
+    body = {"last_used": datetime.now(UTC).isoformat(), "busy": False}
+    _supervised(monkeypatch, TEMPLATE_A)
+    assert (await _post_housekeep(body, key="not-the-key")).status_code == 404
+    _supervised(monkeypatch, SANDBOX_A)
+    refused = await _post_housekeep(body)
+    assert refused.status_code == 421
+    assert refused.json()["code"] == "sandbox.wrong_process"
+    _one_process(monkeypatch)
+    assert (await _post_housekeep(body)).status_code == 404
+    assert housekeeper == []
+
+
+# ── 2. the demos' bundles and models, each template's process its own demo's ──
+
+
+@pytest.fixture
+def demos(monkeypatch, tmp_path):
+    """Three published demos: churn reads no bundle and embeds nothing, files reads through the
+    file connector and embeds with one model, weblogs reads jira and embeds with another."""
+    published = {}
+    for name, source, model in (
+        ("churn", "postgresql", None),
+        ("files", "files", "files-minilm"),
+        ("weblogs", "jira", "weblogs-mpnet"),
+    ):
+        directory = tmp_path / name
+        directory.mkdir()
+        models = (
+            []
+            if model is None
+            else [{"id": model, "provider": "huggingface", "model": f"x/{model}", "dimensions": 8}]
+        )
+        (directory / "config.yaml").write_text(json.dumps({"vector_models": models}))
+        published[name] = SimpleNamespace(
+            name=name,
+            order=None,
+            directory=directory,
+            stores_ready=True,
+            template_org=f"sbxtpl{name}",
+            source=source,
+        )
+    monkeypatch.setattr(demo_templates, "published_demos", lambda: published)
+    monkeypatch.setattr(
+        demo_templates,
+        "template_seed",
+        lambda org: SimpleNamespace(
+            sources=[SimpleNamespace(type=published[org[len("sbxtpl") :]].source)]
+        ),
+    )
+    monkeypatch.setattr(
+        "provisa.runtime_deps.pgwire_bundles.connector_release", lambda _connector: "1.0.0"
+    )
+    return published
+
+
+def _prefetched() -> tuple[list[str], list[str]]:
+    return (
+        [spec.artifact_name for spec in demo_templates.connector_bundles()],
+        [model.id for model in demo_templates.embedding_models()],
+    )
+
+
+def test_a_template_process_prefetches_its_own_demos_bundles_and_models_only(monkeypatch, demos):
+    _supervised(monkeypatch, "sbxtplweblogs")
+    assert _prefetched() == (["pgwire-jira"], ["weblogs-mpnet"])
+
+
+def test_a_visitor_sandbox_process_prefetches_nothing(monkeypatch, demos):
+    _supervised(monkeypatch, SANDBOX_A)
+    assert _prefetched() == ([], [])
+
+
+def test_the_one_tier_process_prefetches_every_demos(monkeypatch, demos):
+    _one_process(monkeypatch)
+    assert _prefetched() == (["pgwire-file", "pgwire-jira"], ["files-minilm", "weblogs-mpnet"])
+
+
+@pytest.fixture
+def startup(monkeypatch):
+    """The tier's startup seeding, each thread and reap it started recorded, nothing run."""
+    from provisa.api.app import state
+
+    done: list[str] = []
+
+    class _Thread:
+        def __init__(self, *, target: Any, daemon: bool, name: str) -> None:
+            self.name = name
+
+        def start(self) -> None:
+            done.append(self.name)
+
+    async def _of_another_release() -> list[str]:
+        done.append("reaped at start")
+        return []
+
+    async def _templates(_db: Any) -> dict:
+        return {}
+
+    monkeypatch.setattr("threading.Thread", _Thread)
+    monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
+    monkeypatch.setattr(demo_templates, "ensure_demo_templates", _templates)
+    monkeypatch.setattr(state, "admin_db", object(), raising=False)
+    return done
+
+
+async def test_a_visitor_sandbox_process_starts_no_prefetch_and_reaps_nothing(
+    monkeypatch, demos, startup
+):
+    _supervised(monkeypatch, SANDBOX_A)
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    assert startup == []
+
+
+async def test_a_template_process_prefetches_and_leaves_the_reaping_to_the_designated_one(
+    monkeypatch, demos, startup
+):
+    _supervised(monkeypatch, "sbxtplfiles")
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    assert startup == ["demo-connector-bundles", "demo-embedding-models"]
+
+
+async def test_the_one_tier_process_prefetches_and_reaps_at_its_start(monkeypatch, demos, startup):
+    _one_process(monkeypatch)
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    assert startup == ["demo-connector-bundles", "demo-embedding-models", "reaped at start"]
+
+
+# ── 3. the supervisor reads the settings page's values ─────────────────────────
+
+
+@pytest.fixture
+def platform(monkeypatch, tmp_path):
+    """A platform control plane holding ``sandbox.template_builds_at_once`` as set on the
+    settings page; the process's settings binding restored after."""
+    from provisa.core.schema_admin import config_stamp, deployment_settings as table, metadata
+
+    url = f"sqlite:///{tmp_path / 'platform.db'}"
+    engine = create_engine(url)
+    metadata.create_all(engine, tables=[table, config_stamp])
+    with engine.begin() as conn:
+        conn.execute(insert(config_stamp).values(kind="settings", stamp=1))
+        conn.execute(
+            insert(table).values(
+                key="sandbox.template_builds_at_once", value="5", updated_by="operator"
+            )
+        )
+        conn.execute(insert(table).values(key="sandbox.idle_ttl", value="900", updated_by="op"))
+    engine.dispose()
+    monkeypatch.setattr(deployment_settings, "_db", None)
+    monkeypatch.setattr(deployment_settings, "_held", None)
+    monkeypatch.setattr(settings_registry, "_frozen", None)
+    # What the supervisor was started with, under what the settings page stored.
+    monkeypatch.setenv("PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE", "2")
+    monkeypatch.delenv("PROVISA_SANDBOX_IDLE_TTL", raising=False)
+    monkeypatch.delenv(settings_registry.IGNORE_STORED_ENV, raising=False)
+    return url
+
+
+def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings_page_says(
+    monkeypatch, platform
+):
+    from provisa import sandbox_supervisor
+
+    monkeypatch.setattr(
+        "provisa.core.config_loader.load_control_plane",
+        lambda _path: SimpleNamespace(resolved_platform_url=lambda: platform),
+    )
+    monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "47000-47003")
+    monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "4")
+    seen: dict[str, Any] = {}
+    build = sandbox_supervisor.build_app
+
+    def _build(supervisor, order=None, keeping=None):
+        seen["at_once"] = order._at_once
+        seen["keeping"] = keeping
+        return build(supervisor, order, keeping)
+
+    monkeypatch.setattr(sandbox_supervisor, "build_app", _build)
+    sandbox_supervisor.deployment_app()
+    assert seen["at_once"] == 5
+    assert seen["keeping"] is not None
+
+
+def test_the_supervisor_reads_the_idle_limit_as_stored_at_each_pass(platform):
+    from sqlalchemy import update
+
+    from provisa import sandbox_supervisor
+    from provisa.core.schema_admin import config_stamp, deployment_settings as table
+
+    sandbox_supervisor.bind_stored_settings(platform)
+    assert sandbox_supervisor._stored_idle_ttl() == 900.0
+    engine = create_engine(platform)
+    with engine.begin() as conn:
+        conn.execute(update(table).where(table.c.key == "sandbox.idle_ttl").values(value="1200"))
+        conn.execute(update(config_stamp).values(stamp=2))
+    engine.dispose()
+    assert sandbox_supervisor._stored_idle_ttl() == 1200.0

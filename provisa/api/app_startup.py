@@ -750,18 +750,24 @@ def _start_scheduler(_log: logging.Logger) -> None:
         if serves_sandboxes():
             # REQ-2006: the sandbox tier's scheduler holds its sandboxes' and templates' own jobs
             # (each org's, wired when its runtime is built) and the sandbox reaper -- nothing of
-            # the deployment's, which the deployment's API runs.
+            # the deployment's, which the deployment's API runs. Under process-per-sandbox the
+            # reaper and the VM idle stop run once for the tier, in the process its supervisor
+            # designates (sandbox_supervisor.Housekeeping), and in no child's scheduler.
+            from provisa.api.sandbox_process import supervised
+
+            once_for_the_tier = not supervised()
             from provisa.scheduler.jobs import reap_demo_sandboxes
 
-            scheduler.add_job(
-                reap_demo_sandboxes,
-                trigger=cron_trigger("* * * * *"),
-                id="sandbox_reap",
-                name="sandboxes:reap_idle",
-                replace_existing=True,
-                max_instances=1,
-                coalesce=True,
-            )
+            if once_for_the_tier:
+                scheduler.add_job(
+                    reap_demo_sandboxes,
+                    trigger=cron_trigger("* * * * *"),
+                    id="sandbox_reap",
+                    name="sandboxes:reap_idle",
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                )
             from provisa.scheduler.jobs import queue_late_demo_templates
 
             # REQ-2049: a bundle the node marks ready after the start has its template built.
@@ -789,7 +795,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
             )
             from provisa import sandbox_wake
 
-            if sandbox_wake.SANDBOX_INSTANCE is not None:
+            if sandbox_wake.SANDBOX_INSTANCE is not None and once_for_the_tier:
                 # REQ-2006: a tier on a VM of its own stops that VM when no sandbox is used.
                 from datetime import UTC, datetime
 
@@ -951,25 +957,32 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
     from provisa.api.demo_templates import (
         ensure_demo_templates,
         load_embedding_models,
+        own_demos,
         prefetch_connector_bundles,
     )
+    from provisa.api.sandbox_process import supervised
 
     if state.admin_db is None:
         raise RuntimeError("The demo templates need the control-plane registry, which is not bound")
-    # The demos' connector bundles are fetched beside the template builds, on a thread of their
-    # own: hundreds of megabytes that no request should wait for.
-    threading.Thread(
-        target=prefetch_connector_bundles, daemon=True, name="demo-connector-bundles"
-    ).start()
-    # Their embedding models likewise: importing and loading one outlasted a search's timeout.
-    threading.Thread(
-        target=load_embedding_models, daemon=True, name="demo-embedding-models"
-    ).start()
-    # A release changed since the tier last started: its visitors' sandboxes have the old schema.
-    from provisa.api.demo_sandbox import reap_visitors_of_another_release
+    # Each of this process's own demos (REQ-2006, amended 2026-11-30): every demo in a process
+    # serving the tier, a template's process its own demo's, a visitor sandbox's none.
+    if own_demos():
+        # The demos' connector bundles are fetched beside the template builds, on a thread of
+        # their own: hundreds of megabytes that no request should wait for.
+        threading.Thread(
+            target=prefetch_connector_bundles, daemon=True, name="demo-connector-bundles"
+        ).start()
+        # Their embedding models likewise: importing and loading one outlasted a search's timeout.
+        threading.Thread(
+            target=load_embedding_models, daemon=True, name="demo-embedding-models"
+        ).start()
+    if not supervised():
+        # A release changed since the tier last started: its visitors' sandboxes have the old
+        # schema. Under a supervisor its designated process does this (demo_sandbox.housekeep).
+        from provisa.api.demo_sandbox import reap_visitors_of_another_release
 
-    for org_id in await reap_visitors_of_another_release():
-        _log.info("demo sandbox %s reaped: opened under an earlier release", org_id)
+        for org_id in await reap_visitors_of_another_release():
+            _log.info("demo sandbox %s reaped: opened under an earlier release", org_id)
     for demo, outcome in (await ensure_demo_templates(state.admin_db)).items():
         _log.info("demo template %s: %s", demo, outcome)
 

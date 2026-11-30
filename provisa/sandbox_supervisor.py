@@ -29,6 +29,15 @@ that one process.
 - **Templates.** The demos' templates are prepared in the tier's order,
   ``sandbox.template_builds_at_once`` at a time, each by its own process, which this supervisor
   starts when its turn comes (provisa/sandbox_template_order.py).
+- **Idle.** A sandbox's process no request has asked for (``PUT /children/<org>``) for
+  ``sandbox.idle_ttl`` seconds is stopped; a template's is kept, a sandbox's open starts from it.
+- **Once for the tier.** The work a single tier process did once -- reaping the sandboxes past
+  their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
+  a minute in one process the supervisor designates (the first ready template's), given the
+  supervisor's last use of any child (:class:`Housekeeping`); no other child runs it.
+- **Settings.** It reads the operator's stored settings from the tier's control plane, read-only
+  (:func:`bind_stored_settings`): ``sandbox.template_builds_at_once`` and ``sandbox.idle_ttl`` as
+  set on the settings page.
 - **Memory.** Each child is a full API process: about 350-450 MB RSS idle with one org's runtime
   built, a template's more while it lands. ``PROVISA_SANDBOX_MAX_PROCESSES`` bounds how many run at
   once; past it a call is refused (503), as an open past ``sandbox.max_concurrent`` is.
@@ -54,6 +63,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from datetime import UTC, datetime
+
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_sandbox_tier_org, is_template_org
 from provisa.sandbox_template_order import TemplateOrder
 
@@ -73,6 +84,10 @@ STOP_GRACE_S = 20.0
 #: supervisor at its start and given to every child it starts, so no request from outside the
 #: sandbox machine carries it.
 OPEN_KEY_ENV = "PROVISA_SANDBOX_OPEN_KEY"
+
+#: How often the tier's once-only work runs in its designated process (:class:`Housekeeping`): the
+#: cadence of the single tier process's reaper and VM idle stop jobs.
+HOUSEKEEP_S = 60.0
 
 #: The child command for ``port``: argv, without the interpreter's environment.
 Command = Callable[[str, int], Sequence[str]]
@@ -103,6 +118,9 @@ class Child:
     #: The last exit code, once it has exited unasked.
     exit_code: int | None = None
     monitor: asyncio.Task | None = None
+    #: When it was last asked for from outside the supervisor (``PUT /children/<org>``), or
+    #: started: wall-clock seconds.
+    used_at: float = 0.0
 
     @property
     def pid(self) -> int | None:
@@ -122,6 +140,7 @@ class Supervisor:
         max_children: int,
         ready_timeout_s: float = READY_TIMEOUT_S,
         env: dict[str, str] | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         if max_children > len(ports):
             raise ValueError(
@@ -137,6 +156,9 @@ class Supervisor:
         self._env[OPEN_KEY_ENV] = secrets.token_urlsafe(32)
         self._children: dict[str, Child] = {}
         self._lock = asyncio.Lock()
+        self._clock = clock
+        #: When any child was last asked for, or this supervisor started: wall-clock seconds.
+        self._used_at = clock()
 
     @property
     def key(self) -> str:
@@ -174,11 +196,46 @@ class Supervisor:
                     )
                 taken = {c.port for c in self._children.values()}
                 port = next(p for p in self._ports if p not in taken)
-                child = Child(org=org, port=port)
+                child = Child(org=org, port=port, used_at=self._clock())
                 self._children[org] = child
                 await self._spawn(child)
         await self._wait_ready(child)
         return child
+
+    def note_use(self, org: str) -> None:
+        """A request from outside the supervisor asked for ``org``'s child: a visitor's request
+        through the UI server, or an open in a template's process starting its sandbox's."""
+        now = self._clock()
+        self._used_at = now
+        child = self._children.get(org)
+        if child is not None:
+            child.used_at = now
+
+    def last_used(self) -> datetime:
+        """When any child was last asked for, or this supervisor started."""
+        return datetime.fromtimestamp(self._used_at, UTC)
+
+    async def stop_idle(self, idle_s: float) -> list[str]:
+        """Stop each sandbox's process not asked for in ``idle_s`` seconds; those stopped. A
+        template's is kept: a sandbox's open starts from it."""
+        now = self._clock()
+        idle = [
+            org
+            for org, child in self._children.items()
+            if not is_template_org(org) and now - child.used_at >= idle_s
+        ]
+        stopped = [org for org in idle if await self.stop(org)]
+        for org in stopped:
+            log.warning("sandbox process for %s idle for %ds; stopped", org, int(idle_s))
+        return stopped
+
+    def housekeeper(self) -> int | None:
+        """The port of the process designated for the tier's once-only work: the first ready
+        template's, by org; None while no template's is ready."""
+        ready = sorted(
+            org for org, c in self._children.items() if is_template_org(org) and c.ready.is_set()
+        )
+        return None if not ready else self._children[ready[0]].port
 
     async def stop(self, org: str) -> bool:
         """Stop ``org``'s child; whether it had one."""
@@ -281,6 +338,46 @@ async def _terminate(process: asyncio.subprocess.Process | None) -> None:
         await process.wait()
 
 
+class Housekeeping:
+    """The tier's once-only work under process-per-sandbox: each pass stops the sandboxes'
+    processes idle past ``idle_s()``, then has the designated process (:meth:`Supervisor.housekeeper`)
+    reap the sandboxes past their expiry or of an earlier release and suspend the VM when the tier
+    is idle, given when any child was last asked for and whether templates are being prepared."""
+
+    def __init__(
+        self,
+        supervisor: Supervisor,
+        *,
+        idle_s: Callable[[], float],
+        busy: Callable[[], bool],
+        housekeep: Callable[[int, dict], Awaitable[dict]],
+    ) -> None:
+        """``idle_s``: the sandbox idle limit, read at each pass. ``busy``: whether templates are
+        being prepared or wait to be. ``housekeep``: post the pass's body to the process on a port."""
+        self._supervisor = supervisor
+        self._idle_s = idle_s
+        self._busy = busy
+        self._housekeep = housekeep
+
+    async def step(self) -> dict | None:
+        """One pass; the designated process's answer, None when no process is designated."""
+        await self._supervisor.stop_idle(self._idle_s())
+        port = self._supervisor.housekeeper()
+        if port is None:
+            log.warning("no demo template's process is ready; the tier's reaper waits for one")
+            return None
+        body = {"last_used": self._supervisor.last_used().isoformat(), "busy": self._busy()}
+        return await self._housekeep(port, body)
+
+    async def run(self, every_s: float = HOUSEKEEP_S) -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            try:
+                await self.step()
+            except Exception:  # allow-ble: one failed pass (a child restarting, the control plane away) is logged with its cause and the next pass runs it again, as the single tier process's scheduled jobs did
+                log.exception("the sandbox tier's housekeeping pass failed")
+
+
 # ── the deployment's supervisor ───────────────────────────────────────────────
 
 
@@ -350,12 +447,16 @@ def admit_org(org: str) -> str | None:
     return None if is_minted_sandbox(org) else f"Org {org!r} is not a demo sandbox's id"
 
 
-async def _template_call(method: str, port: int, path: str, key: str) -> dict:
+async def _template_call(
+    method: str, port: int, path: str, key: str, body: dict | None = None, timeout: float = 10.0
+) -> dict:
     """``method`` ``path`` of the template process on ``port``, with the children's key."""
     from provisa.api.sandbox_process import KEY_HEADER
 
-    async with httpx.AsyncClient(verify=child_verify(), timeout=10.0) as client:
-        answer = await client.request(method, f"{child_url(port)}{path}", headers={KEY_HEADER: key})
+    async with httpx.AsyncClient(verify=child_verify(), timeout=timeout) as client:
+        answer = await client.request(
+            method, f"{child_url(port)}{path}", headers={KEY_HEADER: key}, json=body
+        )
     answer.raise_for_status()
     return answer.json()
 
@@ -386,9 +487,47 @@ def template_order(supervisor: Supervisor, at_once: int) -> TemplateOrder:
     )
 
 
-def build_app(supervisor: Supervisor, order: TemplateOrder | None = None) -> Starlette:
+def housekeeping(supervisor: Supervisor, order: TemplateOrder) -> Housekeeping:
+    """The tier's once-only work, in the process ``supervisor`` designates, with the sandbox idle
+    limit as stored (:func:`bind_stored_settings`)."""
+    from provisa.api.sandbox_process import HOUSEKEEP_PATH
+
+    async def _post(port: int, body: dict) -> dict:
+        # A pass reaps sandboxes one by one: longer than a report's call.
+        return await _template_call(
+            "POST", port, HOUSEKEEP_PATH, supervisor.key, body, timeout=HOUSEKEEP_S * 5
+        )
+
+    return Housekeeping(supervisor, idle_s=_stored_idle_ttl, busy=order.busy, housekeep=_post)
+
+
+def bind_stored_settings(platform_url: str) -> None:
+    """Read the operator's stored settings (the settings page's) from the tier's platform
+    control plane at ``platform_url``, as every other process of the deployment does
+    (provisa/core/deployment_settings.py). Read-only: the supervisor stores nothing."""
+    from provisa.core import deployment_settings
+    from provisa.core.database import Database, create_engine_from_url
+
+    engine = create_engine_from_url(platform_url, pool_size=1, max_overflow=0)
+    deployment_settings.bind(Database(engine, name="platform"))
+
+
+def _stored_idle_ttl() -> float:
+    """``sandbox.idle_ttl`` as stored now: a live setting, its rows read again at each pass."""
+    from provisa.core import deployment_settings, settings_registry
+
+    deployment_settings.reload()
+    return float(settings_registry.value("sandbox.idle_ttl"))
+
+
+def build_app(
+    supervisor: Supervisor,
+    order: TemplateOrder | None = None,
+    keeping: Housekeeping | None = None,
+) -> Starlette:
     """The supervisor's HTTP surface, for the UI server and the tier's own processes; with
-    ``order``, the templates' preparation in that order (run for the app's life)."""
+    ``order``, the templates' preparation in that order, and with ``keeping``, the tier's
+    once-only work (each run for the app's life)."""
 
     async def live(_request: Request) -> Response:
         return JSONResponse({"status": "ok"})
@@ -404,6 +543,7 @@ def build_app(supervisor: Supervisor, order: TemplateOrder | None = None) -> Sta
             order.prefer(org[len(TEMPLATE_PREFIX) :])
         try:
             child = await supervisor.ensure(org)
+            supervisor.note_use(org)
         except SupervisorError as exc:
             return JSONResponse(
                 {"detail": str(exc), "code": exc.code, "params": {"org": org}},
@@ -417,14 +557,18 @@ def build_app(supervisor: Supervisor, order: TemplateOrder | None = None) -> Sta
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-        preparing = None if order is None else asyncio.create_task(order.run())
-        if preparing is not None:
-            preparing.add_done_callback(_order_ended)
+        running = []
+        if order is not None:
+            running.append(asyncio.create_task(order.run(), name="the demo templates' order"))
+        if keeping is not None:
+            running.append(asyncio.create_task(keeping.run(), name="the tier's housekeeping"))
+        for task in running:
+            task.add_done_callback(_order_ended)
         yield
-        if preparing is not None:
-            preparing.cancel()
+        for task in running:
+            task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await preparing
+                await task
         await supervisor.stop_all()
 
     return Starlette(
@@ -439,16 +583,22 @@ def build_app(supervisor: Supervisor, order: TemplateOrder | None = None) -> Sta
 
 
 def _order_ended(task: asyncio.Task) -> None:
-    """The templates' order stops only with the supervisor: anything else is said, with why."""
+    """The templates' order and the housekeeping stop only with the supervisor: anything else is
+    said, with why."""
     if not task.cancelled() and task.exception() is not None:
-        log.error("the demo templates' order stopped", exc_info=task.exception())
+        log.error("%s stopped", task.get_name(), exc_info=task.exception())
 
 
 def deployment_app() -> Starlette:
     """The sandbox machine's supervisor, from its environment: ``uvicorn
     provisa.sandbox_supervisor:deployment_app --factory``."""
     from provisa.core import settings_registry
+    from provisa.core.config_loader import load_control_plane
+    from provisa.core.config_location import config_path_str
 
+    # The settings page's values, as the tier's processes read them (REQ-1913: every operator
+    # setting is honoured from its UI).
+    bind_stored_settings(load_control_plane(config_path_str()).resolved_platform_url())
     supervisor = Supervisor(
         uvicorn_command,
         _ports_from_env(),
@@ -457,4 +607,5 @@ def deployment_app() -> Starlette:
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
     )
     at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
-    return build_app(supervisor, template_order(supervisor, at_once))
+    order = template_order(supervisor, at_once)
+    return build_app(supervisor, order, housekeeping(supervisor, order))
