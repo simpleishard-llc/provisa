@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,9 +128,31 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+#: The status release-assets.githubusercontent.com answers a signed URL whose ``jwt`` has expired.
+EXPIRED_REDIRECT = 618
+
+#: Requests of a release asset's github.com URL before an expired signed redirect stops the
+#: download. A bounded retry, justified by the cause being on GitHub's side (measured 2026-11-30):
+#: github.com's edge caches the 302 of ``/releases/download/...`` (the Date header and the ``jwt``
+#: stay frozen across requests with distinct x-github-request-ids, and a query string does not
+#: bypass it). The ``jwt`` of a small asset (the 102-byte ``.sha256``) lives 300 s (exp = nbf + 300;
+#: the 19 MB archive's lives 1800 s), and an edge shard left idle hands out its old entry once
+#: before refreshing: a probe got a redirect cached 637 s earlier, expired 337 s before it was
+#: sent, and the very next request a fresh one. CI runs 46512707649 and 46524079040 failed 2 s
+#: into the step, on runners with synced clocks, and the coordinator's clock is NTP-synchronized,
+#: so no client clock is involved: the asset host checks the token against its own time.
+EXPIRED_REDIRECT_ATTEMPTS = 3
+
+
 def _download(url: str, dest: Path) -> None:
-    with urllib.request.urlopen(url, timeout=120) as response, dest.open("wb") as out:
-        shutil.copyfileobj(response, out)
+    for attempt in range(1, EXPIRED_REDIRECT_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, dest.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            return
+        except urllib.error.HTTPError as error:
+            if error.code != EXPIRED_REDIRECT or attempt == EXPIRED_REDIRECT_ATTEMPTS:
+                raise
 
 
 def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
