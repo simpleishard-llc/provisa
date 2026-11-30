@@ -18,14 +18,23 @@ under PyPI's 100 MB per-file limit. Provisa's stage command (`python -m provisa.
 fetches every part with `pip download` and lays the running platform's blobs out in the directory
 `PROVISA_DUCKDB_EXT_DIR` names; do not install this package.
 
-The core extensions (`postgres_scanner`, `httpfs`, `sqlite_scanner`,
+The core extensions (`httpfs`, `sqlite_scanner`,
 `iceberg`, `azure`, `delta`, and `avro`, which `iceberg` loads) come from third-party PyPI wheels, one per extension and platform
 (`duckdb-extension-*`). Each holds the official signed binary, and Provisa stages it beside this
 package's.
 
-This package carries what those wheels lack: `crypto` and the community extensions, assigned to the
-parts by `PARTS` in `collect.py`. A part past the limit, or a mirrored extension no part names, stops
-the build by name.
+This package carries what those wheels lack: `crypto`, the community extensions, and the extensions
+Provisa builds patched, assigned to the parts by `PARTS` in `collect.py`. A part past the limit, or a
+mirrored extension no part names, stops the build by name.
+
+Provisa builds `postgres_scanner` itself from duckdb-postgres at c0f5a3c0c4, the commit DuckDB v2.0.0
+pins (`postgres_scanner/pin.json`, `postgres_scanner/patches/`, `patched_extensions.py`), with
+upstream's fix for [duckdb/duckdb-postgres#674](https://github.com/duckdb/duckdb-postgres/issues/674)
+applied. That fix is [PR #676](https://github.com/duckdb/duckdb-postgres/pull/676), merged as
+a5b942295077 against DuckDB v2.0.1, backported here to the v2.0.0 commit. Without it, two scans of one
+attached catalog in a statement can run COPY on the transaction's connection at once and fail with
+"lost synchronization with server". The patch goes when a DuckDB release ships a duckdb-postgres
+commit that contains the fix. It is loaded with `LOAD postgres_scanner FROM provisa`.
 
 On DuckDB 2.0 the `crypto` extension is published by Query.Farm in its own extension repository
 (`query_farm`, prefix `https://duckdb-extensions.query.farm`), not in DuckDB's. It is mirrored here
