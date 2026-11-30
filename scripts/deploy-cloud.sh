@@ -1022,6 +1022,23 @@ ensure_coordinator() {
   exit 1
 }
 
+# The sandbox VM's VPC address, from the instance.
+sandbox_vm_ip() {
+  gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \
+    --project "$PROJECT" --format='value(networkInterfaces[0].networkIP)'
+}
+
+# REQ-2006 (amended 2026-11-30): the coordinator's UI server asks the sandbox VM's supervisor which
+# port serves a sandbox-tier org, and reaches that process at the VM's address
+# (provisa/ui_server.py). Written into the coordinator's provisa.env, which its compose's
+# provisa-ui reads (first-launch.sh), before the compose is rewritten: a node set up before the
+# supervisor has the single tier's PROVISA_SANDBOX_API_URL only. Without a sandbox VM the tier is
+# this node's, reached by service name (the compose's default), and nothing is written.
+push_sandbox_route_env() {
+  sandbox_on_own_vm || return 0
+  set_node_env PROVISA_SANDBOX_SUPERVISOR_URL "https://$(sandbox_vm_ip):8000"
+}
+
 deploy_sandbox_vm() {
   if ! sandbox_on_own_vm; then
     echo "== sandbox VM: none ($SANDBOX_NODE); the tier runs on $NODE"
@@ -1033,8 +1050,7 @@ deploy_sandbox_vm() {
     ensure_coordinator
   fi
   NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1 CONTAINERS=compose-provisa-sandbox-1
-  SANDBOX_PUBLISH="$(gcloud compute instances describe "$SANDBOX_NODE" --zone "$ZONE" \
-    --project "$PROJECT" --format='value(networkInterfaces[0].networkIP)'):8000"
+  SANDBOX_PUBLISH="$(sandbox_vm_ip):8000"
   local i state
   for i in $(seq 1 120); do
     # Empty while the VM boots and docker has not yet listed it.
@@ -1054,6 +1070,9 @@ deploy_sandbox_vm() {
   # A VM set up by a release from before the regions tier's warehouse node has no such variable.
   grep -qx PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH <<<"$(ssh_node "sudo cut -d= -f1 $ENV_FILE" | tr -d '\r')" \
     || set_node_env PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH "${SANDBOX_PUBLISH%:*}:8101"
+  # The supervisor's children's ports, on the VM's VPC address (first-launch.sh's provisa-sandbox):
+  # a VM set up before the supervisor has no such variable.
+  set_node_env PROVISA_SANDBOX_BIND_IP "${SANDBOX_PUBLISH%:*}"
   REGIONS_NODES_OVERLAY="  provisa-sandbox-regions-warehouse:
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
@@ -1090,13 +1109,13 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; push_overlay; build_ui; push_ui; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_api; build_deps; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_api; push_plugins; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_api; build_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_api; push_plugins; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_cfg; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_cfg; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1108,6 +1127,6 @@ case "$TARGET" in
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
 esac
 echo "== deployed $TARGET"

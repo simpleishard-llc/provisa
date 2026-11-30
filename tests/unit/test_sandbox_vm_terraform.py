@@ -66,7 +66,7 @@ def test_the_coordinator_hands_the_tier_over_only_when_asked():
     )
     for line in (
         "export COMPOSE_PROFILES=control",
-        'export PROVISA_SANDBOX_API_URL="https://${var.sandbox_internal_ip}:8000"',
+        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"',
         # REQ-2068: the regions sandbox tier's nodes, on the same VM.
         'export PROVISA_SANDBOX_REGIONS_NODES="us=https://${var.sandbox_internal_ip}:8100,'
         'warehouse=https://${var.sandbox_internal_ip}:8101"',

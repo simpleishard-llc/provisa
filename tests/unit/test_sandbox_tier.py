@@ -539,7 +539,9 @@ def test_a_cloud_deploy_reaches_the_sandbox_vm_too():
     plugins = deploy[deploy.index("push_plugins() {") :]
     assert 'CONTAINERS="$(node_containers)" push_commercial' in plugins[: plugins.index("\n}\n")]
     # The overlay publishes the tier on the VM's VPC address, read from the instance.
-    assert "value(networkInterfaces[0].networkIP)" in body and "SANDBOX_PUBLISH=" in body
+    assert 'SANDBOX_PUBLISH="$(sandbox_vm_ip):8000"' in body
+    vm_ip = deploy[deploy.index("sandbox_vm_ip() {") :]
+    assert "value(networkInterfaces[0].networkIP)" in vm_ip[: vm_ip.index("\n}\n")]
     assert '- "${SANDBOX_PUBLISH}:8000"' in deploy
     arms = re.findall(r"^  (api|cfg|all|patch)\)\n(?:\s*#.*\n)*\s*(.*);;$", deploy, re.M)
     for arm, steps in arms:

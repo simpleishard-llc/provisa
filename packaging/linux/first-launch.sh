@@ -985,22 +985,27 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
-  # REQ-2006: the sandbox tier. The demo sandboxes run on in-process DuckDB files, and exactly one
-  # process may open each, so they have a single-worker API of their own: the same image and
-  # settings as the API above, serving only the sandbox orgs (provisa/api/sandbox_tier.py). The
-  # UI server reaches it by PROVISA_SANDBOX_API_URL; it publishes no port. Its data directory
-  # holds the demo templates and the sandboxes' folders, and survives a container replacement.
+  # REQ-2006 (amended 2026-11-30): the sandbox tier. The demo sandboxes run on in-process DuckDB
+  # files, and exactly one process may open each, so each demo's template and each visitor's
+  # sandbox runs in a single-worker API process of its own (a child): the same image and settings
+  # as the API above, serving only its own org (provisa/api/sandbox_tier.py). The supervisor on
+  # 8000 (provisa/sandbox_supervisor.py) starts each on a port of PROVISA_SANDBOX_PORTS; the UI
+  # server asks it which port serves an org (PROVISA_SANDBOX_SUPERVISOR_URL) and reaches the child
+  # there directly. Its data directory holds the demo templates and the sandboxes' folders, and
+  # survives a container replacement.
   provisa-sandbox:
     profiles: ["sandbox"]
     restart: unless-stopped
     image: provisa/provisa:local
-    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ssl-certfile", "/app/certs/provisa.crt", "--ssl-keyfile", "/app/certs/provisa.key", "--timeout-keep-alive", "620", "--workers", "1"]
-    # On a sandbox VM the coordinator's UI server reaches this tier at the VM's VPC address
-    # (PROVISA_SANDBOX_PUBLISH=<address>:8000, terraform/gcp-saas/sandbox.tf). On a node running
-    # both profiles provisa holds host 8000 and the UI server reaches the tier by service name; a
-    # compose port cannot be left out by a variable, so there it is published on loopback only.
+    command: ["uvicorn", "provisa.sandbox_supervisor:deployment_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ssl-certfile", "/app/certs/provisa.crt", "--ssl-keyfile", "/app/certs/provisa.key", "--timeout-keep-alive", "620"]
+    # On a sandbox VM the coordinator's UI server reaches the supervisor and the children at the
+    # VM's VPC address (PROVISA_SANDBOX_PUBLISH=<address>:8000, PROVISA_SANDBOX_BIND_IP=<address>,
+    # terraform/gcp-saas/sandbox.tf). On a node running both profiles provisa holds host 8000 and
+    # the UI server reaches the tier by service name, its children's ports on the compose network;
+    # a compose port cannot be left out by a variable, so there both are published on loopback only.
     ports:
       - "\${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000"
+      - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18239:18200-18239"
     volumes:
       - ${CERT_DIR}:/app/certs:ro
       # A host directory, not a named volume: the node's demo stores sync
@@ -1009,6 +1014,19 @@ services:
     environment:
       <<: *provisa_env
       PROVISA_SANDBOX_TIER: "true"
+      # The supervisor's children: a port each of this range (published above), listening on the
+      # container's every address, with the deployment's certificate. As many as every demo the
+      # tier offers (PROVISA_DEMO_BUNDLES), whose template's process is kept, and
+      # sandbox.max_concurrent sandboxes, each in one of its own, need
+      # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
+      PROVISA_SANDBOX_PORTS: "18200-18239"
+      PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
+      PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
+      PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"
+      # Where a child reaches its supervisor: in this container. A template's process asks it for
+      # a sandbox's own (provisa/api/sandbox_process.py).
+      PROVISA_SANDBOX_SUPERVISOR_URL: "https://127.0.0.1:8000"
       PROVISA_DATA_DIR: /var/lib/provisa
       # REQ-862: its own trace records (each MV refresh's lineage among them) on the data volume,
       # where the engine reads them as "ops"."traces" and they survive a container replacement.
@@ -1172,8 +1190,9 @@ services:
       - ${CERT_DIR}:/app/certs:ro
     environment:
       PROVISA_API_URL: "https://provisa:8000"
-      # The sandbox tier: this node's, or a sandbox node's (https://<its address>:8000).
-      PROVISA_SANDBOX_API_URL: "\${PROVISA_SANDBOX_API_URL:-https://provisa-sandbox:8000}"
+      # The sandbox tier's supervisor: this node's, or a sandbox node's (https://<its address>:8000).
+      # Each template's and sandbox's process is reached at the supervisor's host, on its own port.
+      PROVISA_SANDBOX_SUPERVISOR_URL: "\${PROVISA_SANDBOX_SUPERVISOR_URL:-https://provisa-sandbox:8000}"
       # REQ-2068: the regions sandbox tier's nodes, by region, and the node each demo is served by.
       PROVISA_SANDBOX_REGIONS_NODES: "\${PROVISA_SANDBOX_REGIONS_NODES:-us=https://provisa-sandbox-regions:8100,warehouse=https://provisa-sandbox-regions-warehouse:8100}"
       PROVISA_SANDBOX_REGIONS_DEMOS: "retail=us,banking=warehouse"
@@ -1351,7 +1370,7 @@ write_env_file() {
              PROVISA_MINIO_BIND_IP PROVISA_ENGINE_OTEL_S3_ENDPOINT PROVISA_OBJECT_STORE_DIR \
              PROVISA_PG_PASSWORD PROVISA_REDIS_PASSWORD PROVISA_MINIO_ROOT_PASSWORD \
              PROVISA_GRAFANA_ADMIN_PASSWORD PROVISA_TRINO_SHARED_SECRET PROVISA_STORE_BIND_IP \
-             COMPOSE_PROFILES PROVISA_REDIS_HOST PROVISA_MINIO_HOST PROVISA_SANDBOX_API_URL PROVISA_SANDBOX_PUBLISH \
+             COMPOSE_PROFILES PROVISA_REDIS_HOST PROVISA_MINIO_HOST PROVISA_SANDBOX_SUPERVISOR_URL PROVISA_SANDBOX_PUBLISH PROVISA_SANDBOX_BIND_IP \
              PROVISA_SANDBOX_REGIONS_API_URL PROVISA_SANDBOX_REGIONS_NODES \
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \

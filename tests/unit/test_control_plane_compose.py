@@ -76,14 +76,15 @@ def test_the_sandbox_tier_reaches_the_control_plane_by_address_when_it_runs_alon
     )
     ui = services["provisa-ui"]
     assert (
-        ui["environment"]["PROVISA_SANDBOX_API_URL"]
-        == "${PROVISA_SANDBOX_API_URL:-https://provisa-sandbox:8000}"
+        ui["environment"]["PROVISA_SANDBOX_SUPERVISOR_URL"]
+        == "${PROVISA_SANDBOX_SUPERVISOR_URL:-https://provisa-sandbox:8000}"
     )
     assert ui["depends_on"]["provisa-sandbox"]["required"] is False
     assert ui["environment"]["PROVISA_SANDBOX_INSTANCE"] == "${PROVISA_SANDBOX_INSTANCE:-}"
     # A sandbox VM publishes the tier on its VPC address; a node running both, on loopback only.
     assert services["provisa-sandbox"]["ports"] == [
-        "${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000"
+        "${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000",
+        "${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18239:18200-18239",
     ]
     # Published on the VPC address only, as minio is: a sandbox node's tier reaches it there.
     assert services["redis"]["ports"] == [
@@ -103,8 +104,9 @@ def test_a_control_plane_node_runs_both_unless_told_otherwise():
         "COMPOSE_PROFILES",
         "PROVISA_REDIS_HOST",
         "PROVISA_MINIO_HOST",
-        "PROVISA_SANDBOX_API_URL",
+        "PROVISA_SANDBOX_SUPERVISOR_URL",
         "PROVISA_SANDBOX_PUBLISH",
+        "PROVISA_SANDBOX_BIND_IP",
     ):
         assert name in env_vars.split(), name
 

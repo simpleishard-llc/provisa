@@ -1,0 +1,149 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The sandbox machine runs the supervisor (provisa/sandbox_supervisor.py), a process per demo
+template and per visitor sandbox (REQ-2006, amended 2026-11-30): its compose (first-launch.sh), the
+VM's and the coordinator's settings (terraform/gcp-saas/sandbox.tf) and a deploy's
+(scripts/deploy-cloud.sh) wire it in, and the UI server reaches each child at its own port."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.unit.test_control_plane_compose import _compose
+from tests.unit.test_deploy_cloud_compose import _function, _source
+
+pytestmark = pytest.mark.unit
+
+_REPO = Path(__file__).resolve().parents[2]
+_FIRST_LAUNCH = _REPO / "packaging" / "linux" / "first-launch.sh"
+_TF = _REPO / "terraform" / "gcp-saas" / "sandbox.tf"
+_BUNDLES = _REPO / "packaging" / "linux" / "demo-stores" / "sandbox-tier-bundles"
+
+
+def _ports(env: dict) -> range:
+    first, last = (int(p) for p in env["PROVISA_SANDBOX_PORTS"].split("-"))
+    return range(first, last + 1)
+
+
+def test_the_sandbox_tier_runs_the_supervisor_and_its_children_on_their_own_ports(tmp_path):
+    tier = _compose(tmp_path)["services"]["provisa-sandbox"]
+    command = tier["command"]
+    assert command[:3] == ["uvicorn", "provisa.sandbox_supervisor:deployment_app", "--factory"]
+    assert command[command.index("--port") + 1] == "8000"
+    assert command[command.index("--ssl-certfile") + 1] == "/app/certs/provisa.crt"
+    assert "--workers" not in command
+    env = tier["environment"]
+    # The children listen on the container's every address: the UI server reaches each at the
+    # sandbox host (the VM's VPC address, or the service name on a node running both profiles).
+    assert env["PROVISA_SANDBOX_CHILD_HOST"] == "0.0.0.0"
+    assert env["PROVISA_SANDBOX_TLS_CERT"] == "/app/certs/provisa.crt"
+    assert env["PROVISA_SANDBOX_TLS_KEY"] == "/app/certs/provisa.key"
+    # The children reach their supervisor in the container, on the loopback.
+    assert env["PROVISA_SANDBOX_SUPERVISOR_URL"] == "https://127.0.0.1:8000"
+    # The supervisor reads the stored settings from the platform control plane.
+    assert env["PLATFORM_DATABASE_URL"].startswith("postgresql+psycopg://")
+    assert env["PROVISA_CONFIG"]
+    ports = _ports(env)
+    assert 8000 not in ports
+    published = (
+        f"${{PROVISA_SANDBOX_BIND_IP:-127.0.0.1}}:{ports[0]}-{ports[-1]}:{ports[0]}-{ports[-1]}"
+    )
+    assert published in tier["ports"]
+    assert "${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000" in tier["ports"]
+    # Every published demo's template and sandbox.max_concurrent's sandboxes, a port each.
+    from provisa.core import settings_registry
+
+    templates = len(_BUNDLES.read_text().strip().split(","))
+    sandboxes = int(
+        settings_registry.parse_default(settings_registry.setting("sandbox.max_concurrent"))
+    )
+    most = int(env["PROVISA_SANDBOX_MAX_PROCESSES"])
+    assert templates + sandboxes <= most <= len(ports)
+
+
+def test_the_ui_server_asks_the_supervisor_for_each_sandboxs_process(tmp_path):
+    ui = _compose(tmp_path)["services"]["provisa-ui"]["environment"]
+    assert (
+        ui["PROVISA_SANDBOX_SUPERVISOR_URL"]
+        == "${PROVISA_SANDBOX_SUPERVISOR_URL:-https://provisa-sandbox:8000}"
+    )
+    # ui_server refuses both at once: they name two sandbox tiers.
+    assert "PROVISA_SANDBOX_API_URL" not in ui
+
+
+def test_a_node_keeps_the_supervisors_address_and_the_childrens_bind_address():
+    script = _FIRST_LAUNCH.read_text()
+    start = script.index("for var in PROVISA_IDP")
+    names = script[start : script.index("; do", start)].split()
+    assert "PROVISA_SANDBOX_SUPERVISOR_URL" in names
+    assert "PROVISA_SANDBOX_BIND_IP" in names
+    assert "PROVISA_SANDBOX_API_URL" not in names
+
+
+def test_terraform_hands_the_coordinator_the_supervisor_and_the_vm_its_bind_address():
+    sandbox = _TF.read_text()
+    assert (
+        'export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"' in sandbox
+    )
+    assert "PROVISA_SANDBOX_API_URL" not in sandbox
+    vm = sandbox[sandbox.index('resource "google_compute_instance" "sandbox"') :]
+    assert 'export PROVISA_SANDBOX_BIND_IP="${var.sandbox_internal_ip}"' in vm
+
+
+def _run(tmp_path: Path, own_vm: bool) -> tuple[subprocess.CompletedProcess, str]:
+    log = tmp_path / "calls.log"
+    log.touch()
+    script = f"""
+set -euo pipefail
+SANDBOX_NODE=provisa-saas-sandbox ZONE=z PROJECT=p
+sandbox_on_own_vm() {{ {"true" if own_vm else "false"}; }}
+gcloud() {{ echo "gcloud $*" >> {log}; echo 10.10.0.5; }}
+set_node_env() {{ echo "set_node_env $1=$2" >> {log}; }}
+{_function("sandbox_vm_ip")}
+{_function("push_sandbox_route_env")}
+push_sandbox_route_env
+"""
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
+    return done, log.read_text()
+
+
+def test_a_coordinator_with_a_sandbox_vm_is_given_its_supervisors_address(tmp_path):
+    done, calls = _run(tmp_path, own_vm=True)
+    assert done.returncode == 0, done.stderr
+    assert "value(networkInterfaces[0].networkIP)" in calls
+    assert "set_node_env PROVISA_SANDBOX_SUPERVISOR_URL=https://10.10.0.5:8000" in calls
+
+
+def test_a_coordinator_running_the_tier_itself_keeps_the_service_name(tmp_path):
+    done, calls = _run(tmp_path, own_vm=False)
+    assert done.returncode == 0, done.stderr
+    assert calls == ""
+
+
+def test_every_arm_that_rewrites_the_coordinators_compose_sets_the_address_first():
+    import re
+
+    deploy = _source()
+    arms = re.findall(r"^  (api|cfg|all|patch)\)\n(?:\s*#.*\n)*\s*(.*);;$", deploy, re.M)
+    assert {arm for arm, _ in arms} == {"api", "cfg", "all", "patch"}
+    for arm, steps in arms:
+        order = steps.strip().split("; ")
+        assert order.index("push_sandbox_route_env") < order.index("push_cp_compose"), arm
+
+
+def test_the_sandbox_vm_publishes_its_children_on_its_vpc_address():
+    body = _function("deploy_sandbox_vm")
+    assert 'SANDBOX_PUBLISH="$(sandbox_vm_ip):8000"' in body
+    bind = body.index('set_node_env PROVISA_SANDBOX_BIND_IP "${SANDBOX_PUBLISH%:*}"')
+    assert bind < body.index("push_compose")
