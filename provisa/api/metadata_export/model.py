@@ -15,7 +15,7 @@ indirection is what lets OpenLineage, OpenMetadata, Atlas, DataHub, Atlan and Co
 share one definition of what Provisa knows (REQ-1069).
 """
 
-# Requirements: REQ-1069, REQ-1070, REQ-1071
+# Requirements: REQ-1069, REQ-1070, REQ-1071, REQ-1953
 
 from __future__ import annotations
 
@@ -615,6 +615,38 @@ class OfferExport:  # REQ-2180
 
 
 @dataclass(frozen=True)
+class ColumnProfile:  # REQ-1953
+    """One published column's measurements in a table's latest profile, as the role a catalog is
+    published as reads them. A value the profile does not show that role (a masked or PII-tagged
+    column's minimum, maximum and moments) is None, as is a measure the run did not take."""
+
+    name: str
+    row_count: int | None = None
+    null_count: int | None = None
+    null_share: float | None = None
+    distinct_count: int | None = None
+    distinct_ratio: float | None = None
+    min_value: str | None = None
+    max_value: str | None = None
+    mean: float | None = None
+    stddev: float | None = None
+    variance: float | None = None
+
+
+@dataclass(frozen=True)
+class TableProfile:  # REQ-1953
+    """A product member's latest successful profile, as the role a catalog is published as reads
+    it: a measurement, never a verdict. ``run_time`` is the run's own time, so republishing the
+    same run restates it rather than claiming a new one."""
+
+    table: AssetRef
+    run_id: str
+    run_time: datetime
+    row_count: int | None
+    columns: tuple[ColumnProfile, ...]
+
+
+@dataclass(frozen=True)
 class EnvironmentStage:  # REQ-2261
     """An environment's name and the stage it declares (production | preprod | test |
     development) when a snapshot was read."""
@@ -661,6 +693,10 @@ class MetadataSnapshot:  # REQ-1070
     # from the environment registry; None only where no environment registry exists -- a
     # deployment without a control plane, or a snapshot built outside a publish.
     environment: "EnvironmentStage | None" = None
+    # REQ-1953: each published product member's latest profile, as the role the catalog is
+    # published as reads it. Set by the publish path per catalog entry (publishing.for_entry);
+    # empty on a snapshot built outside one.
+    profiles: list[TableProfile] = field(default_factory=list)
 
     def columns(self) -> list[ColumnAsset]:
         return [column for table in self.tables for column in table.columns]
