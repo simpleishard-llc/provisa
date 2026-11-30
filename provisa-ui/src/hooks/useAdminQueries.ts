@@ -116,7 +116,8 @@ import {
 import { useBulkDelete } from "./useBulkDelete";
 import { firstLoad } from "./firstLoad";
 import { useShownTableQueries } from "./useTableQueries";
-export { useAllRelationships } from "./useRelationshipQueries";
+export { useAllRelationships, useCreateRelationships } from "./useRelationshipQueries";
+export type { RelationshipOutcome } from "./useRelationshipQueries";
 
 export { firstLoad } from "./firstLoad";
 export {

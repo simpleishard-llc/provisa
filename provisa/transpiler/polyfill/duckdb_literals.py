@@ -31,11 +31,18 @@ import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError, raising
+from provisa.pgwire import function_types
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
-from provisa.transpiler.polyfill.trino_literals import days_from_civil
+from provisa.transpiler.polyfill import clickhouse
+from provisa.transpiler.polyfill.trino_literals import (
+    NUMERIC_PAST,
+    _decimal_type,
+    _plain_text_cast,
+    days_from_civil,
+)
 
 FAMILY = "literals"
 
@@ -180,6 +187,63 @@ FEATURES: tuple[Feature, ...] = (
         f"Held to {DUCKDB_STAMP_END}+00, the last microsecond DuckDB's TIMESTAMPTZ holds: a text "
         f"past it raises 0A000 ({PAST_TIMESTAMPTZ}), one past PostgreSQL's range raises 22008 as "
         "timestamptz_in does.",
+    ),
+)
+
+
+#: The refusal of an empty bit string: DuckDB's BIT holds at least one bit, and reads '' as '0'.
+EMPTY_BITS = "an empty bit string has no form on duckdb"
+_EMPTY_BITS_MENTIONED = r"\bb''|''\s*::\s*(?:bit|varbit)\b|\bcast\s*\(\s*''\s+as\s+(?:bit|varbit)\b"
+
+
+def _of_bits(node: exp.Expr) -> bool:
+    """Whether ``node`` is a type of bit strings: bit, or bit varying (pg_syntax's varbit)."""
+    # sqlglot's is_type of USERDEFINED compares the whole type, so the kind is read itself: CAST(''
+    # AS varbit), which governance writes ''::bit varying as, is one (polyfill.bits._bit_type).
+    return node.is_type(exp.DataType.Type.BIT) or (
+        node.this == exp.DataType.Type.USERDEFINED
+        and str(node.args.get("kind")).lower() == "varbit"
+    )
+
+
+def empty_bits(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """An empty bit string the statement writes (B'', or '' cast to bit or bit varying), refused by
+    name: DuckDB's BIT holds none, and its cast of '' answers the one bit '0'. None for any
+    other node."""
+    if isinstance(node, exp.BitString):
+        empty = node.this == ""
+    else:
+        empty = (
+            isinstance(node, exp.Cast)
+            and not isinstance(node, exp.TryCast)
+            and _of_bits(node.to)
+            and isinstance(node.this, exp.Literal)
+            and node.this.is_string
+            and node.this.this == ""
+        )
+    if empty:
+        raise Refused(Refusal("0A000", EMPTY_BITS), ruling=True)
+    return None
+
+
+FEATURES += (
+    Feature(
+        "an empty bit string on duckdb",
+        FAMILY,
+        "A bit string of no bits.",
+        read=Side(
+            # Read case-blind (function_macros._grid_mentioned): B'', or '' cast to a bit type.
+            rules=(Rule(None, {_DUCKDB: Rewrite(empty_bits, mentions=_EMPTY_BITS_MENTIONED)}),),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "A bit string of one bit or more. An empty one the statement writes raises "
+                        f"0A000 ({EMPTY_BITS}): DuckDB's BIT holds at least one bit.",
+                        Refusal("0A000", EMPTY_BITS),
+                    ),
+                )
+            },
+        ),
     ),
 )
 
@@ -350,6 +414,179 @@ FEATURES += (
                     ),
                 )
             },
+        ),
+    ),
+)
+
+
+#: The decimal digits DuckDB's DECIMAL holds.
+_MOST_DIGITS = 38
+#: The digits of a bigint.
+_BIGINT_DIGITS = 19
+#: The scale the numeric_mod and int8_sum forms hold (pg_forms_types, pg_forms_type_io).
+_FORM_SCALE = 18
+
+
+#: The refusal of a numeric past DuckDB's DECIMAL (trino_literals.numeric_read's, on DuckDB).
+NUMERIC_PAST_DUCKDB = f"{NUMERIC_PAST} {_DUCKDB}"
+
+
+def _refuse_past_digits(args: list[exp.Expr]) -> None:
+    """A numeric text the statement writes of more than 38 digits, which no DECIMAL of DuckDB holds
+    (its cast of a numeric of no precision is a DECIMAL(18,3) and raises its conversion error),
+    refused by name; PostgreSQL's numeric holds it."""
+    for arg in args:
+        plain = _plain_text_cast(arg.unnest(), exp.DataType.Type.DECIMAL)
+        if plain is None:
+            continue
+        value = clickhouse._numeric_of_text(plain[1])  # noqa: SLF001 -- numeric_in's one reader
+        if value is None or not value.is_finite():
+            continue  # its own input's error, or a value no row here reads
+        _, digits, exponent = value.as_tuple()
+        if max(len(digits), -int(exponent)) > _MOST_DIGITS:
+            raise Refused(Refusal("0A000", NUMERIC_PAST_DUCKDB), ruling=True)
+
+
+def _remainder(scale: int) -> str:
+    """The remainder of $a by $b, each a DECIMAL(38, ``scale``): DuckDB's remainder of two
+    decimals of one type is exact. A zero divisor raises PostgreSQL's 22012 by the guard DuckDB's
+    every remainder takes (transpile._postgres_semantics_for_duckdb)."""
+    held = f"DECIMAL({_MOST_DIGITS}, {scale})"
+    return f"CAST($a AS {held}) % CAST($b AS {held})"
+
+
+def scaled_remainder(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """mod or numeric_mod of two numerics the statement says the scales of, past what DuckDB's
+    own holds: the remainder at the larger of the two scales (_remainder). DuckDB's remainder of
+    two decimals whose digits together are more than 38 is a double's, and numeric_mod's form
+    holds 18 places. Any other keeps its form."""
+    if isinstance(node, exp.Mod):  # sqlglot's node of mod(a, b) and of a % b, which are one
+        names, args = frozenset({"mod"}), [node.this, node.expression]
+    else:
+        call = trino.called(node)
+        if call is None or "numeric_mod" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+            return None
+        names, args = call
+    _refuse_past_digits(list(args))
+    said = [_decimal_type(a) for a in args]
+    if None in said:
+        return None
+    typed = [t for t in said if t is not None]
+    scale = max(s for _, s in typed)
+    whole = max(p - s for p, s in typed)
+    if "numeric_mod" in names:
+        if scale <= _FORM_SCALE:
+            return None
+    elif whole + scale <= _MOST_DIGITS:
+        return None
+    return graft(replacement(_remainder(scale), dialect, "f($a, $b)"), {"a": args[0], "b": args[1]})
+
+
+def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """int8_sum(numeric, bigint) of a numeric the statement says is of a scale past 18, which the
+    form's DECIMAL(38, 18) of the bigint drops: the bigint and the sum at the numeric's scale, a
+    DECIMAL(38, scale), exact. Any other keeps the form."""
+    call = trino.called(node)
+    if call is None or "int8_sum" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+        return None
+    state, value = call[1]
+    _refuse_past_digits([state])
+    said = _decimal_type(state)
+    if said is None or said[1] <= _FORM_SCALE:
+        return None
+    held = f"DECIMAL({_MOST_DIGITS}, {said[1]})"
+    form = (
+        f"CASE WHEN $a IS NULL AND $b IS NULL THEN NULL WHEN $a IS NULL THEN CAST($b AS {held}) "
+        f"WHEN $b IS NULL THEN CAST($a AS {held}) ELSE CAST($a AS {held}) + CAST($b AS {held}) END"
+    )
+    return graft(replacement(form, dialect, "f($a, $b)"), {"a": state, "b": value})
+
+
+_PAST_DIGITS = (
+    f"A numeric the statement writes of more than {_MOST_DIGITS} digits, which no DECIMAL of DuckDB "
+    f"holds, raises 0A000 ({NUMERIC_PAST_DUCKDB})."
+)
+
+FEATURES += (
+    Feature(
+        "a remainder of a numeric's scale on duckdb",
+        FAMILY,
+        "mod and numeric_mod of two numerics.",
+        read=Side(
+            rules=(
+                Rule(
+                    None,
+                    {
+                        _DUCKDB: Rewrite(
+                            scaled_remainder, mentions=r"\bmod\b|%|\bnumeric_mod\b", first=True
+                        )
+                    },
+                ),
+            ),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        "Of numerics the statement says the scales of, where DuckDB's own "
+                        f"remainder would hold more than {_MOST_DIGITS} digits (numeric_mod: a "
+                        f"scale past {_FORM_SCALE}), computed at the larger scale in a "
+                        f"DECIMAL({_MOST_DIGITS}, scale). {_PAST_DIGITS}"
+                    ),
+                )
+            },
+        ),
+    ),
+    Feature(
+        "int8_sum of a numeric's scale on duckdb",
+        FAMILY,
+        "A step of a bigint's sum: a numeric plus a bigint.",
+        read=Side(
+            rules=(
+                Rule(
+                    None, {_DUCKDB: Rewrite(scaled_int8_sum, mentions=r"\bint8_sum\b", first=True)}
+                ),
+            ),
+            limitations={
+                _DUCKDB: (
+                    Limitation(
+                        f"Of a numeric the statement says is of a scale past {_FORM_SCALE}, the "
+                        f"bigint and the sum at that scale in a DECIMAL({_MOST_DIGITS}, scale). "
+                        f"{_PAST_DIGITS}"
+                    ),
+                )
+            },
+        ),
+    ),
+)
+
+
+#: The integer types whose lcm is an integer's (int4lcm; a smallint is read as an integer).
+_INTEGER_LCM = frozenset({"smallint", "integer"})
+_INTEGER_LARGEST = 2147483647
+_LCM_PAST = raising("22003", "'integer out of range'")
+
+
+def integer_lcm(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """lcm of two integers the statement says are integers or smallints: an integer, and past it
+    PostgreSQL's 22003 (int4lcm), where DuckDB's answers the bigint. Any other keeps DuckDB's."""
+    call = trino.called(node)
+    if call is None or "lcm" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
+        return None
+    if not all(function_types.argument_type(a) in _INTEGER_LCM for a in call[1]):
+        return None
+    form = (
+        f"CASE WHEN LCM($a, $b) > {_INTEGER_LARGEST} THEN {_LCM_PAST} "
+        "ELSE CAST(LCM($a, $b) AS INTEGER) END"
+    )
+    return graft(replacement(form, dialect, "f($a, $b)"), {"a": call[1][0], "b": call[1][1]})
+
+
+FEATURES += (
+    Feature(
+        "an integer's lcm on duckdb",
+        FAMILY,
+        "The least common multiple of two integers.",
+        read=Side(
+            rules=(Rule(None, {_DUCKDB: Rewrite(integer_lcm, mentions=r"\blcm\b", first=True)}),),
         ),
     ),
 )

@@ -83,6 +83,99 @@ def test_the_built_views_carried_are_the_materialized_ones_keeping_no_history():
     assert demo_replicas.built_view_tables(parse_config_dict(config)) == ["mv_view_mart"]
 
 
+def _streaming_seed(monkeypatch):
+    """The streaming demo's configuration, as its template is rebuilt from it served from its
+    directory: its stores' data under the names its configuration gives it."""
+    from pathlib import Path
+
+    from provisa.core.config_loader import read_config_with_includes
+    from provisa.core.demo_bundles import store_namespaces
+
+    demo = Path(__file__).resolve().parents[2] / "demo" / "named" / "streaming"
+    for name, value in store_namespaces(demo).items():
+        monkeypatch.setenv(name, value)
+    return parse_config_dict(views_as_tables(read_config_with_includes(demo / "config.yaml")))
+
+
+def test_the_streaming_view_over_the_live_landed_orders_is_not_carried(monkeypatch):
+    """The streaming demo's view reads the orders its listener lands from Kafka. The template's
+    listener stops once it is prepared, so its built rows are as of then (cloud, 2026-11-30: a
+    sandbox opened at 11:05 answered last_order_at 06:23). A sandbox builds it from its own
+    landing instead, and reads it through its SQL until that build."""
+    seed = _streaming_seed(monkeypatch)
+    assert [t.table_name for t in demo_replicas.live_landed_tables(seed)] == ["orders"]
+    assert demo_replicas.built_view_tables(seed) == []
+
+
+def test_a_view_reading_a_live_landed_table_through_another_view_is_not_carried():
+    raw = {
+        "domains": [{"id": "shop"}],
+        "roles": [],
+        "sources": [
+            {"id": "orders", "type": "kafka", "host": "127.0.0.1", "port": 9092},
+            {
+                "id": "catalog",
+                "type": "postgresql",
+                "host": "localhost",
+                "port": 5432,
+                "database": "shop",
+                "username": "u",
+                "password": "p",
+            },
+        ],
+        "tables": [
+            {
+                "source_id": "orders",
+                "domain_id": "shop",
+                "schema": "default",
+                "table": "orders",
+                "live": {"strategy": "kafka", "kafka": {"topic": "orders"}},
+                "columns": [
+                    {
+                        "name": "order_id",
+                        "data_type": "varchar",
+                        "is_primary_key": True,
+                        "visible_to": [],
+                    },
+                ],
+            },
+            {
+                "source_id": "catalog",
+                "domain_id": "shop",
+                "schema": "public",
+                "table": "products",
+                "columns": [{"name": "product_id", "data_type": "integer", "visible_to": []}],
+            },
+        ],
+        "views": [
+            {
+                "id": "recent",
+                "domain_id": "shop",
+                "materialize": True,
+                "sql": 'SELECT order_id FROM "shop"."orders"',
+                "columns": [{"name": "order_id", "data_type": "varchar", "visible_to": []}],
+            },
+            {
+                "id": "recent_count",
+                "domain_id": "shop",
+                "materialize": True,
+                "sql": 'SELECT COUNT(*) AS n FROM "shop"."view_recent"',
+                "columns": [{"name": "n", "data_type": "bigint", "visible_to": []}],
+            },
+            {
+                "id": "priced",
+                "domain_id": "shop",
+                "materialize": True,
+                "sql": 'SELECT product_id FROM "shop"."products"',
+                "columns": [{"name": "product_id", "data_type": "integer", "visible_to": []}],
+            },
+        ],
+    }
+    seed = parse_config_dict(views_as_tables(raw))
+    assert demo_replicas.views_reading_live_landing(seed) == {"view_recent", "view_recent_count"}
+    assert demo_replicas.built_view_tables(seed) == ["mv_view_priced"]
+
+
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))

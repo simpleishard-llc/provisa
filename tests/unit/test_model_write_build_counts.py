@@ -18,10 +18,11 @@ Each is named for the count it has today and the count the amendment gives it: w
 count of one of these writes changes, its test fails and is rewritten to the new count.
 """
 
-# Requirements: REQ-1914, REQ-2234, REQ-313, REQ-322
+# Requirements: REQ-1914, REQ-2234, REQ-313, REQ-322, REQ-019
 
 from __future__ import annotations
 
+import time
 import types
 from typing import Any
 
@@ -31,14 +32,16 @@ from sqlalchemy import insert, select
 import provisa.api.app as appmod
 from provisa.api import model_reload, rebuild_trace
 from provisa.api.admin import _table_ops, schema_mutation, schema_mutation_ops
-from provisa.api.admin.types import ColumnInput, TableInput
+from provisa.api.admin.types import ColumnInput, RelationshipInput, TableInput
 from provisa.core import config_stamp
 from provisa.core.database import Database
 from provisa.core.models import Column
-from provisa.core.schema_org import domains, registered_tables, roles, sources
+from provisa.core.schema_org import domains, registered_tables, relationships, roles, sources
 from tests.unit.gate_identity import serve_every_column
 
 REGISTER_TABLE = "provisa.api.admin.schema_mutation_ops:register_table"
+SAVE_RELATIONSHIP = "provisa.api.admin.schema_mutation:save_relationship"
+RELATIONSHIPS_BUILT_ONCE = "provisa.api.admin.schema_mutation:relationships_built_once"
 GRPC_REGISTER = "provisa.api.admin.grpc_remote_router:_load_and_register"
 
 
@@ -254,3 +257,115 @@ async def test_a_grpc_source_added_then_edited_from_the_ui_runs_three_builds_tod
     await _watcher_pass()
     assert len(model_builds.builds) == 3
     assert model_builds.calls[-1].outcome == rebuild_trace.CURRENT
+
+
+#: Relationships created in one action by the measured tests.
+MANY = 50
+
+
+def _link(n: int, **fields: Any) -> RelationshipInput:
+    """The ``n``th of several orders -> customers relationships, each under its own id and alias."""
+    base: dict[str, Any] = {
+        "id": f"orders-to-customers-{n}",
+        "source_table_id": "orders",
+        "target_table_id": "customers",
+        "source_column": "status",
+        "target_column": "id",
+        "cardinality": "many-to-one",
+        "alias": f"customer{n}",
+    }
+    return RelationshipInput(**{**base, **fields})
+
+
+async def _relationship_ids(db: Database) -> list[str]:
+    async with db.acquire() as conn:
+        rows = await conn.execute_core(select(relationships.c.id))
+        return sorted(r.id for r in rows.fetchall())
+
+
+@pytest.fixture
+async def two_tables(plane, model_builds) -> Database:
+    """orders and customers registered, the builds that cost left out of the count that follows."""
+    outcomes = await schema_mutation.Mutation().register_tables(  # pyright: ignore[reportCallIssue]
+        _info(), [_table("orders"), _table("customers")]
+    )
+    assert all(o.result.success for o in outcomes)
+    model_builds.clear()
+    return plane
+
+
+async def test_creating_n_relationships_one_at_a_time_runs_n_builds(
+    two_tables, model_builds
+) -> None:
+    """createRelationship builds the whole org after each relationship: fifty, fifty builds."""
+    started = time.perf_counter()
+    for n in range(MANY):
+        result = await schema_mutation.Mutation().create_relationship(  # pyright: ignore[reportCallIssue]
+            _info(), _link(n)
+        )
+        assert result.success, result.message
+    took = time.perf_counter() - started
+
+    assert len(await _relationship_ids(two_tables)) == MANY
+    assert model_builds.causes == [SAVE_RELATIONSHIP] * MANY
+    print(f"\n{MANY} relationships one at a time: {len(model_builds.builds)} builds, {took:.3f}s")
+
+
+async def test_creating_n_relationships_in_one_action_runs_one_build(
+    two_tables, model_builds
+) -> None:
+    """createRelationships creates each by createRelationship's own body and builds once, after
+    the last (REQ-1914)."""
+    started = time.perf_counter()
+    outcomes = await schema_mutation.Mutation().create_relationships(  # pyright: ignore[reportCallIssue]
+        _info(), [_link(n) for n in range(MANY)]
+    )
+    took = time.perf_counter() - started
+
+    assert [(o.id, o.result.success) for o in outcomes] == [
+        (f"orders-to-customers-{n}", True) for n in range(MANY)
+    ]
+    assert len(await _relationship_ids(two_tables)) == MANY
+    assert model_builds.causes == [RELATIONSHIPS_BUILT_ONCE]
+    for build in model_builds.builds:
+        assert build.phase_names == list(rebuild_trace.PHASES)
+    print(f"\n{MANY} relationships in one action: {len(model_builds.builds)} build, {took:.3f}s")
+
+
+async def test_a_refused_relationship_of_several_is_named_and_the_others_are_created(
+    two_tables, model_builds
+) -> None:
+    """Not all or nothing: each relationship answers for itself, a refusal under its own id, and
+    the ones created are built once."""
+    outcomes = await schema_mutation.Mutation().create_relationships(  # pyright: ignore[reportCallIssue]
+        _info(),
+        [
+            _link(0),
+            _link(1, cardinality="sideways"),
+            _link(2, id="orders-to-customers-0", alias="again"),  # an id that is taken
+            _link(3),
+        ],
+    )
+
+    assert [(o.id, o.result.success, o.result.code) for o in outcomes] == [
+        ("orders-to-customers-0", True, "schema.relationship_saved"),
+        ("orders-to-customers-1", False, "schema.invalid_cardinality"),
+        ("orders-to-customers-0", False, outcomes[2].result.code),
+        ("orders-to-customers-3", True, "schema.relationship_saved"),
+    ]
+    assert outcomes[2].result.code is not None
+    assert await _relationship_ids(two_tables) == ["orders-to-customers-0", "orders-to-customers-3"]
+    assert model_builds.causes == [RELATIONSHIPS_BUILT_ONCE]
+
+
+async def test_relationships_all_refused_in_one_action_run_no_build(
+    two_tables, model_builds
+) -> None:
+    """A batch that stores nothing has nothing to build."""
+    outcomes = await schema_mutation.Mutation().create_relationships(  # pyright: ignore[reportCallIssue]
+        _info(), [_link(0, cardinality="sideways")]
+    )
+
+    assert [o.result.success for o in outcomes] == [False]
+    assert await _relationship_ids(two_tables) == []
+    assert model_builds.causes == []

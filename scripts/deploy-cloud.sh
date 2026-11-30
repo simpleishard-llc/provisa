@@ -48,7 +48,7 @@
 # Every arm that pushes the python package to a sandbox VM also resets the sandbox tier there
 # (reset_sandbox_state: its sandboxes and every demo template not built under the pushed code's
 # table shapes, never the coordinator's accounts or orgs) -- patch included, since the tier's
-# tables are rebuilt only from nothing -- and proves a demo opens. `sandbox-reset` does that
+# tables are rebuilt only from nothing -- and proves every published demo opens and answers its tour. `sandbox-reset` does that
 # alone, with no build.
 #
 # Env overrides: NODE, ZONE, PROJECT, CONTAINERS, SITE, SQL_IMAGE.
@@ -374,6 +374,10 @@ services:
       - "${SANDBOX_PUBLISH}:8000"
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
+      # REQ-2135: the deployment's public address. A sandbox's subject IRIs start with its own
+      # host, this address addressed to the sandbox (sbx<hex>.<base>, provisa/gql/iri.py); unset,
+      # every sandbox's SPARQL refused for a missing server.public_url.
+      PROVISA_PUBLIC_URL: "${SITE}"
       # The demos cloud.provisa.dev offers (packaging/linux/demo-stores/sandbox-tier-bundles,
       # the list first-launch.sh and terraform's sandbox VM read).
       PROVISA_DEMO_BUNDLES: "$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles")"
@@ -392,6 +396,7 @@ services:
   provisa-sandbox-regions:
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
+      PROVISA_PUBLIC_URL: "${SITE}"  # REQ-2135: as provisa-sandbox's
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
@@ -989,29 +994,16 @@ SQL
   CONTAINERS="$containers"
 }
 
-# A demo opened through the public site, as a visitor opens one, and closed again: the proof the
-# sandbox tier serves after a deploy (a template rebuilt from its bundle can take minutes).
-verify_sandbox_demo() {
-  local demo deadline body code token org
-  demo="$(sandbox_demo)"
-  echo "== verifying a sandbox opens ($demo)"
-  deadline=$(( $(date +%s) + 1800 ))
-  while :; do
-    body="$(curl -s --max-time 600 -X POST "$SITE/public/demos/$demo")" || body=""
-    token="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("token",""))' "$body" 2>/dev/null)" || token=""
-    [ -n "$token" ] && break
-    code="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("code",""))' "$body" 2>/dev/null)" || code=""
-    case "$code" in
-      sandbox.demo_not_ready|sandbox.starting|sandbox.demo_starting) ;;
-      *) echo "$SITE/public/demos/$demo -> ${body:0:600}" >&2; exit 1 ;;
-    esac
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "$demo not open in 1800s: ${body:0:600}" >&2; exit 1; }
-    sleep 10
-  done
-  org="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["org_id"])' "$body")"
-  echo "   $demo opened as $org"
-  curl -s -o /dev/null -w '   closed: %{http_code}\n' -X POST -H "Authorization: Bearer $token" \
-    -H "x-org-provisa: $org" "$SITE/sandboxes/closing"
+# Every published demo (demo.yaml published: true, the list the site's demos page shows) opened
+# through the public site as a visitor opens one, its tour walked through the visitor's surfaces
+# and closed again: the proof the sandbox tier serves after a deploy (REQ-2006). The walk is the
+# walk test's own (scripts/demo_walk.py): a step that errors or answers "still being built" fails
+# the deploy, naming the demo and the step. Templates rebuilt from their bundles can take minutes;
+# one bound from the start covers them all, a failed one's retries included. The VMs are held
+# awake until the script exits (wake_and_hold), so the walk runs inside the hold.
+verify_sandbox_demos() {
+  echo "== verifying every published demo opens and answers its tour"
+  (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE")
 }
 
 # The coordinator's API up and answering before the sandbox reset changes its control plane: the
@@ -1081,7 +1073,7 @@ deploy_sandbox_vm() {
     reset_sandbox_state
   fi
   restart
-  verify_sandbox_demo
+  verify_sandbox_demos
 }
 
 # Before any arm's first ssh: the coordinator always, and the sandbox VM for the arms that deploy

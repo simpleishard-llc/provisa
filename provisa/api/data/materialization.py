@@ -223,6 +223,10 @@ def is_native_read(table: dict, types: dict[str, str], state: Any) -> bool:
     (REQ-2251)."""
     from provisa.core.source_type_descriptor import descriptor
 
+    # A view has no source of its own: it is expanded, never read. Its source (__derived__) is
+    # typed by the engine's name, which is no source type and has no descriptor.
+    if table.get("view_sql"):
+        return False
     hook = descriptor(types[table["source_id"]]).read_once_per_statement
     return hook is not None and hook(table, state)
 

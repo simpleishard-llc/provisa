@@ -592,8 +592,7 @@ wake_vm() {
   exit 1
 }
 
-# The demo the sandbox checks open (deploy-cloud.sh verify_sandbox_demo) and the hold asks after:
-# the first of the tier's bundles.
+# The demo the sandbox VM's hold asks after: the first of the tier's bundles.
 sandbox_demo() {
   tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles" | cut -d, -f1
 }

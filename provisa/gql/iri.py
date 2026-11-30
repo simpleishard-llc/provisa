@@ -22,10 +22,13 @@ to the table and the key values it was built from.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from provisa.core import settings_registry
 from provisa.core.local_install import local_address
+from provisa.core.org_ids import is_sandbox_tier_org
+from provisa.core.request_context import current_org
+from provisa.security.sni import declared_base_domain
 from provisa.gql.translator_types import CypherTranslateError
 
 # Every character but RFC 3986's unreserved ones is encoded, so '/' and ';' inside a value never
@@ -56,12 +59,34 @@ class SubjectRef:
     keys: tuple[str, ...]
 
 
-def iri_base() -> str:
-    """The base every subject IRI starts with: server.public_url, without a trailing '/'."""
+def public_address() -> str | None:
+    """The address this work's subject IRIs start with, without a trailing '/', or None when the
+    deployment sets no server.public_url.
+
+    A sandbox-tier org (REQ-2006) is reached at its own host, ``<org>.<declared base>`` (REQ-1276),
+    so its IRIs start there: the deployment's address, its scheme and port kept, addressed to the
+    org. Every other org, and every org of a deployment that declares no base domain (where no host
+    names an org and the deployment has one address, REQ-1276), uses server.public_url as it is.
+    """
     base = settings_registry.value("server.public_url")
     if not base:
+        return None
+    address = str(base).rstrip("/")
+    org = current_org.get()
+    domain = declared_base_domain()
+    if org is None or domain is None or not is_sandbox_tier_org(org):
+        return address
+    parsed = urlsplit(address)
+    host = f"{org}.{domain}"
+    return urlunsplit((parsed.scheme, f"{host}:{parsed.port}" if parsed.port else host, "", "", ""))
+
+
+def iri_base() -> str:
+    """The base every subject IRI starts with (:func:`public_address`); refused while unset."""
+    base = public_address()
+    if base is None:
         raise IriBaseUnset()
-    return str(base).rstrip("/")
+    return base
 
 
 def _segment(value: object) -> str:
