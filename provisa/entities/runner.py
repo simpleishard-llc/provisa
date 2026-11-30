@@ -40,6 +40,7 @@ from typing import Any, Protocol
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
     BuildTargets,
+    candidate_statements,
     hub_statements,
     link_select,
     link_store_statements,
@@ -310,6 +311,10 @@ async def refresh_plan(
         )
         for sql in hub_statements(entity, sorted(feeding), plan.exclusions, targets, now=now):
             await store.run(sql)
+        # Fuzzy candidates are scored against the hub just refreshed, in every feeding domain.
+        for domain_id in sorted(feeding):
+            for sql in candidate_statements(entity, plan.exclusions, targets, domain_id):
+                await store.run(sql)
     except Exception as exc:
         book.statuses[name] = ScanStatus("failed", now, (), str(exc))
         raise

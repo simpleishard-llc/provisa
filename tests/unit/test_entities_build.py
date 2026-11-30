@@ -274,3 +274,63 @@ def test_most_recent_ranks_an_undated_source_after_every_dated_one(con):
     entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_recent")
     _refresh(con, at="2026-11-30 10:00:00", entity=entity, sources=[CRM, billing])
     assert _hub(con)[0][2] == "bob@x.com"
+
+
+def _fuzzy_refresh(con, entity, exclusions=()):
+    from provisa.entities.build import candidate_statements
+
+    _refresh(con, at="2026-11-30 10:00:00", entity=entity, exclusions=exclusions)
+    for domain in ("crm", "billing"):
+        for sql in candidate_statements(entity, list(exclusions), TARGETS, domain):
+            con.execute(sql)
+
+
+def test_a_similar_value_is_a_scored_candidate_never_merged(con):
+    # REQ-2281 MATCHING: fuzzy matching never merges; each candidate link carries its score.
+    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
+    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
+    _fuzzy_refresh(con, entity)
+    hub = {h[1]: h[0] for h in _hub(con)}
+    # Two hub rows: the similar value is its own entity.
+    assert set(hub) == {"bob@x.com", "bob@x.co"}
+    links = con.execute(
+        "SELECT raw_value, hub_key, score FROM links_billing ORDER BY raw_value, score DESC"
+    ).fetchall()
+    exact = [(raw, key) for raw, key, score in links if score == 1.0]
+    assert exact == [("bob@x.co", hub["bob@x.co"]), ("bob@x.com", hub["bob@x.com"])]
+    candidates = [(raw, key, round(score, 3)) for raw, key, score in links if score < 1.0]
+    assert ("bob@x.co", hub["bob@x.com"], round(1 - 1 / 9, 3)) in candidates
+    assert ("bob@x.com", hub["bob@x.co"], round(1 - 1 / 9, 3)) in candidates
+
+
+def test_a_candidate_below_the_threshold_is_not_written(con):
+    con.execute("INSERT INTO accounts VALUES (12, 'carol@y.org')")
+    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
+    _fuzzy_refresh(con, entity)
+    assert con.execute("SELECT COUNT(*) FROM links_billing WHERE score < 1").fetchone() == (0,)
+
+
+def test_candidates_never_change_the_hub(con):
+    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
+    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
+    _fuzzy_refresh(con, entity)
+    before = _hub(con)
+    _refresh(con, at="2026-11-30 10:00:00", entity=entity)
+    assert [(h[0], h[1], h[2]) for h in _hub(con)] == [(h[0], h[1], h[2]) for h in before]
+
+
+def test_an_excluded_candidate_is_never_recreated(con):
+    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
+    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
+    _fuzzy_refresh(con, entity)
+    hub = {h[1]: h[0] for h in _hub(con)}
+    wrong = Exclusion(hub["bob@x.com"], "billing", "accounts", "email", "bob@x.co")
+    _fuzzy_refresh(con, entity, exclusions=[wrong])
+    rows = con.execute("SELECT hub_key FROM links_billing WHERE raw_value = 'bob@x.co'").fetchall()
+    assert rows == [(hub["bob@x.co"],)]
+
+
+def test_no_threshold_writes_no_candidates(con):
+    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
+    _fuzzy_refresh(con, PARTY)
+    assert con.execute("SELECT COUNT(*) FROM links_billing WHERE score < 1").fetchone() == (0,)

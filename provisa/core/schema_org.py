@@ -1078,14 +1078,19 @@ entities = Table(
     Column("normalization", JSON, nullable=False, server_default="[]"),
     Column("disclosure", Text, nullable=False, server_default="count"),
     Column("survivorship", Text, nullable=False, server_default="preferred_source"),
+    Column("fuzzy_threshold", Float),
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
-        "survivorship IN ('preferred_source', 'most_complete')",
+        "survivorship IN ('preferred_source', 'most_complete', 'most_recent')",
         name="entities_survivorship_check",
+    ),
+    CheckConstraint(
+        "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
+        name="entities_fuzzy_threshold_check",
     ),
 )
 

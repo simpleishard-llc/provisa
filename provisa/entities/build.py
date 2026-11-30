@@ -270,7 +270,8 @@ def hub_statements(
     if link_domains:
         links = " UNION ALL ".join(
             f"SELECT hub_key, norm_value, raw_value, preferred, seen_at FROM {targets.link_ref(d)} "
-            f"WHERE entity = {_lit(entity.name)}"
+            # The exact links alone: a fuzzy candidate never merges into the hub.
+            f"WHERE entity = {_lit(entity.name)} AND score = 1"
             for d in sorted(link_domains)
         )
         current = (
@@ -305,6 +306,58 @@ def hub_statements(
     flag = f"hub_key IN ({_in_list(whole)})" if whole else "FALSE"
     out.append(f"UPDATE {hub} SET excluded = {flag}")
     out.append(f"DROP TABLE {stage}")
+    return out
+
+
+def _candidate_exclusion(exclusions: list[Exclusion], domain_id: str) -> str:
+    """The candidates of domain ``domain_id`` the exclusions withhold, as a predicate, or ''."""
+    parts: list[str] = []
+    whole = [e.hub_key for e in exclusions if e.whole_entity]
+    if whole:
+        parts.append(f"hub_key IN ({_in_list(whole)})")
+    for e in exclusions:
+        if e.whole_entity or e.domain_id != domain_id:
+            continue
+        assert e.table_name is not None and e.column_name is not None and e.raw_value is not None
+        parts.append(
+            f"(source_table = {_lit(e.table_name)} AND source_column = {_lit(e.column_name)} "
+            f"AND raw_value = {_lit(e.raw_value)} AND hub_key = {_lit(e.hub_key)})"
+        )
+    return " OR ".join(parts)
+
+
+def candidate_statements(
+    entity: Entity, exclusions: list[Exclusion], targets: BuildTargets, domain_id: str
+) -> list[str]:
+    """REQ-2281 MATCHING: rewrite domain ``domain_id``'s fuzzy candidates of ``entity``: each of
+    its exactly linked values, linked also to every other in-service hub entity whose canonical
+    value is similar enough (``entity.fuzzy_threshold``), scored by that similarity (one less the
+    edit distance over the longer length), below 1. A candidate never merges: the hub is built from
+    the exact links alone, and whoever queries chooses the score that counts as a match. An
+    excluded link is never written as a candidate either. Run after the hub is refreshed."""
+    ref = targets.link_ref(domain_id)
+    name = _lit(entity.name)
+    out = [f"DELETE FROM {ref} WHERE entity = {name} AND score < 1"]
+    if entity.fuzzy_threshold is None:
+        return out
+    hub = targets.hub_ref(entity.name)
+    similarity = (
+        "1.0 - CAST(levenshtein(l.norm_value, h.canonical_value) AS DOUBLE PRECISION) "
+        "/ GREATEST(length(l.norm_value), length(h.canonical_value))"
+    )
+    scored = (
+        "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, l.raw_value, "
+        f"l.norm_value, {similarity} AS score, l.preferred, l.seen_at "
+        f"FROM (SELECT * FROM {ref} WHERE entity = {name} AND score = 1) l "
+        f"JOIN (SELECT hub_key, canonical_value FROM {hub} "
+        "WHERE retired = FALSE AND excluded = FALSE) h ON h.hub_key <> l.hub_key"
+    )
+    where = f"score >= {float(entity.fuzzy_threshold)!r} AND score < 1"
+    withheld = _candidate_exclusion(exclusions, domain_id)
+    if withheld:
+        where += f" AND NOT ({withheld})"
+    cols = ", ".join(n for n, _ in LINK_COLUMNS)
+    out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({scored}) c WHERE {where}")
     return out
 
 

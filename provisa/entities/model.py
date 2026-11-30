@@ -65,8 +65,8 @@ class EntityRefused(ValueError):
 @dataclass(frozen=True)
 class Entity:
     """An entity as a build reads it: its name, its rules in canonical order, its aliases
-    (normalized alias -> normalized canonical value), its negative aliases, its disclosure and its
-    survivorship rule."""
+    (normalized alias -> normalized canonical value), its negative aliases, its disclosure, its
+    survivorship rule and its fuzzy-matching threshold."""
 
     name: str
     rules: tuple[str, ...] = ()
@@ -74,3 +74,6 @@ class Entity:
     negative_aliases: frozenset[str] = frozenset()
     disclosure: str = "count"
     survivorship: str = "preferred_source"
+    #: REQ-2281 MATCHING: the similarity at or above which a value is also written as a scored
+    #: candidate of another hub entity; None: no fuzzy matching. A candidate never merges.
+    fuzzy_threshold: float | None = None

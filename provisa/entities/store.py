@@ -59,6 +59,15 @@ def _check_disclosure(disclosure: str) -> None:
         )
 
 
+def _check_fuzzy_threshold(threshold: float | None) -> None:
+    if threshold is not None and not 0 < threshold < 1:
+        raise EntityRefused(
+            f"A fuzzy-matching threshold is a similarity between 0 and 1, not {threshold!r}",
+            "entity.bad_fuzzy_threshold",
+            threshold=str(threshold),
+        )
+
+
 def _check_survivorship(rule: str) -> None:
     if rule not in SURVIVORSHIP:
         raise EntityRefused(
@@ -75,6 +84,7 @@ async def create_entity(
     rules: "list[str] | None" = None,
     disclosure: str = "count",
     survivorship: str = "preferred_source",
+    fuzzy_threshold: float | None = None,
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
@@ -83,6 +93,7 @@ async def create_entity(
     ordered = validate_rules(rules or [])
     _check_disclosure(disclosure)
     _check_survivorship(survivorship)
+    _check_fuzzy_threshold(fuzzy_threshold)
     term = (
         await conn.execute_core(
             select(
@@ -117,6 +128,7 @@ async def create_entity(
                 normalization=list(ordered),
                 disclosure=disclosure,
                 survivorship=survivorship,
+                fuzzy_threshold=fuzzy_threshold,
                 created_by=by,
                 created_at=_now(),
             )
@@ -172,8 +184,11 @@ async def update_entity(
     rules: "list[str] | None" = None,
     disclosure: str | None = None,
     survivorship: str | None = None,
+    fuzzy_threshold: float | None = None,
+    no_fuzzy: bool = False,
 ) -> None:
-    """Change an entity's rules, disclosure or survivorship rule; None leaves one as it is."""
+    """Change an entity's rules, disclosure, survivorship rule or fuzzy-matching threshold; None
+    leaves one as it is. ``no_fuzzy`` turns fuzzy matching off."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if rules is not None:
@@ -184,6 +199,11 @@ async def update_entity(
     if survivorship is not None:
         _check_survivorship(survivorship)
         values["survivorship"] = survivorship
+    if no_fuzzy:
+        values["fuzzy_threshold"] = None
+    elif fuzzy_threshold is not None:
+        _check_fuzzy_threshold(fuzzy_threshold)
+        values["fuzzy_threshold"] = fuzzy_threshold
     if values:
         await conn.execute_core(update(entities).where(entities.c.name == name).values(**values))
 
@@ -359,6 +379,7 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         negative_aliases=frozenset(a["alias"] for a in listed if a["negative"]),
         disclosure=entity["disclosure"],
         survivorship=entity["survivorship"],
+        fuzzy_threshold=entity["fuzzy_threshold"],
     )
 
 

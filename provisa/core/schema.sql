@@ -1366,14 +1366,18 @@ CREATE TABLE IF NOT EXISTS glossary_tag_losses (
 -- entity is a term; not every term is an entity). Entity names are org-wide, so the name is the
 -- key; the term is one entity at most. Its normalization rules (provisa.entities.normalize), the
 -- disclosure of references a reader cannot read ('count': as a count, 'hidden': not even that)
--- and the survivorship rule that picks the hub's canonical value are its own.
+-- and the survivorship rule that picks the hub's canonical value are its own, as is the similarity
+-- at or above which a value is written as a scored candidate of another hub entity (NULL: no fuzzy
+-- matching; a candidate never merges).
 CREATE TABLE IF NOT EXISTS entities (
     name          TEXT PRIMARY KEY,
     term_id       INTEGER NOT NULL UNIQUE REFERENCES glossary_terms(id),
     normalization JSONB NOT NULL DEFAULT '[]',
     disclosure    TEXT NOT NULL DEFAULT 'count' CHECK (disclosure IN ('count', 'hidden')),
     survivorship  TEXT NOT NULL DEFAULT 'preferred_source'
-                  CHECK (survivorship IN ('preferred_source', 'most_complete')),
+                  CHECK (survivorship IN ('preferred_source', 'most_complete', 'most_recent')),
+    fuzzy_threshold DOUBLE PRECISION
+                  CHECK (fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)),
     created_by    TEXT,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     retired       BOOLEAN NOT NULL DEFAULT FALSE,

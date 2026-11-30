@@ -251,3 +251,29 @@ async def test_a_build_reads_each_entity_with_its_sources_rules_and_active_exclu
     ]
     assert plan.exclusions == [Exclusion(hub_key="k1")]
     assert plan.domains == {"crm"}
+
+
+@pytest.mark.asyncio
+async def test_fuzzy_matching_and_most_recent_survivorship_are_stored(control_plane):
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn,
+            await _term(conn, "party"),
+            survivorship="most_recent",
+            fuzzy_threshold=0.85,
+            by="steward",
+        )
+        built = await store.entity_for_build(conn, "party")
+        assert (built.survivorship, built.fuzzy_threshold) == ("most_recent", 0.85)
+        await store.update_entity(conn, "party", no_fuzzy=True)
+        assert (await store.entity_for_build(conn, "party")).fuzzy_threshold is None
+
+
+@pytest.mark.asyncio
+async def test_a_fuzzy_threshold_outside_zero_and_one_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        for bad in (0.0, 1.0, 1.5):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, fuzzy_threshold=bad, by="steward")
+            assert refused.value.code == "entity.bad_fuzzy_threshold"

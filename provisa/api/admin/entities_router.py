@@ -102,6 +102,20 @@ def _feeding(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, A
     }
 
 
+def _threshold(value: Any) -> float | None:
+    """A request's fuzzy-matching threshold: a number, or null for none."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ApiError(
+            400,
+            "entity.bad_fuzzy_threshold",
+            f"A fuzzy-matching threshold is a number, not {value!r}",
+            threshold=str(value),
+        )
+    return float(value)
+
+
 @router.get("")
 async def list_entities(request: Request) -> dict:
     _require_reader(request)
@@ -143,6 +157,7 @@ def _public(entity: dict) -> dict:
         "rules": entity["rules"],
         "disclosure": entity["disclosure"],
         "survivorship": entity["survivorship"],
+        "fuzzy_threshold": entity["fuzzy_threshold"],
         "owner": entity["created_by"],
         "created_at": entity["created_at"].isoformat() if entity["created_at"] else None,
         "scan": _scan(entity["name"]),
@@ -297,6 +312,7 @@ async def create_entity(request: Request) -> dict:
                 rules=list(body.get("rules") or []),
                 disclosure=str(body.get("disclosure", "count")),
                 survivorship=str(body.get("survivorship", "preferred_source")),
+                fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
                 by=by,
             )
         except (EntityRefused, UnknownRule) as exc:
@@ -317,6 +333,8 @@ async def update_entity(request: Request, name: str) -> dict:
                 rules=body.get("rules"),
                 disclosure=body.get("disclosure"),
                 survivorship=body.get("survivorship"),
+                fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
+                no_fuzzy="fuzzy_threshold" in body and body["fuzzy_threshold"] is None,
             )
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
