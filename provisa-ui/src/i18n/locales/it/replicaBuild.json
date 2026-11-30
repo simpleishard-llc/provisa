@@ -52,7 +52,6 @@
       "mailboxes_failed": "Caselle di posta la cui lettura è fallita a metà: {{total}}. Ciò che ne è stato letto viene conservato e la lettura riprende al prossimo aggiornamento. Sono: {{accounts}}",
       "place_not_kept": "Questa replica è completa, ma non è stato possibile conservare il punto raggiunto dalla sua lettura, quindi il prossimo controllo delle modifiche richiederà di nuovo la lettura: {{reason}}",
       "indexes_not_planned": "Questa replica è completa e leggibile, ma non è stato possibile pianificarne gli indici, quindi viene letta senza di essi finché non viene ricostruita: {{reason}}",
-      "column_not_landed": "La colonna {{column}} ({{subtype}}) non è in questa replica: {{reader}} non ha modo di leggerla come {{subtype}}, quindi viene omessa, e una sua lettura viene rifiutata.",
       "andMore": "{{ids}} e altri {{more}}",
       "other": "L’ultima build ha annotato: {{code}}"
     },

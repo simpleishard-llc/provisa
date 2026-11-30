@@ -245,7 +245,7 @@ const CORE: ProductCore = {
 };
 
 /** The page as its owner (who may edit it), or as a reader without edit rights. */
-function panel(as: "owner" | "reader" = "owner") {
+function panel(as: "owner" | "reader" = "owner", lineage: ProductLineage = LINEAGE) {
   const owner = as === "owner";
   return render(
     <DataProductDetailPanel
@@ -259,7 +259,7 @@ function panel(as: "owner" | "reader" = "owner") {
       seesConsumers={owner}
       lineageLoading={false}
       lineageError=""
-      lineageGraph={LINEAGE}
+      lineageGraph={lineage}
       actingRole="analyst"
       onEdit={vi.fn()}
       onDelete={vi.fn()}
@@ -325,6 +325,23 @@ describe("a data product's page is summary rows", () => {
     );
     await waitFor(() => expect(summaryOf("requests")).toHaveTextContent("2 requests · 1 pending"));
     expect(summaryOf("access")).toHaveTextContent("2 datasets to query");
+  });
+
+  // REQ-1953: a profile is a measurement and a check is a verdict; a product with a profile and
+  // no check does not read as checked.
+  it("does not read as checked when it has a profile and no check", async () => {
+    panel("owner", { ...LINEAGE, dq: { ...LINEAGE.dq, promises: [] } });
+    await waitFor(() => expect(summaryOf("profile")).toHaveTextContent("1 of 2 datasets profiled"));
+    const quality = row("quality") as HTMLElement;
+    expect(summaryOf("quality")).toHaveTextContent("No checks promised");
+    expect(summaryOf("quality")).not.toHaveTextContent(/checked/i);
+    expect(within(quality).queryByText("Passing")).toBeNull();
+    const header = screen.getByTestId(`data-product-header-quality-${ID}`);
+    expect(within(header).queryByText("Passing")).toBeNull();
+    expect(header).toHaveTextContent("0 of 0 checks passing");
+    openSection("quality", ID);
+    await waitFor(() => expect(within(quality).getAllByText("No checks promised").length).toBeGreaterThan(1));
+    expect(within(quality).queryByText("Passing")).toBeNull();
   });
 
   it("opens Offers at first and the others closed, then as the viewer left them", () => {

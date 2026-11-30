@@ -71,7 +71,7 @@ carries the stable Provisa term id, and when it shows the URN changed the old bo
 the ``deprecation`` aspect naming its successor, the same succession pattern datasets use.
 """
 
-# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389
+# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389, REQ-1953
 
 from __future__ import annotations
 
@@ -811,6 +811,56 @@ def _assertion_run_event(assertion: Any, urn: str) -> dict[str, Any] | None:  # 
     }
 
 
+def _field_profile(column: Any) -> dict[str, Any]:  # REQ-1953
+    """One published column's measures as a ``DatasetFieldProfile``. DataHub's unique count is the
+    count of distinct values, and its min, max, mean and stdev are strings; a measure the profile
+    does not show the catalog's role is left out, not sent as a value."""
+    body: dict[str, Any] = {"fieldPath": column.name}
+    for value, name in (
+        (column.distinct_count, "uniqueCount"),
+        (column.distinct_ratio, "uniqueProportion"),
+        (column.null_count, "nullCount"),
+        (column.null_share, "nullProportion"),
+    ):
+        if value is not None:
+            body[name] = value
+    for value, name in (
+        (column.min_value, "min"),
+        (column.max_value, "max"),
+        (column.mean, "mean"),
+        (column.stddev, "stdev"),
+    ):
+        if value is not None:
+            body[name] = str(value)
+    return body
+
+
+def _profile_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:  # REQ-1953
+    """Each product member's latest profile as DataHub's own ``datasetProfile`` aspect, where its
+    Stats tab reads table and column profiles. ``timestampMillis`` is the run's own time, so a
+    republish restates that run rather than claiming a new one."""
+    proposals = []
+    for profile in snapshot.profiles:
+        aspect: dict[str, Any] = {
+            "timestampMillis": int(profile.run_time.timestamp() * 1000),
+            "columnCount": len(profile.columns),
+            "fieldProfiles": [_field_profile(column) for column in profile.columns],
+        }
+        if profile.row_count is not None:
+            aspect["rowCount"] = profile.row_count
+        proposals.append(
+            AspectProposal(
+                asset=profile.table,
+                kind="dataset_profile",
+                entity_type="dataset",
+                urn=dataset_urn(profile.table),
+                aspect_name="datasetProfile",
+                aspect=aspect,
+            )
+        )
+    return proposals
+
+
 def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
     """The snapshot as DataHub aspect proposals.
 
@@ -973,6 +1023,7 @@ def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
     proposals.extend(_glossary_proposals(snapshot))  # REQ-1387
     proposals.extend(_data_product_proposals(snapshot))  # REQ-1634
     proposals.extend(_assertion_proposals(snapshot))  # REQ-1443
+    proposals.extend(_profile_proposals(snapshot))  # REQ-1953
     return proposals
 
 

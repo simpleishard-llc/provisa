@@ -218,30 +218,13 @@ def is_native_read(table: dict, types: dict[str, str], state: Any) -> bool:
     MongoDB pipeline table (REQ-1980), a Cosmos DB table with a query or parameters (REQ-1982),
     a Qdrant search (REQ-1983), an Elasticsearch native search (REQ-2017), or a code source's
     table, a function run in its worker (REQ-1984, REQ-1993) -- unless the engine attaches its
-    built host (REQ-2100, codesource.attach). No engine runs any of them."""
-    from provisa.codesource.table import is_code_table
-    from provisa.cosmosdb.table import has_parameters
-    from provisa.elasticsearch.native_table import is_native_search_table
-    from provisa.mongodb.pipeline_table import is_pipeline_table
-    from provisa.qdrant.table import is_search
+    built host (REQ-2100, codesource.attach), or a JDBC table its replica does not serve
+    (REQ-2191). No engine runs any of them. Each is its type's ``read_once_per_statement`` hook
+    (REQ-2251)."""
+    from provisa.core.source_type_descriptor import descriptor
 
-    from provisa.jdbc_source.table import is_floor_table
-
-    if is_floor_table(table, types, state):
-        return True  # REQ-2191: a JDBC table its replica does not serve, read at its floor
-    if is_code_table(table, types):
-        from provisa.codesource.attach import attached
-
-        return not attached(state, table)
-    if (
-        is_pipeline_table(table, types)
-        or is_search(table, types)
-        or is_native_search_table(table, types)
-    ):
-        return True
-    return types.get(table["source_id"]) == "cosmosdb" and (
-        bool(table.get("query_template")) or has_parameters(table)
-    )
+    hook = descriptor(types[table["source_id"]]).read_once_per_statement
+    return hook is not None and hook(table, state)
 
 
 def _kept_for_good(state, table: dict) -> bool:

@@ -261,7 +261,7 @@ def test_the_physical_rewrite_marks_a_registered_subtype_column():
     assert physical.lower().count("provisa_subtype(") == 2
 
 
-# --- a subtyped column lands in its own form, or is left out and refused by name ----------------
+# --- a subtyped column lands in its own form, or as its text (REQ-2337: landing is total) ----
 
 from types import SimpleNamespace  # noqa: E402
 
@@ -293,7 +293,6 @@ _HOSTS_TABLE = (("id", "integer", None), ("ip", "text", "inet"), ("area", "text"
 
 
 def test_a_column_a_reader_has_no_form_of_its_own_for_lands_as_its_text():
-    from provisa.federation.data_replicator import COLUMN_NOT_LANDED, not_landed_notes
     from provisa.federation.residency import resolve_landing_args
 
     # A PostgreSQL source on the DuckDB engine: the engine reads a geography as text.
@@ -301,18 +300,11 @@ def test_a_column_a_reader_has_no_form_of_its_own_for_lands_as_its_text():
         _landing_source("postgres"), _landing_table(*_HOSTS_TABLE), platform="duckdb"
     )
     assert args.columns == [("id", "integer"), ("ip", "text"), ("area", "text")]
-    assert args.not_landed == ()
-    # A build that left a column out still names it.
-    (note,) = not_landed_notes((("area", "geography", "duckdb"),))
-    assert (note.code, note.params) == (
-        COLUMN_NOT_LANDED,
-        {"column": "area", "subtype": "geography", "reader": "duckdb"},
-    )
     # On the PostgreSQL engine every reader has a form: every column lands.
     whole = resolve_landing_args(
         _landing_source("postgres"), _landing_table(*_HOSTS_TABLE), platform="postgres"
     )
-    assert [n for n, _ in whole.columns] == ["id", "ip", "area"] and whole.not_landed == ()
+    assert [n for n, _ in whole.columns] == ["id", "ip", "area"]
 
 
 @pytest.mark.parametrize(
@@ -324,7 +316,7 @@ def test_a_range_column_lands_on_the_duckdb_engine_as_its_text(subtype):
 
     table = _landing_table(("id", "integer", None), ("span", "text", subtype))
     args = resolve_landing_args(_landing_source("postgres"), table, platform="duckdb")
-    assert args.columns == [("id", "integer"), ("span", "text")] and args.not_landed == ()
+    assert args.columns == [("id", "integer"), ("span", "text")]
     assert source_projection(table.columns, "duckdb") == '"id", CAST("span" AS VARCHAR) AS "span"'
 
 
@@ -345,10 +337,6 @@ def test_the_landing_reads_each_subtyped_column_in_its_own_form():
         '"id", CAST("ip" AS VARCHAR) AS "ip", ST_AsText("area") AS "area", '
         'CAST("span" AS VARCHAR) AS "span"'
     )
-    # Never hex WKB as a geometry: a column left out is not read at all.
-    assert source_projection(table.columns, "duckdb", frozenset({"span"})) == (
-        '"id", CAST("ip" AS VARCHAR) AS "ip", ST_AsText("area") AS "area"'
-    )
 
 
 def test_an_adapter_source_lands_what_it_delivers():
@@ -361,35 +349,3 @@ def test_an_adapter_source_lands_what_it_delivers():
         platform="duckdb",
     )
     assert args.columns == [("ip", "text"), ("where", "text")]
-    assert args.not_landed == ()
-
-
-def test_a_read_of_a_column_not_landed_is_refused_by_name():
-    from provisa.federation.replica_address import (
-        ColumnNotLanded,
-        ReplicaRoute,
-        ReplicaRoutes,
-        address_replicas,
-    )
-
-    key = ("pg", "net", "hosts")
-    routes = ReplicaRoutes(
-        routes={
-            key: ReplicaRoute(
-                source_id="pg",
-                table_name="hosts",
-                target=("store", "replicas", "pg__net__hosts"),
-                not_landed=(("span", "int4range", "duckdb"),),
-            )
-        }
-    )
-    # The columns it holds read from it.
-    assert "pg__net__hosts" in address_replicas(
-        'SELECT "h"."ip" FROM "pg"."net"."hosts" AS "h"', routes
-    )
-    with pytest.raises(ColumnNotLanded) as refused:
-        address_replicas('SELECT "h"."span" FROM "pg"."net"."hosts" AS "h"', routes)
-    assert refused.value.code == "query.column_not_landed"
-    assert refused.value.params == {"column": "span", "subtype": "int4range", "dialect": "duckdb"}
-    with pytest.raises(ColumnNotLanded):
-        address_replicas('SELECT span FROM "pg"."net"."hosts"', routes)

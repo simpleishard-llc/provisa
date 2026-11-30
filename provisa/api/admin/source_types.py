@@ -48,6 +48,7 @@ from provisa.codesource import remote_sources
 from provisa.codesource.languages import LANGUAGES
 from provisa.core.models import BUILTIN_CONNECTORS, SourceType
 from provisa.core.paging import PaginationType
+from provisa.core.source_type_descriptor import types_with
 from provisa.cosmosdb.fetch import AUTH_ENTRA, AUTH_KEY
 from provisa.file_source.drive_operand import (
     GDRIVE_AUTH_KINDS,
@@ -255,29 +256,9 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
 TYPE_ALIAS: dict[str, str] = {"graphql": "graphql_remote", "grpc": "grpc_remote"}
 
 #: SourceType members no entry offers: the Supabase ``wrappers`` stubs (REQ-1871/1874), each
-#: registrable but reached by no connector, dialect or driver yet (provisa/core/models.py).
-WRAPPER_STUBS: frozenset[str] = frozenset(
-    {
-        "airtable",
-        "auth0",
-        "aws_cognito",
-        "dynamodb",
-        "firebase",
-        "logflare",
-        "s3_vectors",
-        "calcom",
-        "calendly",
-        "clerk",
-        "cloudflare_d1",
-        "gravatar",
-        "hubspot",
-        "infura",
-        "notion",
-        "orb",
-        "paddle",
-        "slack",
-    }
-)
+#: registrable but reached by no connector, dialect or driver yet -- the types whose descriptor
+#: says so (provisa/sources/source_descriptor.py, REQ-2251).
+WRAPPER_STUBS: frozenset[str] = types_with("stub")
 
 # ---------------------------------------------------------------------------------------------
 # Connection-field families (moved from the UI's constants.ts).

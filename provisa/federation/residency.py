@@ -17,7 +17,6 @@ store write face.
 
 from __future__ import annotations
 
-from typing import Any
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -41,38 +40,6 @@ class LandingArgs:  # REQ-932
     )
     # REQ-2062: the table's landing filter, a predicate its replica's rows pass; None = all rows.
     landing_filter: str | None = None
-    # REQ-2171: each subtyped column left out of the replica -- (column, subtype, the reader that
-    # has no form to land it in) -- named in the build's note and refused by name on a read.
-    not_landed: tuple[tuple[str, str, str], ...] = ()
-
-
-def landing_readers(source: Any, platform: str | None) -> tuple[str, ...]:
-    """Who may read ``source``'s rows for a landing (REQ-2171): an adapter source its own adapter;
-    a SQL source its own driver (its dialect) or the engine (``platform``), whichever the build
-    takes, so a subtyped column lands only in a form both have."""
-    dialect = source.dialect
-    if dialect is None:
-        return (source.type.value if hasattr(source.type, "value") else str(source.type),)
-    return tuple(dict.fromkeys(r for r in (dialect, platform) if r))
-
-
-def not_landed(source: Any, columns: Any, platform: str | None) -> tuple[tuple[str, str, str], ...]:
-    """``(column, subtype, reader)`` for each subtyped column of ``columns`` some reader of
-    ``source`` has no form to land in (REQ-2171): left out of the replica, never landed in any
-    other form."""
-    from provisa.core.ir_types import landing_form
-
-    subtyped = [c for c in columns if getattr(c, "subtype", None)]
-    if not subtyped:
-        return ()
-    readers = landing_readers(source, platform)
-    out = []
-    for c in subtyped:
-        subtype = c.subtype
-        lacking = next((r for r in readers if landing_form(subtype, r) is None), None)
-        if lacking is not None:
-            out.append((c.name, subtype, lacking))
-    return tuple(out)
 
 
 #: Engines whose replica of a table with an embedding column holds it as an indexed vector
@@ -118,13 +85,10 @@ def resolve_landing_args(
             "epoch-stored temporals (epoch_unit), which are supported on live reads only — this "
             "engine would land the table"
         )
-    # REQ-2171: a subtyped column no reader of the source can land in its own form is left out.
-    left_out = not_landed(source, data_cols, platform)
-    left_out_names = {name for name, _subtype, _reader in left_out}
+    # REQ-2171/REQ-2337: landing is total -- every column lands, a subtyped one in its own form
+    # or, where its reader has none, as its text (``ir_types.landing_form``).
     columns: list[tuple[str, str]] = []
     for c in data_cols:
-        if c.name in left_out_names:
-            continue
         if c.data_type is None:
             raise ValueError(
                 f"cannot land {table.schema_name}.{table.table_name}: column {c.name!r} has no "
@@ -150,6 +114,4 @@ def resolve_landing_args(
         change_signal=sig,
         has_watermark=watermark is not None,
     )
-    return LandingArgs(
-        columns, sig, watermark, pk_columns, probe_type, table.landing_filter, left_out
-    )
+    return LandingArgs(columns, sig, watermark, pk_columns, probe_type, table.landing_filter)

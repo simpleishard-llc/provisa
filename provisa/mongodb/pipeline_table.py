@@ -32,11 +32,6 @@ class PipelineRead:
     columns: list[tuple[str, str]]  # (name, IR type), as the rows land
 
 
-def is_pipeline_table(table: dict, source_types: dict[str, str]) -> bool:
-    """Whether a registered table (a ``state.tables`` row) is a MongoDB pipeline table."""
-    return bool(table.get("query_template")) and source_types.get(table["source_id"]) == "mongodb"
-
-
 def _arguments(table: dict, given: dict | None) -> dict[str, tuple[Any, str]]:
     """Each declared argument with its converted value (None where the read gives none) and its
     type. A required argument left without a value was refused before this (REQ-1986)."""

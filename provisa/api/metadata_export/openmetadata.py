@@ -29,7 +29,7 @@ Column lineage goes to ``/api/v1/lineage`` in OpenMetadata's own ``columnsLineag
 the same edges the OpenLineage adapter emits, addressed by FQN instead of namespace+name.
 """
 
-# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389
+# Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389, REQ-1953
 
 # REQ-1389 — vendor-id tracking and succession on physical re-address. OpenMetadata's
 # upsert is keyed on ``fullyQualifiedName`` (service.database.schema.table), and PATCH
@@ -99,6 +99,7 @@ if TYPE_CHECKING:
         DataQualityAssertion,
         MetadataSnapshot,
         TableAsset,
+        TableProfile,
     )
 
 # The classification every Provisa-projected tag lives under, so a catalog admin can tell
@@ -871,6 +872,58 @@ def _test_case_name(assertion: DataQualityAssertion, table: TableAsset) -> str:
     return f"provisa_{assertion.check_type}_{scope}_{digest}"
 
 
+# REQ-1953: a column profile's measures by OpenMetadata's ColumnProfile field names.
+_COLUMN_PROFILE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("row_count", "valuesCount"),
+    ("null_count", "nullCount"),
+    ("null_share", "nullProportion"),
+    ("distinct_count", "distinctCount"),
+    ("distinct_ratio", "distinctProportion"),
+    ("min_value", "min"),
+    ("max_value", "max"),
+    ("mean", "mean"),
+    ("stddev", "stddev"),
+    ("variance", "variance"),
+)
+
+
+def _table_profile_body(profile: "TableProfile") -> dict[str, Any]:
+    """A member's latest profile as a ``CreateTableProfile``: the table's row and column counts and
+    each published column's measures. ``timestamp`` is the run's own time in epoch milliseconds,
+    so a republish restates that run rather than claiming a new one; a measure the profile does
+    not show the catalog's role is left out, not sent as a value."""
+    timestamp = int(profile.run_time.timestamp() * 1000)
+    table: dict[str, Any] = {"timestamp": timestamp, "columnCount": len(profile.columns)}
+    if profile.row_count is not None:
+        table["rowCount"] = profile.row_count
+    columns = []
+    for column in profile.columns:
+        body: dict[str, Any] = {"name": column.name, "timestamp": timestamp}
+        for field_name, om_name in _COLUMN_PROFILE_FIELDS:
+            value = getattr(column, field_name)
+            if value is not None:
+                body[om_name] = value
+        columns.append(body)
+    return {"tableProfile": table, "columnProfile": columns}
+
+
+def _table_profile_entities(snapshot: MetadataSnapshot) -> list[Entity]:
+    """REQ-1953: each product member's latest profile, on OpenMetadata's own table-profile
+    resource, where its Profiler tab reads table and column profiles. Addressed by the table's
+    server-assigned id, which only the table's own upsert returns."""
+    tables = {table.ref.fqn(): table for table in snapshot.tables}
+    return [
+        Entity(
+            asset=profile.table,
+            path="/api/v1/tables/{id}/tableProfile",
+            kind="table_profile",
+            body=_table_profile_body(profile),
+            for_table=_table_fqn(tables[profile.table.fqn()]),
+        )
+        for profile in snapshot.profiles
+    ]
+
+
 def to_entities(snapshot: MetadataSnapshot) -> list[Entity]:
     """The snapshot as OpenMetadata upserts, in dependency order.
 
@@ -947,6 +1000,8 @@ def to_entities(snapshot: MetadataSnapshot) -> list[Entity]:
     # REQ-1443: after the tables, because a test case's entityLink addresses the table it
     # observes and OpenMetadata resolves that link at creation time.
     entities.extend(_data_quality_entities(snapshot))
+    # REQ-1953: after the tables, whose ids address their profiles.
+    entities.extend(_table_profile_entities(snapshot))
     return entities
 
 
@@ -1863,6 +1918,7 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                         if not await self._merge_live_table(client, entity, result, glossary):
                             continue
                 params: dict[str, str] = {}
+                path = entity.path
                 if entity.for_table is not None:
                     table_id = table_ids.get(entity.for_table)
                     if table_id is None:
@@ -1872,28 +1928,32 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                                 asset=entity.asset,
                                 message=(
                                     f"{entity.kind} {entity.asset.fqn()}: table "
-                                    f"{entity.for_table!r} was not upserted, so the contract "
-                                    "has nothing to attach to"
+                                    f"{entity.for_table!r} was not upserted, so the "
+                                    f"{entity.kind} has nothing to attach to"
                                 ),
                             )
                         )
                         continue
-                    # REQ-2118: replace, so the contract is exactly the one Provisa serves.
-                    params = {"entityId": table_id, "entityType": "table", "mode": "replace"}
+                    if entity.kind == "table_profile":
+                        # REQ-1953: a profile is a resource of the table, by its id.
+                        path = entity.path.format(id=table_id)
+                    else:
+                        # REQ-2118: replace, so the contract is exactly the one Provisa serves.
+                        params = {"entityId": table_id, "entityType": "table", "mode": "replace"}
                 if entity.method == "POST":
                     response = await client.post(
-                        self._url(entity.path), json=entity.body, headers=self._headers()
+                        self._url(path), json=entity.body, headers=self._headers()
                     )
                 elif params:
                     response = await client.put(
-                        self._url(entity.path),
+                        self._url(path),
                         json=entity.body,
                         headers=self._headers(),
                         params=params,
                     )
                 else:
                     response = await client.put(
-                        self._url(entity.path), json=entity.body, headers=self._headers()
+                        self._url(path), json=entity.body, headers=self._headers()
                     )
                 if entity.kind == "table" and response.status_code < 400:
                     body = response.json()

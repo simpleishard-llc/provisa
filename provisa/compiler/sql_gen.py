@@ -42,6 +42,7 @@ from graphql import (
 
 from provisa.compiler import hasura_dialect, names_table
 from provisa.compiler.params import ParamCollector
+from provisa.core.source_type_descriptor import types_with
 
 from provisa.compiler.sql_types import (
     ColumnRef,
@@ -293,7 +294,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             # Undeclared OBJECT field on a graphql_remote table — hydrate from remote endpoint
             if (
                 sel.selection_set
-                and table.source_type == "graphql_remote"
+                and table.source_type in types_with("forwards_nested_selection")
                 and (table.table_id, sel_name) not in ctx.gql_json_columns
             ):
                 _gql_sel = _build_gql_selection(sel_name, sel.selection_set)
@@ -477,12 +478,12 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             else f"{_q(root_alias)}.{_q(_e2p_d.get((_tid_d, c), c))}"
             for c in distinct_cols
         ]
-        if table.source_type in ("postgresql", ""):
-            # PostgreSQL supports DISTINCT ON natively.
+        if not table.source_type or table.source_type in types_with("distinct_on"):
+            # The source answers DISTINCT ON itself (its type's ``distinct_on``, REQ-2251).
             distinct_prefix = f"DISTINCT ON ({', '.join(parts_d)}) "
             sql = f"SELECT {distinct_prefix}{sql[len('SELECT ') :]}"
         else:
-            # Non-PostgreSQL sources (the engine, Iceberg, etc.) do not support DISTINCT ON.
+            # Any other source (the engine, Iceberg, etc.) does not support DISTINCT ON.
             # Wrap as ROW_NUMBER() window function to deduplicate by the distinct columns.
             partition_cols = ", ".join(parts_d)
             inner_alias = "__distinct_inner"
