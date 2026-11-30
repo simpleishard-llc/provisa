@@ -24,7 +24,7 @@ from pixeltable_pgserver.utils import POSTGRES_BIN_PATH
 pg_config = pathlib.Path(POSTGRES_BIN_PATH) / "pg_config"
 ```
 
-Derive everything else from `pg_config`, never a hardcoded path:
+Derive every other path from `pg_config`:
 
 | Query | Purpose |
 | --- | --- |

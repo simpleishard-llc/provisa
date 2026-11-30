@@ -2,7 +2,7 @@
 
 This page maps how each engine and source hands a query result to the wire encoders, and plans the changes still open. It is a map and a plan, dated 2026-11-02. The pgwire surface is now wired to the Rust encoder (section 1.1).
 
-The requirement came from the maintainer on 2026-11-02. Every engine hands the encoder an Arrow buffer or a direct row cursor on its own result, never rows a Python client has parsed. Where a columnar endpoint exists and Provisa calls a row endpoint, the call is redesigned. An engine or source with neither is documented here with what it costs.
+The requirement came from the maintainer on 2026-11-02. Every engine hands the encoder an Arrow buffer or a direct row cursor on its own result. Where a columnar endpoint exists and Provisa calls a row endpoint, the call is redesigned. An engine or source with neither is documented here with what it costs.
 
 | Evidence tag | Meaning |
 |---|---|
@@ -10,7 +10,7 @@ The requirement came from the maintainer on 2026-11-02. Every engine hands the e
 | `[probe]` | run against the installed client |
 | `[doc]` | vendor documentation, not run here |
 
-## 1. The seam
+## 1. The four engine calls every read goes through
 
 Every read reaches `pgwire._pipeline._run_plan_terminal` (`_execute_plan`'s terminal) through one
 of four calls on the bound `FederationEngine` (`provisa/federation/runtime.py`).
@@ -167,8 +167,8 @@ The proxy at the commit the image builds (`Raiffeisen-DGTL/zaychik-trino-proxy@1
    milliseconds. A Flight statement now runs through the Trino client protocol
    (`StatementClient`, the protocol the Python client speaks) and TIME/TIMESTAMP are microsecond
    Arrow types; a value with more than six fractional digits is rounded half-to-even, as the
-   Python client rounds it. A date is read from the protocol's text (proleptic Gregorian), not
-   through `java.sql.Date`.
+   Python client rounds it. A date is read from the protocol's text in the proleptic Gregorian
+   calendar. The JDBC path converted dates through `java.sql.Date`.
 2. **Types JDBC could not map** (`JAVA_OBJECT`/`OTHER`: map, row, uuid, json, ipaddress, the
    intervals; also time with time zone): Utf8 holding the protocol's text (scalars) or JSON
    (structural), `trino.encoding` saying which. An array of a type Arrow has is an Arrow list of
