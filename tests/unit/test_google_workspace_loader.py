@@ -382,11 +382,12 @@ class TestFolders:
 
 class TestTheSourceKind:
     async def test_it_is_a_source_type_read_by_its_loader_and_landed(self):
-        from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
-        from provisa.federation.strategy import _MATERIALIZE_ONLY
+        from provisa.core.source_type_descriptor import types_with
 
         assert SourceType(SOURCE_TYPE) is SourceType.google_workspace
-        assert SOURCE_TYPE in _ADAPTER_FETCH_ONLY and SOURCE_TYPE in _MATERIALIZE_ONLY
+        assert SOURCE_TYPE in types_with("adapter_fetch") and SOURCE_TYPE in types_with(
+            "materialize_only"
+        )
 
     async def test_its_credential_is_kept_as_the_source_holds_it(self):
         """A source's fields are stored as given; the kind names none to be moved anywhere."""

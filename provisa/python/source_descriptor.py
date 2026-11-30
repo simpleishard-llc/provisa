@@ -26,5 +26,13 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("python", "duckdb", read_once_per_statement=_read_once),
+    SourceDescriptor(
+        "python",
+        "duckdb",
+        read_once_per_statement=_read_once,
+        driver="provisa.codesource.direct:CodeDriver",
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="resolved",
+    ),
 )

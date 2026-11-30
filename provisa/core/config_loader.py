@@ -46,6 +46,7 @@ from provisa.core.schema_org import (
 )
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.secrets import resolve_secrets
+from provisa.core import source_type_descriptor as std
 from provisa.security.rights import SYSTEM_ROLE_IDS
 from provisa.core.repositories import (
     source as source_repo,
@@ -614,7 +615,12 @@ async def _handle_openapi_table(
     await register_openapi_endpoint(conn, tbl, spec=spec, ttl=src.cache_ttl or 300)
 
 
-_QUERY_API_TYPES = frozenset({"neo4j", "sparql"})  # REQ-1668, REQ-1683
+def _validate_seeded_sources(config: ProvisaConfig) -> None:  # REQ-2251
+    """A source of a seeded type is Provisa's own; a configuration declaring one is refused."""
+    for src in config.sources:
+        refusal = std.seeded_type_refusal(src.type.value)
+        if refusal is not None:
+            raise ValueError(f"source {src.id!r}: {refusal}")
 
 
 def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-1683
@@ -641,7 +647,8 @@ def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-168
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
         stype = src.type.value if src is not None else None
-        is_query_api = stype in _QUERY_API_TYPES
+        # REQ-1668, REQ-1683: a type whose tables each carry their query (its descriptor).
+        is_query_api = stype in std.types_with("query_template_required")
         if is_query_api and not tbl.query_template:
             raise ValueError(
                 f"table {tbl.table_name!r}: a table under {stype} source {tbl.source_id!r} requires "
@@ -693,9 +700,11 @@ def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-168
             )
 
 
-#: REQ-2061: the sources whose tables take arguments by name, which a table may fix. REQ-2069: a
-#: Jira table's arguments are its form's project and issue type.
-_ARGUMENT_SOURCE_TYPES = frozenset({"graphql_remote", "openapi", "jira"})
+def takes_arguments(source_type: str | None) -> bool:
+    """REQ-2061: whether a ``source_type`` table takes arguments by name, which a table may fix
+    (its descriptor's ``takes_arguments``). REQ-2069: a Jira table's arguments are its form's
+    project and issue type."""
+    return source_type in std.types_with("takes_arguments")
 
 
 def _validate_table_arguments(config: ProvisaConfig) -> None:  # REQ-2061, REQ-2069
@@ -709,7 +718,7 @@ def _validate_table_arguments(config: ProvisaConfig) -> None:  # REQ-2061, REQ-2
         stype = types.get(tbl.source_id)
         if stype == "jira":
             form_of(tbl)
-        elif tbl.arguments and stype not in _ARGUMENT_SOURCE_TYPES:
+        elif tbl.arguments and not takes_arguments(stype):
             raise ValueError(
                 f"table {tbl.table_name!r}: arguments are fixed only on a table of a "
                 f"graphql_remote, openapi or jira source, not {stype!r}"
@@ -1674,6 +1683,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_profilers(config)  # REQ-1934
     _validate_probe_type(config)
     _validate_watermark_columns(config)
+    _validate_seeded_sources(config)
     _validate_neo4j_sources(config)
     _validate_table_arguments(config)
     _validate_row_materialize(config)
@@ -1692,30 +1702,34 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     return failed_feeds
 
 
-# REQ-824: non-PG RDBMS have no native push mechanism; they reach CDC only through a
-# source-level Debezium transport block. This is also the exhaustive set of source
-# types on which a cdc block is meaningful, alongside "postgresql" (native LISTEN/NOTIFY).
-_CDC_DEBEZIUM_SOURCE_TYPES = {"mysql", "mariadb", "sqlserver", "oracle"}
-_CDC_BLOCK_ALLOWED_SOURCE_TYPES = _CDC_DEBEZIUM_SOURCE_TYPES | {"postgresql"}
-
-# REQ-814: which live strategies each source type can use. Dispatch is on strategy,
-# not source_type; this matrix capability-gates strategy by the source's real push
-# ability. Any pollable federated SQL source may use "poll".
-_STRATEGIES_BY_SOURCE_TYPE: dict[str, set[str]] = {
-    "postgresql": {"poll", "native", "debezium", "kafka"},
-    "mongodb": {"poll", "native"},
-    "kafka": {"kafka"},
-    **{t: {"poll", "debezium", "kafka"} for t in _CDC_DEBEZIUM_SOURCE_TYPES},
-}
+# REQ-814: which live strategies each source type can use is its descriptor's
+# (``live_strategies``). Dispatch is on strategy, not source_type; this capability-gates strategy
+# by the source's real push ability. Any pollable federated SQL source may use "poll".
+# REQ-824: non-PG RDBMS have no native push mechanism; they reach CDC only through a source-level
+# Debezium transport block. The types that can use "debezium" are the exhaustive set on which a
+# cdc block is meaningful (PostgreSQL among them, with its native LISTEN/NOTIFY).
 # Strategies whose delta-transport is inherited from Source.cdc (REQ-824), and so
 # require the source to declare a cdc block — except on a "kafka" source type, whose
 # transport is the source's own Kafka connection.
 _TRANSPORT_STRATEGIES = {"debezium", "kafka"}
 
 
+def cdc_block_types() -> frozenset[str]:
+    """The source types on which a source-level cdc block is meaningful: those that can use
+    "debezium" (REQ-824)."""
+    return frozenset(n for n, s in std.declared("live_strategies").items() if "debezium" in s)
+
+
+def debezium_captured_types() -> frozenset[str]:
+    """The source types that reach CDC only through Debezium: they can use "debezium" and have
+    no native push mechanism (REQ-824)."""
+    strategies = std.declared("live_strategies")
+    return frozenset(n for n in cdc_block_types() if "native" not in strategies[n])
+
+
 def _allowed_strategies(source_type: str | None) -> set[str]:
     # Default: only watermark polling through the engine (any federated SQL source).
-    return _STRATEGIES_BY_SOURCE_TYPE.get(source_type or "", {"poll"})
+    return set(std.declared("live_strategies").get(source_type or "", {"poll"}))
 
 
 def _validate_table_live_delivery(config) -> None:
@@ -1724,7 +1738,7 @@ def _validate_table_live_delivery(config) -> None:
         # REQ-824: a source-level cdc block only makes sense on CDC-capable RDBMS sources.
         if getattr(source, "cdc", None) is not None:
             stype = getattr(source, "type", None)
-            if stype not in _CDC_BLOCK_ALLOWED_SOURCE_TYPES:
+            if stype not in cdc_block_types():
                 raise ValueError(
                     f"Source {source.id!r}: cdc transport config not supported for source type "
                     f"{stype!r} (only PostgreSQL and Debezium-captured RDBMS)"
@@ -1763,7 +1777,7 @@ def _validate_table_live_delivery(config) -> None:
         # source's cdc block — require it. (A "kafka" source type carries its own transport.)
         if (
             strategy in _TRANSPORT_STRATEGIES
-            and stype in _CDC_DEBEZIUM_SOURCE_TYPES | {"postgresql"}
+            and stype in cdc_block_types()
             and getattr(source, "cdc", None) is None
         ):
             raise ValueError(
@@ -2185,7 +2199,7 @@ def _validate_row_materialize(config) -> None:  # REQ-1865
     a keyed-fetch translation wired at all (today: neo4j only — sparql has no parser/AST to safely
     resolve a projected property against, confirmed absent). Both are registration-time
     ValueErrors, never a silent fallback to an undefined TTL or an unbounded per-lookup scan."""
-    from provisa.core.source_registry import ROW_FETCH_BY_KEYS_PER_TABLE, row_materialize_refusal
+    from provisa.core.source_registry import fetches_by_keys_per_table, row_materialize_refusal
     from provisa.cypher.query_template_filter import (
         ProjectionFilterError,
         resolve_projected_property,
@@ -2204,7 +2218,7 @@ def _validate_row_materialize(config) -> None:  # REQ-1865
                 table.table_name,
                 stype,
                 table_fetches_by_keys=_table_fetches_by_keys(source, table)
-                if stype in ROW_FETCH_BY_KEYS_PER_TABLE
+                if fetches_by_keys_per_table(stype)
                 else None,
             )
             if refused is not None:

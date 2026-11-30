@@ -16,5 +16,13 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("sparql", None, api=True, api_caller=True),
+    SourceDescriptor(
+        "sparql",
+        None,
+        api=True,
+        api_caller=True,
+        adapter_fetch=True,
+        materialize_only=True,
+        query_template_required=True,
+    ),
 )

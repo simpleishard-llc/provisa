@@ -15,7 +15,17 @@ import { useNavPayload } from "../hooks/useNavPayload";
 import { artifactFromEvent, type ChatMsg as ChatMsgBase } from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Button,
+  Code,
+  Group,
+  Loader,
+  Text,
+  TextInput,
+} from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import {
@@ -34,38 +44,18 @@ import { Check, Copy, Trash2, Compass } from "lucide-react";
 import { HelpBubble } from "../components/HelpBubble";
 import { useAuth } from "../context/AuthContext";
 import { Tip } from "../components/Tip";
+import { CopyButton } from "../components/CopyButton";
 import { getStored, getStoredJson, setStored } from "../lib/browserStorage";
 import { explainSql, type ExplainResponse } from "../api/admin";
 import { useScreenInputs } from "../mcp/screenState";
 import { useViewDomains } from "../lib/viewDomains";
 
-/** A copy-to-clipboard button that fades in on bubble hover. */
 /** A docs link in an answer opens in a new tab (components/DocsLink.tsx). */
 const MARKDOWN_COMPONENTS = { a: MarkdownLink };
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <Tip text="Copy">
-      <button
-        type="button"
-        className="mcp-copy"
-        aria-label="Copy message"
-        data-testid="mcp-chat-copy"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
-          } catch {
-            /* clipboard unavailable (insecure context) — no-op */
-          }
-        }}
-      >
-        {copied ? <Check size={13} /> : <Copy size={13} />}
-      </button>
-    </Tip>
-  );
+/** A message's or the draft's copy button, the standard one, fading in on bubble hover. */
+function MessageCopy({ text }: { text: string }) {
+  return <CopyButton text={text} size={13} className="mcp-copy" />;
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -577,7 +567,7 @@ export function McpExplorePage() {
                       <Message.CustomContent>
                         <div className="mcp-bubble">
                           <div className="mcp-user-text">{m.text}</div>
-                          <CopyButton text={m.text} />
+                          <MessageCopy text={m.text} />
                         </div>
                       </Message.CustomContent>
                     </Message>
@@ -601,7 +591,7 @@ export function McpExplorePage() {
                           {m.artifacts?.map((a, j) => (
                             <ChatArtifact key={j} artifact={a} />
                           ))}
-                          {m.text && <CopyButton text={m.text} />}
+                          {m.text && <MessageCopy text={m.text} />}
                         </div>
                       </Message.CustomContent>
                     </Message>
@@ -625,17 +615,17 @@ export function McpExplorePage() {
           {/* Hover copy/clear for the current draft — overlaid just left of the send button. */}
           {draft.trim() && (
             <div className="mcp-input-tools">
-              <CopyButton text={draft} />
+              <MessageCopy text={draft} />
               <Tip text={t("mcpExplore.clearTooltip")}>
-                <button
-                  type="button"
+                <ActionIcon
+                  variant="transparent"
                   className="mcp-copy"
                   aria-label={t("mcpExplore.clear")}
                   data-testid="mcp-chat-clear"
                   onClick={() => setDraft("")}
                 >
                   <Trash2 size={13} />
-                </button>
+                </ActionIcon>
               </Tip>
             </div>
           )}

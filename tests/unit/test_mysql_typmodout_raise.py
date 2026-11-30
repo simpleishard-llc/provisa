@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.pg_forms_type_io import readable
 from provisa.transpiler.transpile import transpile
@@ -30,7 +30,7 @@ from provisa.transpiler.transpile import transpile
 _SQL = "SELECT pg_catalog.\"intervaltypmodout\"('0'::integer) AS v"
 
 #: Dialects in the MySQL family.
-_MYSQL_FAMILY = ("mysql", SOURCE_TO_DIALECT["mariadb"], SOURCE_TO_DIALECT["tidb"])
+_MYSQL_FAMILY = ("mysql", dialects()["mariadb"], dialects()["tidb"])
 
 
 class TestIntervalTypmodoutZeroRaisesOnMysqlFamily:

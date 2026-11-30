@@ -313,7 +313,7 @@ def catalog_name_for_source(state: "AppState", source_type: str, source_id: str)
     """The physical catalog a registered source's tables resolve to under the ACTIVE engine.
 
     Order: (1) a fixed-catalog warehouse engine (see ``fixed_catalog_for_engine``) pins every
-    source to one name; (2) a source Trino cannot read in place (REQ-826 ``_MATERIALIZE_ONLY``, or
+    source to one name; (2) a source Trino cannot read in place (REQ-826 ``materialize_only``, or
     a connector that only fetches) has no catalog of its own — REQ-842: none is ever provisioned
     for a type with no LIVE Trino connector — so the compiler names it under Trino's
     materialize-store catalog (``materialize_store_target``'s catalog, ``provisa_admin``). Its
@@ -390,7 +390,7 @@ def _populate_source_catalog_names(
     ``config.sources`` does not already cover.
     """
     from provisa.api.app import state
-    from provisa.core.source_registry import SOURCE_TO_DIALECT
+    from provisa.core.source_type_descriptor import dialects
 
     # Seed system source catalogs (never org-prefixed — one physical catalog shared across orgs).
     state.source_catalogs["provisa-admin"] = source_to_catalog("provisa-admin")
@@ -400,7 +400,7 @@ def _populate_source_catalog_names(
     # if its source ran no construct at all.
     assert state.model_db is not None, "the model store is open before any source state is built"
     state.source_types["provisa-admin"] = state.model_db.dialect
-    state.source_dialects["provisa-admin"] = SOURCE_TO_DIALECT[state.model_db.dialect]
+    state.source_dialects["provisa-admin"] = dialects()[state.model_db.dialect]
     # The ops signals are read at otel.signals.<table>: Trino's Iceberg catalog, or the catalog a
     # native engine defines over the traces it lands (EngineBackend.landed_signals). An engine
     # that reads neither has no provisa-otel table registered (startup_seed._seed_ops_pg).

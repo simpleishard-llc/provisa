@@ -24,5 +24,13 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("elasticsearch", None, read_once_per_statement=_read_once),
+    SourceDescriptor(
+        "elasticsearch",
+        None,
+        read_once_per_statement=_read_once,
+        adapter="provisa.elasticsearch.source",
+        materialize_only=True,
+        path_columns="resolved",
+        row_fetch_by_keys="provisa.events.source_loader:make_elasticsearch_keyed_loader",
+    ),
 )

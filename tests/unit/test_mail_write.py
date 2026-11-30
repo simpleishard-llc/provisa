@@ -29,7 +29,8 @@ import httpx
 import pytest
 
 from provisa.core import canonical_mail as cm
-from provisa.executor.writable import API_WRITTEN, WritePath, resolve_write_path
+from provisa.core.source_type_descriptor import types_with
+from provisa.executor.writable import WritePath, resolve_write_path
 from provisa.executor.write_capability import (
     table_write_ops,
     table_write_refused_forms,
@@ -49,7 +50,7 @@ ADA, BO = "ada@example.test", "bo@example.test"
 # -- what the route offers -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source_type", sorted(API_WRITTEN))
+@pytest.mark.parametrize("source_type", sorted(types_with("api_written")))
 async def test_events_attendees_and_tasks_take_all_three_writes_and_nothing_else_does(
     source_type,
 ):
@@ -443,12 +444,12 @@ async def test_a_microsoft_task_reminder_turns_the_reminder_on():
 # -- the route a statement takes ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source_type", sorted(API_WRITTEN))
+@pytest.mark.parametrize("source_type", sorted(types_with("api_written")))
 async def test_a_read_goes_to_the_engine_and_a_write_direct_to_the_api_driver(source_type):
-    from provisa.core.source_registry import SOURCE_TO_DIALECT
+    from provisa.core.source_type_descriptor import dialects
     from provisa.transpiler.router import Route, decide_route
 
-    assert SOURCE_TO_DIALECT[source_type] == "postgres"
+    assert dialects()[source_type] == "postgres"
     common = dict(
         sources={"s"},
         source_types={"s": source_type},
@@ -461,7 +462,7 @@ async def test_a_read_goes_to_the_engine_and_a_write_direct_to_the_api_driver(so
     assert (write.route, write.source_id) == (Route.DIRECT, "s")
 
 
-@pytest.mark.parametrize("source_type", sorted(API_WRITTEN))
+@pytest.mark.parametrize("source_type", sorted(types_with("api_written")))
 async def test_the_first_write_holds_the_sources_api_driver_as_its_pool(monkeypatch, source_type):
     from types import SimpleNamespace
 

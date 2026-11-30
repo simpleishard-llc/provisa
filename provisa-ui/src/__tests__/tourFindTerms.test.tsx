@@ -52,7 +52,7 @@ vi.mock("../hooks/useAdminQueries", () => ({
   useDomains: () => ({ domains: [{ id: "bank" }] }),
 }));
 
-import { FindTermsDialog } from "../components/admin/FindTermsDialog";
+import { FindTermsHarness } from "../test-utils/findTermsDialog";
 import { LibraryPage } from "../pages/library/LibraryPage";
 import { runUiActions, type UiAction } from "../mcp/uiActions";
 import { demoTourSteps } from "../tour/demoTour";
@@ -136,7 +136,7 @@ const STEPS = demoTourSteps(
 
 function dialog(defaultDomains: string[] = ["bank"]) {
   return render(
-    <FindTermsDialog
+    <FindTermsHarness
       terms={[]}
       domainOptions={["bank"]}
       domainsEnabled

@@ -36,7 +36,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.core.source_type_descriptor import types_with
 from provisa.federation.connector import Mechanism
 from provisa.federation.engine import UnreachableSource
 
@@ -82,9 +82,7 @@ def read_through_its_server(engine: Any, source_type: str) -> bool:
     """Whether a source of ``source_type`` is read through its bundled connector server on
     ``engine``: a pgwire-replica type the engine lands through that server, or attaches through
     it (``Connector.served_by_bundle``). Trino reads files and Splunk with connectors of its own."""
-    from provisa.federation.pgwire_replica import PGWIRE_REPLICA_TYPES
-
-    if source_type not in PGWIRE_REPLICA_TYPES:
+    if source_type not in types_with("pgwire_replica"):
         return False
     if not engine_attaches(engine, source_type):
         return True
@@ -97,97 +95,33 @@ class Strategy(str, Enum):  # REQ-826
     MATERIALIZED = "materialized"
 
 
-# Types Provisa reaches only through their connector's Calcite pgwire server (REQ-947): Provisa
-# starts that server from the source's backing-store config, connects as generic PostgreSQL, and
-# lands a replica. Reachable as REPLICA on ANY fed engine (the pgwire bridge is the reader, not the
-# engine's own connectors). ``files`` also SCANs live where an engine has a file connector (Trino);
-# off such engines it federates by this replica path. An engine whose own postgres reach can speak
-# to that server ATTACHes it live instead (DuckDB, REQ-1690) — such an engine has a connector for
-# the type, so it never reaches this gate.
-_CONNECTOR_PGWIRE_REPLICA = frozenset(
-    {"files", "sharepoint", "splunk", "salesforce", "servicenow", "jira", "cloudops", "govdata"}
-)
+# How a type lands is its descriptor's (REQ-2251).
+#
+# ``pgwire_replica``: a type Provisa reaches only through its connector's Calcite pgwire server
+# (REQ-947). Provisa starts that server from the source's backing-store config, connects as generic
+# PostgreSQL, and lands a replica. Reachable as REPLICA on ANY fed engine (the pgwire bridge is the
+# reader, not the engine's own connectors). ``files`` also SCANs live where an engine has a file
+# connector (Trino); off such engines it federates by this replica path. An engine whose own
+# postgres reach can speak to that server ATTACHes it live instead (DuckDB, REQ-1690) -- such an
+# engine has a connector for the type, so it never reaches this gate.
+#
+# ``materialize_only``: a source with no live/scan representation on an engine that has no
+# connector for it -- APIs, NoSQL, streaming feeds, a function's rows, a data-quality checker's or a
+# profiler's results, a dbt source (which holds no table) -- federates only by being loaded into the
+# tenant materialization store (MATERIALIZED). The DuckDB-ATTACH-only types (sqlite, firebird,
+# airport, REQ-1730), the types only Trino attaches (pinot, druid, hive_s3) and those an engine may
+# attach or land (google_sheets, motherduck, REQ-1998) each have a row-fetch wired in
+# events/source_loader.py's build_adapter_loaders. Plain ``hive`` (Hadoop-local storage, not S3) is
+# deliberately not one: its warehouse lives in a Docker named volume shared only between the
+# metastore and Trino containers, with no host-reachable path for a native DuckDB-side process and
+# no Hive Metastore client to resolve a table location, so it stays a clean UnreachableSource off
+# Trino rather than a confusing "catalog not found" at execution.
 
-# Sources with no live/scan representation — APIs, NoSQL, and streaming feeds. They
-# federate only by being loaded into the tenant materialization store (MATERIALIZED).
-_MATERIALIZE_ONLY = frozenset(
-    {
-        "openapi",
-        "graphql_remote",
-        "grpc_remote",
-        "mongodb",
-        "cosmosdb",  # REQ-1982: no engine reaches it; read by its SDK and landed
-        # REQ-1984, REQ-1993, REQ-2200: a function's rows, read in its worker and landed
-        *CODE_SOURCE_TYPES,
-        "cassandra",
-        "redis",
-        "elasticsearch",
-        "kafka",
-        "websocket",
-        "rss",
-        "prometheus",
-        "google_workspace",  # REQ-1923: read by its loader and landed
-        "microsoft_365",  # REQ-1923: read by its loader and landed
-        "logs",  # REQ-1996: read by its loader and landed
-        "sparql",
-        "quickbooks",  # REQ-2197: read through its query endpoint and landed
-        "neo4j",
-        "splunk",
-        "sharepoint",
-        "salesforce",
-        "servicenow",
-        "jira",  # REQ-2069
-        "cloudops",
-        "govdata",
-        "ingest",
-        # REQ-1443: a data-quality checker produces rows by running a contract; there is no remote
-        # table for the engine to federate a query against, so scan results are landed and read from
-        # the materialization store like any other produced dataset.
-        "soda",
-        "great_expectations",
-        # REQ-1934: a profiler's rows are written by its runs into the org's control plane, as
-        # ingest's are; there is no remote table to federate.
-        "data_profiler",
-        # REQ-2228: a dbt source holds no table; its models register on their warehouse source.
-        "dbt",
-        # REQ-1730: sqlite/firebird/airport are DuckDB-ATTACH-only (no Trino/pg connector exists for
-        # any of them) — before this, an engine with no connector raised UnreachableSource outright
-        # rather than falling back to landing, the ONLY of Provisa's DIRECT/FETCH-shaped source
-        # types this was true for. Each now has a working row-fetch wired in
-        # events/source_loader.py's build_adapter_loaders (sqlite: stdlib sqlite3; firebird/airport:
-        # a scratch DuckDB connection ATTACHed via their own community extension).
-        "sqlite",
-        "firebird",
-        "airport",
-        # REQ-1730: pinot/druid/hive_s3 have real Trino ATTACH connectors
-        # (TrinoPinotConnector/TrinoDruidConnector/TrinoHiveS3Connector) but no DuckDB driver at
-        # all — same "no connector means UnreachableSource" gap sqlite/firebird/airport closed
-        # above, just for a type Trino DOES attach live (so `engine_attaches` correctly stays
-        # False only for the engines that actually lack one). Each has a working row-fetch wired
-        # in events/source_loader.py's build_adapter_loaders (pinot/druid: the broker's own
-        # SQL-over-HTTP query API; hive_s3: a direct S3 Parquet read by Hive's own conventional
-        # table-directory layout — see provisa.hive.fetch's own module doc for why this is a
-        # documented narrowing, not a full Hive Metastore reader).
-        #
-        # Plain `hive` (Hadoop-local storage, not S3) is DELIBERATELY NOT here: its warehouse
-        # lives in a Docker named volume shared only between the metastore and Trino containers
-        # (docker-compose.core.yml's `hive_warehouse`), with no host-reachable path for a native
-        # DuckDB-side process to read it directly, and no Hive Metastore Thrift client exists
-        # anywhere in this codebase's dependencies to resolve a real table location generically
-        # either way. Genuinely un-reachable from DuckDB today, not a missed wiring step — adding
-        # it here without a working loader would trade a clean UnreachableSource for a confusing
-        # "catalog not found" once query execution actually tried to read it.
-        "pinot",
-        "druid",
-        "hive_s3",
-        # REQ-1998 (MOTHERDUCK LANDS THROUGH ITS POSTGRES ENDPOINT): an engine with no live reach
-        # for either lands it -- google_sheets through the Sheets API, motherduck through
-        # MotherDuck's Postgres endpoint (build_adapter_loaders); an engine that attaches one
-        # (Trino's gsheets, the pg engine's MotherDuck FDW) keeps its connector.
-        "google_sheets",
-        "motherduck",
-    }
-)
+
+def lands_replica(source_type: str) -> bool:
+    """Whether Provisa lands ``source_type`` when no engine connector reaches it: a
+    ``materialize_only`` or a ``pgwire_replica`` type (its descriptor)."""
+    return source_type in types_with("materialize_only") | types_with("pgwire_replica")
 
 
 def federate(
@@ -240,7 +174,7 @@ def federate(
     # No connector (or forced): only materializable sources federate via the store — API/NoSQL/stream
     # feeds and the connector-pgwire-replica types (files/sharepoint/splunk read via their Calcite
     # pgwire server as generic postgres, then landed).
-    if replicated or source_type in _MATERIALIZE_ONLY or source_type in _CONNECTOR_PGWIRE_REPLICA:
+    if replicated or lands_replica(source_type):
         return Strategy.MATERIALIZED
 
     raise UnreachableSource(engine.name, source_type)

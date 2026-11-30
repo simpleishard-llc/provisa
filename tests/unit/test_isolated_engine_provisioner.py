@@ -114,7 +114,12 @@ async def test_creates_the_coordinator_on_the_reachable_network(monkeypatch, con
     calls = _mock_docker(monkeypatch, handler)
     result = await prov.provision_isolated_engine("acme", wait=False)
 
-    assert result == {"container": "provisa-trino-acme", "host": "provisa-trino-acme", "port": 8080}
+    assert result == {
+        "container": "provisa-trino-acme",
+        "host": "provisa-trino-acme",
+        "port": 8080,
+        "standby": None,  # REQ-1459: no Pro HA add-on, no standby coordinator
+    }
     create = next(c for c in calls if c.url.path.endswith("/containers/create"))
     assert create.url.params["name"] == "provisa-trino-acme"
     body = json.loads(create.content)

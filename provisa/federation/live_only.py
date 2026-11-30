@@ -10,7 +10,7 @@
 
 """A live-only source's part of a statement the engine answers (REQ-2000).
 
-A live-only source type (``core.source_registry.LIVE_ONLY_TYPES``) has no replica. When a statement
+A live-only source type (its descriptor's ``live_only``) has no replica. When a statement
 reading one of its tables is answered by the engine -- it joins another source, or computes over
 one of the table's columns, as a mask does -- the table's part of the statement is cut from it and
 read from the source for that statement alone, through the source's direct driver, and its rows

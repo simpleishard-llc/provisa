@@ -224,3 +224,9 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
     @property
     def is_connected(self) -> bool:
         return self._pool is not None
+
+
+def singlestore_driver() -> MySQLDriver:  # REQ-2251: the singlestore descriptor's driver
+    """SingleStore's driver: MySQL wire-compatible, and SingleStore Cloud rejects a connection
+    without TLS outright."""
+    return MySQLDriver(require_ssl=True)

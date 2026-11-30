@@ -190,14 +190,14 @@ async def row_materialize_save_refusal(
     if not row_materialize:
         return None
     from provisa.core.source_registry import (
-        ROW_FETCH_BY_KEYS_PER_TABLE,
+        fetches_by_keys_per_table,
         no_key_fetch_refusal,
         row_materialize_refusal,
     )
 
     source_type = await _stored_type(conn, source_id)
     own = None
-    if source_type in ROW_FETCH_BY_KEYS_PER_TABLE:
+    if fetches_by_keys_per_table(source_type):
         from provisa.api.admin._graphql_table_registration import stored_key_fetches
         from provisa.api.app import state
         from provisa.graphql_remote.by_keys import has_key_fetch

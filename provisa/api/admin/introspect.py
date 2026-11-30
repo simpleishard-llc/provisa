@@ -421,7 +421,7 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
 
     if t == "redshift":
         # Same fell-through-to-None gap as saphana/trino above — redshift's DIRECT driver is the
-        # generic SQLAlchemyDriver (registry.py's _SQLALCHEMY_FALLBACK), so it never had a
+        # generic SQLAlchemyDriver (its descriptor's sqlalchemy_driver), so it never had a
         # dispatch branch here at all and the Register Table schema picker was permanently empty
         # under any engine other than Trino (verified live). Separate branch from the postgres-
         # wire group above because Redshift's own pg_internal schema (temp tables) isn't a
@@ -484,8 +484,8 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         return await _jdbc_source_driver(pool, source_id).schema_names()
 
     if t == "saphana":
-        # REQ-1753: saphana's direct driver is the generic SQLAlchemyDriver (registry.py's
-        # _SQLALCHEMY_FALLBACK), same as trino's — $1, not ? or %s. SYS.SCHEMAS is HANA's own
+        # REQ-1753: saphana's direct driver is the generic SQLAlchemyDriver (its descriptor's
+        # sqlalchemy_driver), same as trino's — $1, not ? or %s. SYS.SCHEMAS is HANA's own
         # catalog view (there is no information_schema); this branch was the missing piece that
         # made a saphana source connectable at all (REQ-1753's registry.py fix) but its schema
         # picker still empty without it.
@@ -1988,10 +1988,10 @@ async def require_live_attach(state, source_id: str, what: str) -> None:
 def _listed_by_its_server(source_type: str, state) -> bool:
     """Whether a source of ``source_type`` is read through its bundled connector server on the
     bound engine (``strategy.read_through_its_server``)."""
-    from provisa.federation.pgwire_replica import PGWIRE_REPLICA_TYPES
+    from provisa.core.source_type_descriptor import types_with
     from provisa.federation.strategy import read_through_its_server
 
-    if source_type not in PGWIRE_REPLICA_TYPES:
+    if source_type not in types_with("pgwire_replica"):
         return False
     return read_through_its_server(state.federation_engine.engine, source_type)
 

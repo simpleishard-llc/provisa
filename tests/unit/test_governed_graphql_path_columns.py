@@ -428,7 +428,8 @@ def test_a_sql_database_extracts_the_path_from_its_json_column(source_type):
 
 def test_every_declaration_names_a_source_type_and_a_way_of_serving():
     from provisa.core.models import SourceType
-    from provisa.core.source_registry import PATH_COLUMNS, PATHS_EXTRACTED, PATHS_RESOLVED
+    from provisa.core.source_registry import PATHS_EXTRACTED, PATHS_RESOLVED
+    from provisa.core.source_type_descriptor import declared
 
-    assert set(PATH_COLUMNS) <= {t.value for t in SourceType}
-    assert set(PATH_COLUMNS.values()) <= {PATHS_RESOLVED, PATHS_EXTRACTED}
+    assert set(declared("path_columns")) <= {t.value for t in SourceType}
+    assert set(declared("path_columns").values()) <= {PATHS_RESOLVED, PATHS_EXTRACTED}

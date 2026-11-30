@@ -15,6 +15,9 @@ import { useEffect, useState } from "react";
 import { suggestionCounts, type SuggestionCount } from "../../api/productSuggestions";
 
 /** One table of the Tables page, as a suggestion names it. */
+/** REQ-2277 rule 4: the open suggestions of a table, `?suggestions=<table id>`. */
+export const SUGGESTIONS_PARAM = "suggestions";
+
 export interface SuggestedTable {
   domainId: string;
   tableName: string;

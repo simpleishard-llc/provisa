@@ -48,6 +48,7 @@ import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModa
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
 import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
+import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
 import { fetchSetupStatus } from "./api/setup";
 import { PollyProvider } from "./context/PollyContext";
 import { TourProvider } from "./tour/useTour";
@@ -191,9 +192,11 @@ function AdminEntry() {
  */
 export function HomeEntry() {
   const { capabilities, loading, billing } = useAuth();
+  const { search, hash } = useLocation();
   // REQ-1430: rights still arriving are not a denial; resolving now would pick the wrong page.
   if (loading) return <CredentialCheck />;
-  return <Navigate to={landingPath(capabilities, billing)} replace />;
+  // REQ-2277 rule 4: a deep link opened on `/` (e.g. /?account=open) keeps its query and hash.
+  return <Navigate to={{ pathname: landingPath(capabilities, billing), search, hash }} replace />;
 }
 
 /** Redirects to /login when auth is enabled and no token is present. */
@@ -948,6 +951,7 @@ function App() {
                                   </main>
                                   <ChatPanel />
                                 </div>
+                                <TraceDetailsHost />
                                 {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
                     nag: visible from day one whenever unlicensed, never gates anything. A row of
                     the shell below the page, so no page's content can sit under it. */}

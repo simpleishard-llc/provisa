@@ -19,7 +19,7 @@ from provisa.api.admin.schema_mutation_ops import (
     VIEW_DEPLOY_SOURCE_TYPES,
     view_deploy_type_refusal,
 )
-from provisa.core.source_registry import SOURCE_TO_DIALECT
+from provisa.core.source_type_descriptor import dialects
 
 
 @pytest.mark.parametrize("source_type", sorted(VIEW_DEPLOY_SOURCE_TYPES))
@@ -27,7 +27,7 @@ def test_a_supported_type_is_not_refused(source_type):
     assert view_deploy_type_refusal("src1", source_type) is None
 
 
-@pytest.mark.parametrize("source_type", sorted(set(SOURCE_TO_DIALECT) - VIEW_DEPLOY_SOURCE_TYPES))
+@pytest.mark.parametrize("source_type", sorted(set(dialects()) - VIEW_DEPLOY_SOURCE_TYPES))
 def test_every_other_registered_type_is_refused_naming_source_and_type(source_type):
     refusal = view_deploy_type_refusal("src1", source_type)
     assert refusal is not None
@@ -37,4 +37,4 @@ def test_every_other_registered_type_is_refused_naming_source_and_type(source_ty
 
 
 def test_the_supported_types_are_all_registered_source_types():
-    assert VIEW_DEPLOY_SOURCE_TYPES <= set(SOURCE_TO_DIALECT)
+    assert VIEW_DEPLOY_SOURCE_TYPES <= set(dialects())

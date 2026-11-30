@@ -74,25 +74,6 @@
   gap: 0;
 }
 
-.jsonapi-dropdown-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 0.82rem;
-  cursor: pointer;
-  text-align: left;
-}
-
-.jsonapi-dropdown-trigger:hover {
-  border-color: var(--primary);
-}
-
 .jsonapi-dropdown-meta {
   font-size: 0.72rem;
   color: var(--text-muted);

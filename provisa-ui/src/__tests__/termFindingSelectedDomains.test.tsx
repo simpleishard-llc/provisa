@@ -40,7 +40,7 @@ const filter = vi.hoisted(() => ({
 }));
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
-import { FindTermsDialog } from "../components/admin/FindTermsDialog";
+import { FindTermsHarness } from "../test-utils/findTermsDialog";
 
 const SCAN = {
   id: 7,
@@ -66,7 +66,7 @@ const SCAN = {
 
 function open() {
   return render(
-    <FindTermsDialog
+    <FindTermsHarness
       terms={[]}
       domainOptions={["sales", "hr"]}
       domainsEnabled

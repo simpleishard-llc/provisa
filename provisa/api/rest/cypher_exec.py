@@ -118,7 +118,7 @@ async def _execute_call_body(
     # The one terminal: residency, the statement on its route (the API stage's fetches already in
     # it), the audit row (REQ-074/REQ-1386).
     result = await _execute_plan(plan, state)
-    from provisa.api.rest.cypher_money import money_rows
+    from provisa.executor.money_typing import money_rows
 
     # REQ-2171: a money column is its number, typed by the statement's result shape.
     return await money_rows(result, plan.result_shape), graph_vars

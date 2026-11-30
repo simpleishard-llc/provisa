@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The source types the federation engine's connectors reach that have no package of their own
-(REQ-2251)."""
+"""The source types the federation engine reaches that have no package of their own: its
+connectors' types, and the derived source's relations it computes (REQ-2251)."""
 
 # Requirements: REQ-2251
 from __future__ import annotations
@@ -17,9 +17,17 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("firebird", None),
-    SourceDescriptor("motherduck", None),
-    SourceDescriptor("redshift", "redshift"),
+    SourceDescriptor(
+        "firebird", None, adapter_fetch=True, materialize_only=True, path_columns="extracted"
+    ),
+    SourceDescriptor("motherduck", None, materialize_only=True, path_columns="extracted"),
+    SourceDescriptor(
+        "redshift",
+        "redshift",
+        sqlalchemy_driver="redshift+psycopg2",
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+    ),
     SourceDescriptor(
         "delta_lake",
         None,
@@ -27,6 +35,8 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         time_travel=True,
         engine_only=True,
         scanned_in_place=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:SourceRowLoader.load_keys",
     ),
     SourceDescriptor(
         "iceberg",
@@ -35,13 +45,72 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         time_travel=True,
         engine_only=True,
         scanned_in_place=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:SourceRowLoader.load_keys",
     ),
-    SourceDescriptor("hive_s3", None, lake=True, engine_only=True),
-    SourceDescriptor("sharepoint", "postgres"),
-    SourceDescriptor("salesforce", "postgres"),
-    SourceDescriptor("servicenow", None),
-    SourceDescriptor("jira", None),
-    SourceDescriptor("cloudops", None),
-    SourceDescriptor("splunk", None),
-    SourceDescriptor("airport", None),
+    SourceDescriptor(
+        "hive_s3",
+        None,
+        lake=True,
+        engine_only=True,
+        adapter="provisa.hive.source",
+        materialize_only=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_hive_s3_keyed_loader",
+    ),
+    SourceDescriptor(
+        "sharepoint",
+        "postgres",
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+        pgwire_server_written=True,
+    ),
+    SourceDescriptor(
+        "salesforce",
+        "postgres",
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+        pgwire_server_written=True,
+    ),
+    SourceDescriptor(
+        "servicenow",
+        None,
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+        pgwire_server_written=True,
+        pgwire_server_returns_rows=True,
+    ),
+    SourceDescriptor(
+        "jira",
+        None,
+        materialize_only=True,
+        pgwire_replica=True,
+        path_columns="resolved",
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+        pgwire_server_written=True,
+        pgwire_server_returns_rows=True,
+        takes_arguments=True,
+    ),
+    SourceDescriptor(
+        "cloudops",
+        None,
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+    ),
+    SourceDescriptor(
+        "splunk",
+        None,
+        materialize_only=True,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+    ),
+    SourceDescriptor("airport", None, adapter_fetch=True, materialize_only=True),
+    # REQ-1328: the derived source's relations (views, entities, facts, metric views) are computed
+    # by the federation engine from the relations their definitions read. No connector, driver or
+    # dialect of its own: nothing reaches it but the engine.
+    SourceDescriptor("derived", None, seeded=True),
 )

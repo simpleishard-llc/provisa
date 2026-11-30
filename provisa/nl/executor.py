@@ -132,86 +132,22 @@ async def _execute_cypher(
         raise _Delivered(result.redirect)
     # REQ-2171: money is a number, typed by the compiled statement's result shape (or the engine's
     # own column type), never by the value.
-    from provisa.executor.serialize import number_value
-
-    columns_money = await _money_columns(result, plan.result_shape)
-    rows = take_overrun(
-        [
-            {
-                name: number_value(v, name) if is_money else v
-                for name, v, is_money in zip(result.column_names, row, columns_money, strict=True)
-            }
-            for row in result.rows
-        ]
+    from provisa.executor.money_typing import (
+        money_rows,
+        number_attributes,
+        number_graph_values,
+        number_properties,
     )
+
+    rows = take_overrun(await money_rows(result, plan.result_shape))
     assembled = assemble_rows(rows, graph_vars)
     # REQ-2171: a number-declared property (money) of a returned node or relationship is its
     # number too, typed by the label's registered column (the model the node was built from).
-    numbered = _number_properties(label_map, ctx)
-    numbered_edges = _number_attributes(label_map)
-    assembled = [_number_graph_values(r, numbered, numbered_edges) for r in assembled]
+    numbered = number_properties(label_map, ctx.number_columns)
+    numbered_edges = number_attributes(label_map)
+    assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     columns = list(rows[0].keys()) if rows else []
     return {"columns": columns, "rows": [to_serializable(r) for r in assembled]}
-
-
-def _number_properties(label_map: Any, ctx: Any) -> dict[str, frozenset[str]]:  # REQ-2171
-    """Each node label's properties whose registered column is declared a number (money, an
-    unsized numeric: ``ctx.number_columns``), by the label a returned node carries."""
-    return {
-        nm.label: frozenset(
-            prop
-            for prop, phys in nm.physical_properties.items()
-            if (nm.table_id, phys.lower()) in ctx.number_columns
-        )
-        for nm in label_map.nodes.values()
-    }
-
-
-def _number_attributes(label_map: Any) -> dict[str, frozenset[str]]:  # REQ-2171
-    """Each junction table's relationship attributes declared a number (``JunctionMapping.
-    number_attributes``), by the table name an edge reads from (``Edge.junction_table``)."""
-    out: dict[str, frozenset[str]] = {}
-    for rms in (
-        *label_map.relationships.values(),
-        *(r for rs in label_map.aliases.values() for r in rs),
-    ):
-        if rms.via is not None:
-            out[rms.via.table_name] = (
-                out.get(rms.via.table_name, frozenset()) | rms.via.number_attributes
-            )
-    return out
-
-
-def _number_graph_values(
-    value: Any, numbered: dict[str, frozenset[str]], numbered_edges: dict[str, frozenset[str]]
-) -> Any:  # REQ-2171
-    """``value`` with every Node's and Edge's number-declared property written as its number,
-    through nested rows, lists, paths and an edge's end nodes."""
-    from provisa.executor.serialize import number_value
-    from provisa.gql.assembler import Edge, Node, Path
-
-    if isinstance(value, Node):
-        if not value.properties:  # an end stub of an edge's id: no registered label to read
-            return value
-        for prop in numbered[value.label].intersection(value.properties):
-            value.properties[prop] = number_value(value.properties[prop], prop)
-        return value
-    if isinstance(value, Edge):
-        _number_graph_values(value.start_node, numbered, numbered_edges)
-        _number_graph_values(value.end_node, numbered, numbered_edges)
-        if value.junction_table is not None:
-            for prop in numbered_edges[value.junction_table].intersection(value.properties):
-                value.properties[prop] = number_value(value.properties[prop], prop)
-        return value
-    if isinstance(value, Path):
-        for element in (*value.nodes, *value.edges):
-            _number_graph_values(element, numbered, numbered_edges)
-        return value
-    if isinstance(value, dict):
-        return {k: _number_graph_values(v, numbered, numbered_edges) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_number_graph_values(v, numbered, numbered_edges) for v in value]
-    return value
 
 
 async def _compile_and_execute_graphql(
@@ -297,37 +233,15 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     # Route through the ONE raw-SQL pipeline (execute_sql_batch → _govern_and_route → _execute_plan)
     # — the exact entrypoint /data/sql uses — so governance, API-table hydration/materialization,
     # and cache rewrites all apply exactly as they do for Explore/SQL running the same query text.
-    from provisa.executor.serialize import number_value
+    from provisa.executor.money_typing import money_rows
     from provisa.pgwire._pipeline import execute_sql_batch
 
     result = await execute_sql_batch(query, role, app_state, deliver=deliver, buffered=True)
     if result.redirect is not None:
         raise _Delivered(result.redirect)
     columns = list(result.column_names)
-    money = await _money_columns(result, result.result_shape)
-    rows = [
-        {
-            name: number_value(v, name) if is_money else v
-            for name, v, is_money in zip(columns, row, money, strict=True)
-        }
-        for row in result.rows
-    ]
+    rows = await money_rows(result, result.result_shape)
     return {"columns": columns, "rows": rows}
-
-
-async def _money_columns(result: "QueryResult", result_shape: Any) -> list[bool]:  # REQ-2171
-    """For each result column, whether it is money: the governed statement's result shape (a
-    registered column's subtype, or an expression money's operators decide) or the engine's own
-    type for it names money. Written as its number, as every JSON surface writes it."""
-    from provisa.transpiler.pg_money import MONEY
-
-    shape = None if result_shape is None else await result_shape()
-    declared = dict(shape or [])
-    types = result.column_types or [None] * len(result.column_names)
-    return [
-        declared.get(name) == MONEY or (t is not None and str(t).strip().lower() == MONEY)
-        for name, t in zip(result.column_names, types, strict=True)
-    ]
 
 
 async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Delivery | None") -> dict:

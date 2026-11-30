@@ -194,12 +194,12 @@ async def own_products(source_id: str) -> dict[str, str]:
     from sqlalchemy import select
 
     from provisa.api.app import state
-    from provisa.core import settings_registry
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.core.schema_org import registered_tables, table_columns
+    from provisa.gql.iri import public_address
 
-    base = settings_registry.value("server.public_url")
-    if not base:
+    base = public_address()
+    if base is None:
         # REQ-2135: with no public address Provisa's endpoint names no class or predicate (every
         # IRI starts with it, IriBaseUnset), so it serves nothing of this source's tables.
         return {}
@@ -230,7 +230,7 @@ async def own_products(source_id: str) -> dict[str, str]:
     tables = [
         OwnTable(r.id, r.domain_id, r.alias or r.table_name, tuple(columns[r.id])) for r in found
     ]
-    return produced_iris(str(base).rstrip("/"), tables, table_terms, column_terms)
+    return produced_iris(base, tables, table_terms, column_terms)
 
 
 def refuse_self_read(source_id: str, signature: Signature, produced: Mapping[str, str]) -> None:

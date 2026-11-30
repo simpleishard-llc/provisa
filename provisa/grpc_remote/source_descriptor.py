@@ -23,5 +23,9 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         rate_budgeted=True,
         owns_relationships=True,
         api_caller=True,
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="resolved",
+        row_materialize_refused="an API source is filtered by its own parameters, not replicated row by row",
     ),
 )

@@ -84,6 +84,68 @@ class SourceDescriptor:
     distinct_on: bool = False
     #: Registrable, reached by no connector, dialect or driver yet (the ``wrappers`` stubs).
     stub: bool = False
+    #: Provisa seeds the one source of this type itself (the derived source, REQ-1328): no user
+    #: registers one, so no picker entry offers it.
+    seeded: bool = False
+
+    # --- How it is reached: its own driver, an API call, the engine only, or landed ---------
+    #: Its own direct driver: ``module:callable``, the callable taking no argument and returning
+    #: a ``DirectDriver`` (executor.drivers.registry, REQ-229, REQ-550).
+    driver: str | None = None
+    #: The SQLAlchemy URL drivername the generic SQLAlchemy driver reaches it by, when it has no
+    #: driver of its own (REQ-229).
+    sqlalchemy_driver: str | None = None
+    #: On a direct route, a ``TABLESAMPLE SYSTEM`` reads a share of its blocks (REQ-1934).
+    direct_block_sample: bool = False
+    #: On a direct route, it answers a primary-key range from its index (REQ-1934).
+    direct_key_range: bool = False
+    #: Its source adapter module (source_adapters.registry, REQ-250, REQ-252).
+    adapter: str | None = None
+    #: Its current rows are fetched by its adapter or loader, never by an engine scan
+    #: (events.source_loader).
+    adapter_fetch: bool = False
+
+    # --- How it lands ----------------------------------------------------------------------
+    #: No engine reads it live or scans it: it federates only by being landed in the
+    #: materialization store (federation.strategy, REQ-826).
+    materialize_only: bool = False
+    #: Reached through its connector's bundled Calcite pgwire server and landed as a replica
+    #: (federation.strategy, REQ-947).
+    pgwire_replica: bool = False
+    #: How a column registered at a path in a document is served (REQ-151, REQ-152):
+    #: ``"resolved"`` (its connector reads the path), ``"extracted"`` (the governed relation
+    #: extracts it from a stored JSON column), or None (it serves no path column).
+    path_columns: str | None = None
+    #: Its row fetch by primary keys, ``module:attribute`` (REQ-1865). None: row_materialize on
+    #: its tables is refused.
+    row_fetch_by_keys: str | None = None
+    #: Its fetch by keys is each table's own: a table has one only where its source offers it.
+    row_fetch_by_keys_per_table: bool = False
+    #: Why row_materialize is refused for it, said before a missing fetch by keys is.
+    row_materialize_refused: str | None = None
+
+    # --- What it can write -----------------------------------------------------------------
+    #: Written through its own bundled pgwire server (REQ-1946).
+    pgwire_server_written: bool = False
+    #: Its pgwire server returns the rows a write wrote (REQ-1954).
+    pgwire_server_returns_rows: bool = False
+    #: Written through the provider's API (REQ-1994).
+    api_written: bool = False
+    #: Its own SQL returns no rows from a write (REQ-1981, REQ-2000).
+    write_returns_no_rows: bool = False
+    #: Its own SQL runs a WITH-led write on a direct route (REQ-039).
+    runs_with_write: bool = False
+    #: The write statement forms its own SQL refuses, beside its route's (REQ-1981, REQ-2000).
+    write_refused_forms: frozenset[str] = frozenset()
+
+    # --- What its configuration takes ------------------------------------------------------
+    #: Each table carries the query that produces its rows (REQ-1668, REQ-1683).
+    query_template_required: bool = False
+    #: Its tables take arguments by name, which a table may fix (REQ-2061, REQ-2069).
+    takes_arguments: bool = False
+    #: The live strategies it can use (REQ-814); any pollable source may poll.
+    live_strategies: frozenset[str] = frozenset({"poll"})
+
     #: Whether Provisa reads a table of it itself, once per statement, under the statement's
     #: arguments: ``(table, state) -> bool`` for a ``state.tables`` row. None: never.
     read_once_per_statement: Callable[[dict, Any], bool] | None = None
@@ -131,4 +193,44 @@ def types_with(fact: str) -> frozenset[str]:
     return frozenset(name for name, d in descriptors().items() if getattr(d, fact))
 
 
+def seeded_type_refusal(source_type: str) -> str | None:
+    """The refusal of registering a source of ``source_type``, naming it, when its descriptor is
+    ``seeded`` (Provisa seeds its one source itself, REQ-2251); None otherwise."""
+    if source_type not in types_with("seeded"):
+        return None
+    return (
+        f"source type {source_type!r} is seeded: Provisa seeds its one source itself, "
+        "so a source of this type is not registered"
+    )
+
+
+@cache
+def declared(fact: str) -> Mapping[str, Any]:
+    """Each type that declares the valued ``fact`` (a field of :class:`SourceDescriptor` that is
+    no boolean), by name, to its value: a type whose value is None or empty declares none. A name
+    that is no such field is refused."""
+    if fact not in _VALUED_FACTS:
+        raise ValueError(f"{fact!r} is not a valued fact of a source descriptor")
+    return {name: v for name, d in descriptors().items() if (v := getattr(d, fact))}
+
+
+def dialects() -> Mapping[str, str]:
+    """Each type's SQLGlot dialect, by name; a type with none is absent."""
+    return declared("dialect")
+
+
+def resolve(spec: str) -> Any:
+    """The object a ``module:attribute`` fact names (``attribute`` may be dotted)."""
+    module_name, _, attribute = spec.partition(":")
+    found: Any = importlib.import_module(module_name)
+    for part in attribute.split("."):
+        found = getattr(found, part)
+    return found
+
+
 _BOOLEAN_FACTS = frozenset(f.name for f in fields(SourceDescriptor) if f.type == "bool")
+_VALUED_FACTS = frozenset(
+    f.name
+    for f in fields(SourceDescriptor)
+    if f.type != "bool" and f.name not in ("name", "read_once_per_statement")
+)

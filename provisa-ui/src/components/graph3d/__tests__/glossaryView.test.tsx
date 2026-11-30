@@ -217,6 +217,8 @@ describe("the Glossary page's Ontology View", () => {
       domains: [],
       edgeTypes: [],
       hiddenStatuses: [],
+      // Drawn in 3D here: the scope always states it (REQ-2174).
+      lanes: false,
       orphans: true,
       tags: [],
       sensitivities: [],

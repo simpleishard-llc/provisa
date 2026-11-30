@@ -15,4 +15,13 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("pinot", None),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "pinot",
+        None,
+        adapter="provisa.pinot.source",
+        materialize_only=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_pinot_keyed_loader",
+    ),
+)

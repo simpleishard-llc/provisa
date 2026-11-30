@@ -15,19 +15,6 @@
   z-index: 2;
   opacity: 0;
   transition: opacity 0.15s;
-  padding: 3px 5px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--surface-alt);
-  border-radius: 3px;
-  background: var(--surface);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.analyze-expand:hover {
-  color: var(--text);
 }
 
 /* REQ-1521: the rule between the plan panes doubles as their resize handle. */

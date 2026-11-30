@@ -31,69 +31,25 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.federation.execution_auth import system_auth
 
 from typing import Any
 
 from provisa.compiler.sql_literals import sql_literal
 
-# Source types whose "current rows" are fetched by calling the adapter, not by an engine SQL scan.
-# Everything else (RDBMS, cloud DW, OLAP, data lake, file, and connector-backed NoSQL/streaming/graph)
-# is read through the engine terminal. Keep this the exclusion set — the scannable set is open-ended.
-_ADAPTER_FETCH_ONLY: frozenset[str] = frozenset(
-    {
-        "openapi",
-        "graphql_remote",
-        "grpc_remote",
-        "ingest",
-        "websocket",
-        "rss",
-        "prometheus",
-        "google_sheets",
-        # REQ-1923: a mailbox is read through Google's API by its own loader
-        # (provisa/google_workspace/loader.py) and landed; no engine reaches it.
-        "google_workspace",
-        # REQ-1923: likewise a Microsoft 365 mailbox, through Microsoft Graph
-        # (provisa/microsoft365/loader.py).
-        "microsoft_365",
-        # REQ-1996: log files are read by their own loader (provisa/logs/loader.py) and landed.
-        "logs",
-        # REQ-1443: a data-quality checker source has no table to scan — its rows ARE the result of
-        # running the contract, appended by each scan (provisa/dq/scan.py) and read in place.
-        "soda",
-        "great_expectations",
-        # REQ-1934: a profiler's rows are written by its runs straight into its result relations
-        # and read in place; nothing fetches them.
-        "data_profiler",
-        # REQ-1660: a sqlite file is read by its own connector (:func:`make_sqlite_loader`) and
-        # landed in the materialize store like any other fetched source. An engine that attaches
-        # the file in place (DuckDB) never materializes it, so the loader is never asked.
-        "sqlite",
-        # REQ-1730: neo4j/sparql rows are produced by running the registered Cypher/SPARQL query
-        # against the source, not scanned from a relation Trino can reach directly — Trino has no
-        # connector for either type (trino_connectors.py has no entry).
-        "neo4j",
-        "sparql",
-        # REQ-2197: a QuickBooks table's rows come from the company's query endpoint.
-        "quickbooks",
-        # REQ-1982: Cosmos DB documents are read through its SDK (provisa/cosmosdb/loader.py); no
-        # engine reaches it.
-        "cosmosdb",
-        # REQ-1984, REQ-1993, REQ-2225: a code source's rows come from its functions, run in its
-        # worker; spark is a code source type whose host is the Spark connector.
-        "node",
-        "python",
-        "spark",
-        # REQ-2192: an OData source is a built-in code source; its rows come from its code.
-        "odata",
-        # REQ-1730: same gap as neo4j/sparql above — firebird/airport rows are produced by a
-        # scratch DuckDB connection ATTACHed via their own community extension
-        # (make_firebird_loader/make_airport_loader), not scanned from a relation Trino can reach
-        # directly (no Trino connector for either type).
-        "firebird",
-        "airport",
-    }
-)
+# A source type whose "current rows" are fetched by calling its adapter or loader, not by an engine
+# SQL scan, says so in its descriptor (``adapter_fetch``, REQ-2251): an API, a mailbox, log files, a
+# data-quality checker or profiler (whose rows are its runs' results, read in place), a sqlite file
+# read by its own connector, a Cypher or SPARQL query's rows, a code source's functions, firebird and
+# airport through a scratch DuckDB ATTACH. Everything else (RDBMS, cloud DW, OLAP, data lake, file,
+# and connector-backed NoSQL/streaming/graph) is read through the engine terminal. The declared set
+# is the exclusion set -- the scannable set is open-ended.
+
+
+def _fetched_by_adapter(source_type: str) -> bool:
+    """Whether ``source_type``'s rows are fetched by its adapter or loader (``adapter_fetch``)."""
+    return source_type in types_with("adapter_fetch")
 
 
 class UnsupportedSourceFetch(Exception):
@@ -250,7 +206,7 @@ class SourceRowLoader:
 
     ``engine`` is the engine runtime wrapper (the one exposing ``execute_engine``) — the default
     reader for every SQL-federatable source. ``adapter_loaders`` maps a source type in
-    ``_ADAPTER_FETCH_ONLY`` (openapi, ingest, …) to an ``async (source, table) -> list[dict]`` fetcher
+    ``adapter_fetch`` (openapi, ingest, …) to an ``async (source, table) -> list[dict]`` fetcher
     that calls the adapter instead of scanning a table; a type without one raises
     :class:`UnsupportedSourceFetch`. ``keyed_adapter_loaders`` is the ``load_keys`` counterpart —
     present only for the subset of adapter types that can translate a keyed fetch (REQ-1865); a
@@ -290,11 +246,11 @@ class SourceRowLoader:
             self._adapter_loaders.get(stype)
             or _floored_file_loader(source, stype)
             or _floored_server_loader(source, stype)
-            or _floored_mongodb_loader(source, stype)
+            or _mongodb_driver_loader(source, stype, table)
         )
         if loader is not None:
             return await loader(source, table)
-        if stype in _ADAPTER_FETCH_ONLY:
+        if _fetched_by_adapter(stype):
             raise UnsupportedSourceFetch(
                 f"source type {stype!r} has no engine-scannable table and no adapter row-fetch "
                 f"is wired (source {source.id!r})"
@@ -313,8 +269,8 @@ class SourceRowLoader:
           cursor or Arrow stream where its client has one, else whole, as a single document.
         - A floored csv or parquet source, which no engine attaches, is read from its file
           (:func:`_floored_file_loader`); a floored source served by its own pgwire server, through
-          that server (:func:`_floored_server_loader`); a floored MongoDB source, over its driver
-          (:func:`_floored_mongodb_loader`).
+          that server (:func:`_floored_server_loader`); a floored MongoDB source or a MongoDB
+          pipeline table, over its driver (:func:`_mongodb_driver_loader`).
         - Any other type is read by the engine, which streams Arrow batches; where the engine
           attaches the source in place it is also declared engine-reachable.
 
@@ -378,7 +334,7 @@ class SourceRowLoader:
             self._adapter_loaders.get(stype)
             or _floored_file_loader(source, stype)
             or _floored_server_loader(source, stype)
-            or _floored_mongodb_loader(source, stype)
+            or _mongodb_driver_loader(source, stype, table)
         )
         if (
             loader is not None
@@ -398,7 +354,7 @@ class SourceRowLoader:
             if streamed is not None:
                 return streamed(source, table, columns)
             return DocumentSource(lambda: loader(source, table), columns)
-        if stype in _ADAPTER_FETCH_ONLY:
+        if _fetched_by_adapter(stype):
             raise UnsupportedSourceFetch(
                 f"source type {stype!r} has no engine-scannable table and no adapter row-fetch "
                 f"is wired (source {source.id!r})"
@@ -434,7 +390,7 @@ class SourceRowLoader:
         wins over that default, same precedence as ``load``'s ``adapter_loaders`` -- it is the
         type's own keyed-fetch translation (e.g. neo4j: wrap ``query_template`` with a filter on
         one of its own projected properties, ``provisa/cypher/query_template_filter.py``). A type
-        in ``_ADAPTER_FETCH_ONLY`` with no keyed entry has no keyed-fetch translation at all and
+        in ``adapter_fetch`` with no keyed entry has no keyed-fetch translation at all and
         raises rather than falling back to a full ``load()`` per lookup, which would defeat the
         mechanism.
 
@@ -453,7 +409,7 @@ class SourceRowLoader:
         keyed_loader = self._keyed_adapter_loaders.get(stype)
         if keyed_loader is not None:
             return await keyed_loader(source, table, pk_columns, keys)
-        if stype in _ADAPTER_FETCH_ONLY:
+        if _fetched_by_adapter(stype):
             raise UnsupportedSourceFetch(
                 f"source type {stype!r} (source {source.id!r}) has no keyed-fetch translation "
                 "wired for this table"
@@ -776,23 +732,27 @@ def _floored_server_loader(source: Any, stype: str) -> AdapterLoader | None:
     (``pgwire_replica.load_through_server``), as an engine with no connector for the type reads
     them (REQ-954). A source that is not floored keeps the engine's read of its attach."""
     from provisa.core.operator_floor import floor_setting
-    from provisa.federation.pgwire_replica import PGWIRE_REPLICA_TYPES, load_through_server
+    from provisa.core.source_type_descriptor import types_with
+    from provisa.federation.pgwire_replica import load_through_server
 
-    if stype not in PGWIRE_REPLICA_TYPES or floor_setting(source) is None:
+    if stype not in types_with("pgwire_replica") or floor_setting(source) is None:
         return None
     return load_through_server
 
 
-def _floored_mongodb_loader(source: Any, stype: str) -> AdapterLoader | None:
-    """The reader of a MongoDB source the operator floors, None for any other.
+def _mongodb_driver_loader(source: Any, stype: str, table: Any) -> AdapterLoader | None:
+    """The driver reader of a MongoDB table no engine attach holds, None for any other.
 
     A floored source has no live attach on any engine (REQ-1912), so an engine that attaches
-    MongoDB in place (DuckDB) has no catalog of it to read; its rows are read over its driver, as
-    on an engine with no MongoDB connector (:func:`make_mongodb_loader`, REQ-1730). A source that
-    is not floored keeps the engine's read of its attach."""
+    MongoDB in place (DuckDB) has no catalog of it to read. A pipeline table (REQ-1980) is no
+    collection of the attach: its rows are its pipeline's, which only the driver runs. Both are
+    read over the driver, as on an engine with no MongoDB connector (:func:`make_mongodb_loader`,
+    REQ-1730). Any other MongoDB table keeps the engine's read of its attach."""
     from provisa.core.operator_floor import floor_setting
 
-    if stype != "mongodb" or floor_setting(source) is None:
+    if stype != "mongodb":
+        return None
+    if floor_setting(source) is None and not getattr(table, "query_template", None):
         return None
     return make_mongodb_loader()
 
@@ -1325,7 +1285,7 @@ def make_clickhouse_loader() -> AdapterLoader:
 def make_clickhouse_keyed_loader() -> AdapterKeyedLoader:
     """Build the ClickHouse keyed row-fetch (REQ-1865): the ``load_keys`` counterpart to
     :func:`make_clickhouse_loader`, needed for a ``row_materialize`` ClickHouse table reached via
-    key-pushdown. Without this, ``SourceRowLoader.load_keys``'s generic ``_ADAPTER_FETCH_ONLY``-else
+    key-pushdown. Without this, ``SourceRowLoader.load_keys``'s generic ``adapter_fetch``-else
     fallback (below) reads the SAME self-referential landed-replica address ``make_clickhouse_loader``
     was written to stop ``load`` from reading -- confirmed live: with only the whole-table loader
     fixed, opting ``order_events`` into ``row_materialize`` still landed zero rows, because
@@ -1507,6 +1467,15 @@ def _mongodb_columns(table: Any) -> list[tuple[str, str]]:
     ]
 
 
+def _mongodb_database(source: Any, table: Any) -> str:
+    """The database a table is read from: the source's, its secret references resolved here at use
+    as the live read resolves them (``mongodb.pipeline_table.read``), else the table's schema."""
+    from provisa.core.secrets import resolve_secrets
+
+    database = getattr(source, "database", None)
+    return resolve_secrets(database) if database else table.schema_name
+
+
 def make_mongodb_loader() -> AdapterLoader:
     """Build the MongoDB row-fetch (REQ-1730): the table's registered data columns, projected from
     ``<database>.<collection>`` over pymongo and landed like any other fetched source. Wired only on
@@ -1521,7 +1490,7 @@ def make_mongodb_loader() -> AdapterLoader:
 
     async def _load(source: Any, table: Any) -> list[dict]:
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table is read by running its pipeline.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1539,7 +1508,7 @@ def make_mongodb_loader() -> AdapterLoader:
         from provisa.mongodb.fetch import iter_row_batches
 
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table's replica is its pipeline's rows.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1569,7 +1538,7 @@ def make_mongodb_keyed_loader() -> AdapterKeyedLoader:
         if not keys:
             return []
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         columns = _mongodb_columns(table)
         if not columns:
             return []
@@ -1779,7 +1748,7 @@ def make_rss_loader() -> AdapterLoader:
 
     Unlike kafka/websocket (REQ-1733, a separate CDC-landing task per table via push_wiring.py),
     rss has no push transport to drain — it is a POLL source, so it goes through this generic
-    adapter_loaders seam instead. Before this loader existed, "rss" was in ``_ADAPTER_FETCH_ONLY``
+    adapter_loaders seam instead. Before this loader existed, "rss" was in ``adapter_fetch``
     with no entry in ``build_adapter_loaders``, so every poll of an rss table raised
     ``UnsupportedSourceFetch`` and nothing ever landed — the REQ-1739 form field had a mechanism
     (RSSNotificationProvider, unit-tested) that nothing at boot ever wired to the landing path,

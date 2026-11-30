@@ -26,5 +26,14 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("cosmosdb", None, read_once_per_statement=_read_once, engine_only=True),
+    SourceDescriptor(
+        "cosmosdb",
+        None,
+        read_once_per_statement=_read_once,
+        engine_only=True,
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="resolved",
+        row_fetch_by_keys="provisa.cosmosdb.loader:make_cosmosdb_keyed_loader",
+    ),
 )

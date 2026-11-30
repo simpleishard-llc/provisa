@@ -36,8 +36,8 @@ from provisa.core.paging import PaginationConfig
 from provisa.core.source_registry import (
     _MYSQL_WIRE_TYPES,
     _PG_WIRE_TYPES,
-    SOURCE_TO_DIALECT,
 )
+from provisa.core.source_type_descriptor import dialects
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -197,6 +197,11 @@ class SourceType(str, Enum):
     # REQ-1934: the built-in Data Profiler — a schedule that profiles its member tables; its result
     # relations are written into the org's control plane, read in place as ingest's are.
     data_profiler = "data_profiler"
+    # REQ-1328, REQ-2251: the derived source (DERIVED_SOURCE_ID) -- the views, entities, facts and
+    # metric views whose rows their definitions derive from other relations. Seeded, never
+    # registered; typed so every source the model holds has a type with a descriptor, whatever
+    # the federation engine is named.
+    derived = "derived"
     # SaaS-API sources reached via Supabase `wrappers` (REQ-1871/1874) — each a STUB: the type is
     # registrable, but no connector/dialect/driver reaches it yet. Per REQ-1874's isolation policy,
     # each will attach through its own dedicated captive Postgres+wrappers instance (the
@@ -533,7 +538,7 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
             from provisa.jdbc_source.settings import SQL_DIALECT
 
             return self.federation_hints.get(SQL_DIALECT) or None
-        return SOURCE_TO_DIALECT.get(self.type.value)
+        return dialects().get(self.type.value)
 
     @property
     def catalog_name(self) -> str:

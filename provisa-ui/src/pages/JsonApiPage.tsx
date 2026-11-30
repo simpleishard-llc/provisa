@@ -684,18 +684,22 @@ export function JsonApiPage() {
         {columnNames.length > 0 && (
           <>
             <div className="jsonapi-dropdown-group">
-              <button
-                type="button"
-                className="jsonapi-dropdown-trigger"
+              <Button
+                variant="default"
+                size="xs"
+                justify="space-between"
                 onClick={() => setFieldsOpen((o) => !o)}
                 aria-expanded={fieldsOpen}
+                rightSection={
+                  <span className="jsonapi-dropdown-meta">
+                    {fieldsSummary}{" "}
+                    {fieldsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  </span>
+                }
                 data-testid="jsonapi-fields-trigger"
               >
-                <span>{t("jsonApiPage.fieldsLabel")}</span>
-                <span className="jsonapi-dropdown-meta">
-                  {fieldsSummary} {fieldsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                </span>
-              </button>
+                {t("jsonApiPage.fieldsLabel")}
+              </Button>
               <Collapse in={fieldsOpen}>
                 <div className="jsonapi-field-list">
                   {dataColumns.map((col) => {
@@ -722,19 +726,22 @@ export function JsonApiPage() {
 
             {relationshipNames.length > 0 && (
               <div className="jsonapi-dropdown-group">
-                <button
-                  type="button"
-                  className="jsonapi-dropdown-trigger"
+                <Button
+                  variant="default"
+                  size="xs"
+                  justify="space-between"
                   onClick={() => setIncludeOpen((o) => !o)}
                   aria-expanded={includeOpen}
+                  rightSection={
+                    <span className="jsonapi-dropdown-meta">
+                      {includeSummary}{" "}
+                      {includeOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    </span>
+                  }
                   data-testid="jsonapi-include-trigger"
                 >
-                  <span>{t("jsonApiPage.includeLabel")}</span>
-                  <span className="jsonapi-dropdown-meta">
-                    {includeSummary}{" "}
-                    {includeOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                  </span>
-                </button>
+                  {t("jsonApiPage.includeLabel")}
+                </Button>
                 <Collapse in={includeOpen}>
                   <IncludeTree
                     relationships={tableRelationships}

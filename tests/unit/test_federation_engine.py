@@ -276,7 +276,7 @@ def test_warehouse_native_lands_into_self():
 
 
 def test_unreachable_source_rejected_at_resolve():
-    # saphana: no Trino connector AND not in strategy.py's _MATERIALIZE_ONLY landable set, so it
+    # saphana: no Trino connector AND not in a materialize_only descriptor, so it
     # is genuinely unreachable — parquet no longer fits this case since Trino gained a real
     # (SCAN-only) parquet connector, and several other candidates (airport, sqlite) turned out to
     # already be reachable too (landable, or a real Trino connector exists), verified live.

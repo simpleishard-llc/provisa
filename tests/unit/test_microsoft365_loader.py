@@ -55,11 +55,11 @@ def fetch(monkeypatch):
 
 def test_the_source_type_is_one_the_product_knows():
     assert SourceType(SOURCE_TYPE) is SourceType.microsoft_365
-    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY as fetched
-    from provisa.federation import strategy
+    from provisa.core.source_type_descriptor import types_with
 
-    assert SOURCE_TYPE in fetched  # read by its loader and landed: no engine reaches it
-    assert SOURCE_TYPE in strategy._MATERIALIZE_ONLY
+    # read by its loader and landed: no engine reaches it
+    assert SOURCE_TYPE in types_with("adapter_fetch")
+    assert SOURCE_TYPE in types_with("materialize_only")
 
 
 def test_it_offers_the_six_canonical_mail_tables_as_google_workspace_does():

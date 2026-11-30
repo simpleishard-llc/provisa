@@ -33,6 +33,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.core.source_type_descriptor import declared, types_with
 from provisa.federation.connector_base import CatalogEntry, Connector
 
 if TYPE_CHECKING:
@@ -349,11 +350,9 @@ class FederationEngine:  # REQ-840
     def _is_landable(self, source_type: str) -> bool:
         """A non-attachable remote source (openapi/graphql_remote/grpc/NoSQL/stream) is reachable
         by LANDing into the tenant materialization store — every engine can do this. This mirrors
-        strategy.federate()'s ``_MATERIALIZE_ONLY`` gate so catalog projection and query strategy
+        strategy.federate()'s ``materialize_only`` gate so catalog projection and query strategy
         agree on which sources land instead of attach (REQ-826/841)."""
-        from provisa.federation.strategy import _MATERIALIZE_ONLY
-
-        return source_type in _MATERIALIZE_ONLY
+        return source_type in types_with("materialize_only")
 
     def complete_reach(self) -> FederationEngine:  # REQ-947
         """Fill ``connectors`` with a land-reach connector for EVERY source type the engine can offer
@@ -363,18 +362,17 @@ class FederationEngine:  # REQ-840
         a PURE PROJECTION of it (no parallel-map union). A live-attach connector always wins — a land
         connector is added only where the engine has none for that type. Idempotent."""
         from provisa.executor.drivers.registry import available_drivers
-        from provisa.source_adapters.registry import _ADAPTER_MAP
+        from provisa.source_adapters.registry import registered_types
         from provisa.federation.connector import WarehouseNativeConnector
         from provisa.federation.connector_base import Mechanism
-        from provisa.federation.strategy import _CONNECTOR_PGWIRE_REPLICA, _MATERIALIZE_ONLY
 
-        # REQ-1730: was `frozenset(_DRIVER_FACTORIES)` alone — silently excluded every type reachable
-        # only through registry.py's OWN `_SQLALCHEMY_FALLBACK` (saphana, and now redshift): each had
+        # REQ-1730: was the native drivers alone — silently excluded every type reachable only
+        # through the generic SQLAlchemy driver (saphana, and now redshift): each had
         # a genuinely working `create_driver()` path but complete_reach() never saw it, so no engine
         # other than the type's own native ATTACH (or none at all) ever got a land-reach connector for
         # them. `available_drivers()` is the union of both registries, dependency-checked.
         direct = frozenset(available_drivers())
-        fetch = frozenset(_ADAPTER_MAP) | _MATERIALIZE_ONLY | _CONNECTOR_PGWIRE_REPLICA
+        fetch = frozenset(registered_types()) | _landed_types()
         for source_type in sorted(direct | fetch):
             if source_type in self.connectors:
                 continue  # already reached live (ATTACH/SCAN) — attach wins over a landed replica
@@ -675,18 +673,13 @@ def _lands_without_attach(source_type: str) -> bool:
     that read goes through the same DuckDB extension (REQ-1730's firebird and airport loaders)."""
     from provisa.executor.drivers.registry import available_drivers
     from provisa.federation.duckdb_extensions import LANDS_THROUGH_ITS_EXTENSION
-    from provisa.federation.strategy import _CONNECTOR_PGWIRE_REPLICA, _MATERIALIZE_ONLY
-    from provisa.source_adapters.registry import _ADAPTER_MAP
+    from provisa.source_adapters.registry import registered_types
 
     if source_type in available_drivers():
         return True  # Provisa's own driver lands it (firebird's, with provisa[firebird])
     if source_type in LANDS_THROUGH_ITS_EXTENSION:
         return False
-    return (
-        source_type in _ADAPTER_MAP
-        or source_type in _MATERIALIZE_ONLY
-        or source_type in _CONNECTOR_PGWIRE_REPLICA
-    )
+    return source_type in registered_types() or source_type in _landed_types()
 
 
 def _attachable(connectors: list[Connector]) -> tuple[list[Connector], dict[str, str]]:
@@ -1109,10 +1102,9 @@ def _warehouse_connectors(name: str, *, attach: Sequence[Connector] = ()) -> lis
     (ATTACH_*→SCAN/VIRTUAL zero-copy, DIRECT/FETCH→LAND). The engine's own native store type is
     excluded (a source already in the warehouse is native, not landed)."""
     from provisa.federation.connector import WarehouseNativeConnector
-    from provisa.federation.strategy import _CONNECTOR_PGWIRE_REPLICA, _MATERIALIZE_ONLY
 
     attach_types = {c.source_type for c in attach}
-    readable = _provisa_direct_types() | set(_MATERIALIZE_ONLY) | set(_CONNECTOR_PGWIRE_REPLICA)
+    readable = _provisa_direct_types() | _landed_types()
     land = sorted(readable - attach_types - {name})
     return list(attach) + [WarehouseNativeConnector(name, t) for t in land]
 
@@ -1756,10 +1748,15 @@ def _provisa_direct_types() -> frozenset[str]:
     """Source types Provisa reads directly — native drivers (DIRECT) + source adapters (FETCH) —
     and lands into the engine's store. Reachable on ANY engine because Provisa, not the engine,
     obtains the rows, then materializes a refreshed replica the engine reads (REQ-947)."""
-    from provisa.executor.drivers.registry import _DRIVER_FACTORIES
-    from provisa.source_adapters.registry import _ADAPTER_MAP
+    from provisa.source_adapters.registry import registered_types
 
-    return frozenset(_DRIVER_FACTORIES) | frozenset(_ADAPTER_MAP)
+    return frozenset(declared("driver")) | frozenset(registered_types())
+
+
+def _landed_types() -> frozenset[str]:
+    """The types Provisa lands when no engine connector reaches them: the ``materialize_only`` and
+    ``pgwire_replica`` types (their descriptors, REQ-2251)."""
+    return types_with("materialize_only") | types_with("pgwire_replica")
 
 
 def live_source_types(engine_key: str) -> list[str]:
@@ -1803,9 +1800,7 @@ def _provisa_direct_land_types() -> frozenset[str]:
     """The engine-INDEPENDENT land reach — Provisa-direct drivers + adapters + materialize-only +
     pgwire-replica — used when an engine cannot build (unconfigured URL engine) so its dropdown still
     lists what Provisa lands regardless of the engine (REQ-947)."""
-    from provisa.federation.strategy import _CONNECTOR_PGWIRE_REPLICA, _MATERIALIZE_ONLY
-
-    return _provisa_direct_types() | _MATERIALIZE_ONLY | _CONNECTOR_PGWIRE_REPLICA
+    return _provisa_direct_types() | _landed_types()
 
 
 def engine_registry() -> list[dict]:
@@ -2034,12 +2029,26 @@ def isolated_engine_endpoint(org_id: str) -> tuple[str, int]:  # REQ-1043/REQ-10
     stable name to template. The org's own shard (``k8s.isolated_shard``) is the one to ask about,
     and the wake that precedes every dial is what recorded its address (REQ-1510).
     """
-    import os
-
     from provisa.federation import k8s_provisioner as k8s
 
     if k8s.provisioning_available():
-        return k8s.shard_endpoint(k8s.isolated_shard(org_id))
+        # REQ-1459: after a failover the org's Pro HA standby shard answers it.
+        return k8s.shard_endpoint(k8s.serving_isolated_shard(org_id))
+
+    # REQ-1459: an org with the Pro HA add-on whose primary coordinator died is answered by its
+    # warm standby; the failover recorded which of the two serves now.
+    from provisa.federation.isolated_provisioner import repointed_endpoint
+
+    repointed = repointed_endpoint(org_id)
+    if repointed is not None:
+        return repointed
+    return isolated_primary_endpoint(org_id)
+
+
+def isolated_primary_endpoint(org_id: str) -> tuple[str, int]:  # REQ-1416/REQ-1459
+    """The templated address of an isolated org's PRIMARY coordinator — the container the
+    provisioner creates under that name, whichever coordinator currently serves the org."""
+    import os
 
     template = os.environ.get("PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE")
     if not template:

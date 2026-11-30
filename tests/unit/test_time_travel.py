@@ -13,7 +13,7 @@
 Verifies (REQ-372 as amended 2026-10-26, under REQ-1163's arguments):
 - as_recorded on an Iceberg or Delta table → its snapshot at that time (FOR TIMESTAMP AS OF)
 - as_of on one (no valid time) or either argument on any other table → refused by name
-- TIME_TRAVEL_SOURCES set contains correct entries
+- the time-travel types (their descriptors) are the right ones
 """
 
 import pytest
@@ -23,7 +23,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.context import build_context
-from provisa.core.source_registry import TIME_TRAVEL_SOURCES
+from provisa.core.source_type_descriptor import types_with
 
 
 def _col(name: str, data_type: str = "varchar(100)", nullable: bool = False) -> ColumnMetadata:
@@ -75,16 +75,16 @@ def _build_lake_ctx(source_type: str, time_travel: dict[int, str] | None = None)
 
 class TestTimeTravelSourcesSet:
     def test_iceberg_in_time_travel(self):
-        assert "iceberg" in TIME_TRAVEL_SOURCES
+        assert "iceberg" in types_with("time_travel")
 
     def test_delta_lake_in_time_travel(self):
-        assert "delta_lake" in TIME_TRAVEL_SOURCES
+        assert "delta_lake" in types_with("time_travel")
 
     def test_hive_s3_not_in_time_travel(self):
-        assert "hive_s3" not in TIME_TRAVEL_SOURCES
+        assert "hive_s3" not in types_with("time_travel")
 
     def test_postgresql_not_in_time_travel(self):
-        assert "postgresql" not in TIME_TRAVEL_SOURCES
+        assert "postgresql" not in types_with("time_travel")
 
 
 def _snapshot_ctx(source_type: str):

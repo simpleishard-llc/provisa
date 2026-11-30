@@ -79,7 +79,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   useTables: () => TABLES,
 }));
 
-import { FindTermsDialog } from "../components/admin/FindTermsDialog";
+import { FindTermsHarness } from "../test-utils/findTermsDialog";
 
 const DOC = {
   id: 4,
@@ -239,7 +239,7 @@ async function choose(testId: string, option: string) {
 
 function open() {
   return render(
-    <FindTermsDialog
+    <FindTermsHarness
       terms={[]}
       domainOptions={["sales", "finance"]}
       domainsEnabled

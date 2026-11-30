@@ -45,7 +45,7 @@ from provisa.federation.replica_address import (
 
 _log = logging.getLogger(__name__)
 
-#: Source types that federate MATERIALIZED on every engine (``strategy._MATERIALIZE_ONLY``) and
+#: Source types that federate MATERIALIZED on every engine (a ``materialize_only`` descriptor) and
 #: yet own no replica, because their reads never go through one.
 #:
 #: ``ingest`` (REQ-1730): its rows are written straight into its own table by

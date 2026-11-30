@@ -18,7 +18,15 @@
 // REQ-2106: its non-secret settings, which its code reads through Provisa's services.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, FileInput, NumberInput, Text, Textarea, TextInput } from "@mantine/core";
+import {
+  Button,
+  FileButton,
+  FileInput,
+  NumberInput,
+  Text,
+  Textarea,
+  TextInput,
+} from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import { uploadCodeArchive, uploadLockfile } from "../../api/codeUploads";
@@ -81,7 +89,14 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
   const read = useFormRead();
   // REQ-2121: the folder chosen for this source's code, kept by the browser where it can be.
   const folderKey = sourceId ?? NEW_SOURCE;
-  const folderInput = useRef<HTMLInputElement>(null);
+  const resetFolder = useRef<() => void>(null);
+  // The folder input of a browser without the File System Access API: a directory picker.
+  const folderInputProps = {
+    "aria-label": t("codeSourceFields.chooseFolder"),
+    webkitdirectory: "",
+    directory: "",
+    "data-testid": "code-folder-input",
+  };
   const [folderChosen, setFolderChosen] = useState(false);
   const [uploading, setUploading] = useState("");
   const [failed, setFailed] = useState<{ key: string; text: string } | null>(null);
@@ -134,9 +149,11 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
     set({ code_upload: hash, code_upload_filename: file.name });
     setFolderChosen(true);
   };
-  const chooseFolder = async () => {
+  /** `openInput` opens the folder input of a browser that cannot keep folders (folderPicked
+   *  takes it from there). */
+  const chooseFolder = async (openInput: () => void) => {
     if (!canKeepFolders()) {
-      folderInput.current?.click(); // folderPicked takes it from there
+      openInput();
       return;
     }
     setUploading("code");
@@ -334,24 +351,27 @@ export function CodeSourceFields({ type, fields, setFields, sourceId }: Props) {
               />
             </FormField>
             {!read && (
-              <Button
-                variant="default"
-                disabled={uploading === "code"}
-                onClick={() => void chooseFolder()}
-                data-testid="code-choose-folder"
+              <FileButton
+                multiple
+                resetRef={resetFolder}
+                inputProps={folderInputProps}
+                onChange={(files) => {
+                  // Cleared so the same folder can be chosen again.
+                  resetFolder.current?.();
+                  void folderPicked(files);
+                }}
               >
-                {t("codeSourceFields.chooseFolder")}
-              </Button>
-            )}
-            {!read && (
-              <input
-                ref={folderInput}
-                type="file"
-                hidden
-                {...{ webkitdirectory: "", directory: "" }}
-                onChange={(e) => void folderPicked([...(e.currentTarget.files ?? [])])}
-                data-testid="code-folder-input"
-              />
+                {(picker) => (
+                  <Button
+                    variant="default"
+                    disabled={uploading === "code"}
+                    onClick={() => void chooseFolder(picker.onClick)}
+                    data-testid="code-choose-folder"
+                  >
+                    {t("codeSourceFields.chooseFolder")}
+                  </Button>
+                )}
+              </FileButton>
             )}
             {!read && (heldFolder(folderKey) || folderChosen) && (
               <Text size="xs" c="dimmed" data-testid="code-folder-note">

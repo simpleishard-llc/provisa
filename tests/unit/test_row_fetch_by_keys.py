@@ -10,7 +10,7 @@
 # permission from the copyright holder.
 
 """REQ-1865: row_materialize needs a row fetch by primary keys, and each source type declares
-whether it has one (``core.source_registry.ROW_FETCH_BY_KEYS``).
+whether it has one (its descriptor's ``row_fetch_by_keys``).
 
 The declaration is held to the code: every entry points at a fetch that exists, and the declared
 types are exactly the ones ``SourceRowLoader.load_keys`` is wired to fetch by key, plus the lakes
@@ -30,14 +30,12 @@ import pytest
 from provisa.core import source_registry
 from provisa.core.config_loader import _validate_row_materialize
 from provisa.core.models import SourceType
-from provisa.core.source_registry import (
-    ROW_FETCH_BY_KEYS,
-    ROW_FETCH_BY_KEYS_PER_TABLE,
-    supports_row_fetch_by_keys,
-)
+from provisa.core.source_registry import supports_row_fetch_by_keys
+from provisa.core.source_type_descriptor import declared, types_with
 from tests.unit.test_row_materialize_model import _FakeConfig, _FakeSource, _table
 
 _EVERY_TYPE = sorted(t.value for t in SourceType)
+ROW_FETCH = declared("row_fetch_by_keys")
 
 
 def _resolve(pointer: str):
@@ -48,9 +46,9 @@ def _resolve(pointer: str):
     return target
 
 
-@pytest.mark.parametrize("source_type", sorted(ROW_FETCH_BY_KEYS))
+@pytest.mark.parametrize("source_type", sorted(ROW_FETCH))
 def test_every_declared_fetch_exists(source_type):
-    assert callable(_resolve(ROW_FETCH_BY_KEYS[source_type]))
+    assert callable(_resolve(ROW_FETCH[source_type]))
 
 
 def _wired() -> dict[str, str]:
@@ -64,7 +62,13 @@ def _wired() -> dict[str, str]:
         source_types={s.id: t for s, t in zip(sources, _EVERY_TYPE)},
         source_dialects={},
     )
-    with patch("provisa.federation.strategy.engine_attaches", lambda _engine, _type: False):
+    # Whether a driver's client library imports (pyodbc needs the ODBC system library, absent from
+    # the unit lane) is the machine's; the wiring under test is which types declare a driver.
+    declares_driver = set(declared("driver")) | set(declared("sqlalchemy_driver"))
+    with (
+        patch("provisa.federation.strategy.engine_attaches", lambda _engine, _type: False),
+        patch("provisa.executor.drivers.registry.has_driver", lambda t: t in declares_driver),
+    ):
         loaders = build_keyed_adapter_loaders(state, None)
     return {t: fetch.__qualname__.split(".")[0] for t, fetch in loaders.items()}
 
@@ -72,17 +76,15 @@ def _wired() -> dict[str, str]:
 def test_the_declared_types_are_the_ones_fetched_by_key():
     """Both directions: a type declared without a wired fetch would be accepted and then never
     load; a type fetched by key but not declared would be refused for no reason."""
-    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
-
     wired = _wired()
-    terminal = {t for t, p in ROW_FETCH_BY_KEYS.items() if p.endswith("SourceRowLoader.load_keys")}
-    assert set(ROW_FETCH_BY_KEYS) == set(wired) | terminal
+    terminal = {t for t, p in ROW_FETCH.items() if p.endswith("SourceRowLoader.load_keys")}
+    assert set(ROW_FETCH) == set(wired) | terminal
     # Each wired type's declaration names the factory that wired it.
     for source_type, factory in wired.items():
-        assert ROW_FETCH_BY_KEYS[source_type].endswith(f":{factory}"), source_type
+        assert ROW_FETCH[source_type].endswith(f":{factory}"), source_type
     # The lakes the engine reads in place have no loader of their own and are not adapter-only.
     assert terminal == {"delta_lake", "hive", "iceberg"}
-    assert not terminal & (set(wired) | _ADAPTER_FETCH_ONLY)
+    assert not terminal & (set(wired) | types_with("adapter_fetch"))
 
 
 def test_a_live_only_type_declares_no_fetch_and_is_not_wired():
@@ -101,8 +103,8 @@ def _validate(source_type: str, mapping: dict | None = None) -> None:
     "source_type",
     sorted(
         t
-        for t in ROW_FETCH_BY_KEYS
-        if t not in {"govdata", "neo4j"} and t not in ROW_FETCH_BY_KEYS_PER_TABLE
+        for t in ROW_FETCH
+        if t not in {"govdata", "neo4j"} and t not in types_with("row_fetch_by_keys_per_table")
     ),
 )
 def test_a_type_with_a_fetch_by_keys_is_accepted(source_type):
@@ -114,7 +116,7 @@ _DISTINCT = {"openapi", "grpc_remote", "govdata"}
 
 @pytest.mark.parametrize(
     "source_type",
-    sorted(t for t in _EVERY_TYPE if t not in ROW_FETCH_BY_KEYS and t not in _DISTINCT),
+    sorted(t for t in _EVERY_TYPE if t not in ROW_FETCH and t not in _DISTINCT),
 )
 def test_a_type_without_one_is_refused_by_name(source_type):
     with pytest.raises(ValueError) as refused:

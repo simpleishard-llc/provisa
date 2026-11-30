@@ -71,7 +71,7 @@ class ClickHousePostgresConnector(Connector):
 
 class _ClickHousePgwireConnector(Connector):  # REQ-1730
     """Mount a connector-pgwire-replica source (files/sharepoint/splunk, ``strategy.py``'s
-    ``_CONNECTOR_PGWIRE_REPLICA``) into ClickHouse LIVE via the built-in PostgreSQL database engine,
+    ``pgwire_replica``) into ClickHouse LIVE via the built-in PostgreSQL database engine,
     pointed at the source's own bundled Calcite pgwire server instead of a real remote Postgres.
 
     Same trick as ``PgFilesConnector``/``_DuckDBPgwireConnector`` (REQ-1690/1730): the pgwire bridge

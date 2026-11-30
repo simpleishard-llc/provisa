@@ -31,7 +31,7 @@ def test_sqlglot_dialect_resolves_for_mapped_rdbs():
 
 
 def test_sqlglot_dialect_none_for_unmapped_or_nonrelational():
-    assert sqlglot_write_dialect("iceberg") is None  # no SOURCE_TO_DIALECT entry
+    assert sqlglot_write_dialect("iceberg") is None  # its descriptor declares no dialect
     assert sqlglot_write_dialect("redis") is None
     assert sqlglot_write_dialect("csv") is None
 

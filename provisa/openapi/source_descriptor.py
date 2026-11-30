@@ -16,5 +16,16 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("openapi", None, api=True, rate_budgeted=True, api_caller=True),
+    SourceDescriptor(
+        "openapi",
+        None,
+        api=True,
+        rate_budgeted=True,
+        api_caller=True,
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="resolved",
+        row_materialize_refused="an API source is filtered by its own parameters, not replicated row by row",
+        takes_arguments=True,
+    ),
 )

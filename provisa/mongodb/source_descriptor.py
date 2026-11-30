@@ -31,5 +31,10 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         document_paths_on_engine=True,
         read_once_per_statement=_read_once,
         engine_only=True,
+        adapter="provisa.mongodb.source",
+        materialize_only=True,
+        path_columns="resolved",
+        row_fetch_by_keys="provisa.events.source_loader:make_mongodb_keyed_loader",
+        live_strategies=frozenset({"native", "poll"}),
     ),
 )

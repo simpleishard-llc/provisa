@@ -58,6 +58,7 @@ import {
 } from "./termListFilters";
 import { RetireTermDialog } from "./RetireTermDialog";
 import { FindTermsDialog } from "./FindTermsDialog";
+import { OPEN, useDialogParam } from "../modal/useDialogParam";
 import { OntologyImportsView } from "./ontologyImport/OntologyImportsView";
 import { ImportsToggle } from "./ontologyImport/ImportsToggle";
 import { DeprecateTermDialog } from "./DeprecateTermDialog";
@@ -295,7 +296,10 @@ export function GlossaryTab() {
   // REQ-2237: the ontology imports in place of the list, for a curator.
   const [imports, setImports] = useState(false);
   // REQ-2179: Find terms, and the review queue of what it proposes.
-  const [findTermsOpen, setFindTermsOpen] = useState(false);
+  // REQ-2277 rule 4: Find terms holds a multi-step task, so it has a deep link: `?findTerms=open`
+  // is the dialog on its scan form and scans, `?findTerms=<scan id>` the review of that scan.
+  const findTerms = useDialogParam("findTerms");
+  const findTermsOpen = findTerms.value !== null;
   // REQ-2115: the open term (its id is the page's `term`, useGlossaryPanel), once the glossary has
   // answered for it, and whether the Find terms dialog is open. Two domains may each hold a term of
   // one name (REQ-1591), so its domains tell it apart; its status and definition are what the panel
@@ -685,10 +689,7 @@ export function GlossaryTab() {
                   </ActionIcon>
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Item
-                    onClick={() => setFindTermsOpen(true)}
-                    data-testid="glossary-find-terms-btn"
-                  >
+                  <Menu.Item onClick={() => findTerms.open()} data-testid="glossary-find-terms-btn">
                     {t("findTerms.menuItem")}
                   </Menu.Item>
                   <Menu.Item
@@ -1061,7 +1062,9 @@ export function GlossaryTab() {
           domainOptions={addDomainOptions}
           domainsEnabled={domainsEnabled}
           defaultDomains={defaultFindDomains(viewDomains, addDomainOptions)}
-          onClose={() => setFindTermsOpen(false)}
+          openScan={findTerms.value === OPEN ? null : Number(findTerms.value)}
+          onOpenScan={(scanId) => findTerms.replace(scanId === null ? OPEN : String(scanId))}
+          onClose={() => findTerms.close()}
           onGlossaryChanged={() => void refreshList()}
         />
       )}

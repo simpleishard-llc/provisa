@@ -56,6 +56,13 @@ import httpx
 
 log = logging.getLogger(__name__)
 
+# REQ-1459: the published engine recovery target WITH the Pro HA add-on ("about 30 seconds ...
+# repoint to a running standby coordinator"), in seconds: the bound a failover gets for the standby
+# shard to answer. The same published number as
+# ``isolated_provisioner.ENGINE_STANDBY_RECOVERY_TARGET_SECONDS`` (a test holds the two equal); not
+# imported from there, because that module reaches the API layer and this one must not.
+ENGINE_STANDBY_RECOVERY_TARGET_SECONDS = 30
+
 _METADATA_TOKEN_URL = (
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 )
@@ -362,6 +369,40 @@ def shard_workload_name(shard: str) -> str:
     underscore, so the two spellings differ by exactly this translation and nowhere else.
     """
     return f"trino-{shard.replace('_', '-')}"
+
+
+def standby_shard(shard: str) -> str:  # REQ-1459
+    """The Pro HA add-on's standby shard beside an isolated org's ``shard``: its workload is the
+    primary's name with ``-standby``, the name the Docker provisioner gives its standby container."""
+    return f"{shard}_standby"
+
+
+# REQ-1459: the shards of every add-on pair this process brought up. They are kept warm: a standby
+# that has to start is not one, so neither half of a pair is scaled to zero while the add-on holds.
+# Per process, as the repoint below is: REQ-1451 gives each org one writing control plane, and every
+# wake of the org's shard there re-asserts its pair (ensure_isolated_shard with standby=True).
+_pinned: set[str] = set()
+
+# REQ-1459: which shard serves an add-on org after a failover, when it is NOT its primary. A
+# coordinator holds no data and its catalogs are reissued from the org's config, so the repoint is
+# the whole failover (the Docker provisioner keeps the same map for its containers).
+_repointed: dict[str, str] = {}
+
+
+def repointed_shard(org_id: str) -> str | None:
+    """The shard a failover repointed ``org_id`` to, or None while its primary serves."""
+    return _repointed.get(org_id)
+
+
+def serving_isolated_shard(org_id: str) -> str:  # REQ-1459
+    """The shard whose coordinator answers ``org_id`` now: its standby after a failover repointed
+    it there, otherwise its own isolated shard."""
+    return _repointed.get(org_id, isolated_shard(org_id))
+
+
+def reset_standby_state_for_tests() -> None:
+    _pinned.clear()
+    _repointed.clear()
 
 
 # The address last observed for each shard's ready pod. Written by the two calls that ask the
@@ -721,8 +762,23 @@ def _config_mounts(resource_groups: str | None) -> list[dict]:
     ]
 
 
+def _pair_labels(pair: str | None) -> dict[str, str]:
+    """REQ-1459: which half of an add-on pair a Deployment is. ``pair`` is the other shard of the
+    pair as seen from a standby (its primary) or ``""`` for the primary itself; None is a shard
+    that is not in a pair, which carries no pair labels."""
+    if pair is None:
+        return {}
+    if pair == "":
+        return {"provisa.dev/role": "primary"}
+    return {"provisa.dev/role": "standby", "provisa.dev/standby-of": pair}
+
+
 def _deployment_manifest(
-    shard: str, lane: str, resource_groups: str | None = None, size: Any = None
+    shard: str,
+    lane: str,
+    resource_groups: str | None = None,
+    size: Any = None,
+    pair: str | None = None,
 ) -> dict:
     settings = provisioner_settings()
     name = shard_workload_name(shard)
@@ -730,13 +786,20 @@ def _deployment_manifest(
     flight_port = _int_env("PROVISA_ENGINE_FLIGHT_PORT", 8480)
     cpu, memory, _ = _pod_shape(size)
     revision = _config_revision(_config_data(resource_groups, size))
+    # REQ-1459: a standby is built identically to its primary, and that includes the client files
+    # the org's catalogs read -- they are written into the primary's Secrets, so it mounts those.
+    secrets_shard = pair or shard
     return {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": {
             "name": name,
             "namespace": settings["namespace"],
-            "labels": {"provisa.dev/shard": shard, "provisa.dev/lane": lane},
+            "labels": {
+                "provisa.dev/shard": shard,
+                "provisa.dev/lane": lane,
+                **_pair_labels(pair),
+            },
         },
         "spec": {
             "replicas": 1,
@@ -868,14 +931,14 @@ def _deployment_manifest(
                         {
                             "name": "kafka-client",
                             "secret": {
-                                "secretName": kafka_client_secret(shard),
+                                "secretName": kafka_client_secret(secrets_shard),
                                 "defaultMode": 0o440,
                             },
                         },
                         {
                             "name": "codehost-client",
                             "secret": {
-                                "secretName": codehost_client_secret(shard),
+                                "secretName": codehost_client_secret(secrets_shard),
                                 "defaultMode": 0o440,
                             },
                         },
@@ -996,7 +1059,12 @@ async def _await_ready(shard: str) -> str:
 
 
 async def ensure_shard_running(
-    shard: str, *, lane: str = "shared", resource_groups: str | None = None, size: Any = None
+    shard: str,
+    *,
+    lane: str = "shared",
+    resource_groups: str | None = None,
+    size: Any = None,
+    pair: str | None = None,
 ) -> dict:
     """Bring a shard's engine up and return its endpoint once it can actually serve.
 
@@ -1016,12 +1084,16 @@ async def ensure_shard_running(
     requests and the query budget in its config, so a size change is a config revision and therefore
     a rollout — the shard comes back on the hardware the org now pays for rather than drifting from
     it. ``None`` is the shared lane and any deployment that does not size engines by plan.
+
+    ``pair`` places the shard in a Pro HA add-on pair (REQ-1459): ``""`` for the primary, the
+    primary's shard name for its standby. None, the default, is a shard with no pair.
     """
     settings = provisioner_settings()
     ns = f"/api/v1/namespaces/{settings['namespace']}"
+    secrets_shard = pair or shard
     await _k8s_apply(f"{ns}/secrets/{FAKE_KEY_SECRET}", _fake_key_manifest())  # REQ-1494
-    await _ensure_kafka_client_secret(shard)  # REQ-2073
-    await _ensure_shard_secret(shard, codehost_client_secret(shard))  # REQ-2100
+    await _ensure_kafka_client_secret(secrets_shard)  # REQ-2073
+    await _ensure_shard_secret(secrets_shard, codehost_client_secret(secrets_shard))  # REQ-2100
     await _k8s_apply(
         f"{ns}/configmaps/{shard_workload_name(shard)}-config",
         _config_manifest(shard, resource_groups, size),
@@ -1030,7 +1102,7 @@ async def ensure_shard_running(
     await _k8s_apply(
         f"/apis/apps/v1/namespaces/{settings['namespace']}/deployments/"
         f"{shard_workload_name(shard)}",
-        _deployment_manifest(shard, lane, resource_groups, size),
+        _deployment_manifest(shard, lane, resource_groups, size, pair),
     )
     host = await _await_ready(shard)
     return {"shard": shard, "host": host, "port": _int_env("PROVISA_ENGINE_PORT", 8080)}
@@ -1048,7 +1120,7 @@ async def ensure_shared_shard(shard: str) -> dict:
     )
 
 
-async def ensure_isolated_shard(shard: str, size: Any) -> dict:
+async def ensure_isolated_shard(shard: str, size: Any, *, standby: bool = False) -> dict:
     """Bring up the shard of the ISOLATED (Pro) lane serving one org, at its plan's size.
 
     ``size`` is required rather than defaulted: the isolated lane is sold in fixed sizes (REQ-1449),
@@ -1058,13 +1130,132 @@ async def ensure_isolated_shard(shard: str, size: Any) -> dict:
     No resource groups. The queue policy exists to keep one org off another's shard, and there is no
     other org here — the size is the whole limit, so a concurrency ceiling on top of it would bill
     for hardware and then refuse to let the org use it.
+
+    ``standby`` is the Pro HA add-on (REQ-1459): a second shard (:func:`standby_shard`) built
+    identically and kept running beside the primary, so a failover is a repoint
+    (:func:`recover_isolated_shard`) rather than a cold start. Both halves are pinned, never scaled
+    to zero: a standby that has to start is not one. Both are waited on, so the add-on is serving
+    when this returns. The result's ``standby`` names the standby shard, or None without the add-on.
     """
     if size is None:
         raise K8sProvisioningError(
             f"shard {shard} is on the isolated lane but no engine size was resolved for it; "
             "a dedicated engine is provisioned at the size its plan sells"
         )
-    return await ensure_shard_running(shard, lane="isolated", size=size)
+    if not standby:
+        result = await ensure_shard_running(shard, lane="isolated", size=size)
+        return {**result, "standby": None}
+    pair = standby_shard(shard)
+    # Pinned before the waits: an idle reaper firing while the pair comes up must not take it down.
+    _pinned.update((shard, pair))
+    result = await ensure_shard_running(shard, lane="isolated", size=size, pair="")
+    await ensure_shard_running(pair, lane="isolated", size=size, pair=shard)
+    return {**result, "standby": pair}
+
+
+async def _await_serving(shard: str, bound: int) -> str:
+    """Wait at most ``bound`` seconds for ``shard`` to report a ready replica; return its address.
+
+    The failover's readiness check (REQ-1459). Not :func:`_await_ready`: that one is the wake's, with
+    the deployment-wide ready timeout and a rollout extension, both far past the standby target. A
+    standby is already running, so all that is left to cover is the answer, within ``bound``.
+    """
+    deadline = asyncio.get_running_loop().time() + bound
+    while True:
+        status = await shard_status(shard)
+        if status["state"] == "ready":
+            return shard_endpoint(shard)[0]
+        if asyncio.get_running_loop().time() >= deadline:
+            raise K8sProvisioningError(
+                f"engine {shard_workload_name(shard)} did not answer within {bound}s "
+                f"(state {status['state']}); nothing was repointed to it"
+            )
+        await asyncio.sleep(3.0)
+
+
+async def _restart_pods(shard: str) -> None:
+    """Delete ``shard``'s pods so its Deployment replaces them now (REQ-1459).
+
+    A crashed coordinator is replaced by the Deployment on its own, but one that is wedged is not:
+    the pod carries no liveness probe by design, so nothing else would ever restart it. The address
+    it held is dropped, so nothing dials it before the replacement is observed.
+    """
+    settings = provisioner_settings()
+    resp = await _k8s(
+        "DELETE",
+        f"/api/v1/namespaces/{settings['namespace']}/pods"
+        f"?labelSelector=provisa.dev%2Fshard%3D{shard}",
+    )
+    if resp.status_code >= 400:
+        raise K8sProvisioningError(
+            f"restarting the pods of shard {shard} failed: {gcp_error_detail(resp)}"
+        )
+    forget_shard_address(shard)
+
+
+async def recover_isolated_shard(org_id: str, *, standby: bool, size: Any) -> tuple[str, int]:
+    """Bring ``org_id``'s engine back after its serving coordinator died; returns what to dial.
+
+    REQ-1459, the cluster sibling of ``isolated_provisioner.recover_isolated_engine``. With the Pro
+    HA add-on (``standby``) the OTHER shard of the pair is already running, so recovery is a
+    repoint: it must answer within :data:`ENGINE_STANDBY_RECOVERY_TARGET_SECONDS`, the org is
+    repointed to it, and the dead one's pods are restarted so it is the next failover's standby. A
+    pair whose other half does not answer in that bound raises naming the bound -- nothing is
+    repointed at a coordinator that is not serving. Without the add-on recovery is the cold path:
+    the dead pod is restarted and the shard woken at its size, within the wake's ready timeout.
+
+    In-flight queries on the dead coordinator are lost either way; the client retries (REQ-1459).
+    """
+    primary = isolated_shard(org_id)
+    port = _int_env("PROVISA_ENGINE_PORT", 8080)
+    if not standby:
+        await _restart_pods(primary)
+        result = await ensure_isolated_shard(primary, size)
+        return result["host"], port
+    dead = serving_isolated_shard(org_id)
+    target = standby_shard(primary) if dead == primary else primary
+    host = await _await_serving(target, ENGINE_STANDBY_RECOVERY_TARGET_SECONDS)
+    if target == primary:
+        _repointed.pop(org_id)
+    else:
+        _repointed[org_id] = target
+    log.warning("federation engine for org %s failed over from %s to %s", org_id, dead, target)
+    await _restart_pods(dead)
+    return host, port
+
+
+async def deprovision_isolated_shard(org_id: str) -> dict:
+    """Release ``org_id``'s dedicated engine, and remove its Pro HA standby if it has one.
+
+    REQ-1459: the standby goes with the org -- its Deployment, Service and ConfigMap are deleted
+    (an org without the add-on has none: 404), the pin is dropped and so is any repoint. The
+    primary is released the way every isolated shard is (``engine_wake.release_shard``): scaled to
+    zero and kept, so a return to Pro is the same rollout as any other size change.
+    """
+    settings = provisioner_settings()
+    primary = isolated_shard(org_id)
+    pair = standby_shard(primary)
+    _repointed.pop(org_id, None)  # an org that never failed over has no repoint to drop
+    _pinned.discard(primary)
+    _pinned.discard(pair)
+    workload = shard_workload_name(pair)
+    ns = f"/api/v1/namespaces/{settings['namespace']}"
+    paths = [
+        f"/apis/apps/v1/namespaces/{settings['namespace']}/deployments/{workload}",
+        f"{ns}/services/{workload}",
+        f"{ns}/configmaps/{workload}-config",
+    ]
+    standby_state = "absent"
+    for path in paths:
+        resp = await _k8s("DELETE", path)
+        if resp.status_code == 404:
+            continue
+        if resp.status_code >= 400:
+            raise K8sProvisioningError(f"deleting {path} failed: {gcp_error_detail(resp)}")
+        standby_state = "removed"
+    _forget_pod(pair)
+    released = await scale_shard_to_zero(primary)
+    return {**released, "standby": standby_state}
 
 
 async def scale_shard_to_zero(shard: str, *, await_drain: bool = True) -> dict:
@@ -1084,7 +1275,14 @@ async def scale_shard_to_zero(shard: str, *, await_drain: bool = True) -> dict:
     PROVISA_ENGINE_DRAIN_SECONDS, far longer than the seconds a stopping process has, and the PATCH
     is already the whole instruction — the cluster terminates the pod whether or not this process
     survives to watch it. The returned state then says ``stopping``, because nothing observed zero.
+
+    A shard of a Pro HA add-on pair is never scaled to zero (REQ-1459: "a scale-to-zero standby is
+    not a standby"): the state returned is ``pinned`` and the cluster is not touched. The pin is
+    lifted only by :func:`deprovision_isolated_shard`.
     """
+    if shard in _pinned:
+        log.info("engine shard %s is half of a Pro HA pair; it is not scaled to zero", shard)
+        return {"shard": shard, "state": "pinned"}
     settings = provisioner_settings()
     name = shard_workload_name(shard)
     path = f"/apis/apps/v1/namespaces/{settings['namespace']}/deployments/{name}"

@@ -25,5 +25,11 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         forwards_nested_selection=True,
         columns_from_registration=True,
         api_caller=True,
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="resolved",
+        row_fetch_by_keys="provisa.events.source_loader:make_graphql_remote_keyed_loader",
+        row_fetch_by_keys_per_table=True,
+        takes_arguments=True,
     ),
 )

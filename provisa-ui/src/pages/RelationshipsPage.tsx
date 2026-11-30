@@ -27,6 +27,7 @@ import { FilterInput } from "../components/admin/FilterInput";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAuth } from "../context/AuthContext";
 import { SqlModelingModal } from "../components/SqlModelingModal";
+import { useDialogParam } from "../components/modal/useDialogParam";
 import { DiscoverDialog } from "../components/relationships/DiscoverDialog";
 import { DiscoverButton, DiscoverRunLine } from "../components/relationships/DiscoverControls";
 import { useDiscoveryRun } from "../components/relationships/useDiscoveryRun";
@@ -126,7 +127,10 @@ export function RelationshipsPage() {
     setSeededSearch(linkedSearch);
     setRelSearch(linkedSearch);
   }
-  const [showModelingModal, setShowModelingModal] = useState(false);
+  // REQ-2277 rule 4: the SQL modeling workbench holds a multi-step task, so it has a deep link,
+  // `?sqlModeling=open`.
+  const sqlModeling = useDialogParam("sqlModeling");
+  const showModelingModal = sqlModeling.value !== null;
   const [conflictRel, setConflictRel] = useState<Relationship | null>(null);
 
   const {
@@ -797,7 +801,7 @@ export function RelationshipsPage() {
               variant="subtle"
               aria-label={t("relationshipsPage.sqlModelingTool")}
               data-testid="rels-modeling-open"
-              onClick={() => setShowModelingModal(true)}
+              onClick={() => sqlModeling.open()}
             >
               <Code2 size={14} />
             </ActionIcon>
@@ -986,7 +990,7 @@ export function RelationshipsPage() {
         <SqlModelingModal
           tables={tables}
           existingRels={rels}
-          onClose={() => setShowModelingModal(false)}
+          onClose={() => sqlModeling.close()}
           onPromote={
             canManage
               ? async (c) => {

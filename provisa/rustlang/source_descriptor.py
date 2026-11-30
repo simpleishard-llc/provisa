@@ -26,5 +26,11 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("rust", "duckdb", read_once_per_statement=_read_once),
+    SourceDescriptor(
+        "rust",
+        "duckdb",
+        read_once_per_statement=_read_once,
+        materialize_only=True,
+        path_columns="resolved",
+    ),
 )

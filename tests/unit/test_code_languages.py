@@ -89,7 +89,7 @@ def test_spark_has_an_adapter_loader_registered_and_is_adapter_fetch_only():
     from types import SimpleNamespace
 
     from provisa.events.app_wiring import build_adapter_loaders
-    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
+    from provisa.core.source_type_descriptor import types_with
     from provisa.federation.engine import build_duckdb_engine
 
     engine_ns = SimpleNamespace(engine=build_duckdb_engine())
@@ -99,8 +99,8 @@ def test_spark_has_an_adapter_loader_registered_and_is_adapter_fetch_only():
         "spark is a code source type; build_adapter_loaders must register a code loader for it "
         "so its replica is never sent down the engine path"
     )
-    # _ADAPTER_FETCH_ONLY is the safety net: if the loader is somehow absent at call time, the
+    # adapter_fetch is the safety net: if the loader is somehow absent at call time, the
     # engine path must still be blocked.
-    assert "spark" in _ADAPTER_FETCH_ONLY, (
-        "spark must be in _ADAPTER_FETCH_ONLY so the engine path is refused even as a fallback"
+    assert "spark" in types_with("adapter_fetch"), (
+        "spark must declare adapter_fetch so the engine path is refused even as a fallback"
     )

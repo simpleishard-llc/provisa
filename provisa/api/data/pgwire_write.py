@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from provisa.executor.writable import PGWIRE_SERVER_WRITTEN
+from provisa.executor.writable import has_pgwire_server_write, is_api_written
 
 # What the bundled server accepts: it serves one database (its password: sign_in_password).
 _SERVER_DATABASE = "provisa"
@@ -40,7 +40,7 @@ def start_write_server(source: Any) -> None:
     A failure to start is logged under the task's name; the write that needs the server reports
     it again."""
     stype = source.type.value if hasattr(source.type, "value") else str(source.type)
-    if stype not in PGWIRE_SERVER_WRITTEN:
+    if not has_pgwire_server_write(stype):
         return
     from provisa.core.cache_ttl import NEVER_EXPIRES
     from provisa.federation.declared_replica_rows import declares_rows
@@ -61,13 +61,11 @@ async def ensure_write_pool(state: Any, source_id: str) -> None:
     """Open the DIRECT pool a write to ``source_id`` runs on, if its type is written through its
     pgwire server and the pool is not open yet. Raises ``SourceStillStartingError`` while the
     server has not begun listening."""
-    from provisa.executor.writable import API_WRITTEN
-
-    if state.source_types.get(source_id) in API_WRITTEN:
+    if is_api_written(state.source_types.get(source_id)):
         # REQ-1994: a mail source's writes go through its provider's API.
         await ensure_mail_write_pool(state, source_id)
         return
-    if state.source_types.get(source_id) not in PGWIRE_SERVER_WRITTEN:
+    if not has_pgwire_server_write(state.source_types.get(source_id)):
         return
     if state.source_pools.has(source_id):
         return

@@ -105,36 +105,39 @@ export function UserProfileModal({ onClose }: Props) {
           >
             {t("userProfileModal.identity")}
           </Title>
-          <FormLayout>
-            <FormField size="medium">
-              <TextInput
-                label={t("userProfileModal.firstName")}
-                value={first}
-                onChange={(e) => setFirst(e.currentTarget.value)}
-                data-testid="profile-first-name"
-              />
-            </FormField>
-            <FormField size="medium">
-              <TextInput
-                label={t("userProfileModal.lastName")}
-                value={last}
-                onChange={(e) => setLast(e.currentTarget.value)}
-                data-testid="profile-last-name"
-              />
-            </FormField>
-            {saveError && (
-              <FormField size="full">
-                <Text fz="0.8rem" c="var(--reject)" data-testid="profile-save-error">
-                  {saveError}
-                </Text>
+          {/* REQ-1263: the unsecured dev principal is not an account, so no name to edit or save. */}
+          {!devMode && (
+            <FormLayout>
+              <FormField size="medium">
+                <TextInput
+                  label={t("userProfileModal.firstName")}
+                  value={first}
+                  onChange={(e) => setFirst(e.currentTarget.value)}
+                  data-testid="profile-first-name"
+                />
               </FormField>
-            )}
-            <FormFooter
-              onSave={handleSave}
-              saving={saving}
-              saveProps={{ "data-testid": "profile-save", disabled: !dirty }}
-            />
-          </FormLayout>
+              <FormField size="medium">
+                <TextInput
+                  label={t("userProfileModal.lastName")}
+                  value={last}
+                  onChange={(e) => setLast(e.currentTarget.value)}
+                  data-testid="profile-last-name"
+                />
+              </FormField>
+              {saveError && (
+                <FormField size="full">
+                  <Text fz="0.8rem" c="var(--reject)" data-testid="profile-save-error">
+                    {saveError}
+                  </Text>
+                </FormField>
+              )}
+              <FormFooter
+                onSave={handleSave}
+                saving={saving}
+                saveProps={{ "data-testid": "profile-save", disabled: !dirty }}
+              />
+            </FormLayout>
+          )}
           <Table withRowBorders={false} verticalSpacing={4} fz="0.85rem" mt="md">
             <Table.Tbody>
               {displayName && (
@@ -271,104 +274,116 @@ export function UserProfileModal({ onClose }: Props) {
           )}
         </section>
 
-        <section data-testid="profile-memberships">
-          <Title
-            order={4}
-            tt="uppercase"
-            fz="0.75rem"
-            c="dimmed"
-            fw={600}
-            mb="xs"
-            style={{ letterSpacing: "0.05em" }}
-          >
-            {t("userProfileModal.membershipsHeading")}
-          </Title>
-          {membershipError && (
-            <Alert color="red" mb="xs" data-testid="profile-membership-error">
-              {membershipError}
-            </Alert>
-          )}
-          {orgMemberships.length === 0 ? (
-            <Text fz="0.85rem" c="dimmed">
-              {t("userProfileModal.noMemberships")}
+        {/* REQ-1263: leaving an org is an account action; the dev principal has no account. */}
+        {!devMode && (
+          <section data-testid="profile-memberships">
+            <Title
+              order={4}
+              tt="uppercase"
+              fz="0.75rem"
+              c="dimmed"
+              fw={600}
+              mb="xs"
+              style={{ letterSpacing: "0.05em" }}
+            >
+              {t("userProfileModal.membershipsHeading")}
+            </Title>
+            {membershipError && (
+              <Alert color="red" mb="xs" data-testid="profile-membership-error">
+                {membershipError}
+              </Alert>
+            )}
+            {orgMemberships.length === 0 ? (
+              <Text fz="0.85rem" c="dimmed">
+                {t("userProfileModal.noMemberships")}
+              </Text>
+            ) : (
+              <Table fz="0.82rem" withTableBorder={false}>
+                <Table.Tbody>
+                  {orgMemberships.map((m) => (
+                    <Table.Tr key={m.org_id}>
+                      <Table.Td>{m.org_name}</Table.Td>
+                      <Table.Td ta="right">
+                        <Button
+                          size="compact-xs"
+                          variant="default"
+                          onClick={() => handleLeave(m.org_id)}
+                          data-testid={`profile-leave-${m.org_id}`}
+                        >
+                          {t("userProfileModal.leaveOrg")}
+                        </Button>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+            <Text fz="0.8rem" c="dimmed" mt="xs">
+              {t("userProfileModal.leaveHelp")}
             </Text>
-          ) : (
-            <Table fz="0.82rem" withTableBorder={false}>
-              <Table.Tbody>
-                {orgMemberships.map((m) => (
-                  <Table.Tr key={m.org_id}>
-                    <Table.Td>{m.org_name}</Table.Td>
-                    <Table.Td ta="right">
-                      <Button
-                        size="compact-xs"
-                        variant="default"
-                        onClick={() => handleLeave(m.org_id)}
-                        data-testid={`profile-leave-${m.org_id}`}
-                      >
-                        {t("userProfileModal.leaveOrg")}
-                      </Button>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          )}
-          <Text fz="0.8rem" c="dimmed" mt="xs">
-            {t("userProfileModal.leaveHelp")}
-          </Text>
-        </section>
+          </section>
+        )}
 
-        <section data-testid="profile-tokens">
-          <Title
-            order={4}
-            tt="uppercase"
-            fz="0.75rem"
-            c="dimmed"
-            fw={600}
-            mb="xs"
-            style={{ letterSpacing: "0.05em" }}
-          >
-            {t("userProfileModal.patHeading")}
-          </Title>
-          <PersonalAccessTokens />
-        </section>
+        {/* REQ-1263: a personal access token is a person's credential for the protocols that
+            authenticate. With no auth provider (dev mode) the viewer is the unsecured dev
+            principal, not an account: every protocol accepts it without a credential and
+            /auth/tokens has no owner to answer for, so the section is not offered. */}
+        {!devMode && (
+          <section data-testid="profile-tokens">
+            <Title
+              order={4}
+              tt="uppercase"
+              fz="0.75rem"
+              c="dimmed"
+              fw={600}
+              mb="xs"
+              style={{ letterSpacing: "0.05em" }}
+            >
+              {t("userProfileModal.patHeading")}
+            </Title>
+            <PersonalAccessTokens />
+          </section>
+        )}
 
-        <section data-testid="profile-delete-account">
-          <Title
-            order={4}
-            tt="uppercase"
-            fz="0.75rem"
-            c="dimmed"
-            fw={600}
-            mb="xs"
-            style={{ letterSpacing: "0.05em" }}
-          >
-            {t("userProfileModal.deleteAccountHeading")}
-          </Title>
-          <Text fz="0.85rem" c="dimmed" mb="xs">
-            {t("userProfileModal.deleteAccountHelp")}
-          </Text>
-          <FormLayout>
-            {/* The confirmation and the button it unlocks: one row, the button level with the box. */}
-            <FieldGroup row>
-              <FormField size="medium">
-                <TextInput
-                  label={t("userProfileModal.deleteAccountConfirmLabel", { userId })}
-                  value={confirmDelete}
-                  onChange={(e) => setConfirmDelete(e.currentTarget.value)}
-                  data-testid="profile-delete-confirm"
-                />
-              </FormField>
-              <DestructiveConfirmButton
-                disabled={!userId || confirmDelete !== userId}
-                onClick={handleDeleteAccount}
-                testId="profile-delete-submit"
-              >
-                {t("userProfileModal.deleteAccountButton")}
-              </DestructiveConfirmButton>
-            </FieldGroup>
-          </FormLayout>
-        </section>
+        {/* REQ-1263: no account to delete for the dev principal. */}
+        {!devMode && (
+          <section data-testid="profile-delete-account">
+            <Title
+              order={4}
+              tt="uppercase"
+              fz="0.75rem"
+              c="dimmed"
+              fw={600}
+              mb="xs"
+              style={{ letterSpacing: "0.05em" }}
+            >
+              {t("userProfileModal.deleteAccountHeading")}
+            </Title>
+            <Text fz="0.85rem" c="dimmed" mb="xs">
+              {t("userProfileModal.deleteAccountHelp")}
+            </Text>
+            <FormLayout>
+              {/* The confirmation and the button it unlocks: one row, the button level with the box. */}
+              <FieldGroup row>
+                <FormField size="medium">
+                  <TextInput
+                    label={t("userProfileModal.deleteAccountConfirmLabel", { userId })}
+                    value={confirmDelete}
+                    onChange={(e) => setConfirmDelete(e.currentTarget.value)}
+                    data-testid="profile-delete-confirm"
+                  />
+                </FormField>
+                <DestructiveConfirmButton
+                  disabled={!userId || confirmDelete !== userId}
+                  onClick={handleDeleteAccount}
+                  testId="profile-delete-submit"
+                >
+                  {t("userProfileModal.deleteAccountButton")}
+                </DestructiveConfirmButton>
+              </FieldGroup>
+            </FormLayout>
+          </section>
+        )}
       </Stack>
     </ModalLayout>
   );

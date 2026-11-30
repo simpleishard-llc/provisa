@@ -35,7 +35,8 @@ import sqlglot.expressions as exp
 import provisa.db2.dialect  # noqa: F401
 import provisa.saphana.dialect  # noqa: F401
 from provisa.core.engine_kinds import ENGINE_KINDS
-from provisa.core.source_registry import LAKE_ONLY_SOURCES, SOURCE_TO_DIALECT, engine_dialect
+from provisa.core.source_registry import engine_dialect
+from provisa.core.source_type_descriptor import dialects, types_with
 from provisa.transpiler.polyfill import notation
 from provisa.transpiler.polyfill.matching import Bindings, match
 from provisa.transpiler.polyfill.notation import Form, Refusal, Rewrite, RuleError
@@ -81,9 +82,10 @@ DIALECTS: Mapping[str, Connector] = {
 }
 
 
-#: The source types a hint may read: those that run SQL (each has a dialect) and the lakes an
-#: engine attaches (REQ-2236, SQL CONNECTORS ONLY).
-_ATTACHED_SOURCES = frozenset(SOURCE_TO_DIALECT) | frozenset(LAKE_ONLY_SOURCES)
+def _attached_sources() -> frozenset[str]:
+    """The source types a hint may read: those that run SQL (each has a dialect) and the lakes an
+    engine attaches (REQ-2236, SQL CONNECTORS ONLY)."""
+    return frozenset(dialects()) | types_with("lake")
 
 
 def column_of(dialect: str) -> str | None:
@@ -300,7 +302,7 @@ class Grid:
                 raise RuleError(
                     f"hint {hint.name}: engine {hint.engine!r} does not write {hint.dialect!r}"
                 )
-            if hint.source is not None and hint.source not in _ATTACHED_SOURCES:
+            if hint.source is not None and hint.source not in _attached_sources():
                 raise RuleError(f"hint {hint.name}: no SQL or lake source type {hint.source!r}")
             if set(hint.rule.forms) != {hint.dialect}:
                 raise RuleError(f"hint {hint.name}: its one form is of {hint.dialect!r}")

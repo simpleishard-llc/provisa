@@ -910,7 +910,7 @@ def _kebab(operand_key: str) -> str:
 #: return correct rows, the binary result format for every column type, and how lower-cased
 #: identifiers resolve against the adapter. A stated, temporary condition, not a fallback: while
 #: it is False a govdata source federates on Trino as every pgwire type without a Trino connector
-#: does (``strategy._CONNECTOR_PGWIRE_REPLICA``). Turning it on is this one line.
+#: does (a ``pgwire_replica`` descriptor). Turning it on is this one line.
 TRINO_READS_PGWIRE_ADAPTER_LIVE = False
 
 

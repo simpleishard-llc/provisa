@@ -24,7 +24,8 @@ import pytest
 
 from provisa.executor.drivers.exasol import ExasolDriver
 from provisa.executor.drivers.hive import HiveDriver
-from provisa.executor.drivers.registry import _DRIVER_FACTORIES, create_driver
+from provisa.core.source_type_descriptor import declared
+from provisa.executor.drivers.registry import create_driver
 
 
 @pytest.mark.asyncio
@@ -164,7 +165,7 @@ async def test_exasol_driver_executes_a_statement_without_a_result_set() -> None
 
 
 def test_registry_wires_new_source_types() -> None:
-    assert "hiveserver2" in _DRIVER_FACTORIES
-    assert "exasol" in _DRIVER_FACTORIES
+    assert "hiveserver2" in declared("driver")
+    assert "exasol" in declared("driver")
     assert isinstance(create_driver("hiveserver2"), HiveDriver)
     assert isinstance(create_driver("exasol"), ExasolDriver)

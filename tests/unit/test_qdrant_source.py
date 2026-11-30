@@ -460,9 +460,9 @@ def test_qdrant_is_live_only_and_owns_no_replica():
 def test_a_qdrant_table_has_no_loader_and_no_keyed_fetch():
     import importlib.util
 
-    from provisa.events.source_loader import _ADAPTER_FETCH_ONLY
+    from provisa.core.source_type_descriptor import types_with
 
-    assert "qdrant" not in _ADAPTER_FETCH_ONLY
+    assert "qdrant" not in types_with("adapter_fetch")
     assert importlib.util.find_spec("provisa.qdrant.loader") is None
 
 
@@ -552,10 +552,10 @@ def test_qdrant_has_a_direct_driver_and_is_never_landed():
     """REQ-2000: a statement on one Qdrant source runs there, through its direct driver; the
     engine never reads it from a landed replica."""
     from provisa.executor.drivers.registry import has_native_driver
-    from provisa.federation.strategy import _MATERIALIZE_ONLY
+    from provisa.core.source_type_descriptor import types_with
     from provisa.transpiler.router import VIRTUAL_SOURCES
 
-    assert "qdrant" not in _MATERIALIZE_ONLY
+    assert "qdrant" not in types_with("materialize_only")
     assert "qdrant" not in VIRTUAL_SOURCES
     assert has_native_driver("qdrant")
 

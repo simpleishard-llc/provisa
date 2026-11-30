@@ -35,6 +35,25 @@ export function telemetryIdKind(column: string): TelemetryIdKind | null {
   return kind === undefined ? null : kind;
 }
 
+/**
+ * REQ-2277 rule 4: a trace's or a span's details have a deep link, on whichever page shows the
+ * id: `?telemetry=trace:<id>` or `?telemetry=span:<id>`.
+ */
+export const TELEMETRY_PARAM = "telemetry";
+
+/** The parameter's value for an id. */
+export function telemetryParamValue(kind: TelemetryIdKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** The id a parameter value names; null for a value that names no trace or span. */
+export function telemetryOfParam(
+  value: string | null,
+): { kind: TelemetryIdKind; id: string } | null {
+  const m = value === null ? null : /^(trace|span):(.+)$/.exec(value);
+  return m === null ? null : { kind: m[1] as TelemetryIdKind, id: m[2] };
+}
+
 /** OTel ids are lowercase hex — 16 chars for a span, 32 for a trace. */
 export const TELEMETRY_ID_RE = /^[0-9a-f]{8,}$/i;
 

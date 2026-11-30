@@ -145,7 +145,7 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     def dialect(self) -> str | None:  # REQ-2191
         """The SQL dialect this source's statements are written in when the source chose it
         (a JDBC source's ``sql_dialect``), read after ``configure``; None when its type
-        names it (``SOURCE_TO_DIALECT``)."""
+        names it (its descriptor's ``dialect``)."""
         return None
 
     @abstractmethod

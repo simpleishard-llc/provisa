@@ -1708,7 +1708,7 @@ def test_a_key_is_looked_for_where_the_call_would_look(monkeypatch):
 def test_a_stalled_call_is_tried_on_the_fallback(monkeypatch):
     calls: list[str] = []
 
-    def respond(self, vendor, model_name, prompt, system, max_tokens):
+    def respond(self, vendor, model_name, prompt, system, max_tokens, reasoning_off=False):
         calls.append(vendor)
         if vendor == "anthropic":
             threading.Event().wait(5)
@@ -1727,7 +1727,7 @@ def test_a_stalled_call_is_tried_on_the_fallback(monkeypatch):
 
 
 def test_a_call_runs_in_the_callers_context(monkeypatch):
-    def respond(self, vendor, model_name, prompt, system, max_tokens):
+    def respond(self, vendor, model_name, prompt, system, max_tokens, reasoning_off=False):
         return llm_client.Completion(str(current_org.get()), vendor, model_name, None, False)
 
     monkeypatch.setattr(ProvisaLLMClient, "_respond", respond)

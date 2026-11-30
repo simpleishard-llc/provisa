@@ -23,5 +23,9 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         columns_from_registration=True,
         engine_only=True,
         no_fault_tolerant_retry=True,
+        adapter="provisa.kafka.source",
+        materialize_only=True,
+        row_fetch_by_keys="provisa.events.source_loader:make_kafka_keyed_loader",
+        live_strategies=frozenset({"kafka"}),
     ),
 )

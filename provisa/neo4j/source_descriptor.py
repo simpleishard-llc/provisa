@@ -23,5 +23,15 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("neo4j", None, api=True, engine_only=True),
+    SourceDescriptor(
+        "neo4j",
+        None,
+        api=True,
+        engine_only=True,
+        driver="provisa.executor.drivers.neo4j:Neo4jDriver",
+        adapter_fetch=True,
+        materialize_only=True,
+        row_fetch_by_keys="provisa.events.source_loader:make_neo4j_keyed_loader",
+        query_template_required=True,
+    ),
 )

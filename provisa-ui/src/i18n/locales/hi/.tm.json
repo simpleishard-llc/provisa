@@ -5480,6 +5480,7 @@
   "hi/pageCommands.json::pageCommands.addRelationship": "Declare a join between two tables, so queries can follow it.",
   "hi/pageCommands.json::pageCommands.addReport": "Add a report: a view of the ops domain, read on this page.",
   "hi/pageCommands.json::pageCommands.addRole": "Add a role that is granted rights, or one derived from a user attribute.",
+  "hi/pageCommands.json::pageCommands.addRlsRule": "Add a row-level security rule: a filter that limits the rows a role reads or writes.",
   "hi/pageCommands.json::pageCommands.addScheduledTask": "Schedule a webhook or an SQL statement to run on a cron.",
   "hi/pageCommands.json::pageCommands.addSecret": "Store a secret that configuration refers to by its name.",
   "hi/pageCommands.json::pageCommands.addSource": "Connect a database, file, API or service as a source of tables.",

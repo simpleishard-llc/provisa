@@ -160,10 +160,9 @@ def _build_fallback_config(state, source_id: str, tbl_meta) -> dict:
     return config
 
 
-# REQ-824: non-PG RDBMS reached via a Debezium connector (no native push mechanism).
-# PostgreSQL uses LISTEN/NOTIFY, Kafka/MongoDB use their own consumers — none of them
-# route here even when a source-level cdc block is present.
-_CDC_DEBEZIUM_SOURCE_TYPES = {"mysql", "mariadb", "sqlserver", "oracle"}
+# REQ-824: non-PG RDBMS reached via a Debezium connector (no native push mechanism):
+# config_loader.debezium_captured_types. PostgreSQL uses LISTEN/NOTIFY, Kafka/MongoDB use their
+# own consumers — none of them route here even when a source-level cdc block is present.
 
 
 def _build_cdc_config(state, source_id: str) -> dict:  # REQ-824
@@ -228,6 +227,7 @@ def _resolve_provider_type(source_type: str, source_id: str, tbl_meta, state) ->
         signal_from_strategy,
         to_provider,
     )
+    from provisa.core.config_loader import debezium_captured_types  # noqa: PLC0415
 
     live = getattr(tbl_meta, "live", None)
     live_strategy = getattr(live, "strategy", None) if live is not None else None
@@ -236,7 +236,7 @@ def _resolve_provider_type(source_type: str, source_id: str, tbl_meta, state) ->
     if table_signal is None and signal_from_strategy(live_strategy) is None:
         # No explicit signal and none implied by live.strategy: source_type dispatch + REQ-824 cdc.
         if (
-            source_type in _CDC_DEBEZIUM_SOURCE_TYPES
+            source_type in debezium_captured_types()
             and state.cdc_sources
             and source_id in state.cdc_sources
         ):

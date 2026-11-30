@@ -33,6 +33,7 @@ import pytest
 from provisa.federation import duckdb_extensions
 from provisa.federation.duckdb_extensions import (
     CORE_EXTENSION_WHEELS,
+    EXT_PACKAGE_RELEASE,
     MANIFEST,
     StagedManifestMissing,
     stage_wheels,
@@ -117,6 +118,7 @@ def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
     assert manifest == {
         "duckdb": ver,
         "platform": plat,
+        "release": EXT_PACKAGE_RELEASE,
         "extensions": sorted(
             {*CORE_EXTENSION_WHEELS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
         ),

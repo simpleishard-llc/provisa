@@ -12,7 +12,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../../test-utils/render";
 import { ResultsGrid } from "../../../pages/sql/ResultsGrid";
 import { useResultsGrid } from "../../../pages/sql/useResultsGrid";
-import { formatTelemetryValue, telemetryIdKind, traceDetailSql } from "../traceDetails";
+import {
+  formatTelemetryValue,
+  TELEMETRY_PARAM,
+  telemetryIdKind,
+  telemetryParamValue,
+  traceDetailSql,
+} from "../traceDetails";
+import { TraceDetailsHost } from "../TraceDetailsHost";
 import { runSql } from "../../../api/admin";
 
 // A signed-in session under "Role: All": its acting roles are the selected set (REQ-1620).
@@ -71,9 +78,15 @@ describe("formatTelemetryValue", () => {
 const ROWS = [{ trace_id: TRACE, span_id: SPAN, query_text: "SELECT 1" }];
 const COLS = ["trace_id", "span_id", "query_text"];
 
+/** The grid, and the shell's one trace details dialog it opens by the URL (REQ-2277 rule 4). */
 function Harness() {
   const grid = useResultsGrid(ROWS, COLS);
-  return <ResultsGrid grid={grid} totalRowCount={ROWS.length} />;
+  return (
+    <>
+      <ResultsGrid grid={grid} totalRowCount={ROWS.length} />
+      <TraceDetailsHost />
+    </>
+  );
 }
 
 describe("ResultsGrid telemetry drill-down", () => {
@@ -101,6 +114,25 @@ describe("ResultsGrid telemetry drill-down", () => {
   it("leaves non-telemetry columns as plain text", () => {
     render(<Harness />);
     expect(screen.queryByRole("button", { name: "SELECT 1" })).toBeNull();
+  });
+
+  it("opens a trace's details from its deep link, as a reload or a new tab does", async () => {
+    vi.mocked(runSql).mockResolvedValue({
+      columns: ["trace_id", "span_attributes"],
+      rows: [{ trace_id: TRACE, span_attributes: { "db.system": "trino" } }],
+    });
+    render(<TraceDetailsHost />, {
+      initialEntries: [`/sql?${TELEMETRY_PARAM}=${telemetryParamValue("trace", TRACE)}`],
+    });
+    await waitFor(() =>
+      expect(vi.mocked(runSql)).toHaveBeenCalledWith(traceDetailSql("trace", TRACE), ACTING),
+    );
+    expect(await screen.findByText("span_attributes")).toBeTruthy();
+  });
+
+  it("opens nothing for a link that names no trace or span", () => {
+    render(<TraceDetailsHost />, { initialEntries: [`/sql?${TELEMETRY_PARAM}=other:${TRACE}`] });
+    expect(vi.mocked(runSql)).not.toHaveBeenCalled();
   });
 
   it("reports a query error instead of an empty modal", async () => {

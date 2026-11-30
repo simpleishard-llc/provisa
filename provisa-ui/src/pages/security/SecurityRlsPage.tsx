@@ -18,7 +18,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useCapability } from "../../hooks/useCapability";
 import { useNavPayload } from "../../hooks/useNavPayload";
 import { useTranslation } from "react-i18next";
-import { Pencil } from "lucide-react";
+import { Pencil, ShieldCheck } from "lucide-react";
 import {
   Alert,
   Button,
@@ -29,11 +29,9 @@ import {
   Table,
   Text,
   Textarea,
-  Title,
 } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { FilterInput } from "../../components/admin/FilterInput";
-import { HelpBubble } from "../../components/HelpBubble";
 import { EntityLink } from "../../components/EntityLink";
 import { entityName } from "../../components/entityName";
 import { useRoles, useTables, useDomains } from "../../hooks/useAdminQueries";
@@ -67,7 +65,9 @@ import { PanelDuplicate } from "../../components/list/PanelDuplicate";
 import { relationName } from "../../naming";
 import { serverMessage } from "../../i18n/serverMessage";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
-import { RoutePageHelp } from "../../components/RoutePageHelp";
+import { PageTitle } from "../../components/PageTitle";
+import { PageActions } from "../../components/PageActions";
+import { PageCommand } from "../../components/PageCommand";
 
 const EMPTY_RULE = {
   tableId: "",
@@ -697,37 +697,32 @@ export function SecurityRlsPage() {
         </Alert>
       )}
 
-      <Group justify="space-between" wrap="wrap">
-        <Title order={2}>{t("securityPage.rlsHeading")}</Title>
+      <div className="page-header">
+        <PageTitle icon={ShieldCheck}>{t("securityPage.rlsHeading")}</PageTitle>
         <FilterInput
           value={ruleSearch}
           onChange={setRuleSearch}
           placeholder={t("securityPage.filterByRoleOrTable")}
         />
-        {/* Nested Group: the parent spreads its children, and the bubble explains this
-            button, so it has to travel with it. */}
-        <Group gap="xs">
+        <PageActions>
           {mayAuthor && !showRuleForm && (
-            <Button
-              data-testid="toggle-rule-form"
-              onClick={() => {
-                setExpandedRule(null);
-                handleNewRule();
-              }}
+            <PageCommand
+              description={t("pageCommands.addRlsRule")}
+              docs="security/#row-level-security-rls"
             >
-              {t("securityPage.addRls")}
-            </Button>
+              <Button
+                data-testid="toggle-rule-form"
+                onClick={() => {
+                  setExpandedRule(null);
+                  handleNewRule();
+                }}
+              >
+                {t("securityPage.addRls")}
+              </Button>
+            </PageCommand>
           )}
-          <HelpBubble
-            title={t("securityPage.purposeTitle")}
-            paragraphs={[t("securityPage.purposeBody"), t("securityPage.purposeAdd")]}
-            ariaLabel={t("securityPage.purposeAria")}
-            testId="security-purpose-help"
-            docs="security/#row-level-security-rls"
-          />
-          <RoutePageHelp placement="own" />
-        </Group>
-      </Group>
+        </PageActions>
+      </div>
 
       <SplitPane
         outOfList={detail.outOfList}

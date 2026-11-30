@@ -13,7 +13,6 @@
 // make, with the curation gaps; any other reader its promises. The owner also adds drift and
 // expectation checks on each dataset's profile from the tables page's checks bar (REQ-2239).
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Anchor, Badge, Group, List, Stack, Text } from "@mantine/core";
 import { ListChecks, Table as TableIcon } from "lucide-react";
@@ -31,12 +30,16 @@ import { ProfileChecksBar } from "../../tables/ProfileChecksBar";
 import { ClaimsCallout, DqIcon, InputsList, OutcomeBadge } from "../dataProductDq";
 import { COLOR, dqStatus } from "../dataProductClaims";
 import { DqRulesModal } from "../DqRulesModal";
+import { useDialogParam } from "../../../components/modal/useDialogParam";
 import { modelName, restModelName, type CoreTable } from "../productCore";
 import { Empty } from "../DetailCard";
 import { sqlExample, type TableRef } from "../tableExamples";
 import { LineagePending, OwnerOnlyList } from "./LineagePending";
 import { offerPromises, qualitySummary } from "../productQuality";
 import { QualityStatus } from "../QualityStatus";
+
+/** REQ-2277 rule 4: the open rules of a checker table, `?rules=<checker table id>`. */
+const RULES_PARAM = "rules";
 
 /** REQ-2157: the data quality section's rows, in order. */
 const DQ_ROWS = ["expectations", "promises", "related"] as const;
@@ -68,7 +71,9 @@ export function QualityTab({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [rulesFor, setRulesFor] = useState<number | null>(null);
+  // REQ-2277 rule 4: a checker's rules (its contract) are open while the URL has `?rules=<id>`.
+  const rules = useDialogParam(RULES_PARAM);
+  const rulesFor = rules.value === null ? null : Number(rules.value);
   const shownDqRows: readonly (typeof DQ_ROWS)[number][] = owner ? DQ_ROWS : ["promises"];
 
   const sqlDrill = (tb: TableRef & { id: number }, testId: string) => (
@@ -123,14 +128,14 @@ export function QualityTab({
                   size="sm"
                   aria-label={t("dataProductsTab.detail.dqRulesAria", { table: c.table_name })}
                   data-testid={`data-product-detail-dq-rules-${c.checker_table_id}`}
-                  onClick={() => setRulesFor(c.checker_table_id)}
+                  onClick={() => rules.open(String(c.checker_table_id))}
                 >
                   <ListChecks size={14} />
                 </ActionIcon>
               </Tip>
               <DqRulesModal
                 opened={rulesFor === c.checker_table_id}
-                onClose={() => setRulesFor(null)}
+                onClose={() => rules.close()}
                 rules={held.dqRules ?? []}
                 scans={c.checked_table}
                 tableName={c.table_name}

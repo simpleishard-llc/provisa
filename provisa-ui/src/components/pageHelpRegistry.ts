@@ -79,8 +79,9 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   },
   "/security/rls": {
     purpose: p("rls"),
+    more: ["securityPage.purposeBody", "securityPage.purposeAdd"],
     docs: "security/#row-level-security-rls",
-    placement: "own",
+    placement: "title",
   },
 
   // Explore: the query editors are work surfaces without a PageTitle.

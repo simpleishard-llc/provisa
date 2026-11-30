@@ -31,9 +31,9 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
+from provisa.core.source_type_descriptor import dialects
 from provisa.core.models import Source, SourceType
 from provisa.core.source_registry import (
-    SOURCE_TO_DIALECT,
     _MYSQL_WIRE_TYPES,
     _PG_WIRE_TYPES,
 )
@@ -109,7 +109,7 @@ def test_a_mariadb_catalog_names_no_database():
 # --------------------------------------------------------------------------- #
 # 3. Every declared SQL dialect is one SQLGlot actually knows.
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("dialect", sorted(set(SOURCE_TO_DIALECT.values())), ids=lambda d: d)
+@pytest.mark.parametrize("dialect", sorted(set(dialects().values())), ids=lambda d: d)
 def test_every_dialect_resolves_in_sqlglot(dialect):
     """Direct-route transpilation passes this dialect string to SQLGlot; a typo or
     a dialect SQLGlot dropped breaks every single-source query for that type."""
@@ -143,13 +143,13 @@ def test_every_sql_dialect_type_is_catalog_reachable():
     # warehouse direct-source drivers (bigquery/fabric/synapse/…). Derived from the driver registry so
     # the invariant tracks it, never a hand-maintained list.
     # REQ-1994: a mail source's dialect is the one its write statements are read in by its API
-    # write driver (executor.writable.API_WRITTEN); its reads are its replicas'.
-    from provisa.executor.writable import API_WRITTEN
+    # write driver (its descriptor's api_written); its reads are its replicas'.
+    from provisa.executor.writable import is_api_written
 
     orphans = [
         st
-        for st in SOURCE_TO_DIALECT
-        if st not in TRINO_CONNECTORS and not has_native_driver(st) and st not in API_WRITTEN
+        for st in dialects()
+        if st not in TRINO_CONNECTORS and not has_native_driver(st) and not is_api_written(st)
     ]
     assert not orphans, f"SQL types with a dialect but no connector/driver: {orphans}"
 

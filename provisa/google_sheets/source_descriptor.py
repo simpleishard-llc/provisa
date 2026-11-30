@@ -16,5 +16,12 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("google_sheets", None, engine_only=True, scanned_in_place=True),
+    SourceDescriptor(
+        "google_sheets",
+        None,
+        engine_only=True,
+        scanned_in_place=True,
+        adapter_fetch=True,
+        materialize_only=True,
+    ),
 )

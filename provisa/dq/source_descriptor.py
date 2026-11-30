@@ -16,6 +16,6 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("soda", None),
-    SourceDescriptor("great_expectations", None),
+    SourceDescriptor("soda", None, adapter_fetch=True, materialize_only=True),
+    SourceDescriptor("great_expectations", None, adapter_fetch=True, materialize_only=True),
 )

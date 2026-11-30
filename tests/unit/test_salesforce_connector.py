@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.core.catalog import _build_catalog_properties
 from provisa.core.models import Source, SourceType
 from provisa.federation import pgwire_replica as pr
@@ -241,7 +242,7 @@ def test_the_running_server_is_given_its_own_state_directory(tmp_path, monkeypat
 
 def test_bundle_is_pgwire_salesforce():
     assert rd.bundle_spec_for("salesforce").artifact_name == "pgwire-salesforce"
-    assert "salesforce" in pr.PGWIRE_REPLICA_TYPES
+    assert "salesforce" in types_with("pgwire_replica")
 
 
 # -- Trino catalog -----------------------------------------------------------------

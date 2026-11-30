@@ -16,5 +16,13 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("hive", "hive", lake=True, engine_only=True, scanned_in_place=True),
+    SourceDescriptor(
+        "hive",
+        "hive",
+        lake=True,
+        engine_only=True,
+        scanned_in_place=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:SourceRowLoader.load_keys",
+    ),
 )

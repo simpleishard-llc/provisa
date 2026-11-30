@@ -15,4 +15,13 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("cassandra", None, engine_only=True),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "cassandra",
+        None,
+        engine_only=True,
+        adapter="provisa.cassandra.source",
+        materialize_only=True,
+        row_fetch_by_keys="provisa.events.source_loader:make_cassandra_keyed_loader",
+    ),
+)

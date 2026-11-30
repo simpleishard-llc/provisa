@@ -16,9 +16,8 @@ from pytest_bdd import given, scenarios, then, when
 from provisa.api.data.subscribe import (
     _build_cdc_config,
     _resolve_provider_type,
-    _CDC_DEBEZIUM_SOURCE_TYPES,
 )
-from provisa.core.config_loader import _validate_table_live_delivery
+from provisa.core.config_loader import debezium_captured_types, _validate_table_live_delivery
 from provisa.core.models import Source, SourceCdcConfig, SourceType
 
 
@@ -175,7 +174,7 @@ def then_validation_rejects_warehouse_cdc_block(shared_data):
 
 def test_cdc_debezium_source_types_does_not_contain_postgresql():
     """postgresql uses native LISTEN/NOTIFY — must never be routed to Debezium."""
-    assert "postgresql" not in _CDC_DEBEZIUM_SOURCE_TYPES
+    assert "postgresql" not in debezium_captured_types()
 
 
 def test_source_cdc_config_defaults():

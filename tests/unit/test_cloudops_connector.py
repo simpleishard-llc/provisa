@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.core.catalog import _build_catalog_properties
 from provisa.core.models import Source, SourceType
 from provisa.executor.writable import is_written_through_pgwire_server, resolve_write_path
@@ -160,7 +161,7 @@ def test_a_relative_gcp_credentials_path_is_refused():
 
 def test_bundle_is_pgwire_cloudops():
     assert rd.bundle_spec_for("cloudops").artifact_name == "pgwire-cloudops"
-    assert "cloudops" in pr.PGWIRE_REPLICA_TYPES
+    assert "cloudops" in types_with("pgwire_replica")
 
 
 # -- Trino catalog ---------------------------------------------------------------------------------

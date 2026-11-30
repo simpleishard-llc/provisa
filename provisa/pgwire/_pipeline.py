@@ -4489,7 +4489,10 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
     # survivable: a node is ~2-4min to provision and the retry budget is 30s, so a query that
     # discovers the absence at dispatch time could never wait it out. This is also the one seam every
     # surface reaches, so no protocol server needs a wake of its own.
-    from provisa.federation.engine_wake import ensure_engine_awake, readdress_lost_coordinator
+    from provisa.federation.engine_wake import (
+        dispatch_recovering_lost_coordinator,
+        ensure_engine_awake,
+    )
 
     await ensure_engine_awake(state)
     # REQ-1661: a MATERIALIZED source this plan reads that has never landed, or has gone stale, is
@@ -4546,16 +4549,15 @@ async def _execute_plan_in_org(plan: _Plan, state: Any) -> QueryResult:  # REQ-0
         # REQ-1909: a capped source this plan reads live is held to its concurrency cap for the
         # whole execution; acquiring fails the statement (audited below) once the deadline passes.
         with acquire_plan_permits(state, plan):
-            try:
-                result = await _run_plan_terminal(plan, state)
-            except Exception as exc:
-                # REQ-1448: a dial that reached nothing can mean the coordinator moved while this
-                # process held its address. Only re-resolving says which, and only a shard that
-                # actually moved earns the second dispatch — the executor's own retries cannot
-                # help here, because they rebuild the connection at the same dead address.
-                if not await readdress_lost_coordinator(exc, state):
-                    raise
-                result = await _run_plan_terminal(plan, state)
+            # REQ-1448: a dial that reached nothing can mean the coordinator moved while this
+            # process held its address. Only re-resolving says which, and only a shard that
+            # actually moved earns the second dispatch — the executor's own retries cannot help
+            # here, because they rebuild the connection at the same dead address.
+            # REQ-1459: or that an isolated org's own coordinator died; it is recovered, the
+            # terminal rebound to it and the org's catalogs reissued there before the redispatch.
+            result = await dispatch_recovering_lost_coordinator(
+                state, lambda: _run_plan_terminal(plan, state)
+            )
     except Exception as exc:
         # REQ-1044: the engine kills a query that breached a scan-side ceiling with its own
         # EXCEEDED_* error, which says nothing about the customer's plan. Restate it as the tier

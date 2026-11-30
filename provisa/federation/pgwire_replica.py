@@ -46,6 +46,7 @@ from typing import Any, Callable
 
 from provisa.core.held_sizes import held
 from provisa.core.secrets import resolve_secrets
+from provisa.core.source_type_descriptor import types_with
 from provisa.federation.cloudops import cloudops_server_environment, cloudops_settings
 from provisa.federation.connector_config import MissingConnectorConfig
 from provisa.federation.pgwire_endpoint import sign_in_password
@@ -54,11 +55,8 @@ from provisa.federation.jira import jira_settings
 from provisa.federation.servicenow import servicenow_settings
 from provisa.runtime_deps import BundleResolver, BundleSpec, bundle_spec_for
 
-# The pgwire-replica source types (mirror of strategy._CONNECTOR_PGWIRE_REPLICA). A type here has a
-# bundled Calcite pgwire server and is landed through this module when no engine connector reaches it.
-PGWIRE_REPLICA_TYPES = frozenset(
-    {"files", "sharepoint", "splunk", "salesforce", "servicenow", "jira", "cloudops", "govdata"}
-)
+# A pgwire-replica source type (its descriptor's ``pgwire_replica``, REQ-2251) has a bundled Calcite
+# pgwire server and is landed through this module when no engine connector reaches it.
 # Types whose bundle is a complete install — its own model of SEVERAL schemas (AskAmerica: sec,
 # econ, ...) and the catalog prebuilt for exactly that model beside it. Such a server is the
 # installed bundle started by its own launcher AS IT IS: nothing of it is copied, linked or
@@ -1367,7 +1365,7 @@ def needs_pgwire_replica(source: Any, engine: Any) -> bool:
     the bridge — that placeholder IS the landing path, not a reader (issue #114)."""
     from provisa.federation.strategy import engine_attaches
 
-    if _source_type(source) not in PGWIRE_REPLICA_TYPES:
+    if _source_type(source) not in types_with("pgwire_replica"):
         return False
     return not engine_attaches(engine, _source_type(source))
 
@@ -1933,7 +1931,7 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
     ``timeout`` seconds; past it ``SourceStillStartingError`` names the source, and a server that
     exited is ``ServerExited`` with its log's end. A type with no server of its own, or a source
     no server was started for, is answered at once: the engine's attach starts it."""
-    if source_type not in PGWIRE_REPLICA_TYPES:
+    if source_type not in types_with("pgwire_replica"):
         return
     from provisa.core.org_scope import source_key
 

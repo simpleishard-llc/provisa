@@ -33,12 +33,6 @@ from provisa.api_source.models import ApiSourceType
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core import source_type_descriptor as std
 from provisa.core.models import SourceType
-from provisa.core.source_registry import (
-    LAKE_ONLY_SOURCES,
-    LIVE_ONLY_TYPES,
-    SOURCE_TO_DIALECT,
-    TIME_TRAVEL_SOURCES,
-)
 
 _REPO = Path(__file__).resolve().parents[2]
 _PROVISA = _REPO / "provisa"
@@ -114,21 +108,24 @@ class TestGeneratedSetsEqualTheHandKept:
     """Each set a descriptor fact generates equals the hand-kept set it stands for."""
 
     def test_dialects(self):
+        # The former SOURCE_TO_DIALECT; tests/unit/test_source_descriptor_facts.py holds its value.
+        from tests.unit.test_source_descriptor_facts import VALUED_FACTS
+
         declared = {n: d.dialect for n, d in std.descriptors().items() if d.dialect is not None}
-        assert declared == SOURCE_TO_DIALECT
+        assert declared == VALUED_FACTS["dialect"] == dict(std.dialects())
 
     def test_lakes_are_the_data_lake_family(self):
         assert std.types_with("lake") == st.DATA_LAKE
 
     def test_lake_only_is_a_lake_with_no_dialect(self):
         lake_only = {n for n in std.types_with("lake") if std.descriptor(n).dialect is None}
-        assert lake_only == LAKE_ONLY_SOURCES
+        assert lake_only == {"iceberg", "delta_lake", "hive_s3"}
 
     def test_time_travel(self):
-        assert std.types_with("time_travel") == TIME_TRAVEL_SOURCES
+        assert std.types_with("time_travel") == {"iceberg", "delta_lake"}
 
     def test_live_only(self):
-        assert std.types_with("live_only") == LIVE_ONLY_TYPES
+        assert std.types_with("live_only") == {"qdrant"}
 
     def test_wrapper_stubs(self):
         assert st.WRAPPER_STUBS == {
