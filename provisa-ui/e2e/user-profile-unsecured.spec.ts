@@ -22,8 +22,8 @@ test("the profile dialog opens on an unsecured instance without asking for token
     if (new URL(req.url()).pathname.startsWith("/auth/tokens")) tokenRequests.push(req.url());
   });
 
-  await page.goto("/?account=open");
-  const dialog = page.getByTestId("user-profile-modal");
+  await page.goto("/sources?account=open");
+  const dialog = page.getByTestId("user-profile-modal").getByRole("dialog");
   await expect(dialog).toBeVisible({ timeout: 60_000 });
   await expect(dialog.getByTestId("profile-memberships")).toBeVisible();
   await expect(dialog.getByTestId("profile-tokens")).toHaveCount(0);
