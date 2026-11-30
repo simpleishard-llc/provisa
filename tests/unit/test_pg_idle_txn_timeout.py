@@ -1,0 +1,62 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: a59dbf81-56b2-44dd-8df9-667afc95d390
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006: every control-plane PostgreSQL connection sets idle_in_transaction_session_timeout."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+from provisa.core.database import IDLE_TXN_TIMEOUT_MS, create_engine_from_url, pg_engine
+
+URL = "postgresql+psycopg://u:p@localhost:5432/db"
+
+
+def test_timeout_is_sixty_seconds():
+    assert IDLE_TXN_TIMEOUT_MS == 60_000
+
+
+def test_pg_engine_sets_option_in_connect_args():
+    engine = pg_engine(URL, use_pgbouncer=False)
+    assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
+
+
+def _connect_args(engine) -> dict:
+    cargs = {}
+    orig = engine.dialect.connect
+
+    def capture(*a, **kw):
+        cargs.update(kw)
+        raise RuntimeError("stop")
+
+    engine.dialect.connect = capture
+    try:
+        engine.raw_connection()
+    except Exception:
+        pass
+    finally:
+        engine.dialect.connect = orig
+    return cargs
+
+
+def test_existing_options_are_kept():
+    engine = pg_engine(URL, use_pgbouncer=False, connect_args={"options": "-csearch_path=org_x"})
+    opts = _connect_args(engine)["options"]
+    assert "-csearch_path=org_x" in opts
+    assert "idle_in_transaction_session_timeout=60000" in opts
+
+
+def test_pgbouncer_store_gets_no_startup_option():
+    assert "options" not in _connect_args(pg_engine(URL, use_pgbouncer=True))
+
+
+def test_create_engine_from_url_applies_it():
+    engine = create_engine_from_url(URL)
+    assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
