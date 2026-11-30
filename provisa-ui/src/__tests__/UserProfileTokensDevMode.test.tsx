@@ -55,9 +55,32 @@ describe("UserProfileModal personal access tokens by auth mode", () => {
   it("neither shows nor fetches tokens for the unsecured dev principal", async () => {
     auth.devMode = true;
     render(<UserProfileModal onClose={() => {}} />);
-    expect(await screen.findByTestId("profile-memberships")).toBeInTheDocument();
+    expect(await screen.findByTestId("user-profile-modal")).toBeInTheDocument();
     expect(screen.queryByTestId("profile-tokens")).not.toBeInTheDocument();
     expect(listSpy).not.toHaveBeenCalled();
+  });
+
+  // REQ-1263: the dev principal is offered no account actions at all.
+  it("offers the unsecured dev principal no leave, delete or name-save action", async () => {
+    auth.devMode = true;
+    render(<UserProfileModal onClose={() => {}} />);
+    expect(await screen.findByTestId("user-profile-modal")).toBeInTheDocument();
+    expect(screen.queryByTestId("profile-leave-acme")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-memberships")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-delete-account")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-delete-submit")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-save")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-first-name")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("profile-last-name")).not.toBeInTheDocument();
+  });
+
+  it("offers a signed-in person every account action", async () => {
+    auth.devMode = false;
+    render(<UserProfileModal onClose={() => {}} />);
+    expect(await screen.findByTestId("profile-leave-acme")).toBeInTheDocument();
+    expect(screen.getByTestId("profile-delete-account")).toBeInTheDocument();
+    expect(screen.getByTestId("profile-delete-submit")).toBeInTheDocument();
+    expect(screen.getByTestId("profile-save")).toBeInTheDocument();
   });
 
   it("shows and fetches tokens for a signed-in person", async () => {
