@@ -1537,6 +1537,16 @@ mutation CreateRelationship($input: RelationshipInput!) {
   }
 }
 
+# REQ-1914: several relationships created in one action, the schema built once.
+mutation CreateRelationships($inputs: [RelationshipInput!]!) {
+  createRelationships(inputs: $inputs) {
+    id
+    result {
+      ...MutationResult
+    }
+  }
+}
+
 # REQ-1586: two relationships sharing a middle table, joined through it.
 query JoinThroughQuery($firstId: String!, $secondId: String!) {
   joinThrough(firstId: $firstId, secondId: $secondId) {

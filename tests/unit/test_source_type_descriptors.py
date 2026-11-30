@@ -232,6 +232,17 @@ class TestReadOncePerStatementHook:
         table = {"source_id": "s", "query_template": "q", "columns": []}
         assert not is_native_read(table, {"s": "postgresql"}, SimpleNamespace())
 
+    @pytest.mark.parametrize("engine", ["postgres", "db2", "mssql", "opengauss", "sqlalchemy"])
+    def test_a_view_is_never_read_once(self, engine):
+        """A view's source is ``__derived__``, which startup_seed types by the engine's name (no
+        source type): the walk over every registered table (native_backend._walk_registry) asked
+        a descriptor of that name and every statement on those engines failed."""
+        from provisa.api.data.materialization import is_native_read
+        from provisa.core.models import DERIVED_SOURCE_ID
+
+        view = {"source_id": DERIVED_SOURCE_ID, "view_sql": "SELECT 1", "columns": []}
+        assert not is_native_read(view, {DERIVED_SOURCE_ID: engine}, SimpleNamespace())
+
     def test_a_table_of_a_source_with_no_type_is_refused(self):
         from provisa.api.data.materialization import is_native_read
 

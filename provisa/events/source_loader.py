@@ -246,7 +246,7 @@ class SourceRowLoader:
             self._adapter_loaders.get(stype)
             or _floored_file_loader(source, stype)
             or _floored_server_loader(source, stype)
-            or _floored_mongodb_loader(source, stype)
+            or _mongodb_driver_loader(source, stype, table)
         )
         if loader is not None:
             return await loader(source, table)
@@ -269,8 +269,8 @@ class SourceRowLoader:
           cursor or Arrow stream where its client has one, else whole, as a single document.
         - A floored csv or parquet source, which no engine attaches, is read from its file
           (:func:`_floored_file_loader`); a floored source served by its own pgwire server, through
-          that server (:func:`_floored_server_loader`); a floored MongoDB source, over its driver
-          (:func:`_floored_mongodb_loader`).
+          that server (:func:`_floored_server_loader`); a floored MongoDB source or a MongoDB
+          pipeline table, over its driver (:func:`_mongodb_driver_loader`).
         - Any other type is read by the engine, which streams Arrow batches; where the engine
           attaches the source in place it is also declared engine-reachable.
 
@@ -334,7 +334,7 @@ class SourceRowLoader:
             self._adapter_loaders.get(stype)
             or _floored_file_loader(source, stype)
             or _floored_server_loader(source, stype)
-            or _floored_mongodb_loader(source, stype)
+            or _mongodb_driver_loader(source, stype, table)
         )
         if (
             loader is not None
@@ -740,16 +740,19 @@ def _floored_server_loader(source: Any, stype: str) -> AdapterLoader | None:
     return load_through_server
 
 
-def _floored_mongodb_loader(source: Any, stype: str) -> AdapterLoader | None:
-    """The reader of a MongoDB source the operator floors, None for any other.
+def _mongodb_driver_loader(source: Any, stype: str, table: Any) -> AdapterLoader | None:
+    """The driver reader of a MongoDB table no engine attach holds, None for any other.
 
     A floored source has no live attach on any engine (REQ-1912), so an engine that attaches
-    MongoDB in place (DuckDB) has no catalog of it to read; its rows are read over its driver, as
-    on an engine with no MongoDB connector (:func:`make_mongodb_loader`, REQ-1730). A source that
-    is not floored keeps the engine's read of its attach."""
+    MongoDB in place (DuckDB) has no catalog of it to read. A pipeline table (REQ-1980) is no
+    collection of the attach: its rows are its pipeline's, which only the driver runs. Both are
+    read over the driver, as on an engine with no MongoDB connector (:func:`make_mongodb_loader`,
+    REQ-1730). Any other MongoDB table keeps the engine's read of its attach."""
     from provisa.core.operator_floor import floor_setting
 
-    if stype != "mongodb" or floor_setting(source) is None:
+    if stype != "mongodb":
+        return None
+    if floor_setting(source) is None and not getattr(table, "query_template", None):
         return None
     return make_mongodb_loader()
 
@@ -1464,6 +1467,15 @@ def _mongodb_columns(table: Any) -> list[tuple[str, str]]:
     ]
 
 
+def _mongodb_database(source: Any, table: Any) -> str:
+    """The database a table is read from: the source's, its secret references resolved here at use
+    as the live read resolves them (``mongodb.pipeline_table.read``), else the table's schema."""
+    from provisa.core.secrets import resolve_secrets
+
+    database = getattr(source, "database", None)
+    return resolve_secrets(database) if database else table.schema_name
+
+
 def make_mongodb_loader() -> AdapterLoader:
     """Build the MongoDB row-fetch (REQ-1730): the table's registered data columns, projected from
     ``<database>.<collection>`` over pymongo and landed like any other fetched source. Wired only on
@@ -1478,7 +1490,7 @@ def make_mongodb_loader() -> AdapterLoader:
 
     async def _load(source: Any, table: Any) -> list[dict]:
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table is read by running its pipeline.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1496,7 +1508,7 @@ def make_mongodb_loader() -> AdapterLoader:
         from provisa.mongodb.fetch import iter_row_batches
 
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         if getattr(table, "query_template", None):
             # REQ-1980: a pipeline table's replica is its pipeline's rows.
             from provisa.mongodb.pipeline_table import whole_batches
@@ -1526,7 +1538,7 @@ def make_mongodb_keyed_loader() -> AdapterKeyedLoader:
         if not keys:
             return []
         conn = MongoConnection.from_source(source)
-        database = getattr(source, "database", None) or table.schema_name
+        database = _mongodb_database(source, table)
         columns = _mongodb_columns(table)
         if not columns:
             return []

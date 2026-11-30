@@ -313,7 +313,11 @@ async def save(
     its refresh interval). Each object is saved by its own kind's mutation."""
     from provisa.api.admin.capabilities import require_domain
     from provisa.api.admin.schema_helpers import _get_pool
-    from provisa.api.admin.schema_mutation import _save_relationship_as_caller, _single
+    from provisa.api.admin.schema_mutation import (
+        _save_relationship_as_caller,
+        _single,
+        relationships_built_once,
+    )
     from provisa.api.admin import schema_mutation_ops as ops
     from provisa.api.admin.domain_guard import require_domains
 
@@ -371,15 +375,18 @@ async def save(
         async with pool.acquire() as raw:
             made = await _table(cast("Connection", raw), names(input.id).bridge)
         assert made is not None  # just saved
-        for edge in _edges(input):
-            saved = await _save_relationship_as_caller(info, edge, creating=creating)
-            if not saved.success:
-                if creating:
-                    async with pool.acquire() as raw:
-                        conn = cast("Connection", raw)
-                        async with conn.transaction():
-                            await _discard(conn, input.id, made["id"])
-                return saved
+        async with relationships_built_once():  # REQ-1914: the set's edges build once
+            for edge in _edges(input):
+                saved = await _save_relationship_as_caller(info, edge, creating=creating)
+                if not saved.success:
+                    break
+        if not saved.success:
+            if creating:
+                async with pool.acquire() as raw:
+                    conn = cast("Connection", raw)
+                    async with conn.transaction():
+                        await _discard(conn, input.id, made["id"])
+            return saved
         async with pool.acquire() as raw:
             await _mark(cast("Connection", raw), input.id, made["id"])
     return _result(

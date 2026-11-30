@@ -412,15 +412,59 @@ async def copy_views_to_sandbox(
 
 
 def built_view_tables(config: Any) -> list[str]:
-    """The stored tables of a configuration's materialized views that keep no declared history:
-    each one's built rows, by name (a bitemporal view's append log is :func:`bitemporal_view_tables`)."""
+    """The stored tables of a configuration's materialized views that keep no declared history,
+    and that a sandbox can be handed built: each one's built rows, by name (a bitemporal view's
+    append log is :func:`bitemporal_view_tables`).
+
+    A view reading a live-landed table (:func:`live_landed_tables`), itself or through another
+    view, is not among them. Its template's rows are as of the template's last landing, and the
+    template's listener stops once its preparation is done, so they can be hours behind the topic;
+    the sandbox's own listener goes on from where the template's stopped, and each batch it lands
+    refreshes the view. Carried, the view would be read from those old rows, fresh, until that
+    first refresh. Left out, it is read through its SQL from the sandbox's landing until then."""
     from provisa.core.models import DERIVED_SOURCE_ID
 
+    follows_stream = views_reading_live_landing(config)
     return sorted(
         f"mv_{table.table_name}"
         for table in config.tables
-        if table.source_id == DERIVED_SOURCE_ID and table.materialize and not table.is_bitemporal
+        if table.source_id == DERIVED_SOURCE_ID
+        and table.materialize
+        and not table.is_bitemporal
+        and table.table_name not in follows_stream
     )
+
+
+def _reads(sql: str, table: Any) -> bool:
+    """Whether ``sql`` names ``table`` among what it reads: by its name or alias, under its domain
+    or schema where the reference is qualified (``"shop"."orders"``)."""
+    from provisa.events.lineage import extract_inputs
+
+    names = {table.table_name, *([table.alias] if table.alias else [])}
+    for reference in extract_inputs(sql, "postgres"):
+        parts = reference.split(".")
+        if parts[-1] in names and (
+            len(parts) == 1 or parts[-2] in {table.domain_id, table.schema_name}
+        ):
+            return True
+    return False
+
+
+def views_reading_live_landing(config: Any) -> set[str]:
+    """The table names of ``config``'s views that read a live-landed table, directly or through
+    another view."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    views = [t for t in config.tables if t.source_id == DERIVED_SOURCE_ID and t.view_sql]
+    reached = list(live_landed_tables(config))
+    following: set[str] = set()
+    while reached:
+        read = reached.pop()
+        for view in views:
+            if view.table_name not in following and _reads(view.view_sql, read):
+                following.add(view.table_name)
+                reached.append(view)
+    return following
 
 
 async def copy_built_views_to_sandbox(

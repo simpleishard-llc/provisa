@@ -197,6 +197,11 @@ class SourceType(str, Enum):
     # REQ-1934: the built-in Data Profiler — a schedule that profiles its member tables; its result
     # relations are written into the org's control plane, read in place as ingest's are.
     data_profiler = "data_profiler"
+    # REQ-1328, REQ-2251: the derived source (DERIVED_SOURCE_ID) -- the views, entities, facts and
+    # metric views whose rows their definitions derive from other relations. Seeded, never
+    # registered; typed so every source the model holds has a type with a descriptor, whatever
+    # the federation engine is named.
+    derived = "derived"
     # SaaS-API sources reached via Supabase `wrappers` (REQ-1871/1874) — each a STUB: the type is
     # registrable, but no connector/dialect/driver reaches it yet. Per REQ-1874's isolation policy,
     # each will attach through its own dedicated captive Postgres+wrappers instance (the

@@ -12,6 +12,8 @@ import { useMutation, useQuery } from "@apollo/client/react";
 import type { MutationResult, Relationship } from "../types/admin";
 import {
   AllRelationshipsQuery as ALL_RELATIONSHIPS_QUERY,
+  RelationshipsQuery as RELATIONSHIPS_QUERY,
+  CreateRelationships,
   JoinThroughQuery as JOIN_THROUGH_QUERY,
   JoinThrough as JOIN_THROUGH_MUTATION,
 } from "./admin.graphql";
@@ -78,5 +80,30 @@ export function useJoinThrough() {
       return result.data.joinThrough;
     },
     saving: loading,
+  };
+}
+
+/** REQ-1914: one relationship of several created in one action, and what its creation answered. */
+export interface RelationshipOutcome {
+  id: string;
+  result: MutationResult;
+}
+
+/** REQ-1914: several relationships created in one action, each by createRelationship's own body
+ * on the server, the schema built once after the last. */
+export function useCreateRelationships() {
+  const [createRelationships, { loading }] = useMutation<{
+    createRelationships: RelationshipOutcome[];
+  }>(CreateRelationships, {
+    refetchQueries: [{ query: RELATIONSHIPS_QUERY }],
+    awaitRefetchQueries: true,
+  });
+  return {
+    createRelationships: async (inputs: Record<string, unknown>[]) => {
+      const { data } = await createRelationships({ variables: { inputs } });
+      if (!data) throw new Error("createRelationships answered nothing");
+      return data.createRelationships;
+    },
+    loading,
   };
 }
