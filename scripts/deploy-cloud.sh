@@ -241,6 +241,9 @@ push_deps() {
   action="$(python3 "$REPO/scripts/deploy_deps.py" plan "$DEPS_WANT" "$have")"
   if [ "$action" = install ]; then
     echo "== dependencies on $NODE: installing the set into $image"
+    # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
+    # image's: deploy_deps.layer_dockerfile.
+    ssh_node "sudo cp -r $OVERLAY_DIR/provisa $DEPS_DIR/provisa"
     ssh_node "sudo docker build --quiet --build-arg BASE=$image -t $image $DEPS_DIR >/dev/null"
     ssh_node "sudo test -f $IMAGE_TARBALL" \
       || { echo "dependencies on $NODE: no $IMAGE_TARBALL to save the rebuilt image over" >&2; exit 1; }
@@ -260,6 +263,10 @@ verify_deps() {
     || { echo "dependencies on $NODE: $1 does not hold the release's set" >&2; exit 1; }
   ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -c 'import provisa.api.app'" \
     || { echo "dependencies on $NODE: provisa.api.app does not import on $1" >&2; exit 1; }
+  # Every DuckDB extension the pushed code loads, from the image's staged directory: one staged for
+  # another provisa-duckdb-ext release refused LOAD postgres FROM provisa at every boot (2026-11-30).
+  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -m provisa.federation.duckdb_extensions" \
+    || { echo "dependencies on $NODE: $1 does not hold the DuckDB extensions the code loads" >&2; exit 1; }
 }
 
 # The telemetry tier the ops reports read. `traces`, `queries`, `metrics` and `logs` are views over

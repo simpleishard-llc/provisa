@@ -105,7 +105,7 @@ async def _register_user_views_in_state(
     uncaptured (REQ-1921)."""
     from provisa.api.app import state
 
-    with tolerate_startup_failure("user views for inline expansion"):
+    with tolerate_startup_failure("user views for inline expansion") as _registration:
         # REQ-2131: the org's column transforms, by name: a view applying one is landed (built as
         # a materialized view, declared or not) and read only from its stored table.
         from provisa.codesource.columns import COLUMN_TRANSFORM
@@ -410,6 +410,9 @@ async def _register_user_views_in_state(
         from provisa.mv.bitemporal_capture import register_logs
 
         register_logs(state, [*tables, *withdrawn_tables], int(_mv_default_ttl))
+    # Held for the boot's check of the config's views, which names it as the reason a view is
+    # missing (mv/readable_inputs.config_table_views).
+    state.view_registration_failure = _registration.failure
 
 
 async def serve_registered_tables(state) -> None:

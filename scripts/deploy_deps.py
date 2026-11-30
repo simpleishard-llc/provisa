@@ -19,6 +19,12 @@ node's image already holds it:
   stage REPO OUTDIR   export the set as the Dockerfile does (same uv export, same extras, same torch
                       split) and write OUTDIR/{requirements.txt,torch.txt,Dockerfile,fingerprint,
                       deploy_deps.py}; print the fingerprint
+
+The image's DuckDB extension directory belongs to the same set: the Dockerfile stages it at build
+(provisa.runtime_deps.stage_assets) for the provisa-duckdb-ext release the code pins. Code shipped
+onto an image staged for an earlier release loaded postgres FROM a repository the image never
+staged, and the sandbox tier's boot failed on it (2026-11-30). The layer therefore stages the
+extensions again with the pushed code, and the pin is part of the fingerprint.
   plan WANT HAVE      "install" or "current" for one node, from the fingerprint this checkout wants
                       and the one the node's image records (empty: the image records none)
   check REQUIREMENTS  run inside the node's image: exit 1 naming every requirement the interpreter
@@ -45,6 +51,9 @@ RECORD_PATH = "/etc/provisa-deps.sha256"
 _EXCLUDED = re.compile(r"^(torch|triton|nvidia-|cuda-|-e )")
 _TORCH_CPU = re.compile(r"^torch==\S+\+cpu ")
 _EXTRAS_ARG = re.compile(r"^ARG PROVISA_EXTRAS=(\S*)$", re.MULTILINE)
+_EXT_PIN = re.compile(r'^(EXT_PACKAGE_RELEASE = "[^"]+"|EXT_PACKAGE_PARTS = \d+)$', re.MULTILINE)
+#: The module that pins the provisa-duckdb-ext release the code stages, relative to the repository.
+EXTENSIONS_MODULE = "provisa/federation/duckdb_extensions.py"
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)(?:\s*;\s*(.+))?$")
 
 
@@ -56,10 +65,19 @@ def dockerfile_extras(dockerfile: str) -> list[str]:
     return [extra for extra in match.group(1).split(",") if extra]
 
 
-def fingerprint(pyproject: bytes, lock: bytes, extras: list[str]) -> str:
-    """One hash over everything that decides the exported set."""
+def extension_pin(module: str) -> str:
+    """The provisa-duckdb-ext release and part count ``module`` (EXTENSIONS_MODULE) pins."""
+    found = _EXT_PIN.findall(module)
+    if len(found) != 2:
+        raise ValueError(f"{EXTENSIONS_MODULE} pins no EXT_PACKAGE_RELEASE and EXT_PACKAGE_PARTS")
+    return "\n".join(found)
+
+
+def fingerprint(pyproject: bytes, lock: bytes, extras: list[str], extensions: str) -> str:
+    """One hash over everything that decides the exported set and the staged extensions (the
+    DuckDB version is in the lock; ``extensions`` is :func:`extension_pin`'s)."""
     digest = hashlib.sha256()
-    for part in (pyproject, lock, ",".join(extras).encode()):
+    for part in (pyproject, lock, ",".join(extras).encode(), extensions.encode()):
         digest.update(hashlib.sha256(part).digest())
     return digest.hexdigest()
 
@@ -81,14 +99,19 @@ def plan(want: str, have: str) -> str:
 
 
 def layer_dockerfile() -> str:
-    """The layer that installs the set onto a node's image and records its fingerprint."""
+    """The layer that installs the set onto a node's image, stages the DuckDB extensions the pushed
+    code pins (``provisa/``, the pushed tree, copied beside the inputs by push_deps; the overlay
+    mount serves the same tree at run time), checks them, and records its fingerprint."""
     return (
         "ARG BASE\n"
         "FROM ${BASE}\n"
         "COPY requirements.txt torch.txt fingerprint /tmp/provisa-deps/\n"
+        "COPY provisa /app/provisa\n"
         'RUN pip install --no-cache-dir "$(cat /tmp/provisa-deps/torch.txt)" \\\n'
         "      --index-url https://download.pytorch.org/whl/cpu \\\n"
         " && pip install --no-cache-dir --no-deps -r /tmp/provisa-deps/requirements.txt \\\n"
+        " && cd /app && python -m provisa.federation.stage_duckdb_extensions \\\n"
+        " && python -m provisa.federation.duckdb_extensions \\\n"
         f" && cp /tmp/provisa-deps/fingerprint {RECORD_PATH} \\\n"
         " && rm -rf /tmp/provisa-deps\n"
     )
@@ -125,7 +148,10 @@ def unmet(
 def _stage(repo: Path, out: Path) -> str:
     extras = dockerfile_extras((repo / "Dockerfile").read_text())
     fp = fingerprint(
-        (repo / "pyproject.toml").read_bytes(), (repo / "uv.lock").read_bytes(), extras
+        (repo / "pyproject.toml").read_bytes(),
+        (repo / "uv.lock").read_bytes(),
+        extras,
+        extension_pin((repo / EXTENSIONS_MODULE).read_text()),
     )
     locked = subprocess.run(
         [

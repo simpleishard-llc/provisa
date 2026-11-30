@@ -28,18 +28,29 @@ from contextlib import contextmanager
 log = logging.getLogger(__name__)
 
 
+class StartupOutcome:
+    """What a tolerated startup step ended with: ``failure`` is the exception it skipped, or None.
+    A later step that depends on it names that cause instead of a consequence of it."""
+
+    def __init__(self) -> None:
+        self.failure: Exception | None = None
+
+
 @contextmanager
 def tolerate_startup_failure(what: str, *, exc_info: bool = False):
     """Log-and-skip any failure setting up one external resource during startup.
 
     ``what`` describes the resource (e.g. ``"direct pool for 'sales' (db:5432)"``)
     so the skip is diagnosable. Wraps a block that may ``await`` — the awaits run
-    inside the ``with`` body, so their exceptions reach this boundary.
+    inside the ``with`` body, so their exceptions reach this boundary. Yields a
+    :class:`StartupOutcome` holding the skipped exception.
     """
+    outcome = StartupOutcome()
     try:
-        yield
+        yield outcome
     # complexity-gate: allow-ble=1 reason="THE one sanctioned startup-resilience boundary: an individual external-resource setup failing (unreachable host / malformed 3rd-party spec / transient DB error) must not abort whole-server startup — it is logged and skipped so healthy resources still come up. Every scattered startup try/except funnels through here instead of swallowing broadly in place."
     except Exception as exc:
+        outcome.failure = exc
         if exc_info:
             log.warning("[startup] %s failed — skipped", what, exc_info=True)
         else:
