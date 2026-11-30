@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "系統 URL",
+    "systemUrlHint": "系統提供 /sap/opu/odata 的位置,如 https://sandbox.api.sap.com/s4hanacloud。",
+    "sapClient": "用戶端",
+    "sapClientHint": "三位數字,在每個請求中作為 sap-client 發送。留空:系統預設用戶端。",
+    "authName": {
+      "basic": "使用者和密碼",
+      "header": "API 金鑰",
+      "oauth2_client_credentials": "OAuth 用戶端憑證"
+    },
+    "credential": {
+      "basic": "密碼",
+      "header": "API 金鑰(在 {{header}} 中發送)",
+      "oauth2_client_credentials": "用戶端密鑰"
+    },
+    "tokenUrl": "權杖 URL",
+    "clientId": "用戶端 ID",
+    "listServices": "列出服務",
+    "service": "服務",
+    "serviceHint": "系統目錄列出的服務。選擇一個即可填入服務 URL。",
+    "noServices": "沒有相符的服務。"
+  }
+}

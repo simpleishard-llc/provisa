@@ -30,6 +30,11 @@
       "nextlink": "Ссылка на следующую страницу"
     },
     "checkPassed": "{{check}}: пройдено",
-    "checkFailed": "{{check}}: не пройдено ({{reason}})"
+    "checkFailed": "{{check}}: не пройдено ({{reason}})",
+    "writeName": {
+      "insert": "Вставка",
+      "update": "Обновление",
+      "delete": "Удаление"
+    }
   }
 }

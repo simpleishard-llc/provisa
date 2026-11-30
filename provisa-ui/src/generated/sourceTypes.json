@@ -3227,12 +3227,17 @@
         {
           "name": "auth",
           "at": "mappingJson",
-          "note": "{type: bearer|basic|header, ...}, its token or password a ${secret:NAME} reference; left out, none"
+          "note": "{type: bearer|basic|header|oauth2_client_credentials, ...}, its token, password or client secret a ${secret:NAME} reference; left out, none"
         },
         {
           "name": "capabilities",
           "at": "mappingJson",
           "note": "by table: {filterable: [columns], top, skip}; seeded from $metadata's Capabilities annotations (V4) or SAP annotations (V2) when the source is saved"
+        },
+        {
+          "name": "writes",
+          "at": "mappingJson",
+          "note": "by table: {insert, update, delete}, each true or false; every write off when the source is first saved"
         },
         {
           "name": "max_pages",
@@ -3244,6 +3249,7 @@
       "mapping_json": [
         "auth",
         "capabilities",
+        "writes",
         "max_pages"
       ],
       "federation_hints": [],
@@ -4611,6 +4617,85 @@
       "setup_flow": true
     },
     {
+      "name": "sap",
+      "label": "SAP",
+      "category": "Enterprise",
+      "default_port": 443,
+      "managed": null,
+      "backend_type": "odata",
+      "brand": "sap",
+      "carrier": "odata",
+      "code": null,
+      "create": {
+        "via": "admin_mutation",
+        "mutation": "createSource"
+      },
+      "fields": [
+        {
+          "name": "brand",
+          "at": "federationHintsJson",
+          "required": true,
+          "value": "sap"
+        },
+        {
+          "name": "path",
+          "at": "input",
+          "required": true,
+          "note": "the service root, picked from the services listSapServices lists"
+        },
+        {
+          "name": "system_url",
+          "at": "mappingJson",
+          "note": "the system's address, where its catalog service lists its services"
+        },
+        {
+          "name": "sap_client",
+          "at": "mappingJson",
+          "note": "the client, sent as sap-client on every request (matches \\d{3}); left out, the system's default client"
+        },
+        {
+          "name": "auth",
+          "at": "mappingJson",
+          "required": true,
+          "secret": true,
+          "note": "{type: basic|oauth2_client_credentials|header, ...}, its password, key or client secret a ${secret:NAME} reference; a header auth sends its key in APIKey",
+          "choices": [
+            "basic",
+            "oauth2_client_credentials",
+            "header"
+          ]
+        },
+        {
+          "name": "capabilities",
+          "at": "mappingJson",
+          "note": "by table: {filterable: [columns], top, skip}; seeded from SAP's attributes when the source is saved"
+        },
+        {
+          "name": "writes",
+          "at": "mappingJson",
+          "note": "by table: {insert, update, delete}; seeded from sap:creatable, sap:updatable and sap:deletable (silent: yes) when the source is saved"
+        },
+        {
+          "name": "max_pages",
+          "at": "mappingJson",
+          "note": "the most pages one read follows; 100 when first saved"
+        }
+      ],
+      "note": "",
+      "mapping_json": [
+        "system_url",
+        "sap_client",
+        "auth",
+        "capabilities",
+        "writes",
+        "max_pages"
+      ],
+      "federation_hints": [
+        "brand"
+      ],
+      "setup_flow": true
+    },
+    {
       "name": "splunk",
       "label": "Splunk",
       "category": "Enterprise",
@@ -4878,7 +4963,8 @@
     "openmetadata": "openapi",
     "datahub": "openapi",
     "wikipedia": "files",
-    "wikidata": "sparql"
+    "wikidata": "sparql",
+    "sap": "odata"
   },
   "brandAuth": {
     "github": "token",
@@ -4888,7 +4974,8 @@
     "openmetadata": "token",
     "datahub": "token",
     "wikipedia": "none",
-    "wikidata": "none"
+    "wikidata": "none",
+    "sap": "choice"
   },
   "families": {
     "simpleRdbms": [

@@ -109,6 +109,11 @@ describe("the OData fields", () => {
       password: "",
       token: "",
       header: "",
+      tokenUrl: "",
+      clientId: "",
+      clientSecret: "",
+      brand: "",
+      sapClient: "",
     });
     expect(checkbox("odata-source-top-Orders").checked).toBe(true);
     expect(checkbox("odata-source-skip-Orders").checked).toBe(false);

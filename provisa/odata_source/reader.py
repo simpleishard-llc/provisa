@@ -26,6 +26,8 @@ provisa_services.ReadContext).
   their type (``datetime'...'``, ``10.5M``, ``5L``, ``guid'...'``), a contains is
   ``substringof``, its page is ``d.results`` (or ``d`` itself, V1's JSON), its next page
   ``d.__next``, its ``Edm.DateTime`` values ``/Date(ms)/``, and its error message an object.
+- The query parameters every request of the source carries (``params``: a brand's, SAP's
+  ``sap-client``; none for a plain source) are on each request, a next page's link included.
 - A read follows at most the source's ``max_pages`` pages (a setting, code_source.py). One that
   reaches it with more to read is refused by name (:class:`ReadBoundReached`), never cut: the
   statement's filters and order are applied to every row the read returns, so a cut read would
@@ -294,10 +296,24 @@ class Request:
     sent: tuple  # the provisa_services.Filter it sent
     limit: int | None
     top: int | None
+    #: The source's own query parameters, on every page's request.
+    params: tuple[tuple[str, str], ...]
 
 
 def _query(options: tuple[tuple[str, str], ...]) -> str:
     return "&".join(f"{k}={quote(v, safe=chr(39) + '(),:/')}" for k, v in options)
+
+
+def with_params(url: str, params: tuple[tuple[str, str], ...]) -> str:
+    """``url`` with each of ``params`` it does not carry yet appended (a next page's link the
+    service wrote without a brand's parameter)."""
+    from urllib.parse import parse_qsl, urlsplit
+
+    have = {k for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)}
+    missing = tuple((k, v) for k, v in params if k not in have)
+    if not missing:
+        return url
+    return f"{url}{'&' if urlsplit(url).query else '?'}{_query(missing)}"
 
 
 def plan_request(
@@ -309,6 +325,7 @@ def plan_request(
     context: Any,  # a provisa_services.ReadContext
     *,
     v2: bool = False,  # the service speaks V2 (its literals); V4 otherwise
+    params: tuple[tuple[str, str], ...],  # the source's own query parameters (a brand's)
 ) -> Request:
     """The request a read with ``context`` sends (see the module's docstring)."""
     edm = dict(columns)
@@ -331,7 +348,8 @@ def plan_request(
     top = limit if limit is not None and capability.top and capability.skip else None
     if top is not None:
         options.append(("$top", str(top)))
-    return Request(f"{root}/{path}", tuple(options), tuple(sent), limit, top)
+    options.extend(params)
+    return Request(f"{root}/{path}", tuple(options), tuple(sent), limit, top, params)
 
 
 async def _get(client: Any, url: str, headers: dict, table: str) -> dict:
@@ -403,7 +421,7 @@ async def read(
             if request.limit is not None and matched >= request.limit:
                 return rows
             if next_link:
-                url = urljoin(url, next_link)
+                url = with_params(urljoin(url, next_link), request.params)
                 continue
             if request.top is not None and capability.skip and len(page) == request.top:
                 skip += len(page)

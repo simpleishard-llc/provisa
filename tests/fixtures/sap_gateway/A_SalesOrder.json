@@ -1,0 +1,2746 @@
+{
+ "d": {
+  "results": [
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-02T06%3A15%3A47.1257050Z'\""
+    },
+    "SalesOrder": "1",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1471392000000)/",
+    "CreatedByUser": "CB9980000027",
+    "LastChangeDate": "/Date(1472774400000)/",
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1472796947125+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "gfh",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1471392000000)/",
+    "TotalNetAmount": "52.65",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1471392000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1471392000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1471392000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('1')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-02T06%3A12%3A15.5198080Z'\""
+    },
+    "SalesOrder": "2",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1472774400000)/",
+    "CreatedByUser": "CB9980000027",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1472796735519+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "gunjan",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1472774400000)/",
+    "TotalNetAmount": "353.50",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1472774400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1472774400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1472774400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('2')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-06T04%3A31%3A00.3246240Z'\""
+    },
+    "SalesOrder": "3",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": "/Date(1473120000000)/",
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473136260324+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "MKC99",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "52.65",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('3')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-06T04%3A48%3A04.1813040Z'\""
+    },
+    "SalesOrder": "4",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": "/Date(1473120000000)/",
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473137284181+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "MRINAL99",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "35.10",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "C",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "04",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('4')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-06T04%3A36%3A35.7339530Z'\""
+    },
+    "SalesOrder": "6",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473136595733+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "MRINAL99",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "122.85",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('6')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2017-06-30T13%3A26%3A19.4198470Z'\""
+    },
+    "SalesOrder": "7",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1498829179419+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "MRINAL99",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "50.70",
+    "OverallDeliveryStatus": "",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "A",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('7')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2017-05-04T09%3A29%3A12.3770320Z'\""
+    },
+    "SalesOrder": "8",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100001",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1493890152377+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "MRINAL99",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "33.80",
+    "OverallDeliveryStatus": "",
+    "TotalBlockStatus": "C",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "04",
+    "DeliveryBlockReason": "50",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "A",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('8')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-08T05%3A28%3A31.1582180Z'\""
+    },
+    "SalesOrder": "10",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS02",
+    "CreationDate": "/Date(1473120000000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": "/Date(1473292800000)/",
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473312511158+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS02",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473120000000)/",
+    "TotalNetAmount": "48.50",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473120000000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473120000000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000001",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000001",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473120000000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('10')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A00%3A33.0125550Z'\""
+    },
+    "SalesOrder": "13",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "17100003",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "CB9980000065",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242433012+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "returns-gunjan",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": "/Date(1473206400000)/",
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "1755.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "01",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('13')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A04%3A11.6408130Z'\""
+    },
+    "SalesOrder": "14",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS01",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242651640+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS01",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "70200.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000004",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000004",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('14')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A07%3A58.2150170Z'\""
+    },
+    "SalesOrder": "15",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS01",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242878215+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS01",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "70200.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000005",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000005",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('15')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-08T05%3A34%3A04.1747800Z'\""
+    },
+    "SalesOrder": "16",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS02",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473312844174+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS02",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "48500.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000006",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000006",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('16')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A08%3A12.9223870Z'\""
+    },
+    "SalesOrder": "17",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS03",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242892922+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS03",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "48500.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000007",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000007",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('17')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A08%3A17.2781870Z'\""
+    },
+    "SalesOrder": "18",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS04",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242897278+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS04",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "52650.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000008",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000008",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('18')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A08%3A23.2665230Z'\""
+    },
+    "SalesOrder": "19",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS05",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242903266+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS05",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "70200.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000009",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000009",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('19')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T10%3A08%3A28.8689760Z'\""
+    },
+    "SalesOrder": "20",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS06",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473242908868+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS06",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "48500.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000010",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000010",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('20')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T11%3A38%3A21.3814780Z'\""
+    },
+    "SalesOrder": "21",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CU04",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473248301381+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "correct",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "242.50",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "",
+    "ReferenceSDDocumentCategory": "",
+    "AccountingDocExternalReference": "",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('21')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T12%3A50%3A57.6784730Z'\""
+    },
+    "SalesOrder": "22",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS01",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473252657678+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS01",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "70200.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000011",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000011",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('22')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T12%3A51%3A08.6537250Z'\""
+    },
+    "SalesOrder": "23",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS02",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473252668653+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS02",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "48500.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000012",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000012",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('23')/to_Text"
+     }
+    }
+   },
+   {
+    "__metadata": {
+     "id": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')",
+     "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')",
+     "type": "API_SALES_ORDER_SRV.A_SalesOrderType",
+     "etag": "W/\"datetimeoffset'2016-09-07T12%3A51%3A13.0652710Z'\""
+    },
+    "SalesOrder": "24",
+    "SalesOrderType": "OR",
+    "SalesOrderTypeInternalCode": "TA",
+    "SalesOrganization": "1710",
+    "DistributionChannel": "10",
+    "OrganizationDivision": "00",
+    "SalesGroup": "",
+    "SalesOffice": "",
+    "SalesDistrict": "",
+    "SoldToParty": "USCU-CUS03",
+    "CreationDate": "/Date(1473206400000)/",
+    "CreatedByUser": "S4TESTER",
+    "LastChangeDate": null,
+    "SenderBusinessSystemName": "",
+    "ExternalDocumentID": "",
+    "LastChangeDateTime": "/Date(1473252673065+0000)/",
+    "ExternalDocLastChangeDateTime": null,
+    "PurchaseOrderByCustomer": "USCU-CUS03",
+    "PurchaseOrderByShipToParty": "",
+    "CustomerPurchaseOrderType": "",
+    "CustomerPurchaseOrderDate": null,
+    "SalesOrderDate": "/Date(1473206400000)/",
+    "TotalNetAmount": "48500.00",
+    "OverallDeliveryStatus": "C",
+    "TotalBlockStatus": "",
+    "OverallOrdReltdBillgStatus": "",
+    "OverallSDDocReferenceStatus": "",
+    "TransactionCurrency": "USD",
+    "SDDocumentReason": "",
+    "PricingDate": "/Date(1473206400000)/",
+    "PriceDetnExchangeRate": "1.00000",
+    "BillingPlan": "",
+    "RequestedDeliveryDate": "/Date(1473206400000)/",
+    "ShippingCondition": "01",
+    "CompleteDeliveryIsDefined": false,
+    "ShippingType": "",
+    "HeaderBillingBlockReason": "",
+    "DeliveryBlockReason": "",
+    "DeliveryDateTypeRule": "",
+    "IncotermsClassification": "EXW",
+    "IncotermsTransferLocation": "Palo Alto",
+    "IncotermsLocation1": "Palo Alto",
+    "IncotermsLocation2": "",
+    "IncotermsVersion": "",
+    "CustomerPriceGroup": "",
+    "PriceListType": "",
+    "CustomerPaymentTerms": "0004",
+    "PaymentMethod": "",
+    "FixedValueDate": null,
+    "AssignmentReference": "",
+    "ReferenceSDDocument": "20000013",
+    "ReferenceSDDocumentCategory": "B",
+    "AccountingDocExternalReference": "0020000013",
+    "CustomerAccountAssignmentGroup": "01",
+    "AccountingExchangeRate": "0.00000",
+    "CustomerGroup": "",
+    "AdditionalCustomerGroup1": "",
+    "AdditionalCustomerGroup2": "",
+    "AdditionalCustomerGroup3": "",
+    "AdditionalCustomerGroup4": "",
+    "AdditionalCustomerGroup5": "",
+    "SlsDocIsRlvtForProofOfDeliv": false,
+    "CustomerTaxClassification1": "",
+    "CustomerTaxClassification2": "",
+    "CustomerTaxClassification3": "",
+    "CustomerTaxClassification4": "",
+    "CustomerTaxClassification5": "",
+    "CustomerTaxClassification6": "",
+    "CustomerTaxClassification7": "",
+    "CustomerTaxClassification8": "",
+    "CustomerTaxClassification9": "",
+    "TaxDepartureCountry": "",
+    "VATRegistrationCountry": "",
+    "SalesOrderApprovalReason": "",
+    "SalesDocApprovalStatus": "",
+    "OverallSDProcessStatus": "C",
+    "TotalCreditCheckStatus": "",
+    "OverallTotalDeliveryStatus": "C",
+    "OverallSDDocumentRejectionSts": "A",
+    "BillingDocumentDate": "/Date(1473206400000)/",
+    "ContractAccount": "",
+    "AdditionalValueDays": "0",
+    "CustomerPurchaseOrderSuplmnt": "",
+    "ServicesRenderedDate": null,
+    "to_BillingPlan": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_BillingPlan"
+     }
+    },
+    "to_Item": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_Item"
+     }
+    },
+    "to_Partner": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_Partner"
+     }
+    },
+    "to_PaymentPlanItemDetails": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_PaymentPlanItemDetails"
+     }
+    },
+    "to_PrecedingProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_PrecedingProcFlowDoc"
+     }
+    },
+    "to_PricingElement": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_PricingElement"
+     }
+    },
+    "to_RelatedObject": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_RelatedObject"
+     }
+    },
+    "to_SubsequentProcFlowDoc": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_SubsequentProcFlowDoc"
+     }
+    },
+    "to_Text": {
+     "__deferred": {
+      "uri": "https://sandbox.api.sap.com/s4hanacloud/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder('24')/to_Text"
+     }
+    }
+   }
+  ]
+ }
+}

@@ -30,6 +30,11 @@
       "nextlink": "अगले पेज का लिंक"
     },
     "checkPassed": "{{check}}: सफल",
-    "checkFailed": "{{check}}: विफल ({{reason}})"
+    "checkFailed": "{{check}}: विफल ({{reason}})",
+    "writeName": {
+      "insert": "सम्मिलित करें",
+      "update": "अपडेट करें",
+      "delete": "हटाएँ"
+    }
   }
 }

@@ -29,6 +29,7 @@ import { LOGS, logsFieldsFromMapping } from "./logs";
 import { COSMOSDB, cosmosFieldsFromHints } from "./cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./jdbcSource";
 import { ODATA_SOURCE, odataSeed } from "./odataSource";
+import { SAP, sapSeed } from "./sapSource";
 import { driveFieldsFromMapping } from "./cloudDrive";
 import { excelHintsFromMapping, withExcelHints } from "./excelHints";
 import { KAFKA, kafkaFieldsFromSource } from "./kafka";
@@ -207,7 +208,9 @@ export function seedSource(s: Source, govdataCatalog: GovdataSubjectCatalog | nu
     authFields = jdbcSourceHints(JSON.parse(hintsJson)); // REQ-2191: its settings are its hints
   }
   if (s.type === ODATA_SOURCE && s.mappingJson) {
-    ({ authType, authFields } = odataSeed(s.mappingJson)); // REQ-2192
+    // REQ-2192; REQ-1923: an SAP source keeps its system and client beside the OData settings.
+    ({ authType, authFields } =
+      sourceBrand(hintsJson) === SAP ? sapSeed(s.mappingJson) : odataSeed(s.mappingJson));
   }
   if (s.type === QDRANT) {
     authFields = qdrantFieldsFromHints(hintsJson); // REQ-1983
