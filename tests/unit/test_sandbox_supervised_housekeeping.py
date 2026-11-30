@@ -32,11 +32,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from sqlalchemy import create_engine, insert
 
 from provisa.api import app_startup, demo_sandbox, demo_templates, sandbox_process
 from provisa.api.errors import ApiError
 from provisa.core import deployment_settings, settings_registry
+from provisa.core.database import Database, create_engine_from_url
 from provisa import sandbox_supervisor
 from provisa.sandbox_supervisor import OPEN_KEY_ENV, Supervisor
 
@@ -596,23 +596,15 @@ async def test_the_one_tier_process_prefetches_and_reaps_at_its_start(monkeypatc
 
 
 @pytest.fixture
-def platform(monkeypatch, tmp_path):
-    """A platform control plane holding ``sandbox.template_builds_at_once`` as set on the
-    settings page; the process's settings binding restored after."""
-    from provisa.core.schema_admin import config_stamp, deployment_settings as table, metadata
-
-    url = f"sqlite:///{tmp_path / 'platform.db'}"
-    engine = create_engine(url)
-    metadata.create_all(engine, tables=[table, config_stamp])
-    with engine.begin() as conn:
-        conn.execute(insert(config_stamp).values(kind="settings", stamp=1))
-        conn.execute(
-            insert(table).values(
-                key="sandbox.template_builds_at_once", value="5", updated_by="operator"
-            )
-        )
-        conn.execute(insert(table).values(key="sandbox.idle_ttl", value="900", updated_by="op"))
-    engine.dispose()
+def platform(monkeypatch, control_plane):
+    """A platform control plane holding ``sandbox.template_builds_at_once`` and
+    ``sandbox.idle_ttl`` as set on the settings page; the process's settings binding restored
+    after."""
+    deployment_settings.write(
+        control_plane.platform,
+        {"sandbox.template_builds_at_once": 5, "sandbox.idle_ttl": 900},
+        updated_by="operator",
+    )
     monkeypatch.setattr(deployment_settings, "_db", None)
     monkeypatch.setattr(deployment_settings, "_held", None)
     monkeypatch.setattr(settings_registry, "_frozen", None)
@@ -620,45 +612,50 @@ def platform(monkeypatch, tmp_path):
     monkeypatch.setenv("PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE", "2")
     monkeypatch.delenv("PROVISA_SANDBOX_IDLE_TTL", raising=False)
     monkeypatch.delenv(settings_registry.IGNORE_STORED_ENV, raising=False)
-    return url
+    return control_plane.url
 
 
-def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings_page_says(
-    monkeypatch, platform
+async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings_page_says(
+    monkeypatch, platform, tmp_path
 ):
     from provisa import sandbox_supervisor
 
     monkeypatch.setattr(
         "provisa.core.config_loader.load_control_plane",
-        lambda _path: SimpleNamespace(resolved_platform_url=lambda: platform),
+        lambda _path: SimpleNamespace(
+            resolved_platform_url=lambda: platform, resolved_org_id=lambda: "default"
+        ),
     )
+    monkeypatch.setattr(demo_templates, "published_demos", lambda: {})
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "47000-47003")
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "4")
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
     seen: dict[str, Any] = {}
-    build = sandbox_supervisor.build_app
+    made = sandbox_supervisor.housekeeping
 
-    def _build(supervisor, order=None, keeping=None):
+    def _keeping(supervisor, order):
         seen["at_once"] = order._at_once
-        seen["keeping"] = keeping
-        return build(supervisor, order, keeping)
+        seen["keeping"] = made(supervisor, order)
+        return seen["keeping"]
 
-    monkeypatch.setattr(sandbox_supervisor, "build_app", _build)
-    sandbox_supervisor.deployment_app()
-    assert seen["at_once"] == 5
-    assert seen["keeping"] is not None
+    monkeypatch.setattr(sandbox_supervisor, "housekeeping", _keeping)
+    app = sandbox_supervisor.deployment_app()
+    async with app.router.lifespan_context(app):
+        assert seen["at_once"] == 5
+        assert seen["keeping"] is not None
 
 
-def test_the_supervisor_reads_the_idle_limit_as_stored_at_each_pass(platform):
-    from sqlalchemy import update
-
+async def test_the_supervisor_reads_the_idle_limit_as_stored_at_each_pass(platform):
     from provisa import sandbox_supervisor
-    from provisa.core.schema_admin import config_stamp, deployment_settings as table
 
-    sandbox_supervisor.bind_stored_settings(platform)
+    await sandbox_supervisor.bind_stored_settings(platform, "default")
     assert sandbox_supervisor._stored_idle_ttl() == 900.0
-    engine = create_engine(platform)
-    with engine.begin() as conn:
-        conn.execute(update(table).where(table.c.key == "sandbox.idle_ttl").values(value="1200"))
-        conn.execute(update(config_stamp).values(stamp=2))
-    engine.dispose()
+    plane = create_engine_from_url(platform, pool_size=1, max_overflow=0)
+    try:
+        # Another process's write: the row and the stamp advanced with it.
+        deployment_settings.write(
+            Database(plane, name="platform"), {"sandbox.idle_ttl": 1200}, updated_by="operator"
+        )
+    finally:
+        plane.dispose()
     assert sandbox_supervisor._stored_idle_ttl() == 1200.0

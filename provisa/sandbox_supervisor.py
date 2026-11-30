@@ -35,9 +35,11 @@ that one process.
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
   a minute in one process the supervisor designates (the first ready template's), given the
   supervisor's last use of any child (:class:`Housekeeping`); no other child runs it.
-- **Settings.** It reads the operator's stored settings from the tier's control plane, read-only
+- **Settings.** It reads the operator's stored settings from the tier's control plane
   (:func:`bind_stored_settings`): ``sandbox.template_builds_at_once`` and ``sandbox.idle_ttl`` as
-  set on the settings page.
+  set on the settings page. At its start, before it serves or starts a child, it brings the
+  platform plane up as every process of the deployment does: the first of the tier may find it
+  not yet laid out.
 - **Telemetry.** Each child keeps its trace records in a folder of its own, named by its org,
   under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
   servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
@@ -537,15 +539,17 @@ def housekeeping(supervisor: Supervisor, order: TemplateOrder) -> Housekeeping:
     return Housekeeping(supervisor, idle_s=_stored_idle_ttl, busy=order.busy, housekeep=_post)
 
 
-def bind_stored_settings(platform_url: str) -> None:
-    """Read the operator's stored settings (the settings page's) from the tier's platform
-    control plane at ``platform_url``, as every other process of the deployment does
-    (provisa/core/deployment_settings.py). Read-only: the supervisor stores nothing."""
+async def bind_stored_settings(platform_url: str, org_id: str) -> None:
+    """Bring the tier's platform control plane at ``platform_url`` up, as every other process of
+    the deployment does (provisa/api/startup_seed.py: ``bring_up_platform``, which lays its
+    registry out when no process has yet), and read the operator's stored settings (the settings
+    page's) from it (provisa/core/deployment_settings.py). The supervisor writes no setting."""
     from provisa.core import deployment_settings
-    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.control_plane import bring_up_platform
+    from provisa.core.database import create_engine_from_url
 
     engine = create_engine_from_url(platform_url, pool_size=1, max_overflow=0)
-    deployment_settings.bind(Database(engine, name="platform"))
+    deployment_settings.bind(await bring_up_platform(engine, org_id=org_id))
 
 
 def _stored_idle_ttl() -> float:
@@ -556,14 +560,16 @@ def _stored_idle_ttl() -> float:
     return float(settings_registry.value("sandbox.idle_ttl"))
 
 
-def build_app(
-    supervisor: Supervisor,
-    order: TemplateOrder | None = None,
-    keeping: Housekeeping | None = None,
-) -> Starlette:
+#: The tier's work beside serving, made at the app's start: the templates' order and the tier's
+#: once-only work.
+Tier = Callable[[], Awaitable[tuple[TemplateOrder, Housekeeping]]]
+
+
+def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
     """The supervisor's HTTP surface, for the UI server and the tier's own processes; with
-    ``order``, the templates' preparation in that order, and with ``keeping``, the tier's
-    once-only work (each run for the app's life)."""
+    ``tier``, made at the app's start before it serves, the templates' preparation in their order
+    and the tier's once-only work (each run for the app's life)."""
+    made: dict[str, TemplateOrder] = {}
 
     async def live(_request: Request) -> Response:
         return JSONResponse({"status": "ok"})
@@ -573,6 +579,7 @@ def build_app(
 
     async def ensure(request: Request) -> Response:
         org = request.path_params["org"]
+        order = made.get("order")
         if order is not None and is_template_org(org):
             # A visitor's request reaches the demo's template: it is prepared next among those
             # waiting (its process, started now, waits for its turn).
@@ -601,9 +608,10 @@ def build_app(
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         running = []
-        if order is not None:
+        if tier is not None:
+            order, keeping = await tier()
+            made["order"] = order
             running.append(asyncio.create_task(order.run(), name="the demo templates' order"))
-        if keeping is not None:
             running.append(asyncio.create_task(keeping.run(), name="the tier's housekeeping"))
         for task in running:
             task.add_done_callback(_order_ended)
@@ -639,9 +647,6 @@ def deployment_app() -> Starlette:
     from provisa.core.config_loader import load_control_plane
     from provisa.core.config_location import config_path_str
 
-    # The settings page's values, as the tier's processes read them (REQ-1913: every operator
-    # setting is honoured from its UI).
-    bind_stored_settings(load_control_plane(config_path_str()).resolved_platform_url())
     supervisor = Supervisor(
         uvicorn_command,
         _ports_from_env(),
@@ -650,6 +655,15 @@ def deployment_app() -> Starlette:
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
         telemetry_root=Path(os.environ["PROVISA_TELEMETRY_DIR"]),
     )
-    at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
-    order = template_order(supervisor, at_once)
-    return build_app(supervisor, order, housekeeping(supervisor, order))
+
+    async def tier() -> tuple[TemplateOrder, Housekeeping]:
+        # The settings page's values, as the tier's processes read them (REQ-1913: every operator
+        # setting is honoured from its UI), from the plane once it is up: uvicorn calls this
+        # factory inside its event loop, so the plane is brought up at the app's start.
+        plane = load_control_plane(config_path_str())
+        await bind_stored_settings(plane.resolved_platform_url(), plane.resolved_org_id())
+        at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
+        order = template_order(supervisor, at_once)
+        return order, housekeeping(supervisor, order)
+
+    return build_app(supervisor, tier)

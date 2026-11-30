@@ -20,7 +20,6 @@ import asyncio
 import logging
 import os
 import signal
-import socket
 import sys
 from pathlib import Path
 
@@ -66,21 +65,13 @@ TEMPLATE, SANDBOX_A, SANDBOX_B = "sbxtplweblogs", "sbx0123456789ab", "sbxba98765
 
 
 def _free_ports(count: int) -> range:
-    """``count`` consecutive ports nothing listens on."""
-    for first in range(42000, 60000, count):
-        sockets = []
-        try:
-            for port in range(first, first + count):
-                sock = socket.socket()
-                sock.bind(("127.0.0.1", port))
-                sockets.append(sock)
-        except OSError:
-            continue
-        finally:
-            for sock in sockets:
-                sock.close()
-        return range(first, first + count)
-    raise RuntimeError("no free port range")
+    """``count`` consecutive ports leased to this process (tests/port_lease.py): a range only
+    found free was found free by a parallel worker too, whose child then answered this test's
+    probe."""
+    from tests.port_lease import lease_run
+
+    first = lease_run(count)
+    return range(first, first + count)
 
 
 async def _probe(port: int) -> bool:
