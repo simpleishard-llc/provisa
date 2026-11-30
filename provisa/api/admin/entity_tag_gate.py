@@ -37,6 +37,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+#: The ordinary right to tag a column (``schema_mutation._require_tag_assignment_right``): who holds
+#: it in the column's domain without :data:`DECLARE_RIGHT` raises a request for the entity tag.
+TAG_RIGHT = "table_registration"
+
+
 def governs(model: Any) -> bool:
     """Whether this gate, not the ordinary tag right, decides assignment ``model``."""
     return model.object_type == "column" and is_entity_tag(model.tag_id)
@@ -62,8 +67,21 @@ async def assign_gate(
         return MutationResult(
             success=False, message=str(refused), code=refused.code, params=refused.params
         )
-    if holds_right_in_domains(info, DECLARE_RIGHT, {await _column_domain(conn, model)}):
+    domain = await _column_domain(conn, model)
+    if holds_right_in_domains(info, DECLARE_RIGHT, {domain}):
         return None
+    # REQ-2281 (amended 2026-11-30): a request is raised only by someone who holds the ordinary
+    # tag right on the column; with neither right there is nothing to ask the stewards for.
+    if not holds_right_in_domains(info, TAG_RIGHT, {domain}):
+        return MutationResult(
+            success=False,
+            message=(
+                f"Tagging a column {model.tag_id!r} needs {DECLARE_RIGHT!r} in domain "
+                f"{domain!r}, or {TAG_RIGHT!r} there to ask its stewards"
+            ),
+            code="entity.tag_request_needs_tag_right",
+            params={"domain": domain, "tag": model.tag_id},
+        )
     return await _queue_creation_request(info, REQUEST_TYPE, input)
 
 

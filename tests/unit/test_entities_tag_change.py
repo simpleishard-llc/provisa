@@ -64,3 +64,48 @@ async def test_a_failed_refresh_after_a_tag_change_is_logged_not_raised_into_the
     await entity_tag_gate.after_change(_model("entity:party"))
     await asyncio.gather(*entity_tag_gate.running_refreshes())
     assert "engine down" in caplog.text
+
+
+async def _gate(monkeypatch, held: set[str]):
+    from provisa.api.admin import schema_common
+
+    async def varchar(*_a):
+        return None
+
+    async def domain(_conn, _model):
+        return "crm"
+
+    queued: list[str] = []
+
+    async def queue(_info, kind, _input):
+        queued.append(kind)
+        return "queued"
+
+    monkeypatch.setattr(entity_tag_gate, "refuse_non_varchar", varchar)
+    monkeypatch.setattr(entity_tag_gate, "_column_domain", domain)
+    monkeypatch.setattr(
+        entity_tag_gate, "holds_right_in_domains", lambda _i, right, _d: right in held
+    )
+    monkeypatch.setattr(schema_common, "_queue_creation_request", queue)
+    model = types.SimpleNamespace(
+        tag_id="entity:party", object_type="column", table_id=7, column_name="email"
+    )
+    return await entity_tag_gate.assign_gate(None, None, model, None), queued  # type: ignore[arg-type]
+
+
+async def test_the_declare_right_applies_the_tag_now(monkeypatch):
+    answer, queued = await _gate(monkeypatch, {"create_relationship"})
+    assert answer is None and queued == []
+
+
+async def test_the_tag_right_alone_raises_a_request_to_the_columns_stewards(monkeypatch):
+    answer, queued = await _gate(monkeypatch, {"table_registration"})
+    assert answer == "queued" and queued == ["entity_tag"]
+
+
+async def test_neither_tag_right_cannot_raise_a_request(monkeypatch):
+    # REQ-2281 (amended 2026-11-30): no entity-tag request without a tag right on the column.
+    answer, queued = await _gate(monkeypatch, set())
+    assert queued == []
+    assert answer.success is False
+    assert answer.code == "entity.tag_request_needs_tag_right"

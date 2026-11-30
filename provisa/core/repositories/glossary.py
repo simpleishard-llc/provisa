@@ -1363,10 +1363,29 @@ async def upsert_declared_term(
     return term_id
 
 
+class TermIsEntity(ValueError):
+    """A rename of a term that is an entity (REQ-2281, amended 2026-11-30): the entity shares the
+    term's name, which is the value of every column tag declaring it a source."""
+
+    code = "glossary.term_is_entity"
+
+    def __init__(self, term: str, entity: str) -> None:
+        super().__init__(f"Term {term!r} is the entity {entity!r}, whose name it keeps")
+        self.term = term
+        self.entity = entity
+
+
 async def rename_term(conn: "Connection", term_id: int, new_name: str) -> bool:
     new_name = new_name.strip().lower()  # REQ-1844: every term name in this catalog is lowercase
     if not new_name:
         raise ValueError("term name is required")
+    from provisa.core.schema_org import entities
+
+    entity = (
+        await conn.execute_core(select(entities.c.name).where(entities.c.term_id == term_id))
+    ).fetchone()
+    if entity is not None and entity.name != new_name:
+        raise TermIsEntity(await term_name(conn, term_id), entity.name)
     # REQ-1591: refused only when a term of the new name already belongs to one of its domains.
     scope = (await term_domains(conn)).get(term_id, set())
     await refuse_name_taken(conn, new_name, scope, other_than=term_id)

@@ -277,3 +277,18 @@ async def test_a_fuzzy_threshold_outside_zero_and_one_is_refused(control_plane):
             with pytest.raises(EntityRefused) as refused:
                 await store.create_entity(conn, term_id, fuzzy_threshold=bad, by="steward")
             assert refused.value.code == "entity.bad_fuzzy_threshold"
+
+
+@pytest.mark.asyncio
+async def test_a_term_that_is_an_entity_cannot_be_renamed(control_plane):
+    # REQ-2281 (amended 2026-11-30): the refusal names the entity.
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        await store.create_entity(conn, term_id, by="steward")
+        with pytest.raises(glossary_repo.TermIsEntity) as refused:
+            await glossary_repo.rename_term(conn, term_id, "counterparty")
+        assert refused.value.code == "glossary.term_is_entity"
+        assert refused.value.entity == "party"
+        assert "party" in str(refused.value)
+        other = await _term(conn, "vessel")
+        assert await glossary_repo.rename_term(conn, other, "ship") is True
