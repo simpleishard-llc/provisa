@@ -539,7 +539,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map(
             "capabilities",
             note="by table: {filterable: [columns], top, skip}; seeded from $metadata's "
-            "Capabilities annotations when the source is saved",
+            "Capabilities annotations (V4) or SAP annotations (V2) when the source is saved",
         ),
         _map(
             "max_pages",

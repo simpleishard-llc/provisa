@@ -163,7 +163,7 @@ def offered(meta: Metadata, resource: list[str], query: str, uri: str) -> tuple[
 
 async def interpret(uri: str, fetch: Fetch) -> Interpreted:
     """The tables ``uri`` offers, its service root found by reading ``$metadata`` (see the
-    module's docstring); refused by name when no prefix of it is an OData V4 service."""
+    module's docstring); refused by name when no prefix of it is an OData V2 or V4 service."""
     parts = urlsplit(uri.strip())
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise UriRefused(f"{uri}: an OData URI is an http or https URL")

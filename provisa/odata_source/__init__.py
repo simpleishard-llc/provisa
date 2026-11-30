@@ -10,5 +10,6 @@
 # permission from the copyright holder.
 
 """The generic OData source (REQ-2192), a built-in code source (REQ-2267): a URI interpreter over
-the service's $metadata (:mod:`.metadata`, :mod:`.uri`), reads with filters and paging
-(:mod:`.reader`), and the code source that serves them (:mod:`.code_source`). OData V4 first."""
+the service's $metadata (:mod:`.metadata`, V2's :mod:`.metadata_v2`, :mod:`.uri`), reads with
+filters and paging (:mod:`.reader`), and the code source that serves them (:mod:`.code_source`).
+OData V4 and V2."""

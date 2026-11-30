@@ -9,16 +9,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An OData V4 service's $metadata (CSDL XML), read as the catalog the URI interpreter offers
-from (REQ-2192).
+"""An OData service's $metadata (CSDL XML), read as the catalog the URI interpreter offers
+from (REQ-2192). A V4 document is read here; a V2 document (EDMX 1.0) by
+provisa/odata_source/metadata_v2.py into the same catalog.
 
 What is read: each entity type's properties with their Edm types and nullability, its key, its
 navigation properties with their referential constraints and partners; each entity set with its
 entity type and navigation property bindings; and the Capabilities vocabulary
 (Org.OData.Capabilities.V1) a capability setting starts from -- FilterRestrictions (Filterable,
 NonFilterableProperties), TopSupported and SkipSupported -- annotated inline on an entity set or
-the container, or in an Annotations element targeting one. A document of another OData version is
-refused by name (V2 is a later job); so is one that is not CSDL.
+the container, or in an Annotations element targeting one. A document of an OData version
+neither reader serves (V3) is refused by name; so is one that is not CSDL.
 """
 
 # Requirements: REQ-2192
@@ -96,12 +97,17 @@ class EntitySet:
 
 @dataclass(frozen=True)
 class Metadata:
-    version: str
+    version: str  # V4: the Edmx Version (4.0, 4.01); V2: the DataServiceVersion (1.0, 2.0)
     container: str  # qualified: Namespace.Name
     entity_types: dict[str, EntityType]
     entity_sets: dict[str, EntitySet]
     #: Each schema alias -> its namespace.
     aliases: dict[str, str]
+
+    @property
+    def v2(self) -> bool:
+        """Whether the service speaks OData V2 (its requests and responses differ from V4's)."""
+        return self.version not in V4_VERSIONS
 
     def qualified(self, name: str) -> str:
         """``name`` with an alias prefix replaced by the namespace it stands for."""
@@ -130,7 +136,7 @@ def _q(ns: str, tag: str) -> str:
     return f"{{{ns}}}{tag}"
 
 
-def _attr(node: Any, name: str) -> str:  # an Element
+def attr(node: Any, name: str) -> str:  # an Element
     """An attribute CSDL requires of ``node``; refused by name when it is missing."""
     found = node.get(name)
     if found is None:
@@ -156,24 +162,24 @@ def _collection_type(text: str) -> tuple[bool, str]:
 def _entity_type(namespace: str, node) -> EntityType:  # an Element
     key_node = node.find(_q(EDM, "Key"))
     key = (
-        tuple(_attr(r, "Name") for r in key_node.findall(_q(EDM, "PropertyRef")))
+        tuple(attr(r, "Name") for r in key_node.findall(_q(EDM, "PropertyRef")))
         if key_node is not None
         else ()
     )
     properties = tuple(
         # CSDL: a property is nullable unless it says Nullable="false".
-        Property(_attr(p, "Name"), _attr(p, "Type"), p.get("Nullable") != "false")
+        Property(attr(p, "Name"), attr(p, "Type"), p.get("Nullable") != "false")
         for p in node.findall(_q(EDM, "Property"))
     )
     navigation = []
     for n in node.findall(_q(EDM, "NavigationProperty")):
-        collection, target = _collection_type(_attr(n, "Type"))
+        collection, target = _collection_type(attr(n, "Type"))
         constraint = tuple(
-            (_attr(c, "Property"), _attr(c, "ReferencedProperty"))
+            (attr(c, "Property"), attr(c, "ReferencedProperty"))
             for c in n.findall(_q(EDM, "ReferentialConstraint"))
         )
         navigation.append(
-            NavigationProperty(_attr(n, "Name"), target, collection, n.get("Partner"), constraint)
+            NavigationProperty(attr(n, "Name"), target, collection, n.get("Partner"), constraint)
         )
     return EntityType(f"{namespace}.{node.get('Name')}", key, properties, tuple(navigation))
 
@@ -195,7 +201,7 @@ def _capabilities(annotations: list, aliases: dict[str, str], base: Capabilities
         "skip_supported": base.skip_supported,
     }
     for a in annotations:
-        term = _term(_attr(a, "Term"), aliases)
+        term = _term(attr(a, "Term"), aliases)
         if term == f"{CAPABILITIES}.TopSupported":
             found["top_supported"] = _bool_annotation(a)
         elif term == f"{CAPABILITIES}.SkipSupported":
@@ -205,7 +211,7 @@ def _capabilities(annotations: list, aliases: dict[str, str], base: Capabilities
             if record is None:
                 continue
             for value in record.findall(_q(EDM, "PropertyValue")):
-                prop = _attr(value, "Property")
+                prop = attr(value, "Property")
                 if prop == "Filterable":
                     found["filterable"] = _bool_annotation(value)
                 elif prop == "NonFilterableProperties":
@@ -223,42 +229,41 @@ def parse(text: str | bytes) -> Metadata:
     except ElementTree.ParseError as refused:
         raise MetadataRefused(f"$metadata is not XML: {refused}") from refused
     if root.tag == "{http://schemas.microsoft.com/ado/2007/06/edmx}Edmx":
-        raise VersionRefused(
-            f"$metadata is OData V{root.get('Version', '?')} (V2 and earlier are not served yet); "
-            "the OData source serves V4"
-        )
+        from provisa.odata_source.metadata_v2 import parse_v2
+
+        return parse_v2(root)
     if root.tag != _q(EDMX, "Edmx"):
         raise MetadataRefused(f"$metadata is not an OData CSDL document (its root is {root.tag})")
     version = root.get("Version", "")
     if version not in V4_VERSIONS:
-        raise VersionRefused(f"$metadata is OData {version!r}; the OData source serves V4")
+        raise VersionRefused(f"$metadata is OData {version!r}; the OData source serves V2 and V4")
     aliases: dict[str, str] = {}
     for include in root.iter(_q(EDMX, "Include")):
         alias = include.get("Alias")
         if alias is not None:
-            aliases[alias] = _attr(include, "Namespace")
+            aliases[alias] = attr(include, "Namespace")
     schemas = list(root.iter(_q(EDM, "Schema")))
     for schema in schemas:
         alias = schema.get("Alias")
         if alias is not None:
-            aliases[alias] = _attr(schema, "Namespace")
+            aliases[alias] = attr(schema, "Namespace")
     entity_types: dict[str, EntityType] = {}
     container_node = None
     container_ns = ""
     external: dict[str, list] = {}  # target -> its Annotation elements
     for schema in schemas:
-        namespace = _attr(schema, "Namespace")
+        namespace = attr(schema, "Namespace")
         for node in schema.findall(_q(EDM, "EntityType")):
             et = _entity_type(namespace, node)
             entity_types[et.name] = et
         for node in schema.findall(_q(EDM, "EntityContainer")):
             container_node, container_ns = node, namespace
         for group in schema.findall(_q(EDM, "Annotations")):
-            external.setdefault(_attr(group, "Target"), []).extend(
+            external.setdefault(attr(group, "Target"), []).extend(
                 group.findall(_q(EDM, "Annotation"))
             )
     # Base types: an entity type inherits its base type's key and properties.
-    entity_types = _inherited(root, entity_types, aliases)
+    entity_types = inherited(schemas, EDM, entity_types, aliases)
     if container_node is None:
         raise MetadataRefused("$metadata declares no entity container")
     container = f"{container_ns}.{container_node.get('Name')}"
@@ -278,12 +283,12 @@ def parse(text: str | bytes) -> Metadata:
     )
     entity_sets: dict[str, EntitySet] = {}
     for node in container_node.findall(_q(EDM, "EntitySet")):
-        name = _attr(node, "Name")
-        type_name = _attr(node, "EntityType")
+        name = attr(node, "Name")
+        type_name = attr(node, "EntityType")
         prefix, _, rest = type_name.rpartition(".")
         qualified = f"{aliases.get(prefix, prefix)}.{rest}"
         bindings = {
-            _attr(b, "Path"): _attr(b, "Target").rsplit("/", 1)[-1]
+            attr(b, "Path"): attr(b, "Target").rsplit("/", 1)[-1]
             for b in node.findall(_q(EDM, "NavigationPropertyBinding"))
         }
         annotations = node.findall(_q(EDM, "Annotation")) + [
@@ -295,15 +300,26 @@ def parse(text: str | bytes) -> Metadata:
     return Metadata(version, container, entity_types, entity_sets, aliases)
 
 
-def _inherited(root, entity_types: dict[str, EntityType], aliases: dict[str, str]) -> dict:
+def base_types(schemas: list, edm: str, aliases: dict[str, str]) -> dict[str, str]:
+    """Each entity type that names a base type -> that base type, qualified; ``edm`` is the
+    CSDL namespace the schemas are in."""
     base_of: dict[str, str] = {}
-    for schema in root.iter(_q(EDM, "Schema")):
-        namespace = _attr(schema, "Namespace")
-        for node in schema.findall(_q(EDM, "EntityType")):
+    for schema in schemas:
+        namespace = attr(schema, "Namespace")
+        for node in schema.findall(_q(edm, "EntityType")):
             base = node.get("BaseType")
             if base is not None:
                 prefix, _, rest = base.rpartition(".")
                 base_of[f"{namespace}.{node.get('Name')}"] = f"{aliases.get(prefix, prefix)}.{rest}"
+    return base_of
+
+
+def inherited(
+    schemas: list, edm: str, entity_types: dict[str, EntityType], aliases: dict[str, str]
+) -> dict[str, EntityType]:
+    """``entity_types`` each with its base type's key, properties and navigation properties
+    (V4 and V2 alike; ``edm`` is the CSDL namespace the schemas are in)."""
+    base_of = base_types(schemas, edm, aliases)
 
     def _resolved(name: str, seen: frozenset[str]) -> EntityType:
         et = entity_types[name]

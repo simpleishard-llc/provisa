@@ -3232,7 +3232,7 @@
         {
           "name": "capabilities",
           "at": "mappingJson",
-          "note": "by table: {filterable: [columns], top, skip}; seeded from $metadata's Capabilities annotations when the source is saved"
+          "note": "by table: {filterable: [columns], top, skip}; seeded from $metadata's Capabilities annotations (V4) or SAP annotations (V2) when the source is saved"
         },
         {
           "name": "max_pages",
