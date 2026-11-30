@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "服務 URL",
+    "uriHint": "服務根，或帶 $select 和 $filter 的實體集或路徑。",
+    "authentication": "身分驗證",
+    "authName": {
+      "none": "無",
+      "bearer": "Bearer 權杖",
+      "basic": "基本",
+      "header": "標頭中的權杖"
+    },
+    "header": "標頭名稱",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "token": "權杖",
+    "credentialHint": "指向組織密鑰的 ${secret:NAME} 參照。",
+    "maxPages": "每次讀取的最大頁數",
+    "maxPagesHint": "需要更多頁的讀取會被拒絕，絕不截斷。留空則為 100。",
+    "detect": "偵測",
+    "noTables": "按「偵測」以針對服務檢查每個表格。",
+    "filterable": "服務可篩選的欄",
+    "noPaging": "此表格沒有可用的分頁：服務不提供下一頁連結，亦不同時支援 $top 和 $skip。",
+    "checkName": {
+      "filter": "{{column}} 上的 $filter",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "下一頁連結"
+    },
+    "checkPassed": "{{check}}：通過",
+    "checkFailed": "{{check}}：未通過（{{reason}}）"
+  }
+}

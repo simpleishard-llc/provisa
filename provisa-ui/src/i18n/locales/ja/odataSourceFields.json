@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "サービス URL",
+    "uriHint": "サービスルート、またはエンティティセットやパス（$select と $filter 付き）。",
+    "authentication": "認証",
+    "authName": {
+      "none": "なし",
+      "bearer": "Bearer トークン",
+      "basic": "Basic",
+      "header": "ヘッダー内のトークン"
+    },
+    "header": "ヘッダー名",
+    "username": "ユーザー名",
+    "password": "パスワード",
+    "token": "トークン",
+    "credentialHint": "組織のシークレットへの ${secret:NAME} 参照。",
+    "maxPages": "1 回の読み取りの最大ページ数",
+    "maxPagesHint": "それ以上必要な読み取りは拒否され、切り詰められることはありません。空欄の場合は 100。",
+    "detect": "検出",
+    "noTables": "検出を押すと、各テーブルをサービスに対して確認します。",
+    "filterable": "サービスがフィルターする列",
+    "noPaging": "このテーブルには有効なページングがありません。サービスは次ページのリンクを返さず、$top と $skip の両方を受け付けません。",
+    "checkName": {
+      "filter": "{{column}} の $filter",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "次ページのリンク"
+    },
+    "checkPassed": "{{check}}: 合格",
+    "checkFailed": "{{check}}: 不合格（{{reason}}）"
+  }
+}
