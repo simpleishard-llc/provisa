@@ -145,8 +145,52 @@ async def _execute_cypher(
         ]
     )
     assembled = assemble_rows(rows, graph_vars)
+    # REQ-2171: a number-declared property (money) of a returned node or relationship is its
+    # number too, typed by the label's registered column (the model the node was built from).
+    numbered = _number_properties(label_map, ctx)
+    assembled = [_number_graph_values(r, numbered) for r in assembled]
     columns = list(rows[0].keys()) if rows else []
     return {"columns": columns, "rows": [to_serializable(r) for r in assembled]}
+
+
+def _number_properties(label_map: Any, ctx: Any) -> dict[str, frozenset[str]]:  # REQ-2171
+    """Each node label's properties whose registered column is declared a number (money, an
+    unsized numeric: ``ctx.number_columns``), by the label a returned node carries."""
+    return {
+        nm.label: frozenset(
+            prop
+            for prop, phys in nm.physical_properties.items()
+            if (nm.table_id, phys.lower()) in ctx.number_columns
+        )
+        for nm in label_map.nodes.values()
+    }
+
+
+def _number_graph_values(value: Any, numbered: dict[str, frozenset[str]]) -> Any:  # REQ-2171
+    """``value`` with every Node's and Edge's number-declared property written as its number,
+    through nested rows, lists, paths and an edge's end nodes."""
+    from provisa.executor.serialize import number_value
+    from provisa.gql.assembler import Edge, Node, Path
+
+    if isinstance(value, Node):
+        if not value.properties:  # an end stub of an edge's id: no registered label to read
+            return value
+        for prop in numbered[value.label].intersection(value.properties):
+            value.properties[prop] = number_value(value.properties[prop], prop)
+        return value
+    if isinstance(value, Edge):
+        _number_graph_values(value.start_node, numbered)
+        _number_graph_values(value.end_node, numbered)
+        return value
+    if isinstance(value, Path):
+        for element in (*value.nodes, *value.edges):
+            _number_graph_values(element, numbered)
+        return value
+    if isinstance(value, dict):
+        return {k: _number_graph_values(v, numbered) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_number_graph_values(v, numbered) for v in value]
+    return value
 
 
 async def _compile_and_execute_graphql(
