@@ -158,13 +158,11 @@ def test_the_patched_builds_cover_every_mirrored_platform_and_the_mirror_waits_f
     assert build["strategy"]["matrix"]["extension"] == _patched().patched_names()
     assert build["if"] == "inputs.patched_extensions"
     assert jobs["patched-release"]["needs"] == "patched-build"
-    assert jobs["mirror"]["needs"] == "patched-release"
+    # Publishing is patched-publish's (test_duckdb_ext_workflow.py holds its ensure-release call).
+    assert jobs["patched-publish"]["needs"] == "patched-release"
+    assert jobs["mirror"]["needs"] == "patched-publish"
     steps = {s.get("name"): s for s in build["steps"]}
     assert "git apply" in steps["Apply the patches"]["run"]
-    release = {s.get("name"): s for s in jobs["patched-release"]["steps"]}[
-        "Publish each as the release its pin names"
-    ]["run"]
-    assert "already published" in release and "--latest=false" in release
 
 
 def test_the_release_tag_is_the_same_for_lf_and_crlf_checkouts(tmp_path):
@@ -179,9 +177,10 @@ def test_the_release_tag_is_the_same_for_lf_and_crlf_checkouts(tmp_path):
 
 
 def test_the_published_postgres_scanner_release_tag_is_unchanged():
-    # build-duckdb-extensions.yml run 46241528052 published this tag; the digest must keep naming it.
+    # The tag of the pin with upstream's PR 676 backported (0001-upstream-pr-676-copy-locking.patch);
+    # build-duckdb-extensions.yml publishes it, and the digest must keep naming it.
     assert _patched().load_pin("postgres_scanner").release_tag() == (
-        "duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-9cb2071cc274"
+        "duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-584487e248fd"
     )
 
 
