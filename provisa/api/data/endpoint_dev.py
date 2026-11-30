@@ -836,7 +836,8 @@ async def _run_table_selection(
             "reply with ONLY a comma-separated list of the table names (without domain prefix) that are "
             "needed to answer the question. No explanation. No punctuation other than commas."
         ),
-        max_tokens=256,
+        # Room for the names of every table of a large schema (about 4 tokens a name).
+        max_tokens=1024,
     )
     selected_raw = [t.strip().split(".")[-1] for t in pass1_text.split(",") if t.strip()]
     selected_types: set[str] = {
