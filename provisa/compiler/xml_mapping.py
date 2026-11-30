@@ -49,6 +49,7 @@ NAMESPACE_XSI = "http://www.w3.org/2001/XMLSchema-instance"
 _BOOL, _BYTEA, _TEXT, _INT2, _INT4, _INT8, _FLOAT4, _FLOAT8 = 16, 17, 25, 21, 23, 20, 700, 701
 _BPCHAR, _VARCHAR, _DATE, _TIME, _TIMETZ = 1042, 1043, 1082, 1083, 1266
 _TIMESTAMP, _TIMESTAMPTZ, _NUMERIC, _XML = 1114, 1184, 1700, 142
+_MONEY = 790
 
 #: The names map_sql_type_to_xml_name has for a type of no typmod.
 _XML_TYPE_NAMES = {
@@ -83,6 +84,8 @@ class Column:
     name: str
     oid: int
     text: Callable[[Any], str]
+    # The writer of an array column's element text, where the element has a rule of its own (money).
+    element_text: Callable[[Any], str] | None = None
 
 
 class Reads(Protocol):
@@ -132,7 +135,14 @@ def _timestamp(value: datetime.datetime) -> str:
 def _value(value: Any, column: Column) -> str:  # noqa: PLR0911 -- one return per kind of value
     """map_sql_value_to_xml_value."""
     if isinstance(value, (list, tuple)):
-        return "".join(f"<element>{_element(item)}</element>" for item in value if item is not None)
+        element = (
+            Column(column.name, _MONEY, column.element_text)
+            if column.element_text is not None
+            else None
+        )
+        return "".join(
+            f"<element>{_element(item, element)}</element>" for item in value if item is not None
+        )
     if column.oid == _XML:
         return xml_out(str(value))
     return _element(value, column)

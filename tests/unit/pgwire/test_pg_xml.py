@@ -877,6 +877,23 @@ def test_a_money_column_is_written_as_cash_out_writes_it():
     ]
 
 
+def test_a_money_array_column_writes_each_element_as_cash_out_writes_it():
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire.server import ProvisaQueryResult, _SessionReads
+
+    stream = QueryResult(
+        rows=[(1, [Decimal("12.34"), Decimal("1000.00")])],
+        column_names=["id", "m"],
+        column_types=["integer", "money[]"],
+    )
+    result = ProvisaQueryResult(stream, "SELECT id, m FROM t")
+    reads = _SessionReads(_OneResult(result))  # type: ignore[arg-type]
+    document = xml_mapping._query_to_xml(reads, "SELECT id, m FROM t", True, True, "")
+    assert [line for line in document.split("\n") if "<m>" in line] == [
+        "  <m><element>$12.34</element><element>$1,000.00</element></m>",
+    ]
+
+
 class _WithProvisasOwnDomains(_FixtureReads):
     """The fixture, with the domains Provisa keeps for itself listed beside its schemas."""
 
