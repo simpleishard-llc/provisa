@@ -660,6 +660,32 @@ render_control_plane_compose() {
     || { echo "write_control_plane_compose wrote no services" >&2; exit 1; }
 }
 
+# REQ-2006: after a reboot every service comes back by itself. provisa.service is a oneshot whose
+# start a boot can fail (docker not yet serving, a compose error, its timeout); its restart policy is
+# a drop-in first-launch.sh writes (write_unit_restart), and first-launch runs once, at a node's
+# first boot. So, as the control-plane compose is, it is rendered from first-launch's own function
+# and pushed when the node's differs. A daemon-reload is enough: the policy applies to the next
+# failed start, and the stack running now is left alone.
+UNIT_RESTART="/etc/systemd/system/provisa.service.d/restart.conf"
+
+push_unit_restart() {
+  local fn want have
+  fn="$(awk '/^write_unit_restart\(\) \{$/{f=1} f; f&&/^}$/{exit}' \
+    "$REPO/packaging/linux/first-launch.sh")"
+  grep -q 'restart.conf' <<<"$fn" \
+    || { echo "cannot extract write_unit_restart from first-launch.sh" >&2; exit 1; }
+  (eval "$fn"; write_unit_restart "$STAGE/unit")
+  want="$(shasum -a 256 "$STAGE/unit/restart.conf" | cut -d' ' -f1)"
+  have="$(ssh_node "sudo shasum -a 256 $UNIT_RESTART 2>/dev/null" | tr -d '\r' | cut -d' ' -f1)" || have=""
+  if [ "$want" = "$have" ]; then
+    echo "== provisa.service restart policy: up to date ($NODE)"
+    return
+  fi
+  scp_node "$STAGE/unit/restart.conf" /tmp/provisa-restart.conf
+  ssh_node "sudo install -d $(dirname "$UNIT_RESTART") && sudo install -m 644 /tmp/provisa-restart.conf $UNIT_RESTART && sudo systemctl daemon-reload"
+  echo "== provisa.service restart policy: installed ($NODE)"
+}
+
 # The variables a compose file requires (${NAME:?...}) that $2 did not already require and that
 # the node's environment ($3: one name per line, each set to a non-empty value) does not set.
 # What the installed file requires is already satisfied however the launcher satisfies it (the
@@ -1044,7 +1070,7 @@ deploy_sandbox_vm() {
       - ${OVERLAY_DIR}/config:/app/config
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps"
-  push_demo_stores; push_demo_stores_env; push_compose; push_overlay
+  push_unit_restart; push_demo_stores; push_demo_stores_env; push_compose; push_overlay
   # What this deploy built: the api arm has no configs, the cfg arm no package.
   [ -f "$STAGE/api.tgz" ] && { push_api; push_plugins; push_deps; }
   [ -f "$STAGE/cfg.tgz" ] && push_cfg
@@ -1072,13 +1098,13 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; push_overlay; build_ui; push_ui; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_api; build_deps; push_store_env; push_app; push_cp_compose; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_api; push_plugins; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_api; build_deps; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_api; push_plugins; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_cfg; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_cfg; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1090,6 +1116,6 @@ case "$TARGET" in
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
 esac
 echo "== deployed $TARGET"

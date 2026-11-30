@@ -938,7 +938,8 @@ def test_an_older_version_never_brought_up_has_its_bundle_deleted_and_the_served
     tmp_path,
 ):
     """A bundle directory is deleted with its version, whether or not its stores were ever up:
-    reviews held six versions on cloud-dev's sandbox VM. The pulled, ready and in-use ones stay."""
+    reviews held six versions on cloud-dev's sandbox VM. The pulled, ready and in-use ones stay.
+    One never up is discarded first: any container its failed run left goes with it (REQ-2006)."""
     bundles = tmp_path / "bundles" / "weblogs"
     for old in ("202601010000-never01", "202601020000-inuse02"):
         (bundles / old).mkdir(parents=True)
@@ -947,6 +948,7 @@ def test_an_older_version_never_brought_up_has_its_bundle_deleted_and_the_served
     assert asked == [
         f"up weblogs {_VERSION} {demo / _VERSION}",
         f"check weblogs {_VERSION} {demo / _VERSION}",
+        "discard weblogs 202601010000-never01",
     ]
     assert not (demo / "202601010000-never01").exists()
     assert (demo / "202601020000-inuse02").is_dir()
@@ -962,7 +964,8 @@ def test_a_demo_not_asked_for_keeps_only_the_versions_read(tmp_path):
         (bundles / old).mkdir(parents=True)
     run, demo, asked = _sync(tmp_path, in_use="202601020000-inuse02")
     assert run.returncode == 0, run.stderr
-    assert asked == []
+    # Nothing started: the version never up is only discarded, with whatever its run left.
+    assert asked == ["discard weblogs 202601010000-never01"]
     assert not (demo / "202601010000-never01").exists()
     assert (demo / "202601020000-inuse02").is_dir()
     assert (demo / _VERSION).is_dir()

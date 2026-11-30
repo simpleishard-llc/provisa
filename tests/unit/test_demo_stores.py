@@ -579,6 +579,7 @@ def test_a_version_brought_up_says_where_each_store_is_and_the_names_of_its_shar
             "ps -q neo4j": "neocid",
             "port neo4j 7474": "127.0.0.1:42000",
             " ps -q": "neocid",
+            "ps -a -q neo4j": "neocid",
         }
     )
     found = _demo(monkeypatch, tmp_path, runner, _REVIEWS).up()
@@ -606,8 +607,13 @@ def test_an_own_store_that_never_turns_healthy_has_its_volumes_recreated_once(
     monkeypatch, tmp_path
 ):
     runner = FakeRunner(
-        {"shobj_description": "1", " ps -q": "cid", " port ": "127.0.0.1:42000"},
-        fail={"--no-deps neo4j"},
+        {
+            "shobj_description": "1",
+            " ps -q": "cid",
+            "ps -a -q neo4j": "cid",
+            " port ": "127.0.0.1:42000",
+        },
+        fail={"up -d --wait --no-deps neo4j"},
     )
     _demo(monkeypatch, tmp_path, runner, _REVIEWS).up()
     own = [
@@ -615,9 +621,12 @@ def test_an_own_store_that_never_turns_healthy_has_its_volumes_recreated_once(
         for line in runner.lines()
         if "provisa-demo-reviews-v1" in line and (" up " in line or " down " in line)
     ]
+    # Created again after its volumes go, and its restart policy cleared before each start.
     assert [line.split(" -f ")[1].split(" ", 1)[1].split(" --no-deps")[0] for line in own] == [
+        "up --no-start",
         "up -d --wait",
         "down -v --remove-orphans",
+        "up --no-start",
         "up -d --wait",
     ]
 
@@ -811,7 +820,12 @@ def test_a_postgres_with_pgvector_is_the_demos_own_and_names_its_data_unsuffixed
     """No shared instance has pgvector: such a store runs as the demo's own, its database under
     its own name, so the suffix its config names its data with is empty (cloudpolicy)."""
     runner = FakeRunner(
-        {"ps -q postgres": "pgcid", "port postgres 5432": "127.0.0.1:43000", " ps -q": "pgcid"}
+        {
+            "ps -q postgres": "pgcid",
+            "port postgres 5432": "127.0.0.1:43000",
+            " ps -q": "pgcid",
+            "ps -a -q postgres": "pgcid",
+        }
     )
     found = _demo(monkeypatch, tmp_path, runner, _PGVECTOR).up()
     assert found == {
@@ -838,7 +852,14 @@ def _published_run_files() -> list[Path]:
 def test_a_version_reads_its_stores_without_interpolating_the_file(monkeypatch, tmp_path):
     """The run file names its data by the <STEM>_NS this reading sets; reading it must not need
     them (visitor walk 39480892669: STREAMING_KAFKA_NS required and unset at `compose config`)."""
-    runner = FakeRunner({"ps -q kafka": "kcid", "ps -q producer": "pcid", " ps -q": "pcid"})
+    runner = FakeRunner(
+        {
+            "ps -q kafka": "kcid",
+            "ps -q producer": "pcid",
+            " ps -q": "pcid",
+            "ps -a -q producer": "pcid",
+        }
+    )
     _demo(monkeypatch, tmp_path, runner, _STREAMING).up()
     [config] = [line for line in runner.lines() if " config " in line]
     assert "--no-interpolate" in config
@@ -848,7 +869,12 @@ def test_a_store_the_demo_runs_itself_has_its_names_set_before_its_first_start(
     monkeypatch, tmp_path
 ):
     runner = FakeRunner(
-        {"ps -q postgres": "pgcid", "port postgres 5432": "127.0.0.1:43000", " ps -q": "pgcid"}
+        {
+            "ps -q postgres": "pgcid",
+            "port postgres 5432": "127.0.0.1:43000",
+            " ps -q": "pgcid",
+            "ps -a -q postgres": "pgcid",
+        }
     )
     _demo(monkeypatch, tmp_path, runner, _PGVECTOR).up()
     first_up = next(line for line in runner.lines() if " up -d" in line)
@@ -1009,3 +1035,137 @@ def test_a_shared_store_is_healthy_only_once_its_real_server_answers_on_its_addr
     assert test[0] == "CMD-SHELL", test
     address = "\"$$(hostname -i | cut -d' ' -f1)\""
     assert f"-h {address}" in test[1] or f"--host {address}" in test[1], test
+
+
+# -- after a reboot (REQ-2006, amended 2026-11-30) --------------------------------------------------
+
+
+class _TimedRunner(FakeRunner):
+    """A FakeRunner taking the probe's timeout, as Runner.run does."""
+
+    def run(self, cmd, *, stdin=None, timeout=None):
+        return super().run(cmd, stdin=stdin)
+
+
+def test_a_versions_own_services_lose_their_restart_policy_before_they_first_start(
+    monkeypatch, tmp_path
+):
+    """A run file's ``unless-stopped`` was cleared only once the start had succeeded: a container
+    whose start failed kept it, and docker brought it back at every boot of the node, outside any
+    run of the sync -- a superseded version's producers among them."""
+    runner = FakeRunner(
+        {
+            "shobj_description": "1",
+            "ps -a -q neo4j": "neocid",
+            " ps -q": "neocid",
+            " port ": "127.0.0.1:42000",
+        },
+    )
+    runner.fail["up -d --wait --no-deps neo4j"] = 2
+    with pytest.raises(ds.StoreError):
+        _demo(monkeypatch, tmp_path, runner, _REVIEWS).up()
+    lines = runner.lines()
+    starts = [i for i, line in enumerate(lines) if "up -d --wait --no-deps neo4j" in line]
+    cleared = [i for i, line in enumerate(lines) if line == "docker update --restart no neocid"]
+    assert len(starts) == 2 and len(cleared) == 2
+    # Each start, the first and the one after its volumes were recreated, follows its clearing.
+    assert cleared[0] < starts[0] < cleared[1] < starts[1]
+
+
+def test_a_producer_recreated_after_a_failed_start_joins_the_shared_network_before_it_starts(
+    monkeypatch, tmp_path
+):
+    """The retry after a failed start recreated the producer and started it on its own network
+    alone, where it cannot resolve "kafka"."""
+    runner = FakeRunner(
+        {"ps -q kafka": "kcid", "ps -a -q producer": "pcid", " ps -q": "pcid"},
+        fail={"up -d --wait --no-deps producer": 1},
+    )
+    _demo(monkeypatch, tmp_path, runner, _STREAMING).up()
+    lines = runner.lines()
+    down = next(i for i, line in enumerate(lines) if "down -v --remove-orphans" in line)
+    joined = [
+        i
+        for i, line in enumerate(lines)
+        if "network connect provisa-demo-stores-t_default pcid" in line
+    ]
+    started = [i for i, line in enumerate(lines) if "up -d --wait --no-deps producer" in line]
+    assert joined[-1] > down
+    assert down < joined[-1] < started[-1]
+
+
+def test_compose_creating_none_of_a_versions_own_services_is_refused_by_name(monkeypatch, tmp_path):
+    runner = FakeRunner()
+    with pytest.raises(ds.StoreError, match="created none of postgres"):
+        _demo(monkeypatch, tmp_path, runner, _PGVECTOR).up()
+
+
+_LEADERLESS_DESCRIBE = "Topic: clicks_streaming_x\tPartition: 0\tLeader: none\tReplicas: 1\tIsr: \n"
+
+
+def test_a_version_with_a_kafka_passes_its_check_once_every_partition_is_led(monkeypatch, tmp_path):
+    """The broker's healthcheck passes before every partition has a leader, after a boot as after
+    a resume: the check waits for every partition to be led and a produce acknowledged."""
+    monkeypatch.setattr(ds, "_sleep", lambda _s: None)
+    described = iter([_LEADERLESS_DESCRIBE, ""])
+
+    class _Electing(_TimedRunner):
+        def run(self, cmd, *, stdin=None, timeout=None):
+            line = " ".join(cmd)
+            if "kafka-topics" in line:
+                self.calls.append((line, None))
+                return next(described)
+            return super().run(cmd, stdin=stdin)
+
+    runner = _Electing({"ps -q kafka": "kcid"})
+    _demo(monkeypatch, tmp_path, runner, _STREAMING).check()
+    lines = runner.lines()
+    assert sum("kafka-topics" in line for line in lines) == 2
+    assert any("kafka-console-producer" in line and "kcid" in line for line in lines)
+
+
+def test_a_version_whose_kafka_never_leads_its_partitions_fails_its_check_naming_them(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(ds, "_sleep", lambda _s: None)
+    runner = _TimedRunner({"ps -q kafka": "kcid", "kafka-topics": _LEADERLESS_DESCRIBE})
+    with pytest.raises(ds.StoreError, match="clicks_streaming_x/0"):
+        _demo(monkeypatch, tmp_path, runner, _STREAMING).check()
+    assert not any("kafka-console-producer" in line for line in runner.lines())
+
+
+def test_a_version_whose_shared_kafka_is_not_running_fails_its_check(monkeypatch, tmp_path):
+    runner = _TimedRunner()
+    with pytest.raises(ds.StoreError, match="shared Kafka is not running"):
+        _demo(monkeypatch, tmp_path, runner, _STREAMING).check()
+
+
+def test_a_version_without_a_kafka_is_not_probed(monkeypatch, tmp_path):
+    runner = _TimedRunner()
+    _demo(monkeypatch, tmp_path, runner, _REVIEWS).check()
+    assert not any("kafka-topics" in line or "ps -q kafka" in line for line in runner.lines())
+
+
+def test_discarding_a_version_removes_its_own_services_and_unused_images_and_no_shared_data(
+    monkeypatch, tmp_path
+):
+    """A version that never came up (its run failed before stores.env) is discarded when it is
+    superseded, so nothing its failed run left stays on the node."""
+    monkeypatch.setenv("DEMO_STORES_KAFKA_PORT", "29092")
+    monkeypatch.setenv("DEMO_STORES_PROJECT", "provisa-demo-stores-t")
+    monkeypatch.setenv("DEMO_STORES_SHARED", "/shared.yml")
+    monkeypatch.setenv("DEMO_BUNDLES_DIR", str(tmp_path))
+    runner = FakeRunner(
+        {
+            "--status running": "postgres\nkafka\n",
+            "{{.Image}}": "provisa-demo-streaming-producer:1\n",
+        }
+    )
+    monkeypatch.setattr(ds, "Runner", lambda: runner)
+    assert ds.main(["discard", "streaming", "v1"]) == 0
+    lines = runner.lines()
+    assert "docker compose -p provisa-demo-streaming-v1 down -v --remove-orphans" in lines
+    assert lines[-1] == "docker image rm provisa-demo-streaming-producer:1"
+    assert not any(
+        "DROP" in line or "kafka-topics" in line or "--status running" in line for line in lines
+    )
