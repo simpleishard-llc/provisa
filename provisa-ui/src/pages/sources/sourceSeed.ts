@@ -28,6 +28,7 @@ import { MICROSOFT_365, m365FieldsFromMapping } from "./microsoft365";
 import { LOGS, logsFieldsFromMapping } from "./logs";
 import { COSMOSDB, cosmosFieldsFromHints } from "./cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./jdbcSource";
+import { ODATA_SOURCE, odataSeed } from "./odataSource";
 import { driveFieldsFromMapping } from "./cloudDrive";
 import { excelHintsFromMapping, withExcelHints } from "./excelHints";
 import { KAFKA, kafkaFieldsFromSource } from "./kafka";
@@ -204,6 +205,9 @@ export function seedSource(s: Source, govdataCatalog: GovdataSubjectCatalog | nu
   }
   if (s.type === JDBC_SOURCE && hintsJson) {
     authFields = jdbcSourceHints(JSON.parse(hintsJson)); // REQ-2191: its settings are its hints
+  }
+  if (s.type === ODATA_SOURCE && s.mappingJson) {
+    ({ authType, authFields } = odataSeed(s.mappingJson)); // REQ-2192
   }
   if (s.type === QDRANT) {
     authFields = qdrantFieldsFromHints(hintsJson); // REQ-1983

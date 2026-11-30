@@ -876,6 +876,15 @@ class AppState:
         self._active_runtime().stored_view_reads = value
 
     @property
+    def view_registration_failure(self) -> Exception | None:
+        """Why the last build's view registration registered nothing, or None when it ran."""
+        return self._active_runtime().view_registration_failure
+
+    @view_registration_failure.setter
+    def view_registration_failure(self, value: Exception | None) -> None:
+        self._active_runtime().view_registration_failure = value
+
+    @property
     def table_cache(self) -> dict[int, int | None]:
         """Table id → its response-cache TTL."""
         return self._active_runtime().table_cache

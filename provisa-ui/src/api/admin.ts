@@ -904,6 +904,9 @@ export interface RunProposal {
   /** REQ-1586: a junction suggestion, the junction its two ends are joined through. Null for
    *  any other pair. */
   via: { table_id: number; source_column: string; target_column: string } | null;
+  /** REQ-2192: it names its two tables and no columns (an OData navigation property with no
+   *  referential constraint): the reviewer supplies them in its edit dialog to accept it. */
+  needs_columns: boolean;
 }
 
 /** A run's report once semantics is under way or the run has ended. */
@@ -1083,7 +1086,14 @@ export function saveDiscoveryThreshold(threshold: number): Promise<{ threshold: 
  *  where a person typed one in the row's edit dialog (with the cardinality they set there); without one the server names it, telling it apart from names
  *  already held (REQ-415). */
 export interface RunDecisions {
-  accept: { id: number; name?: string; cardinality?: string }[];
+  accept: {
+    id: number;
+    name?: string;
+    cardinality?: string;
+    /** REQ-2192: the columns supplied for a proposal that names none; both or neither. */
+    source_column?: string;
+    target_column?: string;
+  }[];
   not_again: number[];
 }
 

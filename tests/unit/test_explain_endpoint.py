@@ -191,7 +191,9 @@ class TestEachLanguage:
     async def test_cypher(self, door, monkeypatch):
         from provisa.api.rest.cypher_router import PlannedRead
 
-        planned_read = AsyncMock(return_value=PlannedRead(_plan(), {}, [], False, None, None))
+        planned_read = AsyncMock(
+            return_value=PlannedRead(_plan(), {}, [], False, None, None, frozenset())
+        )
         monkeypatch.setattr("provisa.api.rest.cypher_router.planned_read", planned_read)
         response = await _explain(door, "cypher", "MATCH (o) RETURN o", arguments={"a": 1})
         _assert_explained(response, "cypher")
@@ -277,7 +279,9 @@ class TestEachLanguage:
     async def test_mcp_run_cypher(self, door, monkeypatch):
         from provisa.api.rest.cypher_router import PlannedRead
 
-        planned_read = AsyncMock(return_value=PlannedRead(_plan(), {}, [], False, None, None))
+        planned_read = AsyncMock(
+            return_value=PlannedRead(_plan(), {}, [], False, None, None, frozenset())
+        )
         monkeypatch.setattr("provisa.api.rest.cypher_router.planned_read", planned_read)
         arguments = {"cypher": "MATCH (o) RETURN o", "params": {"a": 1}}
         response = await _explain(door, "mcp", "run_cypher", arguments=arguments)

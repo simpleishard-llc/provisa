@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "候補を編集",
     "name": "リレーションシップ名",
-    "cardinality": "カーディナリティ"
+    "cardinality": "カーディナリティ",
+    "sourceColumn": "{{table}} の列",
+    "targetColumn": "結合する {{table}} の列"
   }
 }

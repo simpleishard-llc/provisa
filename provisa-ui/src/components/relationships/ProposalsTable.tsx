@@ -71,12 +71,19 @@ import { ProposalEditDialog } from "./ProposalEditDialog";
 import { candidateName, SHAPE_CODE } from "./relationship-types";
 import { RelShapeBadge } from "./RelShape";
 import type { RelationshipShape } from "../../types/admin";
-import { keyMatchOnly, scorePercent, type RunProposalsState } from "./useRunProposals";
+import {
+  keyMatchOnly,
+  readyToAccept,
+  scorePercent,
+  type RunProposalsState,
+} from "./useRunProposals";
 
 interface ProposalsTableProps {
   state: RunProposalsState;
   tableDomainById: Record<string, string>;
   tableNameById: Record<string, string>;
+  /** REQ-2192: each table's column names, offered where a proposal names no columns. */
+  tableColumnsById: Record<string, string[]>;
   /** The dialog's New run, shown after Apply in the dialog's button bar. */
   newRun: ReactNode;
 }
@@ -123,6 +130,7 @@ export function ProposalsTable({
   state,
   tableDomainById,
   tableNameById,
+  tableColumnsById,
   newRun,
 }: ProposalsTableProps) {
   const { t } = useTranslation();
@@ -131,30 +139,54 @@ export function ProposalsTable({
   const [editing, setEditing] = useState<RunProposal | null>(null);
 
   const label = (tableId: number | null, column: string | null) => {
-    if (tableId === null || column === null) return "";
+    if (tableId === null) return "";
     const domain = tableDomainById[tableId];
     const table = tableNameById[tableId] ?? String(tableId);
-    return domain ? `${domain}.${table}.${column}` : `${table}.${column}`;
+    const qualified = domain ? `${domain}.${table}` : table;
+    // REQ-2192: a proposal naming no columns shows its table until its columns are supplied.
+    return column === null ? qualified : `${qualified}.${column}`;
   };
+  const sourceLabel = (p: RunProposal) =>
+    label(p.source_table_id, p.source_column ?? state.edits.get(p.id)?.source_column ?? null);
+  const targetLabel = (p: RunProposal) =>
+    label(p.target_table_id, p.target_column ?? state.edits.get(p.id)?.target_column ?? null);
+  const ready = (p: RunProposal) => readyToAccept(p, state.edits.get(p.id));
+  // REQ-2192: the two ends whose columns the edit dialog offers for a proposal naming none.
+  const columnChoices = (p: RunProposal) =>
+    p.needs_columns && p.source_table_id !== null && p.target_table_id !== null
+      ? {
+          source: {
+            table: tableNameById[p.source_table_id],
+            columns: tableColumnsById[p.source_table_id],
+          },
+          target: {
+            table: tableNameById[p.target_table_id],
+            columns: tableColumnsById[p.target_table_id],
+          },
+        }
+      : null;
   const nameOf = (p: RunProposal) =>
     p.dimension
       ? p.dimension.name
-      : p.source_table_id === null || p.target_table_id === null || p.source_column === null
-        ? ""
-        : candidateName(
-            {
-              id: p.id,
-              source_table_id: p.source_table_id,
-              target_table_id: p.target_table_id,
-              source_column: p.source_column,
-              target_column: p.target_column ?? "",
-              cardinality: "many-to-one",
-              confidence: p.score ?? 0,
-              reasoning: "",
-              suggested_name: p.suggested_name ?? undefined,
-            },
-            tableNameById,
-          );
+      : // REQ-2192: one naming no columns takes the name its source declared it by.
+        p.needs_columns && p.suggested_name !== null
+        ? p.suggested_name
+        : p.source_table_id === null || p.target_table_id === null || p.source_column === null
+          ? ""
+          : candidateName(
+              {
+                id: p.id,
+                source_table_id: p.source_table_id,
+                target_table_id: p.target_table_id,
+                source_column: p.source_column,
+                target_column: p.target_column ?? "",
+                cardinality: "many-to-one",
+                confidence: p.score ?? 0,
+                reasoning: "",
+                suggested_name: p.suggested_name ?? undefined,
+              },
+              tableNameById,
+            );
 
   // What accepting a many-to-many row does comes first: the cell shows three lines, and the
   // dimension's name must be among them.
@@ -169,6 +201,7 @@ export function ProposalsTable({
           )
         : "",
       p.decidable && !p.acceptable ? t("proposalsTable.twoDimensions") : "",
+      p.needs_columns && !ready(p) ? t("proposalsTable.needsColumns") : "",
       p.reason === null
         ? ""
         : t(`proposalsTable.reason.${p.reason}`, {
@@ -221,13 +254,13 @@ export function ProposalsTable({
       key: "source",
       label: t("candidatesTable.colSource"),
       kind: "text",
-      cell: (p) => label(p.source_table_id, p.source_column),
+      cell: sourceLabel,
     },
     {
       key: "target",
       label: t("candidatesTable.colTarget"),
       kind: "text",
-      cell: (p) => label(p.target_table_id, p.target_column),
+      cell: targetLabel,
     },
     {
       key: "cardinality",
@@ -293,7 +326,7 @@ export function ProposalsTable({
   const listedIds = new Set(listed.map((p) => p.id));
 
   // Select-all and Accept act only on the rows the filters show.
-  const acceptable = listed.filter((p) => p.acceptable).map((p) => p.id);
+  const acceptable = listed.filter(ready).map((p) => p.id);
   // The list's own selection column is the accept box.
   const selection: ListSelection = {
     selected: new Set(acceptable.filter((id) => state.accept.has(id)).map(String)),
@@ -307,7 +340,7 @@ export function ProposalsTable({
 
   const chosen = (ids: ReadonlySet<number>) =>
     proposals.filter((p) => p.decidable && ids.has(p.id)).length;
-  const accepting = listed.filter((p) => p.acceptable && state.accept.has(p.id)).length;
+  const accepting = listed.filter((p) => ready(p) && state.accept.has(p.id)).length;
   const marking = chosen(state.notAgain);
   const applyLabel =
     accepting > 0 && marking > 0
@@ -465,7 +498,7 @@ export function ProposalsTable({
                   <ListRow
                     key={p.id}
                     testId={`proposal-${p.id}`}
-                    itemKey={p.acceptable ? p.id : undefined}
+                    itemKey={ready(p) ? p.id : undefined}
                   >
                     <Table.Td>
                       {p.decidable && (
@@ -491,10 +524,10 @@ export function ProposalsTable({
                       {p.scored === null ? "" : `${percent(p.scored)}%`}
                     </Table.Td>
                     <Table.Td>
-                      <BreakableName name={label(p.source_table_id, p.source_column)} />
+                      <BreakableName name={sourceLabel(p)} />
                     </Table.Td>
                     <Table.Td>
-                      <BreakableName name={label(p.target_table_id, p.target_column)} />
+                      <BreakableName name={targetLabel(p)} />
                     </Table.Td>
                     <Table.Td data-testid={`proposal-cardinality-${p.id}`}>
                       {state.edits.get(p.id)?.cardinality ?? p.cardinality ?? ""}
@@ -535,8 +568,15 @@ export function ProposalsTable({
           name={nameOf(editing)}
           // A junction or shared-dimension row's cardinality is fixed by what accepting makes.
           cardinality={editing.via || editing.dimension ? null : editing.cardinality}
+          columns={columnChoices(editing)}
           edit={state.edits.get(editing.id)}
-          onSave={(edit) => state.setEdit(editing.id, edit)}
+          onSave={(edit) => {
+            state.setEdit(editing.id, edit);
+            // REQ-2192: a row naming no columns is ticked once its columns are supplied.
+            if (editing.needs_columns && edit?.source_column && !state.accept.has(editing.id)) {
+              state.toggleAccept(editing.id);
+            }
+          }}
           onClose={() => setEditing(null)}
         />
       )}

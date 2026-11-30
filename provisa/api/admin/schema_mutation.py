@@ -31,6 +31,10 @@ from provisa.api.admin.jdbc_source_admin import (
     JdbcSourceDetectInput,
     JdbcSourceDetectionType,
 )
+from provisa.api.admin.odata_source_admin import (
+    ODataSourceDetectInput,
+    ODataSourceDetectionType,
+)
 import strawberry
 from sqlalchemy import select, update
 from strawberry.types.info import Info as StrawberryInfo
@@ -3073,6 +3077,19 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         require_capability(info, "source_registration")
         return await detect(input, state.federation_engine)
+
+    @strawberry.mutation
+    async def detect_odata_source(
+        self, info: StrawberryInfo, input: ODataSourceDetectInput
+    ) -> ODataSourceDetectionType:  # REQ-2192
+        """Detect, from an OData source's form: small real requests per table against the
+        service the form's URI names, ticking what passed and saying why the rest failed.
+        Nothing is saved."""
+        from provisa.api.admin.capabilities import require_capability
+        from provisa.api.admin.odata_source_admin import detect
+
+        require_capability(info, "source_registration")
+        return await detect(input)
 
     @strawberry.mutation
     async def set_servicenow_api(

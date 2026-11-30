@@ -68,6 +68,7 @@
     "keyMatchOnly": "Scored by its key match alone, so it does not start ticked.",
     "hiddenByFilter_one": "{{count}} row is hidden by the filter.",
     "hiddenByFilter_other": "{{count}} rows are hidden by the filter.",
-    "editAria": "Edit {{name}}"
+    "editAria": "Edit {{name}}",
+    "needsColumns": "Its source names no columns: choose them in Edit to accept it."
   }
 }

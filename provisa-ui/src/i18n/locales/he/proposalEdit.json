@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "עריכת מועמד",
     "name": "שם הקשר",
-    "cardinality": "קרדינליות"
+    "cardinality": "קרדינליות",
+    "sourceColumn": "עמודה של {{table}}",
+    "targetColumn": "העמודה של {{table}} שאליה היא מצטרפת"
   }
 }

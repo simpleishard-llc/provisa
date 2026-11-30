@@ -214,6 +214,7 @@ restart() {
 # (deploy_deps.RECORD_PATH), so a node is rebuilt only when the set changed since its last install.
 DEPS_RECORD=/etc/provisa-deps.sha256
 DEPS_DIR=/tmp/provisa-deps
+DEPS_BUILD_LOG=/tmp/provisa-deps-build.log
 # first-launch.sh (load_images) reloads every image from the tarballs staged here on every boot,
 # and the GCE startup-script runs it on every instance start: a rebuilt image is saved over its
 # tarball, or the node's next wake would bring back the image without the set.
@@ -241,7 +242,16 @@ push_deps() {
   action="$(python3 "$REPO/scripts/deploy_deps.py" plan "$DEPS_WANT" "$have")"
   if [ "$action" = install ]; then
     echo "== dependencies on $NODE: installing the set into $image"
-    ssh_node "sudo docker build --quiet --build-arg BASE=$image -t $image $DEPS_DIR >/dev/null"
+    # The layer stages the DuckDB extensions with the pushed code (push_api ran first), not the
+    # image's: deploy_deps.layer_dockerfile.
+    ssh_node "sudo cp -r $OVERLAY_DIR/provisa $DEPS_DIR/provisa"
+    # The build's whole output goes to a log on the node, and its tail is printed when the build
+    # fails: a --quiet build failed on 2026-11-30 naming only its RUN line, not the command in it
+    # that exited.
+    ssh_node "sudo docker build --progress=plain --build-arg BASE=$image -t $image $DEPS_DIR > $DEPS_BUILD_LOG 2>&1" \
+      || { ssh_node "sudo tail -n 80 $DEPS_BUILD_LOG" >&2
+           echo "dependencies on $NODE: the layer build failed (the last lines of $DEPS_BUILD_LOG above)" >&2
+           exit 1; }
     ssh_node "sudo test -f $IMAGE_TARBALL" \
       || { echo "dependencies on $NODE: no $IMAGE_TARBALL to save the rebuilt image over" >&2; exit 1; }
     ssh_node "sudo sh -c 'docker save $image | gzip > $IMAGE_TARBALL.new && mv $IMAGE_TARBALL.new $IMAGE_TARBALL'"
@@ -260,6 +270,10 @@ verify_deps() {
     || { echo "dependencies on $NODE: $1 does not hold the release's set" >&2; exit 1; }
   ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -c 'import provisa.api.app'" \
     || { echo "dependencies on $NODE: provisa.api.app does not import on $1" >&2; exit 1; }
+  # Every DuckDB extension the pushed code loads, from the image's staged directory: one staged for
+  # another provisa-duckdb-ext release refused LOAD postgres FROM provisa at every boot (2026-11-30).
+  ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -m provisa.federation.duckdb_extensions" \
+    || { echo "dependencies on $NODE: $1 does not hold the DuckDB extensions the code loads" >&2; exit 1; }
 }
 
 # The telemetry tier the ops reports read. `traces`, `queries`, `metrics` and `logs` are views over

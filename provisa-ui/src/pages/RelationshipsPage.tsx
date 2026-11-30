@@ -178,6 +178,10 @@ export function RelationshipsPage() {
   const loading = relsLoading || tablesLoading;
 
   const tableNameById = Object.fromEntries(tables.map((t) => [t.id, t.tableName]));
+  // REQ-2192: the columns a discovery proposal naming none is completed from.
+  const tableColumnsById = Object.fromEntries(
+    tables.map((t) => [t.id, t.columns.map((c) => c.columnName)]),
+  );
   // The name a relationship's save takes for each table (relationship-types.tableRef).
   const tableRefById: Record<number, string> = Object.fromEntries(
     tables.map((t) => [t.id, tableRef(t)]),
@@ -835,7 +839,7 @@ export function RelationshipsPage() {
         discovery={discovery}
         tables={tables}
         defaultDomains={domainsEnabled ? [...checkedDomains] : []}
-        suggestions={{ tableDomainById, tableNameById, onApplied: handleApplied }}
+        suggestions={{ tableDomainById, tableNameById, tableColumnsById, onApplied: handleApplied }}
       />
       {discoverMsg && (
         <Text c="var(--approve)" mb="md" fz="0.875rem" data-testid="rels-discover-msg">

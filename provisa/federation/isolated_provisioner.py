@@ -45,6 +45,17 @@ log = logging.getLogger(__name__)
 # transport; Docker requires a Host header, and "docker" is the conventional placeholder.
 _DOCKER_BASE = "http://docker/v1.43"
 
+# REQ-1459: the published engine recovery target without the Pro add-on ("about 5 minutes ... a cold
+# pod"), in seconds. It is the bound a dedicated coordinator gets to become ready.
+ENGINE_COLD_RECOVERY_TARGET_SECONDS = 300
+
+
+def engine_ready_timeout() -> float:
+    return float(
+        os.environ.get("PROVISA_ISOLATED_ENGINE_READY_TIMEOUT", ENGINE_COLD_RECOVERY_TARGET_SECONDS)
+    )
+
+
 _CONFIG_PROPERTIES = """coordinator=true
 node-scheduler.include-coordinator=true
 http-server.http.port={port}
@@ -297,9 +308,7 @@ async def provision_isolated_engine(org_id: str, wait: bool = True, size: Any = 
         if started.status_code != 304:
             started.raise_for_status()
     if wait:
-        await _wait_until_ready(
-            host, port, float(os.environ.get("PROVISA_ISOLATED_ENGINE_READY_TIMEOUT", "300"))
-        )
+        await _wait_until_ready(host, port, engine_ready_timeout())
     return {"container": name, "host": host, "port": port}
 
 

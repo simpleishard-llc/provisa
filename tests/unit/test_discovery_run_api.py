@@ -3176,3 +3176,129 @@ def test_a_scope_without_its_threshold_or_samples_per_column_is_refused(missing)
     body.pop(missing)
     with pytest.raises(ValidationError):
         discovery.RunScope.model_validate(body)
+
+
+# --- REQ-2192: a candidate naming no columns, the reviewer supplying them ---------------------------
+
+
+def _unpaired(source: int = 1, target: int = 2) -> Any:
+    from provisa.discovery.analyzer import UnpairedCandidate
+
+    return UnpairedCandidate(
+        source, target, "many-to-one", "Declared by the source's code", "Orders_Customer"
+    )
+
+
+async def test_a_relationship_declared_with_no_columns_is_listed_as_needing_them(
+    monkeypatch, tmp_path
+):
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _orders_customers(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    world.fk_found = [_unpaired()]
+    run = await _run(world, _scope(kinds=["foreign_keys"]))
+    assert run["status"] == "done"
+    (listed,) = (await discovery.list_proposals(_REQUEST, run["id"]))["proposals"]
+    assert (listed["source_table_id"], listed["target_table_id"]) == (1, 2)
+    assert (listed["source_column"], listed["target_column"]) == (None, None)
+    assert listed["needs_columns"] is True
+    assert listed["decidable"] and listed["acceptable"] and listed["reason"] is None
+    assert listed["suggested_name"] == "Orders_Customer"
+    # No pair is stored as a suggestion until the reviewer supplies one.
+    assert await _candidates(db) == []
+
+
+async def test_accepting_it_takes_the_columns_the_reviewer_supplied(monkeypatch, tmp_path):
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _orders_customers(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    world.fk_found = [_unpaired()]
+    run = await _run(world, _scope(kinds=["foreign_keys"]))
+    (listed,) = (await discovery.list_proposals(_REQUEST, run["id"]))["proposals"]
+
+    unsupplied = await discovery.apply_decisions(
+        _REQUEST, run["id"], _apply([(listed["id"], "Orders_Customer")])
+    )
+    (refused,) = unsupplied["results"]
+    assert refused["ok"] is False and "supply its source and target columns" in refused["error"]
+
+    unknown = await discovery.apply_decisions(
+        _REQUEST,
+        run["id"],
+        discovery.ApplyRequest(
+            accept=[
+                discovery.AcceptEach(
+                    id=listed["id"], source_column="customer_id", target_column="nope"
+                )
+            ]
+        ),
+    )
+    (refused,) = unknown["results"]
+    assert refused["ok"] is False and "'nope' is no registered column" in refused["error"]
+
+    done = await discovery.apply_decisions(
+        _REQUEST,
+        run["id"],
+        discovery.ApplyRequest(
+            accept=[
+                discovery.AcceptEach(
+                    id=listed["id"],
+                    name="Orders_Customer",
+                    source_column="customer_id",
+                    target_column="id",
+                )
+            ]
+        ),
+    )
+    assert done["results"] == [
+        {"id": listed["id"], "action": "accept", "ok": True, "relationship_id": "Orders_Customer"}
+    ]
+    async with db.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(so.relationships).where(so.relationships.c.id == "Orders_Customer")
+            )
+        ).one()
+    assert (row.source_column, row.target_column, row.cardinality) == (
+        "customer_id",
+        "id",
+        "many-to-one",
+    )
+
+
+async def test_columns_are_supplied_only_for_a_proposal_naming_none(monkeypatch, tmp_path):
+    from provisa.discovery.analyzer import RelationshipCandidate
+
+    with pytest.raises(ValidationError):
+        discovery.AcceptEach(id=1, source_column="customer_id")
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _orders_customers(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    world.fk_found = [
+        RelationshipCandidate(1, "customer_id", 2, "id", "many-to-one", 1.0, "Foreign key")
+    ]
+    run = await _run(world, _scope(kinds=["foreign_keys"]))
+    (listed,) = (await discovery.list_proposals(_REQUEST, run["id"]))["proposals"]
+    assert listed["needs_columns"] is False
+    done = await discovery.apply_decisions(
+        _REQUEST,
+        run["id"],
+        discovery.ApplyRequest(
+            accept=[discovery.AcceptEach(id=listed["id"], source_column="id", target_column="id")]
+        ),
+    )
+    (refused,) = done["results"]
+    assert refused["ok"] is False and "names its own columns" in refused["error"]
+
+
+async def test_marked_not_again_it_is_left_out_of_a_later_run(monkeypatch, tmp_path):
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _orders_customers(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    world.fk_found = [_unpaired()]
+    run = await _run(world, _scope(kinds=["foreign_keys"]))
+    (listed,) = (await discovery.list_proposals(_REQUEST, run["id"]))["proposals"]
+    marked = await discovery.apply_decisions(_REQUEST, run["id"], _apply(not_again=[listed["id"]]))
+    assert marked["results"] == [{"id": listed["id"], "action": "not_again", "ok": True}]
+    again = await _run(world, _scope(kinds=["foreign_keys"]))
+    assert (await discovery.list_proposals(_REQUEST, again["id"]))["proposals"] == []

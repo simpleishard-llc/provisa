@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from provisa.federation.trino_types import TrinoConnection, TrinoQueryError, TrinoUserError
 from provisa.compiler.sql_literals import sql_literal
+from provisa.core.source_type_descriptor import types_with
 
 _SAFE_IDENT = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
@@ -130,14 +131,12 @@ def introspect_tables(  # REQ-008, REQ-393, REQ-421
         "json": "json",
         "jsonb": "json",
     }
+    from_registration = types_with("columns_from_registration")
     for table in registered_tables:
         _src_type = sources.get(table["source_id"], {}).get("type", "")
-        if table.get("schema_name") == "graphql_remote" or _src_type in (
-            "graphql_remote",
-            "graphql",
-            "kafka",
-        ):
-            # Synthesize ColumnMetadata from registered columns (no Trino catalog for remote GQL)
+        if _src_type in from_registration:
+            # Synthesize ColumnMetadata from registered columns: no engine catalog describes a
+            # table of this type (its type's ``columns_from_registration``, REQ-2251).
             result[table["id"]] = [
                 ColumnMetadata(
                     column_name=c["column_name"],

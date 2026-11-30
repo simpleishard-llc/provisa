@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "URL del servicio",
+    "uriHint": "La raíz del servicio, o un conjunto de entidades o ruta, con $select y $filter.",
+    "authentication": "Autenticación",
+    "authName": {
+      "none": "Ninguna",
+      "bearer": "Token de portador",
+      "basic": "Básica",
+      "header": "Token en un encabezado"
+    },
+    "header": "Nombre del encabezado",
+    "username": "Usuario",
+    "password": "Contraseña",
+    "token": "Token",
+    "credentialHint": "Una referencia ${secret:NAME} al secreto de la organización.",
+    "maxPages": "Máximo de páginas por lectura",
+    "maxPagesHint": "Una lectura que necesite más se rechaza, nunca se corta. Vacío, 100.",
+    "detect": "Detectar",
+    "noTables": "Pulse Detectar para comprobar cada tabla contra el servicio.",
+    "filterable": "Columnas que filtra el servicio",
+    "noPaging": "Esta tabla no tiene paginación funcional: el servicio no da enlace a la página siguiente y no acepta $top y $skip a la vez.",
+    "checkName": {
+      "filter": "$filter en {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Enlace a la página siguiente"
+    },
+    "checkPassed": "{{check}}: superada",
+    "checkFailed": "{{check}}: fallida ({{reason}})"
+  }
+}

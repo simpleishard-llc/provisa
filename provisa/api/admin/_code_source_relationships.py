@@ -14,12 +14,13 @@ tables are registered (REQ-2267).
 A declared relationship joins two of the code's tables. It is written once both are registered:
 each registration of one of the source's tables writes the declared relationships it completes,
 so a table registered before its partner has its relationship written when the partner is. A
-relationship to a table never registered is never written. Each is written through the upsert
-every other source's relationships take (``_upsert_relationships_to_semantic_layer``), with its
-cardinality and join columns as declared.
+relationship to a table never registered is never written, nor is one that states no columns
+(REQ-2192): relationship discovery offers it for the steward to supply them. Each is written
+through the upsert every other source's relationships take
+(``_upsert_relationships_to_semantic_layer``), with its cardinality and join columns as declared.
 """
 
-# Requirements: REQ-2267
+# Requirements: REQ-2267, REQ-2192
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -56,7 +57,10 @@ def completed_relationships(
             "cardinality": r.cardinality,
         }
         for r in declared
-        if table_name in (r.source_table, r.target_table)
+        # REQ-2192: one that states no columns is the steward's to complete as a candidate.
+        if r.source_column is not None
+        and r.target_column is not None
+        and table_name in (r.source_table, r.target_table)
         and r.source_table in registered
         and r.target_table in registered
     ]

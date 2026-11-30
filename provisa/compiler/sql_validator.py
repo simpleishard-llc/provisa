@@ -56,6 +56,7 @@ from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
+from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
     approved_join_key,
@@ -699,9 +700,6 @@ def _alias_map(
     return result
 
 
-_REMOTE_SOURCE_TYPES: frozenset[str] = frozenset({"graphql_remote", "grpc_remote"})
-
-
 def relationship_keys(
     ctx: CompilationContext,
 ) -> set[tuple[int, int, tuple[str, ...], tuple[str, ...]]]:
@@ -852,6 +850,9 @@ def tables_outside_relationships(  # REQ-603
         meta = table_id_to_meta.get(table_id)
         return meta is not None and meta.domain_id in TRAVERSABLE_DOMAINS
 
+    # The types whose remote schema owns its relationship model (REQ-2251).
+    remote_schemas = types_with("owns_relationships")
+
     def same_remote_source(a: int, b: int) -> bool:
         # Remote schemas own their relationship model: two tables of one remote source with no
         # relationship registered between them here (see _check_join_relationships).
@@ -861,8 +862,8 @@ def tables_outside_relationships(  # REQ-603
         return (
             left is not None
             and right is not None
-            and left.source_type in _REMOTE_SOURCE_TYPES
-            and right.source_type in _REMOTE_SOURCE_TYPES
+            and left.source_type in remote_schemas
+            and right.source_type in remote_schemas
             and left.source_id == right.source_id
         )
 

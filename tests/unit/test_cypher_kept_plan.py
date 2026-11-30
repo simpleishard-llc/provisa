@@ -292,6 +292,7 @@ class _Pipeline:
                 tier_plan=None,
                 span_attrs=None,
                 warnings=[],  # as _Plan: the statement's own warnings (REQ-1350)
+                result_shape=None,  # as GovernedPlan: no result shape kept (REQ-2171 reads it)
             )
 
         monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)

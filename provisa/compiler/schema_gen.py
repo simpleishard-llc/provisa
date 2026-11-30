@@ -67,6 +67,7 @@ from provisa.compiler.metric_expand import metric_reference_tables
 from provisa.compiler.sql_types import extracts_paths
 from provisa.compiler.ontology_classes import served_class_columns
 from provisa.core.modeling_tags import append_modeling_tag
+from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.type_map import JSONScalar, registered_graphql_type, array_graphql_type
 from provisa.compiler.schema_types import SchemaInput, _TableInfo, offers_domain
 from provisa.security.rights import (
@@ -570,9 +571,6 @@ def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo]) -> boo
     return True
 
 
-_CDC_SOURCES: frozenset[str] = frozenset({"postgresql", "mongodb", "kafka", "debezium"})
-
-
 def _build_subscription_fields(  # REQ-219, REQ-258, REQ-260
     si: SchemaInput,
     tables: list[_TableInfo],
@@ -583,7 +581,7 @@ def _build_subscription_fields(  # REQ-219, REQ-258, REQ-260
     """Build Subscription root fields.
 
     Includes registered tables that have a watermark column set (polling-based)
-    or whose source supports native CDC (postgresql, mongodb, kafka, debezium).
+    or whose source feeds its own changes (its type's ``change_feed``, REQ-2251).
     Tables in `tables` are already filtered by role visibility.
 
     A field takes its table's query arguments (``args_of``): each frame is the equivalent query's
@@ -594,6 +592,7 @@ def _build_subscription_fields(  # REQ-219, REQ-258, REQ-260
     """
     raw_by_id = {t["id"]: t for t in si.tables}
     fields: dict[str, GraphQLField] = {}
+    change_feeds = types_with("change_feed")
 
     for t in tables:
         # Only a root table subscribes, as only a root table is queried (root_table_ids).
@@ -612,7 +611,7 @@ def _build_subscription_fields(  # REQ-219, REQ-258, REQ-260
             )
         raw = raw_by_id.get(t.table_id, {})
         source_type = (si.source_types or {}).get(t.source_id, "")
-        if source_type not in _CDC_SOURCES and not raw.get("watermark_column"):
+        if source_type not in change_feeds and not raw.get("watermark_column"):
             continue
         fields[t.field_name] = GraphQLField(
             GraphQLList(GraphQLNonNull(gql_types[t.table_id])),

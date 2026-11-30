@@ -31,7 +31,7 @@ config and the credential resolve from that org's settings, and the org id is bo
 publish — so a reconcile for one org cannot read another's target, let alone publish to it.
 """
 
-# Requirements: REQ-1072, REQ-1073, REQ-2247, REQ-2122, REQ-2259
+# Requirements: REQ-1072, REQ-1073, REQ-2247, REQ-2122, REQ-2259, REQ-1953
 
 from __future__ import annotations
 
@@ -66,7 +66,12 @@ from provisa.events import queue
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from provisa.api.metadata_export.model import OfferExport, ServingEndpoints, TableAsset
+    from provisa.api.metadata_export.model import (
+        OfferExport,
+        ServingEndpoints,
+        TableAsset,
+        TableProfile,
+    )
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
     from provisa.api.metadata_export.model import (
@@ -446,6 +451,18 @@ async def snapshot_reader(
 ) -> "Callable[[TableAsset], set[str] | None]":
     """``served_of`` (registered table id → its served columns, None: all) read by a snapshot
     table's address (source, schema, table); a table with no registered id is served none."""
+    ids = await _registered_ids(state)
+
+    def _columns(table: "TableAsset") -> set[str] | None:
+        table_id = ids.get(tuple(table.ref.parts))
+        return set() if table_id is None else served_of(table_id)
+
+    return _columns
+
+
+async def _registered_ids(state: Any) -> dict[tuple[str, ...], int]:
+    """Each registered table's id by its address (source, schema, table): how a snapshot table
+    names the registered table it is."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables as rt
@@ -457,15 +474,29 @@ async def snapshot_reader(
                 select(rt.c.id, rt.c.source_id, rt.c.schema_name, rt.c.table_name)
             )
         ).fetchall()
-    ids: dict[tuple[str, ...], int] = {
-        (r.source_id, r.schema_name, r.table_name): r.id for r in rows
-    }
+    return {(r.source_id, r.schema_name, r.table_name): r.id for r in rows}
 
-    def _columns(table: "TableAsset") -> set[str] | None:
-        table_id = ids.get(tuple(table.ref.parts))
-        return set() if table_id is None else served_of(table_id)
 
-    return _columns
+async def entry_profiles(
+    state: Any, snapshot: "MetadataSnapshot", role: str
+) -> "list[TableProfile]":
+    """REQ-1953: the latest profile of each product member ``snapshot`` publishes, as ``role``
+    (the role its catalog is published as, REQ-2152) reads it -- the profile a product shows that
+    role (REQ-2180). Every table of ``snapshot`` is registered: ``for_role`` keeps none it cannot
+    address."""
+    from provisa.api.metadata_export.profiles import published_profiles
+    from provisa.core import offer_profiles
+    from provisa.security.meta_role import acting_roles
+
+    roles = frozenset(acting_roles(state, role))
+    ids = await _registered_ids(state)
+    assert state.model_db is not None  # the org's model store is bound with its runtime
+    async with state.model_db.acquire() as conn:
+
+        async def latest(table: "TableAsset") -> "offer_profiles.Profile | None":
+            return await offer_profiles.latest(conn, state, ids[tuple(table.ref.parts)], roles)
+
+        return await published_profiles(snapshot, latest)
 
 
 async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str, PublishResult]:
@@ -645,10 +676,12 @@ async def for_entry(
     state: Any, snapshot: "MetadataSnapshot", domains: list[str], role: str
 ) -> "MetadataSnapshot":
     """What an entry is published, and what its catalog is read back for: its domains' tables and
-    data products alone (REQ-2122), and only what the role it is published as reads (REQ-2152)."""
-    return for_role(
+    data products alone (REQ-2122), and only what the role it is published as reads (REQ-2152),
+    with the latest profile of each product member it keeps, as that role reads it (REQ-1953)."""
+    published = for_role(
         for_domains(snapshot, domains), await role_reader(state, role), role_reach(state, role)
     )
+    return dataclasses.replace(published, profiles=await entry_profiles(state, published, role))
 
 
 async def entry_snapshot(org_id: str, domains: list[str], role: str) -> "MetadataSnapshot":

@@ -11,7 +11,9 @@
 // REQ-2262: a candidate's edit dialog in the relationship review. Before accepting it a person
 // sets the name its relationship takes and, where the proposal is a plain one, its cardinality.
 // A proposal accepted through a junction or a shared dimension has its cardinality fixed by what
-// accepting it makes, so the dialog offers its name only.
+// accepting it makes, so the dialog offers its name only. REQ-2192: a proposal naming its two
+// tables and no columns (an OData navigation property with no referential constraint) has its
+// columns chosen here, one from each table, before it can be saved and accepted.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,11 +25,20 @@ import type { RowEdit } from "./useRunProposals";
 
 const CARDINALITIES = ["many-to-one", "one-to-many", "one-to-one"] as const;
 
+/** One end of a proposal naming no columns: its table's name and the columns to choose from. */
+export interface ColumnChoice {
+  table: string;
+  columns: string[];
+}
+
 interface ProposalEditDialogProps {
   /** The name accepting the row gives its relationship when left as it is. */
   name: string;
   /** The row's measured cardinality, where it can be changed; null where accepting fixes it. */
   cardinality: string | null;
+  /** REQ-2192: the two ends whose columns the reviewer supplies; null where the row names its
+   *  own. */
+  columns: { source: ColumnChoice; target: ColumnChoice } | null;
   /** What was already edited for the row. */
   edit: RowEdit | undefined;
   onSave: (edit: RowEdit | null) => void;
@@ -37,6 +48,7 @@ interface ProposalEditDialogProps {
 export function ProposalEditDialog({
   name,
   cardinality,
+  columns,
   edit,
   onSave,
   onClose,
@@ -44,13 +56,20 @@ export function ProposalEditDialog({
   const { t } = useTranslation();
   const [nameValue, setNameValue] = useState(edit?.name ?? name);
   const [cardinalityValue, setCardinalityValue] = useState(edit?.cardinality ?? cardinality);
+  const [sourceColumn, setSourceColumn] = useState<string | null>(edit?.source_column ?? null);
+  const [targetColumn, setTargetColumn] = useState<string | null>(edit?.target_column ?? null);
   const trimmed = nameValue.trim();
+  const columnsMissing = columns !== null && (sourceColumn === null || targetColumn === null);
 
   const save = () => {
     const next: RowEdit = {};
     if (trimmed !== name) next.name = trimmed;
     if (cardinality !== null && cardinalityValue !== null && cardinalityValue !== cardinality) {
       next.cardinality = cardinalityValue;
+    }
+    if (columns !== null && sourceColumn !== null && targetColumn !== null) {
+      next.source_column = sourceColumn;
+      next.target_column = targetColumn;
     }
     onSave(Object.keys(next).length === 0 ? null : next);
     onClose();
@@ -67,6 +86,32 @@ export function ProposalEditDialog({
             onChange={(e) => setNameValue(e.currentTarget.value)}
           />
         </FormField>
+        {columns !== null && (
+          <>
+            <FormField size="medium">
+              <Select
+                label={t("proposalEdit.sourceColumn", { table: columns.source.table })}
+                data-testid="proposal-edit-source-column"
+                data={columns.source.columns.map((c) => ({ value: c, label: c }))}
+                value={sourceColumn}
+                onChange={setSourceColumn}
+                searchable
+                required
+              />
+            </FormField>
+            <FormField size="medium">
+              <Select
+                label={t("proposalEdit.targetColumn", { table: columns.target.table })}
+                data-testid="proposal-edit-target-column"
+                data={columns.target.columns.map((c) => ({ value: c, label: c }))}
+                value={targetColumn}
+                onChange={setTargetColumn}
+                searchable
+                required
+              />
+            </FormField>
+          </>
+        )}
         {cardinality !== null && (
           <FormField size="short">
             <Select
@@ -82,7 +127,10 @@ export function ProposalEditDialog({
         <FormFooter
           onSave={save}
           onCancel={onClose}
-          saveProps={{ disabled: trimmed === "", "data-testid": "proposal-edit-save" }}
+          saveProps={{
+            disabled: trimmed === "" || columnsMissing,
+            "data-testid": "proposal-edit-save",
+          }}
           cancelProps={{ "data-testid": "proposal-edit-cancel" }}
         />
       </FormLayout>

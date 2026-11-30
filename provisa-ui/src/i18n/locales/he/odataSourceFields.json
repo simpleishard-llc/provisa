@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "כתובת URL של השירות",
+    "uriHint": "שורש השירות, או קבוצת ישויות או נתיב, עם $select ו-$filter.",
+    "authentication": "אימות",
+    "authName": {
+      "none": "ללא",
+      "bearer": "אסימון Bearer",
+      "basic": "בסיסי",
+      "header": "אסימון בכותרת"
+    },
+    "header": "שם הכותרת",
+    "username": "שם משתמש",
+    "password": "סיסמה",
+    "token": "אסימון",
+    "credentialHint": "הפניית ${secret:NAME} לסוד של הארגון.",
+    "maxPages": "מספר עמודים מרבי לקריאה",
+    "maxPagesHint": "קריאה שצריכה יותר נדחית, ולעולם אינה נחתכת. ריק: 100.",
+    "detect": "זיהוי",
+    "noTables": "לחצו על זיהוי כדי לבדוק כל טבלה מול השירות.",
+    "filterable": "עמודות שהשירות מסנן",
+    "noPaging": "לטבלה זו אין דפדוף עובד: השירות אינו נותן קישור לעמוד הבא ואינו מקבל גם $top וגם $skip.",
+    "checkName": {
+      "filter": "$filter על {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "קישור לעמוד הבא"
+    },
+    "checkPassed": "{{check}}: עבר",
+    "checkFailed": "{{check}}: נכשל ({{reason}})"
+  }
+}

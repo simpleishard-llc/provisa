@@ -18,7 +18,22 @@ node's image already holds it:
 
   stage REPO OUTDIR   export the set as the Dockerfile does (same uv export, same extras, same torch
                       split) and write OUTDIR/{requirements.txt,torch.txt,Dockerfile,fingerprint,
-                      deploy_deps.py}; print the fingerprint
+                      deploy_deps.py,ext-src/}; print the fingerprint
+
+The image's DuckDB extension directory belongs to the same set: the Dockerfile stages it at build
+(provisa.runtime_deps.stage_assets) for the provisa-duckdb-ext release the code pins. Code shipped
+onto an image staged for an earlier release loaded postgres FROM a repository the image never
+staged, and the sandbox tier's boot failed on it (2026-11-30). The layer therefore stages the
+extensions again with the pushed code, and the pin is part of the fingerprint.
+
+The release's Pages index holds provisa-duckdb-ext only once a release has published it, and the
+code pins the next release before that: the layer's stage found no 0.4.0 part there and the
+coordinator's layer build failed (2026-11-30). The layer therefore first builds the node platform's
+wheels from the pushed checkout, as every CI and release image build does
+(.github/actions/duckdb-ext-wheels), and the stage takes them as find-links.
+
+  ext-label           run inside the node's image: the provisa-duckdb-ext platform label
+                      (packaging/duckdb-ext/collect.py PLATFORMS) of the image's DuckDB
   plan WANT HAVE      "install" or "current" for one node, from the fingerprint this checkout wants
                       and the one the node's image records (empty: the image records none)
   check REQUIREMENTS  run inside the node's image: exit 1 naming every requirement the interpreter
@@ -45,6 +60,21 @@ RECORD_PATH = "/etc/provisa-deps.sha256"
 _EXCLUDED = re.compile(r"^(torch|triton|nvidia-|cuda-|-e )")
 _TORCH_CPU = re.compile(r"^torch==\S+\+cpu ")
 _EXTRAS_ARG = re.compile(r"^ARG PROVISA_EXTRAS=(\S*)$", re.MULTILINE)
+_EXT_PIN = re.compile(r'^(EXT_PACKAGE_RELEASE = "[^"]+"|EXT_PACKAGE_PARTS = \d+)$', re.MULTILINE)
+#: The module that pins the provisa-duckdb-ext release the code stages, relative to the repository.
+EXTENSIONS_MODULE = "provisa/federation/duckdb_extensions.py"
+#: What builds provisa-duckdb-ext's wheels from a mirror, copied into the layer inputs at their
+#: repository paths: the mirror script finds the packaging by its own location, the build script by
+#: the working directory.
+EXT_BUILD_SOURCES = (
+    "packaging/duckdb-ext",
+    "scripts/ci/mirror_duckdb_extensions.py",
+    "scripts/ci/build_duckdb_ext_wheels.sh",
+)
+#: Where the layer inputs put them (EXT_SRC) and the wheels the layer builds (EXT_WHEELS).
+_DEPS = "/tmp/provisa-deps"
+EXT_SRC = f"{_DEPS}/ext-src"
+EXT_WHEELS = f"{_DEPS}/ext-wheels"
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)(?:\s*;\s*(.+))?$")
 
 
@@ -56,10 +86,19 @@ def dockerfile_extras(dockerfile: str) -> list[str]:
     return [extra for extra in match.group(1).split(",") if extra]
 
 
-def fingerprint(pyproject: bytes, lock: bytes, extras: list[str]) -> str:
-    """One hash over everything that decides the exported set."""
+def extension_pin(module: str) -> str:
+    """The provisa-duckdb-ext release and part count ``module`` (EXTENSIONS_MODULE) pins."""
+    found = _EXT_PIN.findall(module)
+    if len(found) != 2:
+        raise ValueError(f"{EXTENSIONS_MODULE} pins no EXT_PACKAGE_RELEASE and EXT_PACKAGE_PARTS")
+    return "\n".join(found)
+
+
+def fingerprint(pyproject: bytes, lock: bytes, extras: list[str], extensions: str) -> str:
+    """One hash over everything that decides the exported set and the staged extensions (the
+    DuckDB version is in the lock; ``extensions`` is :func:`extension_pin`'s)."""
     digest = hashlib.sha256()
-    for part in (pyproject, lock, ",".join(extras).encode()):
+    for part in (pyproject, lock, ",".join(extras).encode(), extensions.encode()):
         digest.update(hashlib.sha256(part).digest())
     return digest.hexdigest()
 
@@ -80,17 +119,47 @@ def plan(want: str, have: str) -> str:
     return "current" if have == want else "install"
 
 
+def ext_label(duckdb_platform: str, platforms: Mapping[str, tuple[str, str]]) -> str:
+    """The provisa-duckdb-ext label (collect.py ``PLATFORMS``) whose DuckDB platform is
+    ``duckdb_platform``."""
+    labels = [label for label, (plat, _tag) in platforms.items() if plat == duckdb_platform]
+    if len(labels) != 1:
+        raise ValueError(
+            f"provisa-duckdb-ext builds no wheel for DuckDB platform {duckdb_platform!r}; "
+            f"known: {', '.join(plat for plat, _tag in platforms.values())}"
+        )
+    return labels[0]
+
+
 def layer_dockerfile() -> str:
-    """The layer that installs the set onto a node's image and records its fingerprint."""
+    """The layer that installs the set onto a node's image, builds the provisa-duckdb-ext wheels of
+    the image's platform from the pushed checkout, stages the DuckDB extensions the pushed code pins
+    from them (``provisa/``, the pushed tree, copied beside the inputs by push_deps; the overlay
+    mount serves the same tree at run time), checks them, and records its fingerprint.
+
+    The wheels are built here, not fetched: the release's Pages index serves a provisa-duckdb-ext
+    release only after that release is published, and the code pins it before (2026-11-30). The
+    build tools go to a directory the layer removes, so the image gains only the staged files."""
     return (
         "ARG BASE\n"
         "FROM ${BASE}\n"
-        "COPY requirements.txt torch.txt fingerprint /tmp/provisa-deps/\n"
-        'RUN pip install --no-cache-dir "$(cat /tmp/provisa-deps/torch.txt)" \\\n'
+        f"COPY requirements.txt torch.txt fingerprint deploy_deps.py {_DEPS}/\n"
+        f"COPY ext-src {EXT_SRC}\n"
+        "COPY provisa /app/provisa\n"
+        f'RUN pip install --no-cache-dir "$(cat {_DEPS}/torch.txt)" \\\n'
         "      --index-url https://download.pytorch.org/whl/cpu \\\n"
-        " && pip install --no-cache-dir --no-deps -r /tmp/provisa-deps/requirements.txt \\\n"
-        f" && cp /tmp/provisa-deps/fingerprint {RECORD_PATH} \\\n"
-        " && rm -rf /tmp/provisa-deps\n"
+        f" && pip install --no-cache-dir --no-deps -r {_DEPS}/requirements.txt \\\n"
+        f' && label="$(python {_DEPS}/deploy_deps.py ext-label {EXT_SRC})" \\\n'
+        f" && cd {EXT_SRC} \\\n"
+        f' && PYTHONPATH=/app python scripts/ci/mirror_duckdb_extensions.py "{_DEPS}/mirror/$label" \\\n'
+        f" && pip install --no-cache-dir --target {_DEPS}/tools build wheel \\\n"
+        f" && PYTHONPATH={_DEPS}/tools bash scripts/ci/build_duckdb_ext_wheels.sh \\\n"
+        f'      {_DEPS}/mirror {EXT_WHEELS} "$label" \\\n'
+        " && cd /app \\\n"
+        f" && PIP_FIND_LINKS={EXT_WHEELS} python -m provisa.federation.stage_duckdb_extensions \\\n"
+        " && python -m provisa.federation.duckdb_extensions \\\n"
+        f" && cp {_DEPS}/fingerprint {RECORD_PATH} \\\n"
+        f" && rm -rf {_DEPS}\n"
     )
 
 
@@ -125,7 +194,10 @@ def unmet(
 def _stage(repo: Path, out: Path) -> str:
     extras = dockerfile_extras((repo / "Dockerfile").read_text())
     fp = fingerprint(
-        (repo / "pyproject.toml").read_bytes(), (repo / "uv.lock").read_bytes(), extras
+        (repo / "pyproject.toml").read_bytes(),
+        (repo / "uv.lock").read_bytes(),
+        extras,
+        extension_pin((repo / EXTENSIONS_MODULE).read_text()),
     )
     locked = subprocess.run(
         [
@@ -151,7 +223,42 @@ def _stage(repo: Path, out: Path) -> str:
     (out / "Dockerfile").write_text(layer_dockerfile())
     (out / "fingerprint").write_text(fp + "\n")
     shutil.copy(Path(__file__), out / "deploy_deps.py")
+    _copy_ext_build_sources(repo, out / "ext-src")
     return fp
+
+
+def _copy_ext_build_sources(repo: Path, dest: Path) -> None:
+    """EXT_BUILD_SOURCES from ``repo`` into ``dest`` at their repository paths, without a previous
+    build's leftovers."""
+    shutil.rmtree(dest, ignore_errors=True)
+    leftovers = shutil.ignore_patterns("build", "*.egg-info", "__pycache__", "wheel-build")
+    for rel in EXT_BUILD_SOURCES:
+        src, dst = repo / rel, dest / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, ignore=leftovers)
+        else:
+            shutil.copy(src, dst)
+
+
+def _ext_label(ext_src: Path) -> str:
+    import importlib.util
+
+    import duckdb
+
+    spec = importlib.util.spec_from_file_location(
+        "collect", ext_src / "packaging" / "duckdb-ext" / "collect.py"
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError(f"no packaging/duckdb-ext/collect.py under {ext_src}")
+    collect = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collect)
+    con = duckdb.connect()
+    try:
+        (duckdb_platform,) = con.execute("PRAGMA platform").fetchall()[0]
+    finally:
+        con.close()
+    return ext_label(duckdb_platform, collect.PLATFORMS)
 
 
 def _check(requirements_file: Path) -> list[str]:
@@ -170,6 +277,9 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 3 and argv[0] == "plan":
         print(plan(argv[1], argv[2]))
+        return 0
+    if len(argv) == 2 and argv[0] == "ext-label":
+        print(_ext_label(Path(argv[1])))
         return 0
     if len(argv) == 2 and argv[0] == "check":
         missing = _check(Path(argv[1]))

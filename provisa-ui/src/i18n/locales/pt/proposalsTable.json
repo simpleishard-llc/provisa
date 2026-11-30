@@ -68,6 +68,7 @@
     "keyMatchOnly": "Pontuada apenas pela correspondência de chaves, por isso não começa marcada.",
     "hiddenByFilter_one": "{{count}} linha está oculta pelo filtro.",
     "hiddenByFilter_other": "{{count}} linhas estão ocultas pelo filtro.",
-    "editAria": "Editar {{name}}"
+    "editAria": "Editar {{name}}",
+    "needsColumns": "A sua origem não indica colunas: escolha-as em Editar para aceitá-la."
   }
 }

@@ -43,6 +43,12 @@ def is_floor_table(table: dict, source_types: dict[str, str], state: Any) -> boo
     does not serve."""
     if source_types.get(table["source_id"]) != SOURCE_TYPE:
         return False
+    return read_at_floor(table, state)
+
+
+def read_at_floor(table: dict, state: Any) -> bool:
+    """Whether Provisa reads ``table``, a JDBC table, itself per statement: its replica does not
+    serve it (the type's ``read_once_per_statement`` hook, REQ-2251)."""
     routes = getattr(state, "replica_routes", None)
     if routes is None:
         return True

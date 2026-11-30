@@ -195,6 +195,10 @@ class OrgRuntime:
     # REQ-2131: the views that apply a column transform: each is read only from its stored table
     # (its view_sql_map entry is that read, already physical), never by expanding its SQL.
     stored_view_reads: set[str] = field(default_factory=set)
+    # Why this runtime's last build registered none of its views, when its view registration
+    # failed (app_rebuild._register_user_views_in_state, a tolerated startup step): the boot's
+    # check of the config's views names it (mv/readable_inputs.config_table_views).
+    view_registration_failure: Exception | None = None
     # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
     # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
     class_tables: dict[str, dict] = field(default_factory=dict)

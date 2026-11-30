@@ -68,6 +68,7 @@
     "keyMatchOnly": "Puntuada solo por su coincidencia de claves, así que no empieza marcada.",
     "hiddenByFilter_one": "El filtro oculta {{count}} fila.",
     "hiddenByFilter_other": "El filtro oculta {{count}} filas.",
-    "editAria": "Editar {{name}}"
+    "editAria": "Editar {{name}}",
+    "needsColumns": "Su origen no indica columnas: elíjalas en Editar para aceptarla."
   }
 }

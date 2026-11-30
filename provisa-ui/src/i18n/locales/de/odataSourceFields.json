@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "Dienst-URL",
+    "uriHint": "Der Dienststamm oder eine Entitätsmenge bzw. ein Pfad, mit $select und $filter.",
+    "authentication": "Authentifizierung",
+    "authName": {
+      "none": "Keine",
+      "bearer": "Bearer-Token",
+      "basic": "Basic",
+      "header": "Token in einem Header"
+    },
+    "header": "Header-Name",
+    "username": "Benutzername",
+    "password": "Passwort",
+    "token": "Token",
+    "credentialHint": "Eine ${secret:NAME}-Referenz auf das Secret der Organisation.",
+    "maxPages": "Höchstzahl Seiten pro Lesevorgang",
+    "maxPagesHint": "Ein Lesevorgang, der mehr braucht, wird abgelehnt, nie abgeschnitten. Leer: 100.",
+    "detect": "Erkennen",
+    "noTables": "Klicken Sie auf Erkennen, um jede Tabelle gegen den Dienst zu prüfen.",
+    "filterable": "Spalten, die der Dienst filtert",
+    "noPaging": "Diese Tabelle hat kein funktionierendes Paging: Der Dienst liefert keinen Link zur nächsten Seite und nimmt nicht sowohl $top als auch $skip an.",
+    "checkName": {
+      "filter": "$filter auf {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Link zur nächsten Seite"
+    },
+    "checkPassed": "{{check}}: bestanden",
+    "checkFailed": "{{check}}: fehlgeschlagen ({{reason}})"
+  }
+}

@@ -22,6 +22,7 @@ from graphql import (
 )
 
 from provisa.compiler.params import ParamCollector
+from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.sql_types import (
     ColumnRef,
     CompilationContext,
@@ -589,7 +590,7 @@ def _collect_nested_columns(
             # Undeclared OBJECT field on a graphql_remote table — hydrate from remote endpoint
             if (
                 nested_sel.selection_set
-                and parent_table.source_type == "graphql_remote"
+                and parent_table.source_type in types_with("forwards_nested_selection")
                 and (parent_table.table_id, nested_name) not in ctx.gql_json_columns
             ):
                 _gql_sel = _build_gql_selection(nested_name, nested_sel.selection_set)

@@ -289,11 +289,22 @@ def missing_extensions(directory: str | Path) -> list[str]:
 
 
 def is_staged(directory: str | Path) -> bool:
-    """Whether ``directory`` is already filled for this DuckDB and platform: a manifest and every
-    required extension. Such a directory is used without fetching anything (REQ-294)."""
+    """Whether ``directory`` is already filled for this DuckDB and platform: a manifest recording
+    this Provisa's ``provisa-duckdb-ext`` release, every required extension, and the trust anchor of
+    the repository its patched extensions load from. Such a directory is used without fetching
+    anything (REQ-294). One filled from another release is staged again: a directory an image
+    baked before the patched postgres_scanner moved to the ``provisa`` repository held a
+    postgres_scanner file but no anchor, and every connection of the code shipped onto that image
+    refused ``LOAD postgres FROM provisa`` (the sandbox tier's boot, cloud.provisa.dev 2026-11-30)."""
     raw_version, platform = running_version_platform()
-    manifest = Path(directory) / raw_version / platform / MANIFEST
-    return manifest.is_file() and not missing_extensions(directory)
+    dst = Path(directory) / raw_version / platform
+    manifest = dst / MANIFEST
+    if not manifest.is_file():
+        return False
+    if json.loads(manifest.read_text()).get("release") != EXT_PACKAGE_RELEASE:
+        return False
+    anchor = dst / REPOSITORY_ANCHORS / f"{PROVISA_REPOSITORY}.duckdb_extension.repo.json"
+    return anchor.is_file() and not missing_extensions(directory)
 
 
 def extension_config() -> dict[str, str | bool | int | float | list[str]]:
@@ -319,7 +330,12 @@ def write_manifest(dst: Path, raw_version: str, platform: str) -> None:
     names = sorted(
         {p.name.removesuffix(".duckdb_extension") for p in dst.rglob("*.duckdb_extension")}
     )
-    manifest = {"duckdb": raw_version, "platform": platform, "extensions": names}
+    manifest = {
+        "duckdb": raw_version,
+        "platform": platform,
+        "release": EXT_PACKAGE_RELEASE,  # what is_staged compares
+        "extensions": names,
+    }
     (dst / MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
 
 

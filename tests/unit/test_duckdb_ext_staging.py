@@ -256,6 +256,31 @@ def test_a_directory_already_filled_fetches_nothing(tmp_path):
     assert stage_duckdb_extensions.stage(target, fetch=never) is False
 
 
+def test_a_directory_staged_from_another_release_is_staged_again(tmp_path):
+    """An image baked from an earlier provisa-duckdb-ext keeps its extension directory when newer
+    code is shipped onto it (deploy-cloud.sh): that directory is not this release's, so staging
+    fills it again rather than calling it filled (the sandbox tier's boot, 2026-11-30)."""
+    import json
+
+    ver, plat = _version_platform()
+    target = tmp_path / "staged"
+    stage_wheels(_full(tmp_path, ver, plat), target)
+    manifest = target / ver / plat / MANIFEST
+    recorded = json.loads(manifest.read_text())
+    assert recorded["release"] == EXT_PACKAGE_RELEASE
+    manifest.write_text(json.dumps({**recorded, "release": "0.3.0"}))
+    assert not is_staged(target)
+
+
+def test_a_directory_without_the_provisa_repositorys_trust_anchor_is_not_staged(tmp_path):
+    """A connection loads postgres FROM provisa, which it knows only by the staged anchor."""
+    ver, plat = _version_platform()
+    target = tmp_path / "staged"
+    stage_wheels(_full(tmp_path, ver, plat), target)
+    (target / ver / plat / REPOSITORY_ANCHORS / "provisa.duckdb_extension.repo.json").unlink()
+    assert not is_staged(target)
+
+
 def test_an_empty_directory_fetches_each_pinned_requirement_on_its_own(tmp_path):
     """One pip resolve cannot hold two versions of provisa-duckdb-ext (ResolutionImpossible, dry run
     45060756154): each requirement, every version part included, is fetched alone into its own

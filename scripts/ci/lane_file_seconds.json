@@ -440,6 +440,7 @@
   "tests/integration/test_pg_engine_nested_read_clickhouse_e2e.py": 19.4,
   "tests/integration/test_pg_ext_install.py": 9.3,
   "tests/integration/test_pg_logical_feed_source_e2e.py": 108.1,
+  "tests/integration/test_pg_idle_txn_timeout.py": 10.0,
   "tests/integration/test_pg_notify_payload_limit.py": 0.1,
   "tests/integration/test_pg_passthrough_stale_statement.py": 197.0,
   "tests/integration/test_pg_replica_one_database_e2e.py": 22.5,
@@ -804,6 +805,7 @@
   "tests/integration/test_node_tags_served.py": 30.0,
   "tests/integration/test_relationship_fields_on_engines.py": 120.0,
   "tests/integration/test_claim_root_data_role.py": 63.7,
-  "tests/integration/test_control_plane_lock_bound_pg.py": 6.0
+  "tests/integration/test_control_plane_lock_bound_pg.py": 6.0,
+  "tests/integration/test_demo_stores_kafka_probe.py": 0.0
  }
 }

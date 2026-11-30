@@ -534,12 +534,38 @@ _ORDER_CUSTOMER = """            DiscoveredRelationship(
             "relationship customer_accounts: declared twice; every relationship has a name of "
             "its own",
         ),
+        (
+            # REQ-2192: columns are stated for both ends or for neither.
+            _ORDER_CUSTOMER.replace('source_column="id"', "source_column=None"),
+            "relationship order_customer: it states a column for one end only; state both or "
+            "neither",
+        ),
     ],
 )  # fmt: skip
 def test_a_relationship_that_cannot_hold_is_refused_by_name(tmp_path, new, problem):
     assert _ORDER_CUSTOMER in CODE
     problems = _problems(tmp_path, CODE.replace(_ORDER_CUSTOMER, new))
     assert problem in problems, problems
+
+
+def test_a_relationship_with_no_columns_is_kept_for_the_steward_to_complete(tmp_path):
+    """REQ-2192: one stating neither column (an OData navigation property with no referential
+    constraint) is kept, its columns None, for relationship discovery to offer."""
+    from provisa.codesource.manifest import Relationship
+
+    unpaired = _ORDER_CUSTOMER.replace('source_column="id"', "source_column=None").replace(
+        'target_column="id",', "target_column=None,"
+    )
+    manifest = read_manifest(_read(tmp_path, CODE.replace(_ORDER_CUSTOMER, unpaired)), PYTHON_RULES)
+    assert manifest.relationships[0] == Relationship(
+        "order_customer",
+        "orders",
+        None,
+        "customers",
+        None,
+        "many-to-one",
+        "The customer who placed the order",
+    )
 
 
 def test_relationships_without_a_discover_function_are_refused_by_name():

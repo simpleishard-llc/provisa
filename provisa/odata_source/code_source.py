@@ -20,8 +20,9 @@ call (provisa/codesource/credentials.py).
 
 Capability settings (REQ-2192, as REQ-2191): per table, the columns a filter on is sent as
 ``$filter``, and whether the service takes ``$top`` and ``$skip``. Their starting values come from
-the Capabilities vocabulary $metadata declares (FilterRestrictions, TopSupported, SkipSupported);
-where it is silent, the vocabulary's own default holds (every property filterable, $top and $skip
+the Capabilities vocabulary a V4 $metadata declares (FilterRestrictions, TopSupported,
+SkipSupported), or SAP's annotations on a V2 one (sap:filterable, sap:pageable); where they are
+silent, the vocabulary's own default holds (every property filterable, $top and $skip
 supported). They are kept in the source's mapping (``mapping["capabilities"]``, by table), where a
 steward's value prevails over the starting one on every save.
 
@@ -32,10 +33,15 @@ beside the capability settings, a steward's value prevailing; a source saved wit
 
 Relationships (REQ-2192, as REQ-2170): a navigation property between two offered tables whose
 referential constraint states the column pair -- on itself, or on its partner for a collection --
-is a relationship of the code. One that states no single column pair is not one here.
+is a relationship of the code. One that states no single column pair is still offered: as a
+relationship with no columns, a candidate for the steward to supply them (REQ-2192, amended).
 
 The source is read only: it declares no command, so a write to one of its tables is refused by
-name (provisa/codesource/writes.py). V4 first; V2 is a later job.
+name (provisa/codesource/writes.py).
+
+The service's OData version (``version``: V4's 4.0 or 4.01, V2's DataServiceVersion 1.0 or 2.0)
+is kept in the configuration: a V2 read writes V2's literals, sends V2's version headers and reads
+V2's response shape (provisa/odata_source/reader.py).
 """
 
 # Requirements: REQ-2192, REQ-2267, REQ-2138
@@ -49,7 +55,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from provisa.odata_source.metadata import Metadata
+from provisa.odata_source.metadata import V4_VERSIONS, Metadata
 from provisa.odata_source.reader import FILTERABLE_TYPES, Capability
 from provisa.odata_source.uri import Interpreted, TableDef
 
@@ -59,7 +65,15 @@ CONFIG_FILE = "odata_source.json"
 _TEMPLATE = Path(__file__).with_name(f"{ENTRY}.py")
 
 #: The fields the configuration must give.
-CONFIG_FIELDS = ("root", "auth", "tables", "capabilities", "relationships", "max_pages")
+CONFIG_FIELDS = (
+    "root",
+    "version",
+    "auth",
+    "tables",
+    "capabilities",
+    "relationships",
+    "max_pages",
+)
 
 #: The page bound a source saved without one starts at (the module's docstring): the setting's
 #: stated starting value, as the capability settings start at what $metadata declares.
@@ -83,6 +97,8 @@ PYTHON_TYPE: dict[str, Any] = {
     "Edm.Decimal": decimal.Decimal,
     "Edm.Boolean": bool,
     "Edm.DateTimeOffset": datetime.datetime,
+    "Edm.DateTime": datetime.datetime,  # V2
+    "Edm.Time": str,  # V2: a duration (PT13H20M)
     "Edm.Date": datetime.date,
 }
 
@@ -153,7 +169,9 @@ def _pair(meta: Metadata, table: TableDef, nav: Any) -> tuple[str, str, str] | N
 
 
 def relationships_of(interpreted: Interpreted) -> list[dict]:
-    """The relationships between the offered tables their navigation properties state."""
+    """The relationships between the offered tables their navigation properties state. One that
+    states no single column pair has no columns (``None``): a candidate for the steward to supply
+    them (REQ-2192), its cardinality read from whether the navigation is a collection."""
     meta = interpreted.metadata
     by_set = {t.entity_set: t for t in interpreted.tables if t.entity_set}
     out = []
@@ -164,14 +182,20 @@ def relationships_of(interpreted: Interpreted) -> list[dict]:
         for nav in meta.entity_type(table.entity_type).navigation:
             target_set = meta.nav_target(entity_set, nav)
             target = by_set.get(target_set) if target_set else None
-            pair = _pair(meta, table, nav) if target is not None else None
-            if target is None or pair is None:
+            if target is None:
                 continue
-            here, there, cardinality = pair
-            if here not in {c.name for c in table.columns}:
-                continue
-            if there not in {c.name for c in target.columns}:
-                continue
+            pair = _pair(meta, table, nav)
+            here: str | None
+            there: str | None
+            if pair is None:
+                here, there = None, None
+                cardinality = "one-to-many" if nav.collection else "many-to-one"
+            else:
+                here, there, cardinality = pair
+                if here not in {c.name for c in table.columns}:
+                    continue
+                if there not in {c.name for c in target.columns}:
+                    continue
             out.append(
                 {
                     "name": f"{table.name}_{nav.name}",
@@ -227,6 +251,7 @@ def configuration(
     declared_secrets(source_id, auth)  # a literal credential refused before anything is written
     return {
         "root": interpreted.root,
+        "version": interpreted.metadata.version,
         "auth": auth,
         "tables": [_table_json(t) for t in interpreted.tables],
         "capabilities": capabilities,
@@ -289,6 +314,7 @@ class Plan:
     config: dict
     tables: dict[str, Table]
     max_pages: int
+    v2: bool  # the service speaks OData V2
 
 
 def plan(config: dict) -> Plan:
@@ -304,17 +330,21 @@ def plan(config: dict) -> Plan:
             t["fixed_filter"],
             Capability.of_setting(config["capabilities"][t["name"]]),
         )
-    return Plan(config, tables, page_bound(config["max_pages"]))
+    return Plan(
+        config, tables, page_bound(config["max_pages"]), config["version"] not in V4_VERSIONS
+    )
 
 
-def _headers(config: dict) -> dict:
+def _headers(plan: Plan) -> dict:
     from provisa.codesource.credentials import resolved
     from provisa.graphql_remote.introspect import _build_headers
 
+    # The version headers each protocol names: V2's DataServiceVersion pair, V4's OData-MaxVersion.
+    version = {"MaxDataServiceVersion": "2.0"} if plan.v2 else {"OData-MaxVersion": "4.0"}
     return {
         "Accept": "application/json",
-        "OData-MaxVersion": "4.0",
-        **_build_headers(resolved(config["auth"])),
+        **version,
+        **_build_headers(resolved(plan.config["auth"])),
     }
 
 
@@ -330,7 +360,14 @@ async def read_table(plan: Plan, name: str, context: Any) -> list[dict]:
         table.fixed_filter,
         table.capability,
         context,
+        v2=plan.v2,
     )
     return await read(
-        name, request, table.columns, table.capability, _headers(plan.config), plan.max_pages
+        name,
+        request,
+        table.columns,
+        table.capability,
+        _headers(plan),
+        plan.max_pages,
+        v2=plan.v2,
     )

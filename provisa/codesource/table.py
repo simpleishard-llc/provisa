@@ -45,6 +45,15 @@ def is_code_table(table: dict, source_types: dict[str, str]) -> bool:
     return source_types.get(table["source_id"]) in CODE_SOURCE_TYPES
 
 
+def read_in_worker(table: dict, state: Any) -> bool:
+    """Whether Provisa reads ``table``, a code table, itself per statement by running its function
+    in the worker: the engine does not attach its built host (REQ-2100, the code types'
+    ``read_once_per_statement`` hook, REQ-2251)."""
+    from provisa.codesource.attach import attached
+
+    return not attached(state, table)
+
+
 def _get(item: Any, key: str) -> Any:  # a Table model or a state.tables row, or its column
     return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
 

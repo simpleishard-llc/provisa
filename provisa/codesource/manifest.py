@@ -275,13 +275,15 @@ CARDINALITIES = ("many-to-one", "one-to-many", "one-to-one")
 class Relationship:
     """REQ-2267: a relationship ``@discover`` declares between two of the code's tables: each row
     of ``source_table`` relates to the rows of ``target_table`` whose ``target_column`` equals its
-    ``source_column``."""
+    ``source_column``. Both columns None (REQ-2192): the code states the two tables are related
+    but not on which columns; relationship discovery offers it for the steward to supply them,
+    and registration never writes it."""
 
     name: str
     source_table: str
-    source_column: str
+    source_column: str | None
     target_table: str
-    target_column: str
+    target_column: str | None
     cardinality: str
     description: str = ""
 
@@ -1182,12 +1184,19 @@ def _relationships(
             ("source", relationship.source_table, relationship.source_column),
             ("target", relationship.target_table, relationship.target_column),
         )
+        unpaired = relationship.source_column is None and relationship.target_column is None
         good = True
+        if not unpaired and None in (relationship.source_column, relationship.target_column):
+            # REQ-2192: columns are stated for both ends, or for neither (the steward's to supply).
+            problems.append(f"{where}: it states a column for one end only; state both or neither")
+            good = False
         for end, table, column in ends:
             export = tables.get(table)
             if export is None:
                 problems.append(f"{where}: its {end} table {table} is no table of the code's")
                 good = False
+                continue
+            if unpaired or column is None:
                 continue
             if column not in {f.name for f in _row_fields(export, types)}:
                 problems.append(f"{where}: its {end} column {column} is no column of {table}")

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 CodeRelationships = Callable[[str], Awaitable["tuple[Relationship, ...] | None"]]
 
 
-# Requirements: REQ-018, REQ-413, REQ-2267
+# Requirements: REQ-018, REQ-413, REQ-2267, REQ-2192
 
 
 async def collect_fk_for_tables(  # REQ-413
@@ -40,7 +40,8 @@ async def collect_fk_for_tables(  # REQ-413
     each read straight from the table's own source connection (never the federation engine's
     attached view, which is a plain SELECT and carries no constraint metadata), its referenced
     table found among the registered tables. A code source's tables declare theirs in its
-    ``@discover`` (REQ-2267), read by ``code_relationships``."""
+    ``@discover`` (REQ-2267), read by ``code_relationships``; one it declares with no columns is
+    an :class:`provisa.discovery.analyzer.UnpairedCandidate` (REQ-2192)."""
     all_tables = [
         dict(r)
         for r in await pg_conn.fetch(
@@ -76,10 +77,15 @@ async def _code_candidates(
 ) -> list:
     """REQ-2267: the relationships a code source's ``@discover`` declares from ``tables``, each to
     a registered table of the same source and not stored, as candidates a declared foreign key
-    is: its many side first (a one-to-many is offered from its target), named as declared."""
-    from provisa.discovery.analyzer import RelationshipCandidate
+    is: its many side first (a one-to-many is offered from its target), named as declared.
+    REQ-2192: one declared with no columns is an unpaired candidate, offered once per pair of
+    tables (a navigation and its partner name the same two), and not where a stored relationship
+    already joins the two tables: the steward supplied its columns then."""
+    from provisa.discovery.analyzer import RelationshipCandidate, UnpairedCandidate
 
-    candidates: list[RelationshipCandidate] = []
+    candidates: list[RelationshipCandidate | UnpairedCandidate] = []
+    joined = {frozenset((e[0], e[2])) for e in existing}
+    unpaired: set[frozenset[int]] = set()
     by_source: dict[str, list[dict]] = {}
     for t in tables:
         by_source.setdefault(t["source_id"], []).append(t)
@@ -96,6 +102,21 @@ async def _code_candidates(
             one = (r.target_table, r.target_column)
             if r.cardinality == "one-to-many":
                 many, one = one, many
+            if many[1] is None or one[1] is None:
+                ends = (registered[many[0]]["id"], registered[one[0]]["id"])
+                if frozenset(ends) in joined or frozenset(ends) in unpaired:
+                    continue
+                unpaired.add(frozenset(ends))
+                candidates.append(
+                    UnpairedCandidate(
+                        source_table_id=ends[0],
+                        target_table_id=ends[1],
+                        cardinality="many-to-one",  # as a paired one is; the steward may change it
+                        reasoning="Declared by the source's code, which names no columns",
+                        suggested_name=r.name,
+                    )
+                )
+                continue
             key = (registered[many[0]]["id"], many[1], registered[one[0]]["id"], one[1])
             if key in existing:
                 continue
