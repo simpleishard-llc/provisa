@@ -243,6 +243,13 @@ def config_table_views(state: Any, raw_config: dict) -> list[MVDefinition]:
         name = table.get("table") or table["table_name"]
         mv = state.mv_registry.get(f"view-{name}")
         if mv is None:
+            failure = state.view_registration_failure
+            if failure is not None:
+                # The build's view registration failed, so it registered no view: that is why.
+                raise RuntimeError(
+                    f"config view {name!r} (view_sql, materialize: true) was not registered by "
+                    f"the schema build: its view registration failed: {failure}"
+                ) from failure
             raise RuntimeError(
                 f"config view {name!r} (view_sql, materialize: true) was not registered by the "
                 "schema build"

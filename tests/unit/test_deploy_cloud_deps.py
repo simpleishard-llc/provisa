@@ -81,15 +81,33 @@ def test_a_dockerfile_without_the_extras_arg_is_refused():
         deploy_deps.dockerfile_extras("FROM python:3.12\n")
 
 
-def test_the_fingerprint_follows_pyproject_lock_and_extras():
-    base = deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"])
+def test_the_fingerprint_follows_pyproject_lock_extras_and_the_extension_pin():
+    pin = 'EXT_PACKAGE_RELEASE = "0.4.0"'
+    base = deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], pin)
     assert re.fullmatch(r"[0-9a-f]{64}", base)
-    assert base == deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"])
-    assert base != deploy_deps.fingerprint(b"pyproject2", b"lock", ["firebase", "vector"])
-    assert base != deploy_deps.fingerprint(b"pyproject", b"lock2", ["firebase", "vector"])
-    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase"])
+    assert base == deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], pin)
+    assert base != deploy_deps.fingerprint(b"pyproject2", b"lock", ["firebase", "vector"], pin)
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock2", ["firebase", "vector"], pin)
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase"], pin)
+    # An image staged for another provisa-duckdb-ext release is not this set (2026-11-30).
+    moved = 'EXT_PACKAGE_RELEASE = "0.5.0"'
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], moved)
     # Parts are hashed separately: moving bytes across the boundary is a different set.
-    assert deploy_deps.fingerprint(b"ab", b"c", []) != deploy_deps.fingerprint(b"a", b"bc", [])
+    assert deploy_deps.fingerprint(b"ab", b"c", [], "") != deploy_deps.fingerprint(
+        b"a", b"bc", [], ""
+    )
+
+
+def test_the_extension_pin_is_the_release_and_parts_the_code_stages():
+    from provisa.federation import duckdb_extensions
+
+    pin = deploy_deps.extension_pin((_REPO / deploy_deps.EXTENSIONS_MODULE).read_text())
+    assert pin == (
+        f'EXT_PACKAGE_RELEASE = "{duckdb_extensions.EXT_PACKAGE_RELEASE}"\n'
+        f"EXT_PACKAGE_PARTS = {duckdb_extensions.EXT_PACKAGE_PARTS}"
+    )
+    with pytest.raises(ValueError, match="EXT_PACKAGE_RELEASE"):
+        deploy_deps.extension_pin("nothing pinned here")
 
 
 def test_the_export_splits_as_the_dockerfile_does():
@@ -119,7 +137,10 @@ def test_stage_writes_the_layer_inputs(tmp_path, monkeypatch):
 
     extras = deploy_deps.dockerfile_extras((_REPO / "Dockerfile").read_text())
     assert fp == deploy_deps.fingerprint(
-        (_REPO / "pyproject.toml").read_bytes(), (_REPO / "uv.lock").read_bytes(), extras
+        (_REPO / "pyproject.toml").read_bytes(),
+        (_REPO / "uv.lock").read_bytes(),
+        extras,
+        deploy_deps.extension_pin((_REPO / deploy_deps.EXTENSIONS_MODULE).read_text()),
     )
     assert calls[0][:2] == ["uv", "export"] and "--frozen" in calls[0]
     assert [calls[0][i + 1] for i, a in enumerate(calls[0]) if a == "--extra"] == extras
@@ -136,6 +157,17 @@ def test_the_layer_installs_the_set_and_records_its_fingerprint():
     assert "--index-url https://download.pytorch.org/whl/cpu" in layer
     assert "pip install --no-cache-dir --no-deps -r /tmp/provisa-deps/requirements.txt" in layer
     assert f"cp /tmp/provisa-deps/fingerprint {deploy_deps.RECORD_PATH}" in layer
+
+
+def test_the_layer_stages_the_duckdb_extensions_with_the_pushed_code():
+    """The image's extension directory is staged for the release the pushed code pins, by that
+    code, and checked by loading each one; then the fingerprint is recorded."""
+    layer = deploy_deps.layer_dockerfile()
+    assert "COPY provisa /app/provisa\n" in layer
+    stage = layer.index("python -m provisa.federation.stage_duckdb_extensions")
+    check = layer.index("python -m provisa.federation.duckdb_extensions ")
+    assert layer.index("pip install --no-cache-dir --no-deps") < stage < check
+    assert check < layer.index(f"cp /tmp/provisa-deps/fingerprint {deploy_deps.RECORD_PATH}")
 
 
 # --- the per-node plan -------------------------------------------------------------------------
@@ -244,7 +276,7 @@ def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
 
 
 def _run_push_deps(
-    tmp_path: Path, *, have: str, check_rc: int = 0, import_rc: int = 0
+    tmp_path: Path, *, have: str, check_rc: int = 0, import_rc: int = 0, ext_rc: int = 0
 ) -> tuple[subprocess.CompletedProcess, str]:
     stage = tmp_path / "stage"
     (stage / "deps").mkdir(parents=True)
@@ -262,9 +294,11 @@ def _run_push_deps(
             f"HAVE='{have}'",
             f"CHECK_RC={check_rc}",
             f"IMPORT_RC={import_rc}",
+            f"EXT_RC={ext_rc}",
             _assignment("DEPS_RECORD"),
             _assignment("DEPS_DIR"),
             _assignment("IMAGE_TARBALL"),
+            _assignment("OVERLAY_DIR"),
             'DEPS_RECREATE=""',
             'scp_node() { echo "scp $1 $2" >> "$LOG"; }',
             "ssh_node() {",
@@ -274,6 +308,7 @@ def _run_push_deps(
             '    *"--entrypoint cat"*) [ -n "$HAVE" ] || return 1; echo "$HAVE" ;;',
             '    *"deploy_deps.py check"*) return "$CHECK_RC" ;;',
             '    *"import provisa.api.app"*) return "$IMPORT_RC" ;;',
+            '    *"-m provisa.federation.duckdb_extensions"*) return "$EXT_RC" ;;',
             "    *) return 0 ;;",
             "  esac",
             "}",
@@ -302,7 +337,10 @@ def test_a_node_without_the_set_gets_it_built_saved_and_recreated(tmp_path):
         "docker save provisa/provisa:local | gzip > /root/.provisa/images/provisa-local.tar.gz.new"
         in log
     )
+    assert "cp -r /root/.provisa/overlay/provisa /tmp/provisa-deps/provisa" in log
+    assert log.index("cp -r /root/.provisa/overlay/provisa") < log.index("docker build")
     assert log.index("docker build") < log.index("deploy_deps.py check")
+    assert "-m provisa.federation.duckdb_extensions" in log
     assert "import provisa.api.app" in log
     assert "RECREATE=test-node" in result.stdout
 
@@ -327,6 +365,12 @@ def test_an_app_that_does_not_import_fails_the_deploy(tmp_path):
     result, log = _run_push_deps(tmp_path, have=_FP, import_rc=1)
     assert result.returncode == 1
     assert "provisa.api.app does not import" in result.stderr
+
+
+def test_an_image_without_the_extensions_the_code_loads_fails_the_deploy(tmp_path):
+    result, _log = _run_push_deps(tmp_path, have=_FP, ext_rc=1)
+    assert result.returncode == 1
+    assert "does not hold the DuckDB extensions the code loads" in result.stderr
 
 
 @pytest.mark.parametrize(
