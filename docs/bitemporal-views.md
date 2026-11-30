@@ -1,16 +1,18 @@
 # Create a bitemporal view
 
-A bitemporal view keeps both when something happened and when it was recorded. You can then read it as of a date, or as it was recorded on a date, and a correction made later never hides what was known before it.
+A bitemporal view keeps both when something happened and when it was recorded. You can read it as of a date, or as it was recorded on a date. A correction made later never hides what was known before it.
 
-You make a view bitemporal by mapping three of its columns:
+You make a view bitemporal by mapping three of its columns.
 
-- **Business key**: the column, or columns, that identify the same record across versions, such as `transaction_id`. A corrected payment is still the same payment, so both versions carry the same key.
-- **Valid time**: the column holding the date your business gives the record, such as when it was agreed, booked or took effect.
-- **Recorded time**: the column holding when this version was entered or changed, such as `updated_at`.
+| Column | What it holds |
+| ------ | ------------- |
+| **Business key** | The column, or columns, that identify the same record across versions, such as `transaction_id`. A corrected payment is still the same payment, so both versions carry the same key. |
+| **Valid time** | The date your business gives the record, such as when it was agreed, booked or took effect. |
+| **Recorded time** | When this version was entered or changed, such as `updated_at`. |
 
-Recorded time is called transaction time in the temporal-database literature and system time in SQL:2011. Valid time is called application time in SQL:2011, or effective date.
+The temporal-database literature calls recorded time transaction time, and SQL:2011 calls it system time. Valid time is application time in SQL:2011, or effective date.
 
-The three values map columns your source already has. Provisa decides how the versions are kept; there is no storage mode to choose.
+All three map columns your source already has. Provisa decides how the versions are kept, so you have no storage mode to choose.
 
 ## Three examples
 
@@ -28,8 +30,8 @@ A view that keeps history is materialized, so its versions are stored.
 
 1. Open **Views** and click **+ View**.
 2. Define the view on either tab:
-    - **Metrics**: name the view, pick its domain, metrics and dimensions, then click **Continue**.
-    - **SQL**: open the SQL editor, write and run the `SELECT`, click **+ View** in the editor, name the view and click **Continue**.
+    - **Metrics**: name the view and pick its domain, metrics and dimensions. Then click **Continue**.
+    - **SQL**: write and run the `SELECT` in the SQL editor. Click **+ View** in the editor. Name the view, then click **Continue**.
 3. The view's settings open in the same sections as its editor. On **Load and timeliness**, tick **Materialized View**. The **Time Travel** section appears.
 4. Set **Keep history** to **Bitemporal**.
 5. Pick the **Business key**, **Valid time** and **Recorded time** columns.
@@ -37,18 +39,19 @@ A view that keeps history is materialized, so its versions are stored.
 
 The three are declared together or not at all. Provisa refuses a view that names only some of them, and says which are missing.
 
-A table takes the same sections when you register it. Pick it under **+ Table**, click **Continue**, and its Time Travel section is on **Load and timeliness**. A model takes the section when you create one (**+ Model**). For a model, its key is the business key, so the section asks only for the two times.
+Tables take the same sections when you register them. Pick one under **+ Table** and click **Continue**; its Time Travel section is on **Load and timeliness**. A model gets the section when you create it (**+ Model**). Its key is the business key, so for a model the section asks only for the two times.
 
 ## A table updated in place
 
-Some tables keep every version as its own row, so a correction adds a row with the same business key. Others hold one row per key and overwrite it, so their business key is their primary key. For a table of the second kind, Provisa keeps the versions itself in a version log:
+Some tables keep every version as its own row, so a correction adds a row with the same business key. Others hold one row per key and overwrite it. Their business key is their primary key. For a table of the second kind, Provisa keeps the versions itself, in a version log.
 
-- Each capture reads the rows recorded since the latest recorded time the log holds, and adds those that changed.
-- The log's allowed lateness widens that window, so a row committed late with an earlier recorded time is still read.
-- A capture cannot see a row the source deleted. **Full capture** reads the whole table again and records each deleted row as gone.
-- The log begins at its first capture. Before it, each row has only the version it had then.
+Each capture reads the rows recorded since the latest recorded time the log holds, and adds those that changed. A row can commit late with an earlier recorded time. The log's allowed lateness widens the window so that row is still read.
 
-The log is listed under **Cache**, on the **Materialized Store** tab, as **Version log of** the table. Its **Settings** set how often it is captured and its allowed lateness; **Full capture** is beside them. A plain read of the table reads the table; a read as of a time, or as recorded at a time, reads its log.
+Deleted rows need more. A capture cannot see a row the source deleted, so **Full capture** reads the whole table again and records each deleted row as gone.
+
+History starts at the first capture. Before it, each row has only the version it had then.
+
+You find the log under **Cache**, on the **Materialized Store** tab, listed as **Version log of** the table. Its **Settings** set how often it is captured and its allowed lateness, and **Full capture** sits beside them. A plain read of the table reads the table. Reading as of a time, or as recorded at a time, reads its log.
 
 ## Read it
 
@@ -65,4 +68,4 @@ The HTTP headers, `resolve` arguments and REST parameters are listed in [Views w
 
 ## Change it later
 
-The editor shows the Time Travel section on the view's **Load and timeliness** tab. Once the view has been built, its versions are recorded under its business key and valid time, so the editor no longer offers those two, or the switch that turns Time Travel off. The recorded time can still change. To key the history differently, create a new view.
+The editor shows the Time Travel section on the view's **Load and timeliness** tab. Once the view has been built, its versions are recorded under its business key and valid time. The editor then no longer offers those two, or the switch that turns Time Travel off. You can still change the recorded time. To key the history differently, create a new view.

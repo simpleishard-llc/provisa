@@ -1,17 +1,19 @@
 # Fetch paths: how each engine and source hands a result to the encoders
 
-Status: map and plan, 2026-11-02; pgwire wired to the Rust encoder (section 1.1). The requirement (maintainer, 2026-11-02): every
-engine hands the encoder an Arrow buffer or a direct row cursor on its own result, never rows a
-Python client has parsed; where a columnar endpoint exists and Provisa calls a row endpoint, the
-call is redesigned; an engine or source with neither is documented here with what it costs.
+This page maps how each engine and source hands a query result to the wire encoders, and plans the changes still open. It is a map and a plan, dated 2026-11-02. The pgwire surface is now wired to the Rust encoder (section 1.1).
 
-Evidence tags: `[code]` read in this tree, `[probe]` run against the installed client,
-`[doc]` vendor documentation, not run here.
+The requirement came from the maintainer on 2026-11-02. Every engine hands the encoder an Arrow buffer or a direct row cursor on its own result, never rows a Python client has parsed. Where a columnar endpoint exists and Provisa calls a row endpoint, the call is redesigned. An engine or source with neither is documented here with what it costs.
+
+| Evidence tag | Meaning |
+|---|---|
+| `[code]` | read in this tree |
+| `[probe]` | run against the installed client |
+| `[doc]` | vendor documentation, not run here |
 
 ## 1. The seam
 
 Every read reaches `pgwire._pipeline._run_plan_terminal` (`_execute_plan`'s terminal) through one
-of four calls on the bound `FederationEngine` (`provisa/federation/runtime.py`):
+of four calls on the bound `FederationEngine` (`provisa/federation/runtime.py`).
 
 | Call | Used by | Returns |
 |---|---|---|
@@ -20,67 +22,42 @@ of four calls on the bound `FederationEngine` (`provisa/federation/runtime.py`):
 | `execute_engine_arrow` / `execute_engine_stream` | Flight SQL, airport, MV refresh | `pa.Table` / `(schema, batches)` |
 | `execute_native` / `execute_native_stream` | DIRECT route (one source on its own driver) | a materialized result / a row stream |
 
-The result contract (`provisa/executor/result.py`) had only row results until this change:
-`QueryResult` (a list of tuples) and `StreamingQueryResult` (batches of tuples). It now has two
-Arrow results, so a terminal can carry the engine's Arrow to the consumer unchanged:
+Until this change, the result contract (`provisa/executor/result.py`) had only row results. `QueryResult` is a list of tuples, and `StreamingQueryResult` is batches of tuples. Two Arrow results now join them, so a terminal can carry the engine's Arrow to the consumer unchanged.
 
-- `ArrowStreamResult` — a `StreamingQueryResult` whose source is the engine's record batches.
-  `arrow_batches()` yields them as produced; `batches()`/`iter_rows()`/`rows` build Python rows
-  from each batch only as a row consumer pulls it.
-- `ArrowResult` — a `QueryResult` holding the engine's `pa.Table`; `rows` is built on first read
-  (and its `repr` does not build it).
+| Result | What it is | How rows are built |
+|---|---|---|
+| `ArrowStreamResult` | a `StreamingQueryResult` whose source is the engine's record batches | `arrow_batches()` yields the batches as produced; `batches()`/`iter_rows()`/`rows` build Python rows from each batch only as a row consumer pulls it |
+| `ArrowResult` | a `QueryResult` holding the engine's `pa.Table` | `rows` is built on first read (and its `repr` does not build it) |
 
-Encoders that read `arrow_batches()` get no Python row at all; the row consumers in place today
-(GraphQL, JSON:API, Bolt) keep working, converting at the point they read. An async terminal
-builds the rows on its executor thread before handing the result back (`ArrowResult.with_rows()`):
-the event loop does no per-row work.
+Encoders that read `arrow_batches()` get no Python row at all. The row consumers in place today (GraphQL, JSON:API, Bolt) keep working, converting at the point they read. An async terminal builds the rows on its executor thread before handing the result back (`ArrowResult.with_rows()`), so the event loop does no per-row work.
 
 ### 1.1 Every encoder takes the result in the form it has
 
-pgwire's DataRow messages are written by the Rust encoder (`provisa._encoders.pgwire`, crate
-`rust/pgwire`) and by nothing else, and so are gRPC's messages (`provisa._encoders.grpc`) and the
-JSON surfaces' documents (`provisa._encoders.json`). Each encoder takes a result in the form it
-has, and nothing converts a result into another form only to encode it:
+pgwire's DataRow messages are written by the Rust encoder (`provisa._encoders.pgwire`, crate `rust/pgwire`) and by nothing else. So are gRPC's messages (`provisa._encoders.grpc`) and the JSON surfaces' documents (`provisa._encoders.json`).
 
-- an Arrow result (`ArrowResult`, `ArrowStreamResult`; `executor.result.is_arrow`) hands the
-  encoder the engine's record batches (`arrow_batches()`);
-- a row result (`QueryResult`, `StreamingQueryResult`: a DIRECT driver's rows, a response-cache
-  entry held as rows, an API source, an admin or catalog answer) hands the encoder its batches of
-  rows (`batches()`), and the encoder reads each cell as it is (pgwire `encode_rows_stream`,
-  gRPC `Encoder.encode_rows`, JSON `RowBatches`). A row result has no `arrow_batches()`;
-- a passthrough's result (`DataRowResult`, `DataRowStreamResult`) hands on `datarow_batches()`,
-  forwarded unchanged (`forward_raw`).
+Each encoder takes a result in the form it has. Nothing converts a result into another form only to encode it.
 
-Each crate reads a row result's cell into the value model its Arrow reader already produces
-(pgwire `PyVal`, gRPC `V`, JSON `P`: the value `column_values` gives of an Arrow cell), so one set
-of writers answers both forms. A value of a type no rule reads (a range, a point, an address, a
-time with a zone) is written as the text `ir_arrow.text_of` gives of it, chosen by the engine's
-type name for the column. Each encoder's differential holds the rows form to the Arrow form's
-bytes for every value both can hold (`tests/unit/*_encoder/`), and each `test_rows.py` holds a
-driver's own values (UUIDs, addresses, memoryviews, relativedeltas, PostgreSQL's infinities, pytz
-datetimes) to what the encoder answered of them when they were built into Arrow first. Where the
-Arrow form could not hold a value as it is, the rows form now writes the value itself: dicts of
-differing keys are JSON objects (Arrow held their repr's text), an int past 128 bits is a JSON
-number, and a timestamp keeps its own offset rather than an instant in UTC.
+| Form | Results | What the encoder reads |
+|---|---|---|
+| Arrow | `ArrowResult`, `ArrowStreamResult` (`executor.result.is_arrow`) | the engine's record batches (`arrow_batches()`) |
+| Rows | `QueryResult`, `StreamingQueryResult`: a DIRECT driver's rows, a response-cache entry held as rows, an API source, an admin or catalog answer | its batches of rows (`batches()`), each cell read as it is (pgwire `encode_rows_stream`, gRPC `Encoder.encode_rows`, JSON `RowBatches`); a row result has no `arrow_batches()` |
+| Passthrough | `DataRowResult`, `DataRowStreamResult` | `datarow_batches()`, forwarded unchanged (`forward_raw`) |
 
-What wraps a stream keeps its kind (`executor.result.rewrapped`): the live-read permit guard and
-the response-cache tee hand Arrow on as Arrow (the tee keeps an Arrow IPC entry, which a hit
-replays as an `ArrowResult`), and a passthrough's DataRow messages as DataRow messages. A SQL
-cursor buffers the batches it pulled and hands out slices of them; query_to_xml and its kin read
-Python values from the batches (they write an XML document, not DataRow messages).
+Each crate reads a row result's cell into the value model its Arrow reader already produces (pgwire `PyVal`, gRPC `V`, JSON `P`, the value `column_values` gives of an Arrow cell), so one set of writers answers both forms. No rule reads a range, a point, an address or a time with a zone. Such a value is written as the text `ir_arrow.text_of` gives of it, chosen by the engine's type name for the column.
 
-DuckDB's lossless export carries `HUGEINT`, `UHUGEINT`, `VARINT`, `BIT` and `TIMETZ` as its own
-bytes (Arrow opaque types); the encoder reads them from those bytes as `duckdb_arrow.arrow_rows`
-does, so a DuckDB result reaches the wire with no Python row at all.
+Two kinds of test hold the forms together. Each encoder's differential holds the rows form to the Arrow form's bytes for every value both can hold (`tests/unit/*_encoder/`). Each `test_rows.py` holds a driver's own values (UUIDs, addresses, memoryviews, relativedeltas, PostgreSQL's infinities, pytz datetimes) to what the encoder answered of them when they were built into Arrow first.
+
+Some values the Arrow form could not hold as they are, and the rows form now writes them itself. Dicts of differing keys become JSON objects, where Arrow held their repr's text. An int past 128 bits is a JSON number. A timestamp keeps its own offset, where Arrow held an instant in UTC.
+
+A wrapper keeps the kind of the stream it wraps (`executor.result.rewrapped`). The live-read permit guard and the response-cache tee hand Arrow on as Arrow, and a passthrough's DataRow messages as DataRow messages. The tee keeps an Arrow IPC entry, which a hit replays as an `ArrowResult`. A SQL cursor buffers the batches it pulled and hands out slices of them. `query_to_xml` and its kin read Python values from the batches, because they write an XML document.
+
+DuckDB's lossless export carries `HUGEINT`, `UHUGEINT`, `VARINT`, `BIT` and `TIMETZ` as its own bytes (Arrow opaque types). The encoder reads them from those bytes as `duckdb_arrow.arrow_rows` does. A DuckDB result therefore reaches the wire with no Python row at all.
 
 ### 1.2 gRPC
 
-Each Query{Type} / Query{Type}Batch RPC hands its result (ENGINE stream, DIRECT stream or
-buffered read, response-cache hit, API route) to one `Encoder` built from the organisation's
-compiled service, in the form it has (1.1): `encode` per Arrow record batch, `encode_rows` per
-batch of rows (a DIRECT stream's fetched rows go to it as they are fetched). A group's nodes
-(Query{Type}GroupBy) are written by the encoder from the JSON its nodes column holds.
-`rust/encoders/grpc/RESULTS.md` records what each value is written as and the differential.
+Each Query{Type} / Query{Type}Batch RPC hands its result to one `Encoder` built from the organisation's compiled service. That result may be an ENGINE stream, a DIRECT stream or buffered read, a response-cache hit or an API route, and it arrives in the form it has (1.1). Arrow record batches go through `encode`, one call per batch. Batches of rows go through `encode_rows`, and a DIRECT stream's rows reach it as they are fetched.
+
+A group's nodes (Query{Type}GroupBy) are written by the encoder from the JSON its nodes column holds. `rust/encoders/grpc/RESULTS.md` records what each value is written as and the differential.
 
 ## 2. Map
 
@@ -102,7 +79,7 @@ batch of rows (a DIRECT stream's fetched rows go to it as they are fetched). A g
 | Fabric / Synapse (`mssql_warehouse_runtime`) | `run_sync`: pyodbc `fetchmany` → packed into Arrow → `stream_rows_from_arrow` | row stream | pyodbc, then again from Arrow (rows → Arrow → rows) | `arrow-odbc` (§3) `[code]` |
 
 Every `run` (async) of the Arrow warehouses goes through `run_async_materialized`, which drains
-the row stream into a `QueryResult` on the executor thread: the same `to_pylist` cost, all of it.
+the row stream into a `QueryResult` on the executor thread. That pays the same `to_pylist` cost, all of it.
 
 ### 2.2 DIRECT terminals (`executor/direct.py`, `executor/drivers/`)
 
@@ -127,59 +104,45 @@ the row stream into a `QueryResult` on the executor thread: the same `to_pylist`
 
 ### 2.3 The admin route (`source_id == "provisa-admin"`)
 
-`_run_plan_terminal` reads `meta.*` through `state.model_db` (`core/database.py`): a synchronous
-SQLAlchemy engine on psycopg behind an asyncpg-shaped API; `fetch_with_columns` /
-`fetch_described` return records, made into tuples in the terminal. Python rows are built by
-psycopg. Columnar alternative: ADBC postgresql, or psycopg `COPY (...) TO STDOUT (FORMAT BINARY)`
-decoded straight into Arrow buffers. These results are small catalog reads; it is the lowest
-priority row path.
+`_run_plan_terminal` reads `meta.*` through `state.model_db` (`core/database.py`), a synchronous SQLAlchemy engine on psycopg behind an asyncpg-shaped API. Its `fetch_with_columns` / `fetch_described` return records, which the terminal makes into tuples. Python rows are built by psycopg.
+
+The columnar alternative is ADBC postgresql, or psycopg `COPY (...) TO STDOUT (FORMAT BINARY)` decoded straight into Arrow buffers. These results are small catalog reads. Of all the row paths, this one has the lowest priority.
 
 ## 3. Plan for each remaining engine
 
-Ordered by what it costs today and how small the change is.
+The items are ordered by what each path costs today and how small its change is.
 
-1. **Snowflake, Databricks, BigQuery, ClickHouse runtimes** — already read Arrow; only
-   `stream_rows_from_arrow` turns it into rows at the fetch. Change: `run_sync` returns
-   `ArrowStreamResult(schema, batches, types, to_rows=<column_values rows>)`, and `run` returns an
-   `ArrowResult` over the table (`run_arrow`) instead of `run_async_materialized`. One shared
-   helper in `runtime_support`. Values a row consumer sees are unchanged (same `column_values`).
-   Proven only on the warehouse lane.
-2. **DIRECT Snowflake / Databricks / ClickHouse** — the same Arrow calls the runtimes use
-   (`fetch_arrow_batches`, `fetchmany_arrow`, `query_arrow_stream`) behind `open_stream` and
-   `execute`. Warehouse lane.
-3. **BigQuery DIRECT** — replace the REST row iterator with
-   `job.result().to_arrow_iterable(bqstorage_client=BigQueryReadClient(...))`. The Storage Read
-   API is billed per byte read; a small result read through it costs more than through
-   `tabledata.list`. Warehouse lane.
-4. **Postgres DIRECT driver: decided, stays psycopg rows** (maintainer, 2026-11-03). Every encoder now
-   takes a row result's rows as they are, so the Arrow build in Python that made DIRECT Postgres slow is gone; what remains is psycopg's own per-value decode. ADBC
-   postgresql (1.11.0, probed against PostgreSQL 17, J567) was not taken because it cannot give
-   the values the driver serves today: PostgreSQL's `infinity` / `-infinity` dates and timestamps
-   raise inside ADBC ("date value out of range"), so there is no value to encode; uuid, inet,
-   cidr, macaddr, timetz, point and the other geometric types, bit, tsvector, the reg* types and
-   every range arrive as PostgreSQL's binary wire bytes (`arrow.opaque` on binary storage), which
-   an encoder would write as bytes; money arrives as int64 cents; numeric arrives as text with
-   NaN lowercased to `nan`; oid arrives as int32, which overflows past 2^31. Taking ADBC would
-   need readers for those opaque types in each encoder crate and a way past the infinity failure.
-   The rest of this item (the Postgres engine) is unchanged:
-   **Postgres engine (`pg_runtime`)** — `run_sync`/`run` on the ADBC postgresql connection the runtime already pools for `run_arrow*`
-   (`cursor.fetch_record_batch()`), returning `ArrowStreamResult`/`ArrowResult`. Open point: the
-   rows a row consumer is given must equal psycopg's (interval, infinity, numeric, json, arrays,
-   the column type oids pgwire reports) — the same parity test this change wrote for DuckDB
-   (`tests/unit/test_duckdb_arrow_rows.py`), against a Postgres container.
-5. **Fabric / Synapse / SQL Server** — `arrow-odbc` (`read_arrow_batches_from_odbc`) on the same
-   ODBC connection string pyodbc uses; removes the rows → Arrow → rows round trip in
-   `mssql_warehouse_runtime`. New dependency (MIT; BSL-compatible). Warehouse lane for Fabric.
-6. **Oracle** — `connection.fetch_df_batches(sql, size=...)`, wrapped with `pa.table(df)`
-   (PyCapsule, no copy).
-7. **Athena** — `ArrowCursor` (results file read into Arrow, or UNLOAD to Parquet for large reads).
-8. **Exasol** — `export_to_parquet`/`export_to_polars` through the HTTP transport (needs the
-   transport reachable from Provisa).
-9. **HiveServer2** — `fetchcolumnar` gives columns, not Arrow; Arrow is built from them in Python
-   (one list per column, no row tuples). Partial.
-10. **SQLAlchemy runtime** — follows its dialect: Postgres → 4, MSSQL → 5, Oracle → 6, MySQL →
-    documented below.
-11. **Admin route** — ADBC postgresql or `COPY ... BINARY` into Arrow; low priority (small reads).
+| # | Engine or source | Change | Proven on |
+|---|---|---|---|
+| 1 | **Snowflake, Databricks, BigQuery, ClickHouse runtimes** | They already read Arrow; only `stream_rows_from_arrow` turns it into rows at the fetch. `run_sync` returns `ArrowStreamResult(schema, batches, types, to_rows=<column_values rows>)`, and `run` returns an `ArrowResult` over the table (`run_arrow`) instead of `run_async_materialized`. One shared helper in `runtime_support`. Values a row consumer sees are unchanged (same `column_values`). | the warehouse lane only |
+| 2 | **DIRECT Snowflake / Databricks / ClickHouse** | The same Arrow calls the runtimes use (`fetch_arrow_batches`, `fetchmany_arrow`, `query_arrow_stream`) behind `open_stream` and `execute`. | the warehouse lane |
+| 3 | **BigQuery DIRECT** | Replace the REST row iterator with `job.result().to_arrow_iterable(bqstorage_client=BigQueryReadClient(...))`. The Storage Read API is billed per byte read; a small result read through it costs more than through `tabledata.list`. | the warehouse lane |
+| 4 | **Postgres DIRECT driver; Postgres engine (`pg_runtime`)** | The driver stays on psycopg rows (decided). The engine plan is unchanged. See [item 4](#item-4-postgres). | |
+| 5 | **Fabric / Synapse / SQL Server** | `arrow-odbc` (`read_arrow_batches_from_odbc`) on the same ODBC connection string pyodbc uses; removes the rows → Arrow → rows round trip in `mssql_warehouse_runtime`. New dependency (MIT; BSL-compatible). | the warehouse lane, for Fabric |
+| 6 | **Oracle** | `connection.fetch_df_batches(sql, size=...)`, wrapped with `pa.table(df)` (PyCapsule, no copy). | |
+| 7 | **Athena** | `ArrowCursor` (results file read into Arrow, or UNLOAD to Parquet for large reads). | |
+| 8 | **Exasol** | `export_to_parquet`/`export_to_polars` through the HTTP transport (needs the transport reachable from Provisa). | |
+| 9 | **HiveServer2** | `fetchcolumnar` gives columns, not Arrow; Arrow is built from them in Python (one list per column, no row tuples). Partial. | |
+| 10 | **SQLAlchemy runtime** | Follows its dialect: Postgres → 4, MSSQL → 5, Oracle → 6, MySQL → documented below. | |
+| 11 | **Admin route** | ADBC postgresql or `COPY ... BINARY` into Arrow; low priority (small reads). | |
+
+### Item 4: Postgres
+
+The Postgres DIRECT driver stays on psycopg rows, as the maintainer decided on 2026-11-03. Every encoder now takes a row result's rows as they are. That removed the Arrow build in Python that made DIRECT Postgres slow. What remains is psycopg's own per-value decode.
+
+ADBC postgresql (1.11.0, probed against PostgreSQL 17, J567) was not taken. It cannot give the values the driver serves today.
+
+| PostgreSQL value | What ADBC gives |
+|---|---|
+| `infinity` / `-infinity` dates and timestamps | an error inside ADBC ("date value out of range"), so there is no value to encode |
+| uuid, inet, cidr, macaddr, timetz, point and the other geometric types, bit, tsvector, the reg* types, every range | PostgreSQL's binary wire bytes (`arrow.opaque` on binary storage), which an encoder would write as bytes |
+| money | int64 cents |
+| numeric | text, with NaN lowercased to `nan` |
+| oid | int32, which overflows past 2^31 |
+
+Taking ADBC would need readers for those opaque types in each encoder crate, and a way past the infinity failure.
+
+The plan for the Postgres engine (`pg_runtime`) is unchanged. `run_sync`/`run` move to the ADBC postgresql connection the runtime already pools for `run_arrow*` (`cursor.fetch_record_batch()`), returning `ArrowStreamResult`/`ArrowResult`. One point is open. The rows a row consumer is given must equal psycopg's for interval, infinity, numeric, json, arrays and the column type oids pgwire reports. The same parity test this change wrote for DuckDB (`tests/unit/test_duckdb_arrow_rows.py`) would prove it, run against a Postgres container.
 
 ### Documented exceptions (no columnar endpoint)
 
@@ -196,15 +159,9 @@ Ordered by what it costs today and how small the change is.
 `execute`/`execute_sync` read through the Zaychik Flight SQL proxy only, as `execute_arrow`/
 `execute_stream` already did.
 
-Trino itself cannot hand over an Arrow buffer: its client protocol delivers results as JSON,
-paged or spooled, whatever the client. Provisa converts that JSON to Arrow once, in the proxy
-(Java), and the encoders read the Arrow; no Python touches the rows on the way. That one JSON
-decode in the proxy is the remaining cost of a Trino read, and the reason Trino is a documented
-exception to an engine's own Arrow buffer.
+Trino itself cannot hand over an Arrow buffer. Its client protocol delivers results as JSON, paged or spooled, whatever the client. Provisa converts that JSON to Arrow once, in the proxy (Java), and the encoders read the Arrow. No Python touches the rows on the way. That one JSON decode in the proxy is the remaining cost of a Trino read, and the reason Trino is a documented exception to an engine's own Arrow buffer.
 
-The proxy at the commit the image builds
-(`Raiffeisen-DGTL/zaychik-trino-proxy@17fce97`) answered differently from the trino client in six
-ways; `zaychik/trino-statement-protocol.patch` and `executor/trino_flight.py` close each `[code]`:
+The proxy at the commit the image builds (`Raiffeisen-DGTL/zaychik-trino-proxy@17fce97`) answered differently from the trino client in six ways. `zaychik/trino-statement-protocol.patch` and `executor/trino_flight.py` close each one `[code]`.
 
 1. **Precision**: the proxy ran statements through Trino JDBC and mapped TIMESTAMP/TIME to
    milliseconds. A Flight statement now runs through the Trino client protocol
@@ -238,24 +195,15 @@ ways; `zaychik/trino-statement-protocol.patch` and `executor/trino_flight.py` cl
 6. **Parameters**: bound as the trino client binds them, `EXECUTE IMMEDIATE '<sql>' USING
    <literals>`, with the client's own literal rendering (`trino_flight.render_param`).
 
-The statement runs at GetFlightInfo until Trino names its columns, so the schema the FlightInfo
-announces is the stream's, and a statement Trino rejects is answered there. A failure while the
-rows of a streamed read are being read raises the engine's error at the consumer; it is not
-retried (the materialized `execute` retries the whole read).
+The statement runs at GetFlightInfo until Trino names its columns. The schema the FlightInfo announces is therefore the stream's, and a statement Trino rejects is answered there. When a streamed read fails while its rows are being read, the engine's error is raised at the consumer with no retry. The materialized `execute` retries the whole read.
 
-An org whose terminal is a coordinator other than the proxy's configured one (an external engine,
-an isolated host) names it in the context header (`server`). The proxy dials it
-only if the deployment declared it at start (`TF_TRINO_ALLOWED_SERVERS`: `scheme://host:port`
-entries, a host may hold `{org_id}`; compose fills it from `PROVISA_ZAYCHIK_ALLOWED_SERVERS`, and
-`docker-compose.isolated-engine.yml` adds the isolated host template). Any other address is refused
-by name (`CoordinatorRefused`) with nothing dialed: a request never chooses where the proxy
-connects. On a provisioning deployment each shard's proxy is a sidecar in front of that shard's own
-coordinator and no statement names one.
+Some orgs have a terminal coordinator other than the proxy's configured one, such as an external engine or an isolated host. Such an org names its coordinator in the context header (`server`). The proxy dials it only if the deployment declared it at start, in `TF_TRINO_ALLOWED_SERVERS`. That variable holds `scheme://host:port` entries, and a host may hold `{org_id}`. Compose fills it from `PROVISA_ZAYCHIK_ALLOWED_SERVERS`, and `docker-compose.isolated-engine.yml` adds the isolated host template. Any other address is refused by name (`CoordinatorRefused`) with nothing dialed. A request never chooses where the proxy connects.
+
+On a provisioning deployment, each shard's proxy is a sidecar in front of that shard's own coordinator, and no statement names one.
 
 ## 5. Measured: DuckDB, 2,000,000 rows
 
-`select i, i::varchar, i * 0.5 from range(2000000)` (and the same plus a DATE column), median of
-5, this machine, through `~/.provisa-agent/heavy.sh`. Before is `origin/main` (1a218e2236).
+The query was `select i, i::varchar, i * 0.5 from range(2000000)`, and the same with a DATE column added. Each figure is the median of 5 runs on this machine, through `~/.provisa-agent/heavy.sh`. Before is `origin/main` (1a218e2236).
 
 | Read | Before | After |
 |---|---|---|
@@ -265,5 +213,4 @@ coordinator and no statement names one.
 | `run` + `.rows` (rows built on the executor thread) | 1.23 s | 0.52 s |
 | `run` with a DATE column + `.rows` | 2.76 s | 1.55 s |
 
-Row consumers got faster too: `arrow_rows` reads text, decimals and null-free numbers through
-numpy (the same Python values, five to ten times faster than `to_pylist`).
+Row consumers got faster too. `arrow_rows` reads text, decimals and null-free numbers through numpy, giving the same Python values five to ten times faster than `to_pylist`.
