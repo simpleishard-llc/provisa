@@ -18,7 +18,11 @@ uv run python -c "from tests.itest_stack import concurrent_session_limit as n; \
 # REQ-1992: tests/integration/test_org_folder_crypt.py mounts an org's encrypted folder with
 # gocryptfs over FUSE, as a node does.
 "$(dirname "$0")/../apt-update.sh"
-sudo apt-get install -y -qq gocryptfs fuse3
+# A fetch that times out is asked again (as the mssql-odbc action's APT_OPTS): five demo walks of
+# run 46423385171 failed at once on one gocryptfs .deb security.ubuntu.com did not send ("Could
+# not wait for server fd").
+sudo apt-get install -y -qq -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
+  -o Acquire::https::Timeout=30 gocryptfs fuse3
 
 # REQ-294: a running Provisa never fetches a connector bundle. The suite's tests attach a files
 # source, whose server is the pgwire-file bundle (test_files_*, test_duckdb_attach_calcite_pgwire.py,

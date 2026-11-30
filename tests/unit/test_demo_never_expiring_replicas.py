@@ -56,7 +56,11 @@ _REVIEWS = _INSIDER.parent.parent / "reviews" / "config.yaml"
 def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkeypatch):
     """The reviews tour's graph step joins the Cypher table of what was bought together: it is
     built into the template, so a sandbox's first graph step reads its copy and never waits on
-    Neo4j's 16,000 pairs."""
+    Neo4j's 16,000 pairs. Every other table the sandbox's engine reads from a replica is built in
+    with it (REQ-2006, amended 2026-11-30): the never-expiring MongoDB ratings pipeline, the
+    Elasticsearch reviews and Neo4j's customers and purchases, none of which DuckDB reads in place.
+    DuckDB reads the MongoDB products collection in place, and the parameterized search
+    (reviews_matching) has no whole to copy: neither is built ahead."""
     from provisa.api.demo_templates import replicated_tables
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_bundles import store_namespaces
@@ -66,21 +70,40 @@ def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkey
         monkeypatch.setenv(name, value)
     config = parse_config_dict(read_config_with_includes(_REVIEWS))
     assert sorted((t.source_id, t.table_name) for t in replicated_tables(config)) == [
+        ("catalog", "ratings_by_product"),
         ("purchases", "bought_together"),
+        ("purchases", "customers"),
+        ("purchases", "purchases"),
+        ("reviews", "reviews"),
     ]
 
 
 def test_a_never_expiring_table_on_a_source_that_does_not_is_served_from_its_replica():
-    """The table's own cache_ttl decides, over its source's."""
+    """The table's own cache_ttl decides, over its source's. A PostgreSQL source the sandbox's
+    engine reads in place, so only the never-expiring table is read from a replica."""
     from provisa.api.demo_templates import replicated_tables
+    from provisa.core.models import Source, Table
 
-    source = SimpleNamespace(id="crm", cache_ttl=300, replicate=None, load_protected=None)
-    kept = SimpleNamespace(
-        source_id="crm", table_name="accounts", cache_ttl=-1, replicate=None, load_protected=None
+    source = Source(
+        id="crm",
+        type="postgresql",
+        host="crm-db",
+        port=5432,
+        database="crm",
+        username="reader",
+        password="reader",
+        cache_ttl=300,
     )
-    live = SimpleNamespace(
-        source_id="crm", table_name="leads", cache_ttl=None, replicate=None, load_protected=None
+    columns = [{"name": "id", "data_type": "integer", "is_primary_key": True, "visible_to": ["r"]}]
+    kept = Table(
+        source_id="crm",
+        domain_id="crm",
+        schema="public",
+        table="accounts",
+        cache_ttl=-1,
+        columns=columns,
     )
+    live = Table(source_id="crm", domain_id="crm", schema="public", table="leads", columns=columns)
     config = SimpleNamespace(sources=[source], tables=[kept, live])
     assert replicated_tables(config) == [kept]
 
