@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "כתובת URL של המערכת",
+    "systemUrlHint": "היכן המערכת מגישה את /sap/opu/odata, כמו https://sandbox.api.sap.com/s4hanacloud.",
+    "sapClient": "לקוח",
+    "sapClientHint": "שלוש ספרות, נשלחות כ-sap-client בכל בקשה. ריק: ברירת המחדל של המערכת.",
+    "authName": {
+      "basic": "משתמש וסיסמה",
+      "header": "מפתח API",
+      "oauth2_client_credentials": "אישורי לקוח OAuth"
+    },
+    "credential": {
+      "basic": "סיסמה",
+      "header": "מפתח API (נשלח ב-{{header}})",
+      "oauth2_client_credentials": "סוד לקוח"
+    },
+    "tokenUrl": "כתובת URL של האסימון",
+    "clientId": "מזהה לקוח",
+    "listServices": "הצגת שירותים",
+    "service": "שירות",
+    "serviceHint": "השירותים שהקטלוג של המערכת מציג. בחירת שירות ממלאת את כתובת ה-URL של השירות.",
+    "noServices": "אין שירות תואם."
+  }
+}

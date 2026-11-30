@@ -19,7 +19,8 @@ BINDING. A ``@command`` is bound to a table's operation by its input type, read 
 - delete takes ``keys``.
 
 A tag line ``@insert <table>`` (``@update``, ``@delete``) on a command resolves two that fit; it
-binds nothing on its own. At most one command a table and operation: two that fit with no tag are
+binds nothing on its own, and a command so tagged for one table is never bound to that operation on
+another it also fits. At most one command a table and operation: two that fit with no tag are
 refused by name at registration, and so is a tag naming a command that does not fit. ``<table>`` is
 the table's ``@table`` function.
 
@@ -138,8 +139,11 @@ def bindings(manifest: Manifest, table: str, key: list[str]) -> dict[str, Bindin
     tagged: dict[str, list[str]] = {op: [] for op in OPERATIONS}
     for command in (e for e in manifest.exports if e.kind == COMMAND):
         fits = _fits(manifest, command, target, key)
+        # A command tagged @<op> for another table is that table's: never a candidate here.
+        elsewhere = {op for op, named in command.binds if named != table}
         for op in fits:
-            candidates[op].append(command)
+            if op not in elsewhere:
+                candidates[op].append(command)
         for op, named in command.binds:
             if named != table:
                 continue

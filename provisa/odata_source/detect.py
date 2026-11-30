@@ -250,22 +250,26 @@ async def detect(interpreted: Interpreted, get: Get) -> list[TableDetection]:
     return [await detect_table(interpreted.root, t, v2, get) for t in interpreted.tables]
 
 
-async def detect_uri(uri: str, auth: dict | None) -> tuple[str, list[TableDetection]]:
+async def detect_uri(
+    uri: str, auth: dict | None, params: tuple[tuple[str, str], ...]
+) -> tuple[str, list[TableDetection]]:
     """``uri`` interpreted and every table it offers checked, ``auth`` (its credential read
-    now) on every request: the service's version and the detections."""
+    now) and the source's query parameters (a brand's) on every request: the service's version
+    and the detections."""
     import httpx
 
-    from provisa.graphql_remote.introspect import _build_headers
+    from provisa.odata_source.auth import auth_headers
     from provisa.odata_source.code_source import interpret
+    from provisa.odata_source.reader import with_params
 
-    interpreted = await interpret(uri, auth)
+    interpreted = await interpret(uri, auth, params)
     v2 = interpreted.metadata.version not in V4_VERSIONS
     version = {"MaxDataServiceVersion": "2.0"} if v2 else {"OData-MaxVersion": "4.0"}
-    headers = {"Accept": "application/json", **version, **_build_headers(auth)}
+    headers = {"Accept": "application/json", **version, **auth_headers(auth)}
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
 
         async def _get(url: str) -> tuple[int, Any]:
-            resp = await client.get(url, headers=headers)
+            resp = await client.get(with_params(url, params), headers=headers)
             try:
                 return resp.status_code, resp.json()
             except ValueError:  # an error page that is not JSON: its text is the reason

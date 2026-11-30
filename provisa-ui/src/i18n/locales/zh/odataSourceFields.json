@@ -30,6 +30,11 @@
       "nextlink": "下一页链接"
     },
     "checkPassed": "{{check}}：通过",
-    "checkFailed": "{{check}}：未通过（{{reason}}）"
+    "checkFailed": "{{check}}：未通过（{{reason}}）",
+    "writeName": {
+      "insert": "插入",
+      "update": "更新",
+      "delete": "删除"
+    }
   }
 }

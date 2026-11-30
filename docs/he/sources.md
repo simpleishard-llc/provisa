@@ -26,7 +26,7 @@
 
 ## כל המקורות {: #all-sources }
 
-Provisa רושמת **83** סוגי מקור, אלה שטופס המקורות מציע. הטבלאות שלהלן מכסות את כל 83; המספור הוא הספירה.
+Provisa רושמת **85** סוגי מקור, אלה שטופס המקורות מציע. הטבלאות שלהלן מכסות את כל 85; המספור הוא הספירה.
 
 | # | קבוצה | סוגי מקור |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa רושמת **83** סוגי מקור, אלה שטופס המקורות מ
 | 52–56 | [מבוססי קובץ](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability ואחרים](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [מחברי SaaS ארגוניים](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
-| 68–77 | [מקורות API](#api-sources) | `openapi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub |
-| 78 | [GovData](#govdata) | `govdata` |
-| 79–80 | [בודקי איכות נתונים](#data-quality-checkers) | `soda`, `great_expectations` |
-| 81 | [Data Profiler](#data-profiler) | `data_profiler` |
-| 82 | [ערכות נתונים של Kaggle](#kaggle-datasets) | Kaggle (מוכן דרך טופס המקורות; נרשם כמקור מסוג `files` — ראו [ערכות נתונים של Kaggle](#kaggle-datasets)) |
-| 83 | [Wikipedia](#wikipedia) | Wikipedia (נרשם כמקור מסוג `files` שסורק את הדפים הנקובים — ראו [Wikipedia](#wikipedia)) |
+| 68–79 | [מקורות API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
+| 80 | [GovData](#govdata) | `govdata` |
+| 81–82 | [בודקי איכות נתונים](#data-quality-checkers) | `soda`, `great_expectations` |
+| 83 | [Data Profiler](#data-profiler) | `data_profiler` |
+| 84 | [ערכות נתונים של Kaggle](#kaggle-datasets) | Kaggle (מוכן דרך טופס המקורות; נרשם כמקור מסוג `files` — ראו [ערכות נתונים של Kaggle](#kaggle-datasets)) |
+| 85 | [Wikipedia](#wikipedia) | Wikipedia (נרשם כמקור מסוג `files` שסורק את הדפים הנקובים — ראו [Wikipedia](#wikipedia)) |
 
 מסמך עזר לכל סוג מקור שנתמך על ידי Provisa. "דרייבר ישיר" פירושו ששאילתות חד-מקוריות מבוצעות מול המקור באופן ילידי (מתחת ל-100ms). "שם המחבר" הוא המחבר המפודרר שבו נעשה שימוש כאשר המקור משתתף ב-JOIN רב-מקורי.
 

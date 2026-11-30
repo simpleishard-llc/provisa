@@ -24,7 +24,8 @@ Where each part comes from:
   source Provisa seeds (:data:`SEEDED_TYPES`);
 - the brands: the GraphQL brands (provisa.graphql_remote.brands), the OpenAPI brands
   (provisa.openapi.brands) -- their labels, setup fields and credential kind -- and the Wikipedia
-  and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata);
+  and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata), and the OData
+  brands (provisa.odata_source.brands);
 - the code types: provisa.codesource.languages, Spark a built-in one (BUILTIN_CONNECTORS);
 - a REST route's body: the route's own request model;
 - the picker's order, labels, categories and default ports, the aliases and the connection-field
@@ -246,6 +247,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("datahub", None, "Enterprise", 443, None),
     ("wikipedia", "Wikipedia", "File", 0, None),
     ("wikidata", "Wikidata", "Graph", 443, None),
+    ("sap", None, "Enterprise", 443, None),
     ("splunk", "Splunk", "Enterprise", 8089, None),
     # Data Quality (REQ-1443, REQ-1934). soda is hidden on a hosted plane by the picker.
     ("soda", "Soda (Data Quality)", "Data Quality", 5439, None),
@@ -519,13 +521,18 @@ _OWN: dict[str, tuple[Field, ...]] = {
         ),
         _map(
             "auth",
-            note="{type: bearer|basic|header, ...}, its token or password a "
-            "${secret:NAME} reference; left out, none",
+            note="{type: bearer|basic|header|oauth2_client_credentials, ...}, its token, password "
+            "or client secret a ${secret:NAME} reference; left out, none",
         ),
         _map(
             "capabilities",
             note="by table: {filterable: [columns], top, skip}; seeded from $metadata's "
             "Capabilities annotations (V4) or SAP annotations (V2) when the source is saved",
+        ),
+        _map(
+            "writes",
+            note="by table: {insert, update, delete}, each true or false; every write off when "
+            "the source is first saved",
         ),
         _map(
             "max_pages",
@@ -998,8 +1005,10 @@ def _openapi_brands() -> dict[str, tuple[str, tuple[Field, ...]]]:
     return out
 
 
-def brand_auth(brand: str) -> Literal["token", "client_credentials", "none"]:
-    """The credential a brand asks for (the UI's BRAND_AUTH)."""
+def brand_auth(brand: str) -> Literal["token", "client_credentials", "none", "choice"]:
+    """The credential a brand asks for (the UI's BRAND_AUTH); ``choice`` for a brand whose form
+    offers the auth kinds it takes (an OData brand: SAP's basic, API key or OAuth client)."""
+    from provisa.odata_source.brands import BRANDS as ODATA_BRANDS
     from provisa.openapi.brands import BRANDS as OPENAPI_BRANDS
 
     if brand in OPENAPI_BRANDS:
@@ -1009,6 +1018,8 @@ def brand_auth(brand: str) -> Literal["token", "client_credentials", "none"]:
         return "token"
     if brand in _crawl_brands():
         return "none"
+    if brand in ODATA_BRANDS:
+        return "choice"
     raise KeyError(f"{brand!r} is not a brand")
 
 
@@ -1036,11 +1047,62 @@ _WIKIDATA_FIELDS = (
 )
 
 
+def _odata_brands() -> dict[str, tuple[str, tuple[Field, ...]]]:
+    """REQ-2192: the brands carried by the OData source, each made with createSource: an odata
+    source whose hints name the brand."""
+    from provisa.odata_source.brands import BRANDS
+
+    out = {}
+    for brand in BRANDS.values():
+        out[brand.id] = (
+            brand.label,
+            (
+                _hint("brand", required=True, value=brand.id),
+                _in(
+                    "path",
+                    required=True,
+                    note="the service root, picked from the services listSapServices lists",
+                ),
+                _map(
+                    "system_url",
+                    note="the system's address, where its catalog service lists its services",
+                ),
+                _map(
+                    "sap_client",
+                    note=f"the client, sent as {brand.client_param} on every request "
+                    f"(matches {brand.client_pattern}); left out, the system's default client",
+                ),
+                _map(
+                    "auth",
+                    required=True,
+                    secret=True,
+                    choices=brand.auth_types,
+                    note=f"{{type: {'|'.join(brand.auth_types)}, ...}}, its password, key or "
+                    f"client secret a {SECRET_REFERENCE} reference; a header auth sends its key "
+                    f"in {brand.api_key_header}",
+                ),
+                _map(
+                    "capabilities",
+                    note="by table: {filterable: [columns], top, skip}; seeded from SAP's "
+                    "attributes when the source is saved",
+                ),
+                _map(
+                    "writes",
+                    note="by table: {insert, update, delete}; seeded from sap:creatable, "
+                    "sap:updatable and sap:deletable (silent: yes) when the source is saved",
+                ),
+                _map("max_pages", note="the most pages one read follows; 100 when first saved"),
+            ),
+        )
+    return out
+
+
 def brand_carriers() -> dict[str, str]:
     """Each brand's carrier picker type (the UI's BRAND_CARRIER)."""
     carriers = {b: "graphql" for b in _graphql_brands()}
     carriers.update({b: "openapi" for b in _openapi_brands()})
     carriers.update(_crawl_brands())
+    carriers.update({b: "odata" for b in _odata_brands()})
     return carriers
 
 
@@ -1050,7 +1112,8 @@ def brand_carriers() -> dict[str, str]:
 
 
 def _offers() -> tuple[Offer, ...]:
-    labels = {b: label for b, (label, _) in {**_graphql_brands(), **_openapi_brands()}.items()}
+    branded = {**_graphql_brands(), **_openapi_brands(), **_odata_brands()}
+    labels = {b: label for b, (label, _) in branded.items()}
     out = []
     for name, label, category, port, managed in _PICKER:
         if label is None:
@@ -1170,6 +1233,10 @@ def _branded(offer: Offer) -> SourceTypeDescriptor:
     if carrier == "openapi":
         return _descriptor(
             offer, backend, name, carrier, None, _rest(_OPENAPI_ROUTE), _openapi_brands()[name][1]
+        )
+    if carrier == "odata":
+        return _descriptor(
+            offer, backend, name, carrier, None, _CREATE_SOURCE, _odata_brands()[name][1]
         )
     fields = _WIKIPEDIA_FIELDS if carrier == "files" else _WIKIDATA_FIELDS
     return _descriptor(offer, backend, name, carrier, None, _CREATE_SOURCE, fields)

@@ -30,6 +30,11 @@
       "nextlink": "Link zur nächsten Seite"
     },
     "checkPassed": "{{check}}: bestanden",
-    "checkFailed": "{{check}}: fehlgeschlagen ({{reason}})"
+    "checkFailed": "{{check}}: fehlgeschlagen ({{reason}})",
+    "writeName": {
+      "insert": "Einfügen",
+      "update": "Aktualisieren",
+      "delete": "Löschen"
+    }
   }
 }

@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "システム URL",
+    "systemUrlHint": "システムが /sap/opu/odata を提供する場所(例: https://sandbox.api.sap.com/s4hanacloud)。",
+    "sapClient": "クライアント",
+    "sapClientHint": "3 桁の数字で、各リクエストに sap-client として送信されます。空: システムの既定。",
+    "authName": {
+      "basic": "ユーザーとパスワード",
+      "header": "API キー",
+      "oauth2_client_credentials": "OAuth クライアント資格情報"
+    },
+    "credential": {
+      "basic": "パスワード",
+      "header": "API キー({{header}} で送信)",
+      "oauth2_client_credentials": "クライアントシークレット"
+    },
+    "tokenUrl": "トークン URL",
+    "clientId": "クライアント ID",
+    "listServices": "サービスを一覧表示",
+    "service": "サービス",
+    "serviceHint": "システムのカタログが一覧表示するサービスです。1 つ選ぶとサービス URL が入力されます。",
+    "noServices": "一致するサービスはありません。"
+  }
+}

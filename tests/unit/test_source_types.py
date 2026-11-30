@@ -78,6 +78,7 @@ class TestEveryTypeIsOffered:
     def test_every_brand_of_every_registry_is_offered_as_its_carrier(self):
         from provisa.file_source.wikipedia import BRAND as WIKIPEDIA
         from provisa.graphql_remote.brands import BRANDS as GRAPHQL
+        from provisa.odata_source.brands import BRANDS as ODATA
         from provisa.openapi.brands import BRANDS as OPENAPI
         from provisa.sparql.wikidata import BRAND as WIKIDATA
 
@@ -90,6 +91,10 @@ class TestEveryTypeIsOffered:
             assert types[brand].label == OPENAPI[brand].label
         assert (types[WIKIPEDIA].brand, types[WIKIPEDIA].backend_type) == (WIKIPEDIA, "files")
         assert (types[WIKIDATA].brand, types[WIKIDATA].backend_type) == (WIKIDATA, "sparql")
+        for brand in ODATA:  # REQ-2192: SAP, carried by the OData source, made by createSource
+            assert (types[brand].brand, types[brand].backend_type) == (brand, "odata")
+            assert types[brand].label == ODATA[brand].label
+            assert types[brand].create.mutation == "createSource"
 
     def test_stripe_and_shopify_are_brands_only(self):
         types = _by_name()
@@ -230,6 +235,7 @@ class TestTheUiReadsTheDescriptor:
         assert st.brand_auth("github") == "token"
         assert st.brand_auth("datahub") == "token"
         assert st.brand_auth("wikipedia") == "none"
+        assert st.brand_auth("sap") == "choice"  # its form offers the auth kinds SAP takes
         with pytest.raises(KeyError):
             st.brand_auth("postgresql")
 

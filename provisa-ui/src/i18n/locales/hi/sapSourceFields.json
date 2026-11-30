@@ -1,0 +1,24 @@
+{
+  "sapSourceFields": {
+    "systemUrl": "सिस्टम URL",
+    "systemUrlHint": "सिस्टम /sap/opu/odata कहाँ परोसता है, जैसे https://sandbox.api.sap.com/s4hanacloud।",
+    "sapClient": "क्लाइंट",
+    "sapClientHint": "तीन अंक, हर अनुरोध पर sap-client के रूप में भेजे जाते हैं। खाली: सिस्टम का डिफ़ॉल्ट।",
+    "authName": {
+      "basic": "उपयोगकर्ता और पासवर्ड",
+      "header": "API कुंजी",
+      "oauth2_client_credentials": "OAuth क्लाइंट क्रेडेंशियल"
+    },
+    "credential": {
+      "basic": "पासवर्ड",
+      "header": "API कुंजी ({{header}} में भेजी जाती है)",
+      "oauth2_client_credentials": "क्लाइंट सीक्रेट"
+    },
+    "tokenUrl": "टोकन URL",
+    "clientId": "क्लाइंट ID",
+    "listServices": "सेवाएँ सूचीबद्ध करें",
+    "service": "सेवा",
+    "serviceHint": "सिस्टम का कैटलॉग जो सेवाएँ सूचीबद्ध करता है। एक चुनने पर सेवा URL भर जाता है।",
+    "noServices": "कोई सेवा मेल नहीं खाती।"
+  }
+}

@@ -84,6 +84,11 @@ class Capabilities:
     non_filterable: tuple[str, ...] | None = None
     top_supported: bool | None = None
     skip_supported: bool | None = None
+    #: Whether the set takes an insert, an update and a delete: SAP's V2 attributes
+    #: (sap:creatable, sap:updatable, sap:deletable; metadata_v2.py).
+    insertable: bool | None = None
+    updatable: bool | None = None
+    deletable: bool | None = None
 
 
 @dataclass(frozen=True)

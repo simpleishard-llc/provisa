@@ -648,13 +648,17 @@ class DiscoveredQuery:
 @dataclass(frozen=True)
 class DiscoveredCommand:
     """A generated command: its ``parameters`` type, and what it returns -- the rows of a
-    ``table``, one value of the type ``returns``, or nothing when it names neither."""
+    ``table``, one value of the type ``returns``, or nothing when it names neither. ``binds``
+    (REQ-2100): the writes it carries out, each ``(operation, table)`` -- ``insert``, ``update`` or
+    ``delete`` and a table of the code's -- as a hand-written command's ``@insert <table>`` tag
+    lines state them."""
 
     name: str
     parameters: type | None = None
     returns: Any = None
     table: str | None = None
     description: str = ""
+    binds: Sequence[tuple[str, str]] = ()
 
 
 @dataclass(frozen=True)

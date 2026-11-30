@@ -89,6 +89,8 @@ _CRED_PREFIXES = (
     "GSHEETS_",
     # The MotherDuck account the DuckDB engine's md: attach e2e signs in to (REQ-1998).
     "MOTHERDUCK_",
+    # The SAP Business Accelerator Hub sandbox's API key, read only (REQ-2192).
+    "PROVISA_SAP_SANDBOX_",
 )
 
 
