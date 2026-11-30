@@ -36,18 +36,29 @@ wheels from the pushed checkout, as every CI and release image build does
                       (packaging/duckdb-ext/collect.py PLATFORMS) of the image's DuckDB
   plan WANT HAVE      "install" or "current" for one node, from the fingerprint this checkout wants
                       and the one the node's image records (empty: the image records none)
+  incomplete REQUIREMENTS
+                      run inside the node's image: print each requirement installed at its locked
+                      version whose recorded files are not all on disk, one per line
   check REQUIREMENTS  run inside the node's image: exit 1 naming every requirement the interpreter
-                      does not satisfy at its locked version
+                      does not satisfy at its locked version, and every one that is incomplete
+
+An image can hold a package at its locked version with files of it gone: images built before
+99d73b7c39 deleted the uv wheel's executable (/usr/local/bin/uv). pip counts such a package as
+installed and skips it, so the layer kept the broken copy and every code source on cloud-dev failed
+with RuntimeUnavailable (2026-11-30). The layer therefore force-reinstalls each incomplete package,
+and the layer's own text is part of the fingerprint, so a changed layer installs again.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from importlib.metadata import Distribution
 from pathlib import Path
 
 # The file the dependency layer writes into the image. It lives in the image rather than beside it:
@@ -94,11 +105,14 @@ def extension_pin(module: str) -> str:
     return "\n".join(found)
 
 
-def fingerprint(pyproject: bytes, lock: bytes, extras: list[str], extensions: str) -> str:
-    """One hash over everything that decides the exported set and the staged extensions (the
-    DuckDB version is in the lock; ``extensions`` is :func:`extension_pin`'s)."""
+def fingerprint(
+    pyproject: bytes, lock: bytes, extras: list[str], extensions: str, layer: str
+) -> str:
+    """One hash over everything that decides the exported set, the staged extensions and how the
+    layer installs them (the DuckDB version is in the lock; ``extensions`` is
+    :func:`extension_pin`'s, ``layer`` :func:`layer_dockerfile`'s)."""
     digest = hashlib.sha256()
-    for part in (pyproject, lock, ",".join(extras).encode(), extensions.encode()):
+    for part in (pyproject, lock, ",".join(extras).encode(), extensions.encode(), layer.encode()):
         digest.update(hashlib.sha256(part).digest())
     return digest.hexdigest()
 
@@ -149,6 +163,11 @@ def layer_dockerfile() -> str:
         f'RUN pip install --no-cache-dir "$(cat {_DEPS}/torch.txt)" \\\n'
         "      --index-url https://download.pytorch.org/whl/cpu \\\n"
         f" && pip install --no-cache-dir --no-deps -r {_DEPS}/requirements.txt \\\n"
+        f' && reinstall="$(python {_DEPS}/deploy_deps.py incomplete {_DEPS}/requirements.txt)" \\\n'
+        ' && if [ -n "$reinstall" ]; then pip install --no-cache-dir --no-deps --force-reinstall'
+        " $reinstall; fi \\\n"
+        f" && python {_DEPS}/deploy_deps.py check {_DEPS}/requirements.txt \\\n"
+        " && \"$(python -c 'from uv import find_uv_bin; print(find_uv_bin())')\" --version \\\n"
         f' && label="$(python {_DEPS}/deploy_deps.py ext-label {EXT_SRC})" \\\n'
         f" && cd {EXT_SRC} \\\n"
         f' && PYTHONPATH=/app python scripts/ci/mirror_duckdb_extensions.py "{_DEPS}/mirror/$label" \\\n'
@@ -167,6 +186,20 @@ def _canonical(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _applicable(requirements: list[str], applies: Callable[[str], bool]) -> list[tuple[str, str]]:
+    """(name, locked version) of each requirement whose marker applies here."""
+    pins: list[tuple[str, str]] = []
+    for line in requirements:
+        match = _REQUIREMENT.match(line)
+        if match is None:
+            raise ValueError(f"not a pinned requirement: {line!r}")
+        name, version, marker = match.groups()
+        if marker and not applies(marker):
+            continue
+        pins.append((name, version))
+    return pins
+
+
 def unmet(
     requirements: list[str],
     installed: Mapping[str, str],
@@ -178,17 +211,45 @@ def unmet(
     marker for this interpreter.
     """
     missing: list[str] = []
-    for line in requirements:
-        match = _REQUIREMENT.match(line)
-        if match is None:
-            raise ValueError(f"not a pinned requirement: {line!r}")
-        name, version, marker = match.groups()
-        if marker and not applies(marker):
-            continue
+    for name, version in _applicable(requirements, applies):
         have = installed.get(_canonical(name))
         if have != version:
             missing.append(f"{name}=={version} (installed: {have or 'none'})")
     return missing
+
+
+def missing_files(dist: Distribution) -> list[str]:
+    """The files ``dist``'s RECORD names that are not on disk. Bytecode caches are not counted: the
+    interpreter writes them again on import. RECORD is read directly: ``Distribution.files`` leaves
+    out the files that are gone (Python 3.12, skip_missing_files)."""
+    record = dist.read_text("RECORD")
+    if record is None:
+        raise ValueError(f"{dist.metadata['Name']} {dist.version} has no RECORD")
+    paths = [row[0] for row in csv.reader(record.splitlines()) if row]
+    return [
+        rel
+        for rel in paths
+        if not rel.endswith(".pyc") and not Path(str(dist.locate_file(rel))).exists()
+    ]
+
+
+def incomplete(
+    requirements: list[str],
+    installed: Mapping[str, Distribution],
+    applies: Callable[[str], bool],
+) -> dict[str, list[str]]:
+    """``name==version`` -> its missing files, for each applicable requirement installed at its
+    locked version whose recorded files are not all on disk. A requirement installed at another
+    version, or not at all, is :func:`unmet`'s."""
+    found: dict[str, list[str]] = {}
+    for name, version in _applicable(requirements, applies):
+        dist = installed.get(_canonical(name))
+        if dist is None or dist.version != version:
+            continue
+        gone = missing_files(dist)
+        if gone:
+            found[f"{name}=={version}"] = gone
+    return found
 
 
 def _stage(repo: Path, out: Path) -> str:
@@ -198,6 +259,7 @@ def _stage(repo: Path, out: Path) -> str:
         (repo / "uv.lock").read_bytes(),
         extras,
         extension_pin((repo / EXTENSIONS_MODULE).read_text()),
+        layer_dockerfile(),
     )
     locked = subprocess.run(
         [
@@ -261,14 +323,36 @@ def _ext_label(ext_src: Path) -> str:
     return ext_label(duckdb_platform, collect.PLATFORMS)
 
 
-def _check(requirements_file: Path) -> list[str]:
+def _lines(requirements_file: Path) -> list[str]:
+    return [line.strip() for line in requirements_file.read_text().splitlines() if line.strip()]
+
+
+def _installed() -> dict[str, Distribution]:
     from importlib.metadata import distributions
 
+    return {_canonical(d.metadata["Name"]): d for d in distributions()}
+
+
+def _applies(marker: str) -> bool:
     from packaging.markers import Marker
 
-    installed = {_canonical(d.metadata["Name"]): d.version for d in distributions()}
-    lines = [line.strip() for line in requirements_file.read_text().splitlines() if line.strip()]
-    return unmet(lines, installed, lambda marker: Marker(marker).evaluate())
+    return Marker(marker).evaluate()
+
+
+def _incomplete(requirements_file: Path) -> dict[str, list[str]]:
+    return incomplete(_lines(requirements_file), _installed(), _applies)
+
+
+def _check(requirements_file: Path) -> list[str]:
+    installed = _installed()
+    lines = _lines(requirements_file)
+    versions = {name: dist.version for name, dist in installed.items()}
+    problems = [f"unmet: {item}" for item in unmet(lines, versions, _applies)]
+    problems += [
+        f"incomplete: {pin} (missing: {', '.join(gone)})"
+        for pin, gone in incomplete(lines, installed, _applies).items()
+    ]
+    return problems
 
 
 def main(argv: list[str]) -> int:
@@ -281,11 +365,15 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "ext-label":
         print(_ext_label(Path(argv[1])))
         return 0
+    if len(argv) == 2 and argv[0] == "incomplete":
+        for pin in _incomplete(Path(argv[1])):
+            print(pin)
+        return 0
     if len(argv) == 2 and argv[0] == "check":
-        missing = _check(Path(argv[1]))
-        for item in missing:
-            print(f"unmet: {item}", file=sys.stderr)
-        return 1 if missing else 0
+        problems = _check(Path(argv[1]))
+        for item in problems:
+            print(item, file=sys.stderr)
+        return 1 if problems else 0
     print(__doc__, file=sys.stderr)
     return 2
 

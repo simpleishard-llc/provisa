@@ -290,6 +290,10 @@ verify_deps() {
   # another provisa-duckdb-ext release refused LOAD postgres FROM provisa at every boot (2026-11-30).
   ssh_node "sudo docker run --rm --volumes-from $API_CONTAINER -w /app --entrypoint python $1 -m provisa.federation.duckdb_extensions" \
     || { echo "dependencies on $NODE: $1 does not hold the DuckDB extensions the code loads" >&2; exit 1; }
+  # The uv the code sources build with (REQ-1993, code_runtimes.uv_executable): an image holding the
+  # uv package without its executable failed every demo with a code source (2026-11-30).
+  ssh_node "sudo docker run --rm --entrypoint python $1 -c \"import subprocess, uv; subprocess.run([uv.find_uv_bin(), '--version'], check=True)\"" \
+    || { echo "dependencies on $NODE: uv --version does not answer on $1" >&2; exit 1; }
 }
 
 # The telemetry tier the ops reports read. `traces`, `queries`, `metrics` and `logs` are views over

@@ -81,20 +81,25 @@ def test_a_dockerfile_without_the_extras_arg_is_refused():
         deploy_deps.dockerfile_extras("FROM python:3.12\n")
 
 
-def test_the_fingerprint_follows_pyproject_lock_extras_and_the_extension_pin():
+def test_the_fingerprint_follows_pyproject_lock_extras_the_extension_pin_and_the_layer():
     pin = 'EXT_PACKAGE_RELEASE = "0.4.0"'
-    base = deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], pin)
+    ex = ["firebase", "vector"]
+    layer = "FROM base\n"
+    base = deploy_deps.fingerprint(b"pyproject", b"lock", ex, pin, layer)
     assert re.fullmatch(r"[0-9a-f]{64}", base)
-    assert base == deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], pin)
-    assert base != deploy_deps.fingerprint(b"pyproject2", b"lock", ["firebase", "vector"], pin)
-    assert base != deploy_deps.fingerprint(b"pyproject", b"lock2", ["firebase", "vector"], pin)
-    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase"], pin)
+    assert base == deploy_deps.fingerprint(b"pyproject", b"lock", ex, pin, layer)
+    assert base != deploy_deps.fingerprint(b"pyproject2", b"lock", ex, pin, layer)
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock2", ex, pin, layer)
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase"], pin, layer)
     # An image staged for another provisa-duckdb-ext release is not this set (2026-11-30).
     moved = 'EXT_PACKAGE_RELEASE = "0.5.0"'
-    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ["firebase", "vector"], moved)
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ex, moved, layer)
+    # A changed layer is a different install: an image recording the set as an earlier layer
+    # installed it, with uv's executable missing, is installed again (2026-11-30).
+    assert base != deploy_deps.fingerprint(b"pyproject", b"lock", ex, pin, "FROM base\nRUN x\n")
     # Parts are hashed separately: moving bytes across the boundary is a different set.
-    assert deploy_deps.fingerprint(b"ab", b"c", [], "") != deploy_deps.fingerprint(
-        b"a", b"bc", [], ""
+    assert deploy_deps.fingerprint(b"ab", b"c", [], "", "") != deploy_deps.fingerprint(
+        b"a", b"bc", [], "", ""
     )
 
 
@@ -141,6 +146,7 @@ def test_stage_writes_the_layer_inputs(tmp_path, monkeypatch):
         (_REPO / "uv.lock").read_bytes(),
         extras,
         deploy_deps.extension_pin((_REPO / deploy_deps.EXTENSIONS_MODULE).read_text()),
+        deploy_deps.layer_dockerfile(),
     )
     assert calls[0][:2] == ["uv", "export"] and "--frozen" in calls[0]
     assert [calls[0][i + 1] for i, a in enumerate(calls[0]) if a == "--extra"] == extras
@@ -162,6 +168,120 @@ def test_the_layer_installs_the_set_and_records_its_fingerprint():
     assert "--index-url https://download.pytorch.org/whl/cpu" in layer
     assert "pip install --no-cache-dir --no-deps -r /tmp/provisa-deps/requirements.txt" in layer
     assert f"cp /tmp/provisa-deps/fingerprint {deploy_deps.RECORD_PATH}" in layer
+
+
+def test_the_layer_reinstalls_every_locked_package_whose_files_are_gone_then_runs_uv():
+    """2026-11-30: images built before 99d73b7c39 hold the uv package with /usr/local/bin/uv
+    deleted. pip counts uv as installed at its locked version and skips it, so the layer kept the
+    image's broken copy and every demo with a code source failed with RuntimeUnavailable. The layer
+    force-reinstalls each locked package whose recorded files are missing, checks the set, and runs
+    the executable the code finds, before it records the fingerprint."""
+    layer = deploy_deps.layer_dockerfile()
+    install = layer.index(
+        "pip install --no-cache-dir --no-deps -r /tmp/provisa-deps/requirements.txt"
+    )
+    found = layer.index(
+        'reinstall="$(python /tmp/provisa-deps/deploy_deps.py incomplete '
+        '/tmp/provisa-deps/requirements.txt)"'
+    )
+    force = layer.index(
+        'if [ -n "$reinstall" ]; then pip install --no-cache-dir --no-deps --force-reinstall '
+        "$reinstall; fi"
+    )
+    check = layer.index(
+        "python /tmp/provisa-deps/deploy_deps.py check /tmp/provisa-deps/requirements.txt"
+    )
+    uv = layer.index(
+        "\"$(python -c 'from uv import find_uv_bin; print(find_uv_bin())')\" --version"
+    )
+    record = layer.index(f"cp /tmp/provisa-deps/fingerprint {deploy_deps.RECORD_PATH}")
+    assert install < found < force < check < uv < record
+
+
+def _fake_dist(site: Path, name: str, version: str, files: dict[str, bool]) -> None:
+    """A distribution in ``site`` whose RECORD names ``files``; those mapped True exist."""
+    info = site / f"{name}-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    (info / "RECORD").write_text("".join(f"{rel},,\n" for rel in files))
+    for rel, present in files.items():
+        if present:
+            target = (site / rel).resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("")
+
+
+def test_incomplete_names_a_locked_package_whose_recorded_executable_is_gone(tmp_path):
+    """The cloud image's uv: package files present, the scripts-directory executable deleted."""
+    from importlib.metadata import distributions
+
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    _fake_dist(
+        site,
+        "uv",
+        "0.13.9",
+        {"uv/__init__.py": True, "uv/_find_uv.py": True, "../../../bin/uv": False},
+    )
+    _fake_dist(site, "rdflib", "7.1.0", {"rdflib/__init__.py": True})
+    # A bytecode cache the interpreter rewrites is not a missing file.
+    _fake_dist(site, "lemminflect", "0.2.3", {"lemminflect/__pycache__/x.cpython-312.pyc": False})
+    dists = {deploy_deps._canonical(d.metadata["Name"]): d for d in distributions(path=[str(site)])}
+    found = deploy_deps.incomplete(
+        ["uv==0.13.9", "rdflib==7.1.0", "lemminflect==0.2.3", "nope==1.0 ; sys_platform == 'x'"],
+        dists,
+        lambda marker: marker != "sys_platform == 'x'",
+    )
+    assert found == {"uv==0.13.9": ["../../../bin/uv"]}
+
+
+def test_incomplete_leaves_a_package_at_another_version_to_unmet(tmp_path):
+    from importlib.metadata import distributions
+
+    site = tmp_path / "site-packages"
+    _fake_dist(site, "uv", "0.12.0", {"../bin/uv": False})
+    dists = {deploy_deps._canonical(d.metadata["Name"]): d for d in distributions(path=[str(site)])}
+    assert deploy_deps.incomplete(["uv==0.13.9"], dists, lambda _m: True) == {}
+
+
+def test_the_uv_wheel_records_the_executable_where_find_uv_bin_looks():
+    """Restoring the files the uv wheel's RECORD names restores what the code runs: the RECORD's
+    executable resolves to the path find_uv_bin returns."""
+    from importlib.metadata import distribution
+
+    from uv import find_uv_bin
+
+    dist = distribution("uv")
+    recorded = [Path(dist.locate_file(f)).resolve() for f in dist.files or [] if f.name == "uv"]
+    assert Path(find_uv_bin()).resolve() in recorded
+    assert deploy_deps.incomplete([f"uv=={dist.version}"], {"uv": dist}, lambda _m: True) == {}
+
+
+def test_the_incomplete_command_and_check_name_a_package_with_missing_files(tmp_path):
+    """Run against this interpreter: a requirement naming a distribution installed here passes; one
+    whose RECORD lists a file that is gone is printed by ``incomplete`` and fails ``check``."""
+    import pytest as installed_pytest
+
+    site = tmp_path / "site-packages"
+    _fake_dist(site, "provisa-broken-dist", "1.0", {"../bin/provisa-broken-dist": False})
+    reqs = tmp_path / "reqs.txt"
+    reqs.write_text(f"pytest=={installed_pytest.__version__}\nprovisa-broken-dist==1.0\n")
+    env = {"PYTHONPATH": str(site), "PATH": "/usr/bin:/bin"}
+    out = subprocess.run(
+        [sys.executable, str(_HELPER), "incomplete", str(reqs)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["provisa-broken-dist==1.0"]
+    checked = subprocess.run(
+        [sys.executable, str(_HELPER), "check", str(reqs)], capture_output=True, text=True, env=env
+    )
+    assert checked.returncode == 1
+    assert (
+        "incomplete: provisa-broken-dist==1.0 (missing: ../bin/provisa-broken-dist)"
+        in checked.stderr
+    )
 
 
 def test_the_layer_stages_the_duckdb_extensions_with_the_pushed_code():
@@ -340,8 +460,9 @@ def test_every_arm_that_pushes_code_installs_the_set_before_its_restart():
 def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
     body = _function("deploy_sandbox_vm")
     assert '[ -f "$STAGE/api.tgz" ] && { push_api; push_plugins; push_deps; }' in body
-    # The restart step itself, not push_unit_restart (which runs before the pushes).
-    assert body.index("push_deps") < body.index("reset_sandbox_state") < body.index("\n  restart\n")
+    # The stack's restart, not push_unit_restart (which runs before the pushes).
+    restart = body.index("\n  restart\n")
+    assert body.index("push_deps") < body.index("reset_sandbox_state") < restart
 
 
 def _run_push_deps(
@@ -352,6 +473,7 @@ def _run_push_deps(
     import_rc: int = 0,
     ext_rc: int = 0,
     build_rc: int = 0,
+    uv_rc: int = 0,
 ) -> tuple[subprocess.CompletedProcess, str]:
     stage = tmp_path / "stage"
     (stage / "deps").mkdir(parents=True)
@@ -371,6 +493,7 @@ def _run_push_deps(
             f"IMPORT_RC={import_rc}",
             f"EXT_RC={ext_rc}",
             f"BUILD_RC={build_rc}",
+            f"UV_RC={uv_rc}",
             _assignment("DEPS_RECORD"),
             _assignment("DEPS_DIR"),
             _assignment("DEPS_BUILD_LOG"),
@@ -381,6 +504,7 @@ def _run_push_deps(
             "ssh_node() {",
             '  echo "$1" >> "$LOG"',
             '  case "$1" in',
+            '    *"find_uv_bin"*) return "$UV_RC" ;;',
             '    *"docker inspect"*) echo "provisa/provisa:local" ;;',
             '    *"--entrypoint cat"*) [ -n "$HAVE" ] || return 1; echo "$HAVE" ;;',
             '    *"docker build"*) return "$BUILD_RC" ;;',
@@ -421,6 +545,7 @@ def test_a_node_without_the_set_gets_it_built_saved_and_recreated(tmp_path):
     assert log.index("docker build") < log.index("deploy_deps.py check")
     assert "-m provisa.federation.duckdb_extensions" in log
     assert "import provisa.api.app" in log
+    assert "find_uv_bin" in log
     assert "RECREATE=test-node" in result.stdout
 
 
@@ -456,6 +581,20 @@ def test_an_app_that_does_not_import_fails_the_deploy(tmp_path):
     result, log = _run_push_deps(tmp_path, have=_FP, import_rc=1)
     assert result.returncode == 1
     assert "provisa.api.app does not import" in result.stderr
+
+
+def test_an_image_whose_uv_does_not_answer_fails_the_deploy_by_name(tmp_path):
+    """2026-11-30: the sandbox VM's image held the uv package without its executable, and every
+    demo with a code source failed with RuntimeUnavailable after the deploy reported success."""
+    result, log = _run_push_deps(tmp_path, have=_FP, uv_rc=1)
+    assert result.returncode == 1
+    assert "uv --version does not answer on provisa/provisa:local" in result.stderr
+    assert "RECREATE" not in result.stdout
+
+
+def test_verify_deps_runs_the_uv_the_code_finds():
+    body = _function("verify_deps")
+    assert "uv.find_uv_bin(), '--version'" in body
 
 
 def test_an_image_without_the_extensions_the_code_loads_fails_the_deploy(tmp_path):

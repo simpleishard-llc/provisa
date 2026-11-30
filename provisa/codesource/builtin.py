@@ -87,8 +87,11 @@ def read_code(directory: Path, entry: str) -> Manifest:
 
 
 def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand:
-    """How Provisa's own Python runs the host on the code."""
+    """How Provisa's own Python runs the host on the code: unsandboxed, its source's API called
+    directly (no ``HTTP_PROXY``), and Provisa's services -- its credential, read at each call --
+    through the process's services-only egress proxy (REQ-2267, amended 2026-11-30)."""
     from provisa.codesource.manifest import discovered_handlers
+    from provisa.codesource.sandbox import egress_proxy
     from provisa.codesource.worker import HostCommand, private_environment
     from provisa.python.source import HOST
 
@@ -102,7 +105,8 @@ def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand
             str(directory),
             entry,
         ],
-        env=private_environment(**_PYTHON_ENV),
+        # An empty allow-list: the proxy answers Provisa's services and refuses every host.
+        env=private_environment(**_PYTHON_ENV, **egress_proxy(()).services_environment()),
         cwd=directory,
         discovered=discovered_handlers(manifest),
     )
