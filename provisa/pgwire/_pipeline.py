@@ -381,20 +381,18 @@ def require_governed_plan(plan: "_Plan") -> None:
         )
 
 
-# Connector types that don't support the engine fault-tolerant execution (FTE): their
-# splits aren't replayable, so a query routed under retry-policy=TASK blocks
-# forever on the exchange. Queries touching these run with retry_policy=NONE.
-_NON_FTE_SOURCE_TYPES = frozenset({"kafka"})
-
-
 def _no_retry(state: Any, sources: Any, *, writes: bool) -> bool:
     """Whether an ENGINE plan runs with fault-tolerant retries off: it touches a non-replayable
     connector (kafka, whose splits stall that exchange), or it is a write -- a write the engine
     makes through a source's connector (REQ-910) is not replayed, and a connector that does not
     support query retries refuses it under fault-tolerant execution."""
-    return writes or any(
-        state.source_types.get(s) in _NON_FTE_SOURCE_TYPES for s in (sources or ())
-    )
+    from provisa.core.source_type_descriptor import types_with
+
+    # A connector that doesn't support the engine's fault-tolerant execution (FTE): its splits
+    # aren't replayable, so a query routed under retry-policy=TASK blocks forever on the
+    # exchange (its type's ``no_fault_tolerant_retry``, REQ-2251).
+    unreplayable = types_with("no_fault_tolerant_retry")
+    return writes or any(state.source_types.get(s) in unreplayable for s in (sources or ()))
 
 
 async def _optimize_and_route(
@@ -1437,7 +1435,11 @@ async def _read_document_paths(sql: str, tree: Any, state: Any) -> str:  # REQ-0
     if not referenced:
         return sql
     catalogs = getattr(state, "source_catalogs", {})
-    mongo = {s.id for s in await registered_sources(state) if s.type.value == "mongodb"}
+    from provisa.core.source_type_descriptor import types_with
+
+    # REQ-2251: the types whose table on the engine's live catalog holds the document.
+    documents = types_with("document_paths_on_engine")
+    mongo = {s.id for s in await registered_sources(state) if s.type.value in documents}
     paths: dict[tuple[str, str, str], dict[str, str]] = {}
     for t in await registered_tables(state):
         if t.source_id not in mongo or t.source_id not in catalogs:
@@ -3471,7 +3473,7 @@ async def route_governed(
                     if _phys not in _referenced_phys_ch:
                         continue
                     _src = _sources_by_id_ch.get(_t.source_id)
-                    if _src is None or _src.type.value != "clickhouse":
+                    if _src is None or _src.dialect != "clickhouse":
                         continue
                     for _col in _t.columns:
                         if is_clickhouse_lowcardinality_string(_col.data_type):

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.operator_floor import OperatorFloorError
+from provisa.core.source_type_descriptor import types_with
 from provisa.executor.drivers.registry import has_driver
 from provisa.otel_compat import get_tracer, timed_stage
 
@@ -43,56 +44,16 @@ class Route(str, Enum):
     API = "api"
 
 
-# API sources — route through API caller pipeline; each one's access path is its connector's call
-API_SOURCES: set[str] = {
-    "openapi",
-    "graphql_api",
-    "grpc_api",
-    "grpc_remote",
-    "graphql_remote",
-    "sparql",
-}
+# REQ-2251: what routes a type is its descriptor's: the API caller is the access path of a type
+# whose ``api_caller`` is set; a type whose ``engine_only`` is set always routes through the
+# engine (no direct SQL driver), as does a code type, read in its worker and landed.
+API_SOURCES: frozenset[str] = types_with("api_caller")
 
 # REQ-2100: code sources, whose function is their access path; their rows are landed (REQ-863).
 CODE_SOURCES: frozenset[str] = CODE_SOURCE_TYPES
 
-# Virtual sources — always route through the engine (no direct SQL driver)
-VIRTUAL_SOURCES: set[str] = {
-    # File-based: exposed only via the engine's ATTACH (DuckDBSqliteConnector). There is no
-    # network direct pool for a file source, and only the engine attach maps its physical
-    # layout (sqlite exposes tables under ``main``) onto the registered catalog/schema.
-    "sqlite",
-    # NoSQL
-    "mongodb",
-    "cosmosdb",  # REQ-1982: read by its SDK and landed; no driver
-    # REQ-2191: a JDBC source has a driver, but a read of it sends only what it has been
-    # shown to do: its tables are read at their floor (or from their replica) and landed, and the
-    # engine runs the statement. Its writes still go to its driver.
-    "jdbc",
-    # REQ-1984, REQ-1993, REQ-2200: a code source is read in its worker and landed; no driver
-    *CODE_SOURCE_TYPES,
-    "cassandra",
-    "redis",
-    # Query-API graph sources: a Neo4jDriver factory is registered (has_driver("neo4j") is True,
-    # see executor/drivers/registry.py) but is not routed to -- direct Cypher execution would need
-    # a general method to resolve arbitrary SQL join patterns back into correct Cypher, which the
-    # reverse compiler (provisa.nl.runner.best_effort_cypher_for_sql) does not have (REQ-1864,
-    # reverted 2026-09-26: it mis-translated a reshaped junction table). Kept in VIRTUAL_SOURCES so
-    # decide_route never treats a neo4j source as an ordinary RDBMS and hands it un-translated SQL
-    # text (GitHub issue #119); row-level materialization (REQ-1865) is the sanctioned mechanism
-    # for neo4j read performance instead.
-    "neo4j",
-    # Data Lake
-    "delta_lake",
-    "iceberg",
-    "hive",
-    "hive_s3",  # REQ-229: Hive-on-S3 lake — always routes to Trino, like hive/iceberg/delta_lake
-    # Specialized
-    "google_sheets",
-    "prometheus",
-    # Streaming
-    "kafka",
-}
+# Virtual sources — always route through the engine (no direct SQL driver).
+VIRTUAL_SOURCES: frozenset[str] = types_with("engine_only") | CODE_SOURCE_TYPES
 
 
 class OperatorFloorViolation(OperatorFloorError):
@@ -373,17 +334,14 @@ def decide_route(  # REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-1
     )
 
 
-# File/object source types the engine reads IN PLACE only when it declares the file_native trait
-# (REQ-897) — otherwise the source is LANDED before the engine can read it.
-_FILE_SOURCES: frozenset[str] = frozenset({"delta_lake", "iceberg", "hive", "google_sheets"})
-
-
 def _engine_source_reason(engine: FederationEngine | None, stype: str) -> str:
     """Reason for an ENGINE-routed connector source, refined by the engine's DECLARED file_native
     trait (REQ-897). For a file/object source the trait is the planner INPUT that decides read-in-
     place (SCAN) vs land: a file_native engine scans it live; a non-file_native engine must land it.
     Fails loud (UndeclaredTrait) if the trait is unset — never a guessed default."""
-    if engine is None or stype not in _FILE_SOURCES:
+    # A file/object type the engine reads IN PLACE only when it declares the file_native trait
+    # (REQ-897) -- otherwise it is LANDED first (its type's ``scanned_in_place``, REQ-2251).
+    if engine is None or stype not in types_with("scanned_in_place"):
         return f"virtual source ({stype})"
     if engine.file_native:
         return f"file source scanned in place on file_native engine {engine.name!r} ({stype})"

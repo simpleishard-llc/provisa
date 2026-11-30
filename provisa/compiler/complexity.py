@@ -36,20 +36,16 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import GovernanceContext, _get_tables_from_select, _table_id_for_node
 
-# Source types whose tables are fetched from a remote API when read, against a rate budget
-# the remote sets and every reader of the source shares.
-REMOTE_API_SOURCE_TYPES = frozenset({"openapi", "graphql_remote", "grpc_remote"})
 # What reading one relation of such a source counts for; any other relation counts for one.
 REMOTE_RELATION_POINTS = 10
 
 
 def api_source_types() -> frozenset[str]:
-    """The source types whose tables are backed by an API."""
-    from provisa.api_source.models import ApiSourceType
-
-    return frozenset(e.value for e in ApiSourceType) | REMOTE_API_SOURCE_TYPES
+    """The source types whose tables are backed by an API (their descriptors' ``api``, REQ-2251)."""
+    return types_with("api")
 
 
 @dataclass(frozen=True)
@@ -172,8 +168,11 @@ def guard_complexity(tree: Any, gov_ctx: GovernanceContext, ctx: Any, role: Any)
     limit = limit_for(role)
     if limit is None:
         return
+    # Tables fetched from a remote API against a rate budget the remote sets and every reader of
+    # the source shares (their types' ``rate_budgeted``, REQ-2251).
+    budgeted = types_with("rate_budgeted")
     remote = frozenset(
-        meta.table_id for meta in ctx.tables.values() if meta.source_type in REMOTE_API_SOURCE_TYPES
+        meta.table_id for meta in ctx.tables.values() if meta.source_type in budgeted
     )
     complexity = measure(tree, gov_ctx, remote)
     if complexity.score > limit[0]:
