@@ -286,7 +286,8 @@ async def engine_state(state: Any, org_id: str) -> str:
         # REQ-1510: a Pro org on the dedicated lane has a coordinator of its own, and it idles to
         # zero exactly as the shared one does. Reporting the shared shard's state to it would tell
         # a paying org its engine is ready while its own is still provisioning a node.
-        shard = k8s.isolated_shard(org_id) if runtime.isolated_engine else runtime.shard
+        # REQ-1459: after a failover its Pro HA standby shard is the one answering it.
+        shard = k8s.serving_isolated_shard(org_id) if runtime.isolated_engine else runtime.shard
         if not shard:
             raise RuntimeError(
                 f"org {org_id!r} has no shard recorded on its runtime, so the engine it queries "
@@ -584,7 +585,8 @@ async def _wake_isolated(state: Any, org_id: str, env: str, runtime: Any) -> Non
     """
     from provisa.api.org_runtime import runtime_key
 
-    shard = k8s.isolated_shard(org_id)
+    # REQ-1459: the shard answering the org now -- its Pro HA standby after a failover.
+    shard = k8s.serving_isolated_shard(org_id)
     await ensure_shard_awake(shard, lane="isolated", size=await isolated_wake_size(state, org_id))
     if runtime.engine_generation == generation(shard):
         return
@@ -634,7 +636,7 @@ def active_shard(state: Any) -> str | None:
     if runtime.engine_endpoint is not None or runtime.engine_url is not None:
         return None
     if runtime.isolated_engine:
-        return k8s.isolated_shard(org_id)
+        return k8s.serving_isolated_shard(org_id)  # REQ-1459: the standby after a failover
     shard = runtime.shard
     if not shard:
         raise RuntimeError(
@@ -750,14 +752,19 @@ async def recover_isolated_coordinator(
     lost and the client retries it, which is the contract REQ-1459 publishes; a dial that reached no
     coordinator ran no statement, so it is dispatched once more.
 
+    On a Kubernetes deployment the coordinator is the org's isolated shard, and the same seam calls
+    :func:`k8s.recover_isolated_shard` -- the pod restart and wake without the add-on, the repoint to
+    its standby shard with it. It runs only after :func:`readdress_lost_coordinator` found the shard
+    had NOT moved (REQ-1448 first): a pod the cluster already replaced needs no recovery, only its
+    new address.
+
     ``dispatched_at`` is when the failed dial was made: N queries that fail against the same dead
     coordinator recover it once, and those that dialed before a recovery finished redispatch on it.
     """
-    if k8s.provisioning_available():
-        return False
     from provisa.federation import isolated_provisioner
 
-    if not isolated_provisioner.provisioning_available():
+    on_cluster = k8s.provisioning_available()
+    if not on_cluster and not isolated_provisioner.provisioning_available():
         return False
     if not _is_lost_coordinator(exc):
         return False
@@ -784,11 +791,21 @@ async def recover_isolated_coordinator(
         last = _recovered_at.get(org_id)
         if last is not None and last > dispatched_at:
             return True
-        # REQ-1459: recovery is the requirement on a dead isolated engine. standby=False until the
-        # commerce seam says which orgs hold the Pro HA add-on; that seam changes only this value.
-        await isolated_provisioner.recover_isolated_engine(
-            org_id, standby=False, size=await isolated_wake_size(state, org_id)
+        # REQ-1459: recovery is the requirement on a dead isolated engine, through whichever
+        # provisioner created it: the org's shard on a cluster, its container otherwise.
+        recover = (
+            k8s.recover_isolated_shard
+            if on_cluster
+            else isolated_provisioner.recover_isolated_engine
         )
+        dead = k8s.serving_isolated_shard(org_id) if on_cluster else None
+        # standby=False until the commerce seam says which orgs hold the Pro HA add-on; that seam
+        # changes only this value.
+        await recover(org_id, standby=False, size=await isolated_wake_size(state, org_id))
+        if dead is not None:
+            # The dead shard was restarted (or repointed away from): the next wake asks the
+            # cluster about it instead of trusting the sighting from before it died.
+            _ready_seen.pop(dead, None)
         from provisa.api.app import ensure_org_runtime
 
         state.org_registry.invalidate(runtime_key(org_id, env))
@@ -1036,19 +1053,24 @@ async def _stop_shard(shard: str) -> None:
         _ready_seen.pop(shard, None)
 
 
-async def release_shard(shard: str) -> None:
-    """Take ``shard`` down and forget it — the org it served no longer has one (REQ-1510).
+async def release_isolated_shard(org_id: str) -> None:
+    """Take ``org_id``'s dedicated engine down and forget it — the org no longer has one (REQ-1510).
 
     Distinct from the reaper's idle scale-down, which leaves the shard in the tables because a query
     for it is expected again. A shard released because its org moved back to the shared lane is not
     coming back, so the reaper is not left measuring the idleness of something nobody dispatches to.
-    The Deployment object is scaled to zero rather than deleted: on Autopilot the pod is the bill,
-    and keeping the object means a return to Pro is the same rollout as any other size change.
+    The primary's Deployment object is scaled to zero rather than deleted: on Autopilot the pod is
+    the bill, and keeping the object means a return to Pro is the same rollout as any other size
+    change. REQ-1459: its Pro HA standby shard, if it has one, goes with the org
+    (:func:`k8s.deprovision_isolated_shard`), and so does the pin that kept the pair from idling.
     """
-    async with _lock_for(shard):
-        await k8s.scale_shard_to_zero(shard)
-        _ready_seen.pop(shard, None)
-        _last_activity.pop(shard, None)
+    primary = k8s.isolated_shard(org_id)
+    standby = k8s.standby_shard(primary)
+    async with _lock_for(primary):
+        await k8s.deprovision_isolated_shard(org_id)
+        for shard in (primary, standby):
+            _ready_seen.pop(shard, None)
+            _last_activity.pop(shard, None)
 
 
 async def idle_reaper() -> None:
