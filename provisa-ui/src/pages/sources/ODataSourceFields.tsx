@@ -167,7 +167,7 @@ export function ODataSourceFields({
           </FormField>
         )}
       </FieldGroup>
-      <FormField size="short" hint={t("odataSourceFields.maxPagesHint")}>
+      <FormField size="medium" hint={t("odataSourceFields.maxPagesHint")}>
         <NumberInput
           label={t("odataSourceFields.maxPages")}
           min={1}
