@@ -219,14 +219,37 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     # Route through the ONE raw-SQL pipeline (execute_sql_batch → _govern_and_route → _execute_plan)
     # — the exact entrypoint /data/sql uses — so governance, API-table hydration/materialization,
     # and cache rewrites all apply exactly as they do for Explore/SQL running the same query text.
+    from provisa.executor.serialize import number_value
     from provisa.pgwire._pipeline import execute_sql_batch
 
     result = await execute_sql_batch(query, role, app_state, deliver=deliver, buffered=True)
     if result.redirect is not None:
         raise _Delivered(result.redirect)
-    rows = [dict(zip(result.column_names, row)) for row in result.rows]
     columns = list(result.column_names)
+    money = await _money_columns(result)
+    rows = [
+        {
+            name: number_value(v, name) if is_money else v
+            for name, v, is_money in zip(columns, row, money, strict=True)
+        }
+        for row in result.rows
+    ]
     return {"columns": columns, "rows": rows}
+
+
+async def _money_columns(result: "QueryResult") -> list[bool]:  # REQ-2171
+    """For each result column, whether it is money: the governed statement's result shape (a
+    registered column's subtype, or an expression money's operators decide) or the engine's own
+    type for it names money. Written as its number, as every JSON surface writes it."""
+    from provisa.transpiler.pg_money import MONEY
+
+    shape = None if result.result_shape is None else await result.result_shape()
+    declared = dict(shape or [])
+    types = result.column_types or [None] * len(result.column_names)
+    return [
+        declared.get(name) == MONEY or (t is not None and str(t).strip().lower() == MONEY)
+        for name, t in zip(result.column_names, types, strict=True)
+    ]
 
 
 async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Delivery | None") -> dict:

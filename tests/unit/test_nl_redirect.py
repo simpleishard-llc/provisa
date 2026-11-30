@@ -129,10 +129,58 @@ async def test_a_delivered_branch_answers_the_handle(monkeypatch):
 
 async def test_an_undelivered_branch_answers_its_rows(monkeypatch):
     async def _batch(sql, role, state, *, deliver, buffered):
-        return SimpleNamespace(redirect=None, rows=[(1,), (2,)], column_names=["id"])
+        return SimpleNamespace(
+            redirect=None,
+            rows=[(1,), (2,)],
+            column_names=["id"],
+            column_types=None,
+            result_shape=None,
+        )
 
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
     out = await executor.execute(
         "SELECT id FROM sales.orders", "sql", "analyst", object(), deliver=None
     )
     assert out == {"columns": ["id"], "rows": [{"id": 1}, {"id": 2}]}
+
+
+async def test_a_money_column_is_a_number_in_an_nl_sql_answer(monkeypatch):  # REQ-2171
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.result import QueryResult
+    from provisa.nl.job import _json_default
+
+    async def _shape():
+        return [("id", "integer"), ("price", "money"), ("total", "numeric(18,2)")]
+
+    async def _batch(sql, role, state, *, deliver, buffered):
+        result = QueryResult(
+            rows=[(1, Decimal("12.34"), Decimal("5.60"))], column_names=["id", "price", "total"]
+        )
+        result.result_shape = _shape
+        return result
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
+    out = await executor.execute(
+        "SELECT id, price, total FROM sales.orders", "sql", "analyst", object(), deliver=None
+    )
+    written = json.loads(json.dumps(out, default=_json_default))
+    assert written["rows"] == [{"id": 1, "price": 12.34, "total": "5.60"}]
+
+
+async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  # REQ-2171
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.result import QueryResult
+    from provisa.nl.job import _json_default
+
+    async def _batch(sql, role, state, *, deliver, buffered):
+        return QueryResult(
+            rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"]
+        )
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
+    out = await executor.execute("SELECT price FROM t", "sql", "analyst", object(), deliver=None)
+    assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
