@@ -10,7 +10,7 @@
 
 """Admin API router for LLM relationship discovery."""
 
-# Requirements: REQ-018, REQ-167, REQ-413, REQ-612, REQ-2253
+# Requirements: REQ-018, REQ-167, REQ-413, REQ-612, REQ-2253, REQ-2192
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from provisa.api.admin import discovery_dimension, join_through
 from provisa.api.app import state
@@ -105,6 +105,22 @@ class AcceptEach(BaseModel):
     # REQ-2262: the cardinality the reviewer set in the row's edit dialog; only a one-to-many or
     # many-to-one proposal takes one (a junction or shared-dimension accept fixes its own).
     cardinality: Literal["many-to-one", "one-to-many", "one-to-one"] | None = None
+    # REQ-2192: the columns the reviewer supplied for a proposal that names none (an OData
+    # navigation property with no referential constraint); both, or neither.
+    source_column: str | None = None
+    target_column: str | None = None
+
+    @model_validator(mode="after")
+    def _both_columns_or_neither(self) -> "AcceptEach":
+        if (self.source_column is None) != (self.target_column is None):
+            raise ValueError("a proposal's source and target columns are supplied together")
+        return self
+
+    @property
+    def columns(self) -> tuple[str, str] | None:
+        if self.source_column is None or self.target_column is None:
+            return None
+        return (self.source_column, self.target_column)
 
 
 _log = _logging.getLogger(__name__)
@@ -877,6 +893,11 @@ async def apply_decisions(request: Request, run_id: int, body: ApplyRequest):  #
                         f"Proposal {each.id} joins through a junction or shared dimension; "
                         "its cardinality is not set on accept"
                     )
+                if each.columns is not None and (is_junction or is_shared):
+                    raise ValueError(
+                        f"Proposal {each.id} joins through a junction or shared dimension; "
+                        "its columns are its own"
+                    )
                 if is_junction:
                     # REQ-1586: a junction suggestion joins its two ends through the junction.
                     relationship_id = await join_through.accept_proposal(
@@ -889,7 +910,7 @@ async def apply_decisions(request: Request, run_id: int, body: ApplyRequest):  #
                     )
                 else:
                     relationship_id = await proposals_repo.accept(
-                        conn, run_id, each.id, each.name, each.cardinality
+                        conn, run_id, each.id, each.name, each.cardinality, each.columns
                     )
             except Exception as exc:  # reported per proposal, the rest go on
                 _log.warning("Apply: accepting proposal %s failed: %s", each.id, exc)

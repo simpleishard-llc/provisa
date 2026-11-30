@@ -33,7 +33,8 @@ beside the capability settings, a steward's value prevailing; a source saved wit
 
 Relationships (REQ-2192, as REQ-2170): a navigation property between two offered tables whose
 referential constraint states the column pair -- on itself, or on its partner for a collection --
-is a relationship of the code. One that states no single column pair is not one here.
+is a relationship of the code. One that states no single column pair is still offered: as a
+relationship with no columns, a candidate for the steward to supply them (REQ-2192, amended).
 
 The source is read only: it declares no command, so a write to one of its tables is refused by
 name (provisa/codesource/writes.py).
@@ -168,7 +169,9 @@ def _pair(meta: Metadata, table: TableDef, nav: Any) -> tuple[str, str, str] | N
 
 
 def relationships_of(interpreted: Interpreted) -> list[dict]:
-    """The relationships between the offered tables their navigation properties state."""
+    """The relationships between the offered tables their navigation properties state. One that
+    states no single column pair has no columns (``None``): a candidate for the steward to supply
+    them (REQ-2192), its cardinality read from whether the navigation is a collection."""
     meta = interpreted.metadata
     by_set = {t.entity_set: t for t in interpreted.tables if t.entity_set}
     out = []
@@ -179,14 +182,20 @@ def relationships_of(interpreted: Interpreted) -> list[dict]:
         for nav in meta.entity_type(table.entity_type).navigation:
             target_set = meta.nav_target(entity_set, nav)
             target = by_set.get(target_set) if target_set else None
-            pair = _pair(meta, table, nav) if target is not None else None
-            if target is None or pair is None:
+            if target is None:
                 continue
-            here, there, cardinality = pair
-            if here not in {c.name for c in table.columns}:
-                continue
-            if there not in {c.name for c in target.columns}:
-                continue
+            pair = _pair(meta, table, nav)
+            here: str | None
+            there: str | None
+            if pair is None:
+                here, there = None, None
+                cardinality = "one-to-many" if nav.collection else "many-to-one"
+            else:
+                here, there, cardinality = pair
+                if here not in {c.name for c in table.columns}:
+                    continue
+                if there not in {c.name for c in target.columns}:
+                    continue
             out.append(
                 {
                     "name": f"{table.name}_{nav.name}",

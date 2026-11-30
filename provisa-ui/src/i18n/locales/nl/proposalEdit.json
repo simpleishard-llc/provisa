@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "Kandidaat bewerken",
     "name": "Naam van de relatie",
-    "cardinality": "Kardinaliteit"
+    "cardinality": "Kardinaliteit",
+    "sourceColumn": "Kolom van {{table}}",
+    "targetColumn": "Kolom van {{table}} waarmee wordt gekoppeld"
   }
 }

@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from provisa.codesource import discovery as code_discovery
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery import gather
-from provisa.discovery.analyzer import RelationshipCandidate
+from provisa.discovery.analyzer import RelationshipCandidate, UnpairedCandidate
 from provisa.discovery.collector import collect_fk_for_tables, same_source_ids
 from provisa.discovery.columns import TableFacts
 from provisa.discovery.context import Scoring
@@ -53,7 +53,7 @@ from provisa.discovery.direction import (
     settle,
 )
 from provisa.discovery.measure import Measurer, governed_reader
-from provisa.discovery.proposals import BELOW_THRESHOLD, Recorded
+from provisa.discovery.proposals import BELOW_THRESHOLD, Recorded, rejected_unpaired
 from provisa.discovery.runner import Control, KeyValues, Rescore, Tally, execute
 from provisa.discovery.windows import Plan, bound, plan
 from provisa.profiler.classifications import org_kinds_on
@@ -383,6 +383,34 @@ def _fk_proposals(found: list[RelationshipCandidate]) -> list[Proposal]:
     ]
 
 
+def _unpaired_records(
+    found: list[UnpairedCandidate],
+    source_ids: set[int],
+    target_ids: set[int],
+    not_again: set[frozenset[int]],
+    *,
+    either_way: bool,
+) -> list[Recorded]:
+    """REQ-2192: each unpaired candidate as the run keeps it, never settled (it has no columns to
+    measure or turn): a suggestion when it starts in the source set and ends in the target set
+    (or, ``either_way``, the reverse), else left out of scope; left out as rejected where a
+    reviewer marked its two tables not again."""
+    out = []
+    for c in found:
+        forward = c.source_table_id in source_ids and c.target_table_id in target_ids
+        backward = (
+            either_way and c.target_table_id in source_ids and c.source_table_id in target_ids
+        )
+        if frozenset((c.source_table_id, c.target_table_id)) in not_again:
+            left_out: str | None = "rejected"
+        elif not (forward or backward):
+            left_out = "out_of_scope"
+        else:
+            left_out = None
+        out.append(Recorded("foreign_keys", left_out, unpaired=c))
+    return out
+
+
 def _caching(read: Callable[[TableFacts, str], Awaitable[Sampled]]):
     cache: dict[tuple[int, str], Sampled] = {}
 
@@ -474,7 +502,9 @@ async def perform(
     async with pool.acquire() as _conn:
         conn = cast("Connection", _conn)
         known: Known = await gather.known(conn)
-        fk_found: list[RelationshipCandidate] = []
+        fk_found: list[RelationshipCandidate | UnpairedCandidate] = []
+        # REQ-2192: the pairs of tables a reviewer marked an unpaired candidate of not again.
+        not_again_unpaired = await rejected_unpaired(conn)
         if "foreign_keys" in spec.kinds:
             # REQ-2262: either way, a target table of a source table's own source may declare a
             # key into it; a foreign key never crosses sources, so no other table is asked.
@@ -494,7 +524,14 @@ async def perform(
     tables = prepared.tables
     # Declared foreign keys are the first check and are never measured (REQ-413, amended
     # 2026-11-16): only semantic pairs in the band are (:func:`provisa.discovery.runner.judged`).
-    fk = _fk_proposals(fk_found)
+    fk = _fk_proposals([c for c in fk_found if isinstance(c, RelationshipCandidate)])
+    unpaired = _unpaired_records(
+        [c for c in fk_found if isinstance(c, UnpairedCandidate)],
+        prepared.source_ids,
+        prepared.target_ids,
+        not_again_unpaired,
+        either_way=spec.either_way,
+    )
     # REQ-2262: matching key names and types, from the registered columns alone.
     named = (
         key_name_proposals(prepared.source, prepared.target, either_way=spec.either_way)
@@ -534,6 +571,7 @@ async def perform(
         await record(
             [
                 *(Recorded(p.kind, None, p) for p in outcome.kept),
+                *unpaired,
                 *(registered(r) for r in unread),
                 *(Recorded(o.proposal.kind, o.reason, o.proposal) for o in outcome.left_out),
             ]

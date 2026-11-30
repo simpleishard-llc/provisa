@@ -68,6 +68,7 @@
     "keyMatchOnly": "Alleen op de sleutelovereenkomst gescoord, dus begint het niet aangevinkt.",
     "hiddenByFilter_one": "{{count}} rij wordt verborgen door het filter.",
     "hiddenByFilter_other": "{{count}} rijen worden verborgen door het filter.",
-    "editAria": "{{name}} bewerken"
+    "editAria": "{{name}} bewerken",
+    "needsColumns": "De bron noemt geen kolommen: kies ze bij Bewerken om deze te accepteren."
   }
 }

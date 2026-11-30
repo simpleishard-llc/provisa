@@ -212,6 +212,7 @@ export const proposal = (over: Partial<RunProposal>): RunProposal => ({
   decidable: true,
   reduced_information: false,
   admitted_on_key_values: false,
+  needs_columns: false,
   dimension: null,
   via: null,
   ...over,

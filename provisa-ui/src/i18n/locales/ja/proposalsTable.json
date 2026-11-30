@@ -68,6 +68,7 @@
     "keyMatchOnly": "キー一致だけでスコアが付いたため、最初はチェックされません。",
     "hiddenByFilter_one": "{{count}} 行がフィルターで非表示になっています。",
     "hiddenByFilter_other": "{{count}} 行がフィルターで非表示になっています。",
-    "editAria": "{{name}} を編集"
+    "editAria": "{{name}} を編集",
+    "needsColumns": "ソースが列を指定していません。承認するには「編集」で列を選択してください。"
   }
 }

@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "Изменить кандидата",
     "name": "Имя связи",
-    "cardinality": "Кардинальность"
+    "cardinality": "Кардинальность",
+    "sourceColumn": "Столбец {{table}}",
+    "targetColumn": "Столбец {{table}}, с которым выполняется связь"
   }
 }

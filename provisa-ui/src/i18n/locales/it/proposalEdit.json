@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "Modifica candidato",
     "name": "Nome della relazione",
-    "cardinality": "Cardinalità"
+    "cardinality": "Cardinalità",
+    "sourceColumn": "Colonna di {{table}}",
+    "targetColumn": "Colonna di {{table}} a cui si unisce"
   }
 }

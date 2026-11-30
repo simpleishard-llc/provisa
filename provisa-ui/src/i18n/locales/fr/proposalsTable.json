@@ -68,6 +68,7 @@
     "keyMatchOnly": "Noté sur sa seule correspondance de clés, il n’est donc pas coché au départ.",
     "hiddenByFilter_one": "{{count}} ligne est masquée par le filtre.",
     "hiddenByFilter_other": "{{count}} lignes sont masquées par le filtre.",
-    "editAria": "Modifier {{name}}"
+    "editAria": "Modifier {{name}}",
+    "needsColumns": "Sa source ne nomme aucune colonne : choisissez-les dans Modifier pour l'accepter."
   }
 }

@@ -2,6 +2,8 @@
   "proposalEdit": {
     "title": "उम्मीदवार संपादित करें",
     "name": "संबंध का नाम",
-    "cardinality": "कार्डिनैलिटी"
+    "cardinality": "कार्डिनैलिटी",
+    "sourceColumn": "{{table}} का कॉलम",
+    "targetColumn": "{{table}} का वह कॉलम जिससे यह जुड़ता है"
   }
 }
