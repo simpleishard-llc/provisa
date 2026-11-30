@@ -33,13 +33,13 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 }));
 
 const registerTable = vi.fn();
-const upsertRelationship = vi.fn();
+const createRelationships = vi.fn();
 const upsertMetric = vi.fn();
 // Spread the real module (same registry-sharing reason as above).
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),
   useRegisterTable: () => ({ registerTable, loading: false }),
-  useUpsertRelationship: () => ({ upsertRelationship, loading: false }),
+  useCreateRelationships: () => ({ createRelationships, loading: false }),
   useUpsertMetric: () => ({ upsertMetric, loading: false }),
 }));
 
@@ -110,7 +110,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   importOssie.mockResolvedValue(PROPOSALS);
   registerTable.mockResolvedValue({ success: true, message: "registered (id=7)" });
-  upsertRelationship.mockResolvedValue({ success: true, message: "ok" });
+  createRelationships.mockImplementation(async (inputs: { id: string }[]) =>
+    inputs.map((i) => ({ id: i.id, result: { success: true, message: "ok" } })),
+  );
   upsertMetric.mockResolvedValue({ success: true, message: "ok" });
 });
 
@@ -192,7 +194,7 @@ describe("Ossie interchange panel (REQ-1316)", () => {
 
     // Review only — nothing registers until Apply.
     expect(registerTable).not.toHaveBeenCalled();
-    expect(upsertRelationship).not.toHaveBeenCalled();
+    expect(createRelationships).not.toHaveBeenCalled();
     expect(upsertMetric).not.toHaveBeenCalled();
   });
 
@@ -244,7 +246,7 @@ describe("Ossie interchange panel (REQ-1316)", () => {
       },
       true, // an imported metric is created
     );
-    expect(upsertRelationship).not.toHaveBeenCalled();
+    expect(createRelationships).not.toHaveBeenCalled();
 
     // Per-item MutationResult surfaces on the review rows.
     expect(screen.getByTestId("ossie-result-table:orders")).toHaveTextContent("Applied");
@@ -265,12 +267,13 @@ describe("Ossie interchange panel (REQ-1316)", () => {
     );
   });
 
-  it("applies the relationship through upsertRelationship with the proposal columns", async () => {
+  it("applies the relationships through createRelationships with the proposal columns", async () => {
     const user = userEvent.setup();
     await openReview();
     await user.click(screen.getByTestId("ossie-apply"));
-    await waitFor(() => expect(upsertRelationship).toHaveBeenCalledTimes(1));
-    expect(upsertRelationship).toHaveBeenCalledWith(
+    // REQ-1914: every checked relationship in one action, each created as a new one.
+    await waitFor(() => expect(createRelationships).toHaveBeenCalledTimes(1));
+    expect(createRelationships).toHaveBeenCalledWith([
       {
         id: "orders_customers",
         sourceTableId: "orders",
@@ -279,7 +282,7 @@ describe("Ossie interchange panel (REQ-1316)", () => {
         targetColumn: "id",
         cardinality: "many-to-one",
       },
-      true, // an imported relationship is created
-    );
+    ]);
+    expect(screen.getByTestId("ossie-result-rel:orders_customers")).toHaveTextContent("Applied");
   });
 });

@@ -882,45 +882,61 @@ async def apply_decisions(request: Request, run_id: int, body: ApplyRequest):  #
                 "discovery.decided_both_ways",
                 "A proposal is accepted or not recommended again, not both",
             )
-        for each in body.accept:
-            try:
-                is_junction = await proposals_repo.junction_of(conn, run_id, each.id) is not None
-                is_shared = not is_junction and await proposals_repo.shared_pair(
-                    conn, run_id, each.id
-                )
-                if each.cardinality is not None and (is_junction or is_shared):
-                    raise ValueError(
-                        f"Proposal {each.id} joins through a junction or shared dimension; "
-                        "its cardinality is not set on accept"
+        from provisa.api.admin.schema_mutation import relationships_built_once
+
+        # REQ-1914: the relationships the accepts create build once, after the last.
+        async with relationships_built_once():
+            for each in body.accept:
+                try:
+                    is_junction = (
+                        await proposals_repo.junction_of(conn, run_id, each.id) is not None
                     )
-                if each.columns is not None and (is_junction or is_shared):
-                    raise ValueError(
-                        f"Proposal {each.id} joins through a junction or shared dimension; "
-                        "its columns are its own"
+                    is_shared = not is_junction and await proposals_repo.shared_pair(
+                        conn, run_id, each.id
                     )
-                if is_junction:
-                    # REQ-1586: a junction suggestion joins its two ends through the junction.
-                    relationship_id = await join_through.accept_proposal(
-                        request, conn, run_id, each.id, each.name
+                    if each.cardinality is not None and (is_junction or is_shared):
+                        raise ValueError(
+                            f"Proposal {each.id} joins through a junction or shared dimension; "
+                            "its cardinality is not set on accept"
+                        )
+                    if each.columns is not None and (is_junction or is_shared):
+                        raise ValueError(
+                            f"Proposal {each.id} joins through a junction or shared dimension; "
+                            "its columns are its own"
+                        )
+                    if is_junction:
+                        # REQ-1586: a junction suggestion joins its two ends through the junction.
+                        relationship_id = await join_through.accept_proposal(
+                            request, conn, run_id, each.id, each.name
+                        )
+                    elif is_shared:
+                        # REQ-413: a many-to-many pair is accepted as a shared dimension.
+                        relationship_id = await discovery_dimension.accept(
+                            request, conn, run_id, each.id, each.name
+                        )
+                    else:
+                        relationship_id = await proposals_repo.accept(
+                            conn, run_id, each.id, each.name, each.cardinality, each.columns
+                        )
+                except Exception as exc:  # reported per proposal, the rest go on
+                    _log.warning("Apply: accepting proposal %s failed: %s", each.id, exc)
+                    results.append(
+                        {
+                            "id": each.id,
+                            "action": "accept",
+                            "ok": False,
+                            "error": client_text(str(exc)),
+                        }
                     )
-                elif is_shared:
-                    # REQ-413: a many-to-many pair is accepted as a shared dimension.
-                    relationship_id = await discovery_dimension.accept(
-                        request, conn, run_id, each.id, each.name
-                    )
-                else:
-                    relationship_id = await proposals_repo.accept(
-                        conn, run_id, each.id, each.name, each.cardinality, each.columns
-                    )
-            except Exception as exc:  # reported per proposal, the rest go on
-                _log.warning("Apply: accepting proposal %s failed: %s", each.id, exc)
+                    continue
                 results.append(
-                    {"id": each.id, "action": "accept", "ok": False, "error": client_text(str(exc))}
+                    {
+                        "id": each.id,
+                        "action": "accept",
+                        "ok": True,
+                        "relationship_id": relationship_id,
+                    }
                 )
-                continue
-            results.append(
-                {"id": each.id, "action": "accept", "ok": True, "relationship_id": relationship_id}
-            )
         for proposal_id in body.not_again:
             try:
                 await proposals_repo.not_again(conn, run_id, proposal_id)

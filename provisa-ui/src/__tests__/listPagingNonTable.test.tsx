@@ -39,7 +39,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
   useRegisterEntity: () => ({ registerEntity: vi.fn() }),
   useRegisterFact: () => ({ registerFact: vi.fn() }),
-  useUpsertRelationship: () => ({ upsertRelationship: vi.fn() }),
+  useCreateRelationships: () => ({ createRelationships: vi.fn() }),
   useTables: () => ({ tables: [], loading: false, refetch: vi.fn() }),
 }));
 
