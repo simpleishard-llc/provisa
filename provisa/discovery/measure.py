@@ -295,6 +295,24 @@ class Measure:
             self.surrogate_keys,
         )
 
+    def statistics(self) -> dict[str, Any]:
+        """The measured overlap as Jev is shown it for a band pair (REQ-1789, amended 2026-11-30):
+        the share of the child's (source's) distinct values read found among the parent's
+        (target's), the distinct values read on each side (``more``: the column holds more), and
+        whether the parent's values read are unique. A side not measured says why; no value is
+        shown."""
+        return {
+            "child_in_parent": self.contained,
+            "child_distinct": self.source.values,
+            "child_more": self.source.more,
+            "parent_distinct": self.target.values,
+            "parent_more": self.target.more,
+            "parent_unique": self.target.distinct,
+            "child_unmeasured": self.source.unmeasured,
+            "parent_unmeasured": self.target.unmeasured,
+            "unreadable": self.unreadable,
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "bound": self.bound,

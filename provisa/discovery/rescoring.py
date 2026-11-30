@@ -16,6 +16,11 @@ Jev judges on what it is shown, so each question comes with what a run knows of 
 and the two columns (:func:`evidence`): their names, descriptions, tags, the table's role and
 column names, the columns' classes and glossary terms. Sample values are not sent: they went to
 the model the run's person chose, and Jev is another vendor.
+
+With Key value overlap chosen, the band pairs are put to Jev once more after they are measured
+(REQ-1789, amended 2026-11-30): each such question's evidence also carries the pair's measured
+overlap (:meth:`provisa.discovery.measure.Measure.statistics`), counts and shares only, and that
+informed score decides whether the pair is admitted (:func:`provisa.discovery.runner.judged`).
 """
 
 # Requirements: REQ-413, REQ-1789
@@ -47,12 +52,25 @@ def evidence(found: list[Proposal], tables: dict[int, TableFacts]) -> dict[str, 
     for p in found:
         for ref in (p.start, p.end):
             named.setdefault(ref[0], {})[ref[1]] = _column(tables, ref)
-    return {
+    shown: dict[str, Any] = {
         "tables": [
             {"table": _table(tables[tid]), "columns": list(columns.values())}
             for tid, columns in sorted(named.items())
         ]
     }
+    measured = [
+        {
+            "id": str(i),
+            "child": {"table_id": p.start[0], "column": p.start[1]},
+            "parent": {"table_id": p.end[0], "column": p.end[1]},
+            **p.measure.statistics(),
+        }
+        for i, p in enumerate(found)
+        if p.measure is not None
+    ]
+    if measured:
+        shown["measured_pairs"] = measured
+    return shown
 
 
 def _table(table: TableFacts) -> dict[str, Any]:
@@ -76,12 +94,25 @@ def question(index: int, p: Proposal, tables: dict[int, TableFacts]) -> dict[str
             "table's name, description, tags, role and column names, and for each of the two "
             "columns its description, classes, tags and glossary term. The proposing model "
             f"also read sample values of both columns, and reasoned: {p.reasoning}"
+            f"{_measured(index, p)}"
         ),
         "criteria": {
             "true": "a real relationship: the first column's values name rows of the second's table",
             "false": "not a real relationship, or the wrong way round",
         },
     }
+
+
+def _measured(index: int, p: Proposal) -> str:
+    """What the question says of a measured pair's overlap (REQ-1789, amended 2026-11-30)."""
+    if p.measure is None:
+        return ""
+    return (
+        f" The pair's values were also measured: the state's measured_pairs entry with id "
+        f"'{index}' holds the share of the first column's distinct values read that are found "
+        "among the second's (child_in_parent), the distinct values read on each side, and "
+        "whether the second column's values read are unique (parent_unique)."
+    )
 
 
 async def jev_scores(
@@ -96,7 +127,8 @@ async def jev_scores(
         result = await evaluate(api_key, evidence(found, tables), questions)
     except Exception:
         # REQ-1789 (provisa/jev/decisions.py): the second score is layered on proposals the model
-        # has already made, so a failed Jev call keeps them on the model's confidence. It is not
+        # has already made, so a failed Jev call keeps them on the model's confidence; a failed
+        # informed call leaves band pairs to the measure's score (amended 2026-11-30). It is not
         # silent: the caller counts it (Tally.scoring_failed) and the run's result says so.
         log.warning("Jev could not score %d relationship proposals", len(found), exc_info=True)
         return None

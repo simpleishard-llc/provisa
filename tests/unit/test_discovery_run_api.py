@@ -2111,10 +2111,15 @@ async def test_a_proposal_jev_scores_under_the_threshold_stays_a_suggestion_on_t
         (None, 0.95, 0.31, True),
         (None, 0.9, 0.31, True),
     ]
-    # Jev was shown the tables by name, not by id alone.
-    ((state, questions),) = asked
+    # Jev was shown the tables by name, not by id alone. REQ-1789 (amended 2026-11-30): the
+    # measured band pairs are put to it once more, each with its measured overlap.
+    (state, questions), *informed = asked
+    assert "measured_pairs" not in state
     assert [t["table"]["name"] for t in state["tables"]] == ["orders", "customers", "stores"]
     assert "table 'orders' (id 1)" in questions[0]["instructions"]
+    assert informed and all(
+        len(band["measured_pairs"]) == len(band_questions) for band, band_questions in informed
+    )
 
 
 async def test_a_jev_call_that_fails_keeps_the_models_confidence_and_the_result_says_so(
@@ -2136,7 +2141,10 @@ async def test_a_jev_call_that_fails_keeps_the_models_confidence_and_the_result_
     world.answers = [json.dumps([_suggestion((1, "customer_id"), (2, "id"), 0.95)])]
     run = await _run(world, _scope())
     semantics = run["report"]["semantics"]
-    assert semantics["suggested"] == 1 and semantics["scoring_failed"] == 1
+    # REQ-1789 (amended 2026-11-30): the first call and the informed call about the band pairs
+    # each failed and are each counted; the band pairs were decided by their measure.
+    assert semantics["suggested"] == 1 and semantics["scoring_failed"] == 2
+    assert semantics["band"] and all(b["decided_by"] == "measure" for b in semantics["band"])
     (candidate,) = await _candidates(db)
     assert candidate["confidence"] == 0.95
 
