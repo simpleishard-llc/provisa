@@ -1380,6 +1380,27 @@ write_env_file() {
   mv -f "$merged" "$env_file"
 }
 
+# The unit's restart policy, a drop-in beside it (REQ-2006: after a reboot every service comes
+# back by itself). A start that fails -- docker not yet serving, a compose error, the start timing
+# out -- is tried again every 30 seconds, with no limit on how often: without it one failed start at
+# boot left the node with no stack until someone acted, as `provisa stop` at shutdown removes the
+# containers, so no docker restart policy brings them back. Its own function, so that
+# scripts/deploy-cloud.sh renders and pushes it to nodes set up before it existed.
+write_unit_restart() {
+  local dir="${1:-/etc/systemd/system/provisa.service.d}"
+  mkdir -p "$dir"
+  cat > "$dir/restart.conf" <<'CONF'
+# Written by first-launch.sh (write_unit_restart); scripts/deploy-cloud.sh keeps it current.
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+Restart=on-failure
+RestartSec=30
+CONF
+  chmod 644 "$dir/restart.conf"
+}
+
 # ── Install systemd service (non-interactive / cloud deployments) ─────────────
 install_systemd() {
   local unit="/etc/systemd/system/provisa.service"
@@ -1428,6 +1449,7 @@ WantedBy=multi-user.target
 UNIT
   chmod 644 "$unit_tmp"
   mv -f "$unit_tmp" "$unit"
+  write_unit_restart
   systemctl daemon-reload
   systemctl enable provisa
   # restart, not `enable --now`: on a version-change re-provision the stack is already

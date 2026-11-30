@@ -776,23 +776,35 @@ async def _build_one_ahead(pool, name: str) -> None:
     import logging
 
     from provisa.api.demo_sandbox import note_in_use
-    from provisa.core.demo_bundles import request, stores_failed
 
     log = logging.getLogger(__name__)
-    await asyncio.to_thread(request, name)
-    deadline = time.monotonic() + _STORES_LIMIT_S
+    # Stores that fail to come up are asked for again by themselves, as a template that fails to
+    # prepare is queued again (REQ-2006, amended 2026-11-30): after a reboot a node's first ask can
+    # meet a store still starting, and nothing else asked again until a visitor's open.
+    attempt = 0
     while True:
-        demo = published_demos().get(name)
-        if demo is not None and demo.stores_ready:
+        attempt += 1
+        demo, why = await _stores_up(name)
+        if demo is not None:
             break
-        why = stores_failed(name)
-        if why is not None:
-            log.error("demo template %s cannot be built: its stores failed: %s", name, why)
+        if attempt > TEMPLATE_RETRIES:
+            log.error(
+                "demo template %s cannot be built: %s; given up after %d attempts",
+                name,
+                why,
+                attempt,
+            )
             return
-        if time.monotonic() >= deadline:
-            log.error("demo template %s cannot be built: its stores did not come up", name)
-            return
-        await asyncio.sleep(_LANDED_POLL_S)
+        log.error(
+            "demo template %s cannot be built: %s; asking for its stores again in %gs "
+            "(attempt %d of %d)",
+            name,
+            why,
+            TEMPLATE_RETRY_DELAY_S,
+            attempt,
+            TEMPLATE_RETRIES + 1,
+        )
+        await asyncio.sleep(TEMPLATE_RETRY_DELAY_S)
     async with _following.setdefault(name, CrossLoopLock()):
         # A visitor's open may have got here first (follow_latest).
         state = template_builds.state_of(name)
@@ -806,6 +818,25 @@ async def _build_one_ahead(pool, name: str) -> None:
     if template_builds.state_of(name) != "ready":
         log.error("demo template %s could not be built ahead", name)
     await note_in_use(name)
+
+
+async def _stores_up(name: str) -> tuple["PublishedDemo | None", str]:
+    """Ask the node for demo ``name``'s stores and wait for them: the demo once they are up, else
+    None and why they are not (failed, or not up in :data:`_STORES_LIMIT_S`)."""
+    from provisa.core.demo_bundles import request, stores_failed
+
+    await asyncio.to_thread(request, name)
+    deadline = time.monotonic() + _STORES_LIMIT_S
+    while True:
+        demo = published_demos().get(name)
+        if demo is not None and demo.stores_ready:
+            return demo, ""
+        why = stores_failed(name)
+        if why is not None:
+            return None, f"its stores failed: {why}"
+        if time.monotonic() >= deadline:
+            return None, "its stores did not come up"
+        await asyncio.sleep(_LANDED_POLL_S)
 
 
 def retire_templates_without_stores() -> list[str]:
