@@ -390,6 +390,7 @@ def test_each_supervisor_gives_its_children_a_key_of_its_own():
             _probe,
             admit=lambda org: None,
             max_children=2,
+            telemetry_root=Path("/nonexistent/telemetry"),  # no child is started
             env={},
         )
 

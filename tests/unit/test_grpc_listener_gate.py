@@ -48,15 +48,15 @@ def startup(monkeypatch):
     return started
 
 
-def _start_servers_source() -> str:
-    return (
-        (_REPO_ROOT / "provisa/api/app_startup.py").read_text().split("async def _start_servers")[1]
-    )
+def _start_listeners_source() -> str:
+    """The function that starts the protocol listeners, gRPC's among them."""
+    source = (_REPO_ROOT / "provisa/api/app_startup.py").read_text()
+    return source.split("async def _start_protocol_listeners")[1].split("\nasync def ")[0]
 
 
 def test_the_listener_is_gated_on_a_generated_descriptor():
     """The gate is the whole requirement: no registered tables, no proto, no listener."""
-    source = _start_servers_source()
+    source = _start_listeners_source()
 
     assert "if state.wire_proto:" in source, (
         "the gRPC listener is no longer gated on a generated descriptor — a fresh cluster would "

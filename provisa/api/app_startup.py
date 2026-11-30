@@ -437,22 +437,23 @@ async def _start_minted_pgwire(_log: logging.Logger) -> None:
         _log.exception("minted-token pgwire listener startup failed")
 
 
-async def _start_servers(_log: logging.Logger) -> None:
-    """Start gRPC, Arrow Flight, pgwire, and APQ cache servers."""
+async def _start_protocol_listeners(_log: logging.Logger) -> None:
+    """Start the gRPC, Arrow Flight, pgwire, Bolt, MCP and airport listeners, each on its
+    configured port -- unless this is a sandbox's or a demo template's own process (REQ-2006,
+    amended 2026-11-30). Such a process is reached over HTTP only, through the UI server, and its
+    supervisor starts many of them on one machine: none publishes these ports, and each would bind
+    the one configured port of every protocol."""
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+    from provisa.api.sandbox_tier import own_org
 
-    _evaluate_licensing(_log)  # REQ-1135–1139: offline trial/license check + shell banner
-
-    # REQ-1882 (amended 2026-09-29): every request runs on its own thread and loop; the process
-    # loop only accepts connections and relays ASGI I/O. Work that outlives a request runs on the
-    # background worker pool (server.background_workers), never here.
-    from provisa.core.connection_loop import set_process_loop
-
-    set_process_loop(asyncio.get_running_loop())
-    # REQ-1882: what every request awaits, on a timer, when PROVISA_TASK_DUMP_S asks for it.
-    from provisa.core.task_dump import start_from_env as _start_task_dump
-
-    _start_task_dump()
+    own = own_org()
+    if own is not None:
+        _log.info(
+            "%s's own process: reached over HTTP through the UI server; no gRPC, Arrow Flight, "
+            "pgwire, Bolt, MCP or airport listener started (REQ-2006)",
+            own,
+        )
+        return
 
     if state.wire_proto:
         try:
@@ -614,8 +615,6 @@ async def _start_servers(_log: logging.Logger) -> None:
         except Exception:
             _log.exception("pgwire server startup failed")
 
-    await _start_minted_pgwire(_log)
-
     bolt_port = settings_registry.value("server.bolt_port")  # REQ-1913; 0 = not started
     if bolt_port and not bolt_start_allowed(state, bolt_port):
         # REQ-693: high-security mode never starts the Bolt server — Bolt's HELLO/LOGON exchange
@@ -656,6 +655,52 @@ async def _start_servers(_log: logging.Logger) -> None:
         except Exception:
             _log.exception("bolt server startup failed")
 
+    # REQ-1008: MCP server (opt-in via PROVISA_MCP_PORT). Isolated one-line hook;
+    # touches no scheduler/freshness/audit/meta-view code.
+    try:
+        from provisa.api.mcp import start_mcp_server
+
+        start_mcp_server(state, _log)
+    except (ImportError, OSError, RuntimeError, ValueError):
+        # Opt-in server (PROVISA_MCP_PORT). Missing SDK (ImportError), port bind (OSError),
+        # config/validation (ValueError/RuntimeError) must not abort app boot; anything else is
+        # unexpected and propagates loudly.
+        _log.exception("MCP server startup failed")
+
+    # REQ-1120: airport Flight service (opt-in via PROVISA_AIRPORT_PORT). Serves the DuckDB
+    # `airport` community-extension protocol over the governed query pipeline. Isolated hook.
+    try:
+        from provisa.api.airport import start_airport_server
+
+        start_airport_server(state, _log)
+    except (ImportError, OSError, RuntimeError, ValueError):
+        # Opt-in server (PROVISA_AIRPORT_PORT). Missing dep (ImportError), port bind (OSError),
+        # config/validation (ValueError/RuntimeError) must not abort app boot; anything else is
+        # unexpected and propagates loudly.
+        _log.exception("airport server startup failed")
+
+
+async def _start_servers(_log: logging.Logger) -> None:
+    """Start the protocol listeners (:func:`_start_protocol_listeners`), the minted-token pgwire
+    listener and the APQ cache."""
+    from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
+
+    _evaluate_licensing(_log)  # REQ-1135–1139: offline trial/license check + shell banner
+
+    # REQ-1882 (amended 2026-09-29): every request runs on its own thread and loop; the process
+    # loop only accepts connections and relays ASGI I/O. Work that outlives a request runs on the
+    # background worker pool (server.background_workers), never here.
+    from provisa.core.connection_loop import set_process_loop
+
+    set_process_loop(asyncio.get_running_loop())
+    # REQ-1882: what every request awaits, on a timer, when PROVISA_TASK_DUMP_S asks for it.
+    from provisa.core.task_dump import start_from_env as _start_task_dump
+
+    _start_task_dump()
+
+    await _start_protocol_listeners(_log)
+    await _start_minted_pgwire(_log)
+
     # REQ-2135: the SPARQL 1.1 Protocol endpoint is served on the HTTP listener; its subject IRIs
     # start with server.public_url, so the line says where they do, or that they can't yet.
     from provisa.core import settings_registry as _settings
@@ -669,18 +714,6 @@ async def _start_servers(_log: logging.Logger) -> None:
         else "nothing: server.public_url is unset, so a query answering with one is refused",
     )
 
-    # REQ-1008: MCP server (opt-in via PROVISA_MCP_PORT). Isolated one-line hook;
-    # touches no scheduler/freshness/audit/meta-view code.
-    try:
-        from provisa.api.mcp import start_mcp_server
-
-        start_mcp_server(state, _log)
-    except (ImportError, OSError, RuntimeError, ValueError):
-        # Opt-in server (PROVISA_MCP_PORT). Missing SDK (ImportError), port bind (OSError),
-        # config/validation (ValueError/RuntimeError) must not abort app boot; anything else is
-        # unexpected and propagates loudly.
-        _log.exception("MCP server startup failed")
-
     # REQ-172: change events are on when the deployment names a broker for them; the producer is
     # this process's, started here and stopped by the lifespan.
     from provisa.kafka import change_events
@@ -691,18 +724,6 @@ async def _start_servers(_log: logging.Logger) -> None:
     from provisa.codesource import lifecycle
 
     spawn_long_lived(lifecycle.run(state), name="code-source-health")
-
-    # REQ-1120: airport Flight service (opt-in via PROVISA_AIRPORT_PORT). Serves the DuckDB
-    # `airport` community-extension protocol over the governed query pipeline. Isolated hook.
-    try:
-        from provisa.api.airport import start_airport_server
-
-        start_airport_server(state, _log)
-    except (ImportError, OSError, RuntimeError, ValueError):
-        # Opt-in server (PROVISA_AIRPORT_PORT). Missing dep (ImportError), port bind (OSError),
-        # config/validation (ValueError/RuntimeError) must not abort app boot; anything else is
-        # unexpected and propagates loudly.
-        _log.exception("airport server startup failed")
 
     # Live Query Engines are each org's, started with its prod runtime once the process's
     # scheduler runs (provisa.api.app_rebuild.start_org_live_engine; REQ-1266).

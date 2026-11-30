@@ -17,6 +17,7 @@ reaches each sandbox-tier org at its own process."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import socket
@@ -30,8 +31,8 @@ from provisa import sandbox_supervisor
 from provisa.api.errors import ApiError
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
-#: A child: answers /live, its pid and the org its environment names; exits at once with
-#: CHILD_EXIT when that is set.
+#: A child: answers /live, its pid, and the org and telemetry folder its environment names; exits
+#: at once with CHILD_EXIT when that is set.
 _CHILD = """
 import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -42,7 +43,13 @@ if os.environ.get("CHILD_EXIT"):
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = json.dumps({"pid": os.getpid(), "org": os.environ["PROVISA_SANDBOX_ORG"]}).encode()
+        body = json.dumps(
+            {
+                "pid": os.getpid(),
+                "org": os.environ["PROVISA_SANDBOX_ORG"],
+                "telemetry": os.environ["PROVISA_TELEMETRY_DIR"],
+            }
+        ).encode()
         self.send_response(200)
         self.send_header("content-length", str(len(body)))
         self.end_headers()
@@ -98,6 +105,7 @@ def _supervisor(tmp_path: Path, *, max_children: int = 4, env: dict | None = Non
         _probe,
         admit=lambda org: None if org != "sbxtplunpublished" else "No published demo",
         max_children=max_children,
+        telemetry_root=tmp_path / "telemetry",
         ready_timeout_s=20.0,
         env={**os.environ, **(env or {})},
     )
@@ -115,7 +123,11 @@ async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
         assert len({template.pid, first.pid, second.pid}) == 3
         assert len({template.port, first.port, second.port}) == 3
         for child in (template, first, second):
-            assert await _served(child.port) == {"pid": child.pid, "org": child.org}
+            assert await _served(child.port) == {
+                "pid": child.pid,
+                "org": child.org,
+                "telemetry": str(supervisor.telemetry_folder(child.org)),
+            }
         assert supervisor.routes()[SANDBOX_A] == {
             "port": first.port,
             "pid": first.pid,
@@ -152,7 +164,11 @@ async def test_a_crashed_process_is_started_again_on_its_port(tmp_path):
             await asyncio.sleep(0.05)
         restarted = await supervisor.ensure(SANDBOX_A)
         assert restarted.pid != crashed and restarted.port == port
-        assert await _served(port) == {"pid": restarted.pid, "org": SANDBOX_A}
+        assert await _served(port) == {
+            "pid": restarted.pid,
+            "org": SANDBOX_A,
+            "telemetry": str(tmp_path / "telemetry" / SANDBOX_A),  # the same folder again
+        }
     finally:
         await supervisor.stop_all()
 
@@ -210,6 +226,91 @@ async def test_the_http_surface_starts_routes_and_stops(tmp_path):
             assert (await client.get("/routes")).json() == {}
     finally:
         await supervisor.stop_all()
+
+
+async def test_each_process_keeps_its_telemetry_in_a_folder_of_its_own(tmp_path):
+    """Servers sharing a telemetry folder compact each other's files: each child has its own,
+    under the tier's, named by its org; it goes with its sandbox, not with an idle stop."""
+    supervisor = _supervisor(tmp_path)
+    root = tmp_path / "telemetry"
+    app = sandbox_supervisor.build_app(supervisor)
+    transport = httpx.ASGITransport(app=app)
+    try:
+        first = await supervisor.ensure(SANDBOX_A)
+        second = await supervisor.ensure(SANDBOX_B)
+        folders = [(await _served(c.port))["telemetry"] for c in (first, second)]
+        assert folders == [str(root / SANDBOX_A), str(root / SANDBOX_B)]
+        assert all(Path(folder).is_dir() for folder in folders)
+        # An idle stop keeps the sandbox, and so its records.
+        assert await supervisor.stop(SANDBOX_A)
+        assert (root / SANDBOX_A).is_dir()
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            # A sandbox closed or reaped: its process and its folder go.
+            for org in (SANDBOX_A, SANDBOX_B):
+                assert (await client.delete(f"/children/{org}")).status_code == 200
+                assert not (root / org).exists()
+            refused = await client.delete("/children/sbx..")
+            assert refused.status_code == 400
+            assert refused.json()["code"] == "sandbox.not_sandbox_org"
+        assert root.is_dir()
+    finally:
+        await supervisor.stop_all()
+
+
+def _listener_spies(monkeypatch) -> list[str]:
+    """Every protocol listener's start replaced by a record of it; the records."""
+    import provisa.api.airport as airport
+    import provisa.api.flight.relay as relay
+    import provisa.api.flight.server as flight
+    import provisa.api.mcp as mcp
+    import provisa.bolt.server as bolt
+    import provisa.grpc.server as grpc
+    import provisa.pgwire.server as pgwire
+
+    started: list[str] = []
+
+    def spy(name: str):
+        def _start(*_args, **_kwargs):
+            started.append(name)
+            return type("Listener", (), {"port": 1, "tls": False})()
+
+        return _start
+
+    monkeypatch.setattr(grpc, "start_grpc_server", spy("grpc"))
+    monkeypatch.setattr(flight, "ProvisaFlightServer", spy("flight"))
+    monkeypatch.setattr(relay, "serve_in_background", lambda _server: None)
+    monkeypatch.setattr(relay, "FlightRelay", lambda *_args: None)
+    monkeypatch.setattr(pgwire, "start_pgwire_server", spy("pgwire"))
+    monkeypatch.setattr(bolt, "start_bolt_server", spy("bolt"))
+    monkeypatch.setattr(mcp, "start_mcp_server", spy("mcp"))
+    monkeypatch.setattr(airport, "start_airport_server", spy("airport"))
+    monkeypatch.setenv("PROVISA_PGWIRE_PORT", "15432")
+    monkeypatch.setenv("PROVISA_BOLT_PORT", "17687")
+    return started
+
+
+async def test_a_process_of_one_org_starts_no_protocol_listener(monkeypatch):
+    """REQ-2006: a sandbox's or a template's own process is reached over HTTP only, through the UI
+    server; its supervisor starts many on one machine, so none binds the configured gRPC, Flight,
+    pgwire, Bolt, MCP or airport port."""
+    from provisa.api import app_startup
+
+    started = _listener_spies(monkeypatch)
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", SANDBOX_A)
+    await app_startup._start_protocol_listeners(logging.getLogger("test"))
+    assert started == []
+
+
+async def test_any_other_process_starts_its_protocol_listeners(monkeypatch):
+    from provisa.api import app_startup
+    from provisa.api.app import AppState
+
+    started = _listener_spies(monkeypatch)
+    monkeypatch.delenv("PROVISA_SANDBOX_ORG", raising=False)
+    monkeypatch.setattr(AppState, "wire_proto", property(lambda _self: None))
+    await app_startup._start_protocol_listeners(logging.getLogger("test"))
+    assert started == ["flight", "pgwire", "bolt", "mcp", "airport"]
 
 
 # ── one process per org: the guard ────────────────────────────────────────────

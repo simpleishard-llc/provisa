@@ -244,6 +244,7 @@ async def supervisor(tmp_path):
         _probe,
         admit=lambda _org: None,
         max_children=5,
+        telemetry_root=tmp_path / "telemetry",
         ready_timeout_s=20.0,
         env=dict(os.environ),
         clock=clock,

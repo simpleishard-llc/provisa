@@ -38,6 +38,13 @@ that one process.
 - **Settings.** It reads the operator's stored settings from the tier's control plane, read-only
   (:func:`bind_stored_settings`): ``sandbox.template_builds_at_once`` and ``sandbox.idle_ttl`` as
   set on the settings page.
+- **Telemetry.** Each child keeps its trace records in a folder of its own, named by its org,
+  under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
+  servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
+  (``DELETE /children/<org>``); a process stopped idle keeps it.
+- **Protocols.** A child is reached over HTTP only, through the UI server: it starts no gRPC,
+  Arrow Flight, pgwire, Bolt, MCP or airport listener (provisa/api/app_startup.py,
+  ``_start_protocol_listeners``), so the children of one machine never contend for those ports.
 - **Memory.** Each child is a full API process: about 350-450 MB RSS idle with one org's runtime
   built, a template's more while it lands. ``PROVISA_SANDBOX_MAX_PROCESSES`` bounds how many run at
   once; past it a call is refused (503), as an open past ``sandbox.max_concurrent`` is.
@@ -52,10 +59,12 @@ import contextlib
 import logging
 import os
 import secrets
+import shutil
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 from starlette.applications import Starlette
@@ -65,7 +74,7 @@ from starlette.routing import Route
 
 from datetime import UTC, datetime
 
-from provisa.core.org_ids import TEMPLATE_PREFIX, is_sandbox_tier_org, is_template_org
+from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.sandbox_template_order import TemplateOrder
 
 log = logging.getLogger(__name__)
@@ -138,6 +147,7 @@ class Supervisor:
         *,
         admit: Admit,
         max_children: int,
+        telemetry_root: Path,
         ready_timeout_s: float = READY_TIMEOUT_S,
         env: dict[str, str] | None = None,
         clock: Callable[[], float] = time.time,
@@ -154,6 +164,8 @@ class Supervisor:
         self._ready_timeout = ready_timeout_s
         self._env = dict(os.environ if env is None else env)
         self._env[OPEN_KEY_ENV] = secrets.token_urlsafe(32)
+        #: The tier's telemetry folder: each child's own is a folder of it, named by its org.
+        self._telemetry_root = telemetry_root
         self._children: dict[str, Child] = {}
         self._lock = asyncio.Lock()
         self._clock = clock
@@ -250,12 +262,36 @@ class Supervisor:
         log.warning("sandbox process for %s (port %d) stopped", org, child.port)
         return True
 
+    def telemetry_folder(self, org: str) -> Path:
+        """The folder ``org``'s child keeps its trace records in (``PROVISA_TELEMETRY_DIR``)."""
+        if not (is_org_id(org) and is_sandbox_tier_org(org)):
+            raise SupervisorError(
+                400, "sandbox.not_sandbox_org", f"Org {org!r} is not served by the sandbox tier"
+            )
+        return self._telemetry_root / org
+
+    async def discard(self, org: str) -> bool:
+        """``org``'s sandbox is closed or reaped: its child is stopped and its telemetry folder
+        deleted; whether it had a child."""
+        folder = self.telemetry_folder(org)
+        stopped = await self.stop(org)
+        if folder.exists():  # a folder of an earlier start of the tier, or none ever written
+            shutil.rmtree(folder)
+        return stopped
+
     async def stop_all(self) -> None:
         for org in list(self._children):
             await self.stop(org)
 
     async def _spawn(self, child: Child) -> None:
-        env = {**self._env, "PROVISA_SANDBOX_TIER": "true", "PROVISA_SANDBOX_ORG": child.org}
+        folder = self.telemetry_folder(child.org)
+        folder.mkdir(parents=True, exist_ok=True)
+        env = {
+            **self._env,
+            "PROVISA_SANDBOX_TIER": "true",
+            "PROVISA_SANDBOX_ORG": child.org,
+            "PROVISA_TELEMETRY_DIR": str(folder),
+        }
         child.ready.clear()
         child.process = await asyncio.create_subprocess_exec(
             *self._command(child.org, child.port), env=env
@@ -551,9 +587,16 @@ def build_app(
             )
         return JSONResponse({"org": org, "port": child.port, "pid": child.pid})
 
-    async def stop(request: Request) -> Response:
+    async def discard(request: Request) -> Response:
         org = request.path_params["org"]
-        return JSONResponse({"org": org, "stopped": await supervisor.stop(org)})
+        try:
+            stopped = await supervisor.discard(org)
+        except SupervisorError as exc:
+            return JSONResponse(
+                {"detail": str(exc), "code": exc.code, "params": {"org": org}},
+                status_code=exc.status,
+            )
+        return JSONResponse({"org": org, "stopped": stopped})
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -576,7 +619,7 @@ def build_app(
             Route("/live", live),
             Route("/routes", routes),
             Route("/children/{org}", ensure, methods=["PUT"]),
-            Route("/children/{org}", stop, methods=["DELETE"]),
+            Route("/children/{org}", discard, methods=["DELETE"]),
         ],
         lifespan=lifespan,
     )
@@ -605,6 +648,7 @@ def deployment_app() -> Starlette:
         live_probe,
         admit=admit_org,
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
+        telemetry_root=Path(os.environ["PROVISA_TELEMETRY_DIR"]),
     )
     at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
     order = template_order(supervisor, at_once)
