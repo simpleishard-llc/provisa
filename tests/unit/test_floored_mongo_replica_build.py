@@ -67,3 +67,56 @@ def test_a_mongodb_source_not_floored_keeps_the_engines_read_of_its_attach():
     assert floor_setting(source) is None
     reader = _loader().replica_source(SimpleNamespace(source_pools=None), source, _table(), COLUMNS)
     assert isinstance(reader, EngineTableSource)
+
+
+# The reviews demo's ratings_by_product (demo/named/reviews/config.yaml): the source's database
+# is written with an env reference, which the build resolves where it uses it.
+_REVIEWS_PIPELINE = (
+    '{"inputCollection": "ratings", "pipeline": [{"$group": {"_id": "$product_id", '
+    '"ratings": {"$sum": 1}, "avg_stars": {"$avg": "$stars"}}}, {"$project": {"_id": 0, '
+    '"product_id": "$_id", "ratings": 1, "avg_stars": {"$round": ["$avg_stars", 2]}}}]}'
+)
+
+
+def _pipeline_table():
+    cols = [
+        SimpleNamespace(name=n, data_type=t, native_filter_type=None, path=None)
+        for n, t in [("product_id", "integer"), ("ratings", "integer"), ("avg_stars", "double")]
+    ]
+    return SimpleNamespace(
+        schema_name="catalog${env:REVIEWS_MONGO_NS}",
+        table_name="ratings_by_product",
+        columns=cols,
+        landing_filter=None,
+        query_template=_REVIEWS_PIPELINE,
+    )
+
+
+def test_a_pipeline_replica_reads_the_sources_resolved_database(monkeypatch):
+    import asyncio
+
+    from provisa.mongodb import fetch
+
+    monkeypatch.setenv("REVIEWS_MONGO_NS", "_ns7")
+    seen = {}
+
+    def _aggregate(conn, database, collection, pipeline, batch_rows):
+        seen.update(database=database, collection=collection, pipeline=pipeline)
+        yield [{"product_id": 1, "ratings": 2, "avg_stars": 4.5}]
+
+    monkeypatch.setattr(fetch, "aggregate_row_batches", _aggregate)
+    source = _source(0)
+    source.database = "catalog${env:REVIEWS_MONGO_NS}"
+    cols = [("product_id", "integer"), ("ratings", "integer"), ("avg_stars", "double")]
+    reader = _loader().replica_source(
+        SimpleNamespace(source_pools=None), source, _pipeline_table(), cols
+    )
+
+    async def _drain():
+        return [b async for b in reader.batches(100)]
+
+    batches = asyncio.run(_drain())
+    assert seen["database"] == "catalog_ns7"
+    assert seen["collection"] == "ratings"
+    assert "$group" in seen["pipeline"][0]
+    assert sum(b.num_rows for b in batches) == 1

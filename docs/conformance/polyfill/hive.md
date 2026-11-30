@@ -12,7 +12,7 @@ Rules on this page: 410, of which 258 are only the name of a rewrite function. A
 
 No Conformance (functions) leg runs Hive. No run has verified them: function_legs.yaml has no leg whose engine runs this dialect. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-283 of the grid's 644 features are native on Hive and left out.
+288 of the grid's 649 features are native on Hive and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)

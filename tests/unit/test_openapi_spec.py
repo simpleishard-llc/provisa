@@ -221,7 +221,9 @@ class TestCommandPaths:
         spec = generate_rest_openapi_spec(self._state_with_commands(), "admin")
         op = spec["paths"]["/default/commands/random_python_set"]["post"]
         props = op["requestBody"]["content"]["application/json"]["schema"]["properties"]
-        assert props == {"rows": {"type": "integer"}, "seed": {"type": "integer"}}
+        # The arguments are nullable GraphQL Int (no NonNull): a null body value is valid.
+        nullable_int = {"type": ["integer", "null"]}
+        assert props == {"rows": nullable_int, "seed": nullable_int}
         assert op["operationId"] == "call_random_python_set"
 
     def test_command_domain_filter_excludes(self):

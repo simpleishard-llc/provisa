@@ -84,7 +84,7 @@ from provisa.api.app_loaders import (  # noqa: E402
     _META_TABLE_ALIAS,
     _META_TABLES,
 )
-from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 
 # REQ-1900: arbitrary fixed key for the Postgres session advisory lock that serializes
 # _seed_built_in_sources' meta/ops-domain schema phase across concurrent `--workers N` processes
@@ -1165,7 +1165,8 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
             _sources_t,
             {
                 "id": DERIVED_SOURCE_ID,
-                "type": _engine_name,
+                # REQ-2251: typed as a source type with a descriptor, never by the engine's name.
+                "type": SourceType.derived.value,
                 "description": (
                     "Provisa-managed virtual views — cross-source SQL views defined and "
                     "published by the data team as governed data products"

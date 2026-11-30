@@ -51,6 +51,12 @@ _ANTHROPIC_WHOLE_REQUEST_S = 600.0
 _CUT_OFF_REASONS = frozenset({"length", "max_tokens"})
 #: The host of an OpenAI-wire endpoint that takes OpenRouter's ``reasoning`` request object.
 _OPENROUTER_HOST = "openrouter.ai"
+#: The roles that write a query from a natural-language question (REQ-355, REQ-356): each call
+#: asks its model with reasoning off (:meth:`ProvisaLLMClient._reasoning_off`). A sandbox's roles
+#: run the tier's model (REQ-2006, default anthropic/claude-haiku-5.5 on OpenRouter), which reasons
+#: by default and spent the whole output budget before any text on every NL surface (cloud
+#: 2026-11-30). Their answer is a table list or one query, read off the schema in the prompt.
+_REASONING_OFF_OPERATIONS = frozenset({"table_selection", "sql_generation"})
 
 _T = TypeVar("_T")
 
@@ -175,6 +181,7 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         # REQ-464: kept to answer the model's limits (provisa.llm.limits), the org's overrides
         # being in this same resolved config.
         self._config = cfg
+        self._asks_reasoning_off = operation in _REASONING_OFF_OPERATIONS
         # REQ-1790: custom endpoints (id -> {style, base_url, api_key_env}), keyed by the `id` a
         # role assignment names as its "vendor". A role that names one of these is dispatched to
         # aisuite's openai/anthropic provider (per `style`) with `base_url` overridden, rather
@@ -287,7 +294,9 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
     def _complete_sync(
         self, vendor: str, model: str, prompt: str, system: str, max_tokens: int
     ) -> str:
-        return self._respond(vendor, model, prompt, system, max_tokens).text
+        return self._respond(
+            vendor, model, prompt, system, max_tokens, self._asks_reasoning_off
+        ).text
 
     def _reasoning_off(self, vendor: str, model: str) -> dict[str, Any]:
         """The request arguments that turn ``vendor``'s model's reasoning off, on its wire:
@@ -515,7 +524,9 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         (:class:`Completion`): a caller that reads a structured answer learns whether it stopped
         at ``max_tokens``."""
         return self._with_fallback(
-            lambda vendor, model: self._respond(vendor, model, prompt, system, max_tokens),
+            lambda vendor, model: self._respond(
+                vendor, model, prompt, system, max_tokens, self._asks_reasoning_off
+            ),
             max_tokens,
         )
 
@@ -554,7 +565,8 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
     ) -> Completion:
         """:meth:`complete` with the vendor, model and usage of the answer (:class:`Completion`).
         ``reasoning_off`` asks each model called, the fallback's too, with its reasoning turned off
-        (:meth:`_reasoning_off`); a wire with no documented switch is sent none and keeps its default.
+        (:meth:`_reasoning_off`), as every call of a role in :data:`_REASONING_OFF_OPERATIONS`
+        is; a wire with no documented switch is sent none and keeps its default.
         ``json_schema`` (named ``json_name``) asks each model called for one JSON value following
         it (:meth:`_json_answer`), on the wires that can be held to one."""
         import asyncio
@@ -570,7 +582,7 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
                     prompt,
                     system,
                     max_tokens,
-                    reasoning_off,
+                    reasoning_off or self._asks_reasoning_off,
                     json_schema,
                     json_name,
                 ),

@@ -266,6 +266,24 @@ async def _rule_beyond_reads(
     return None
 
 
+async def _create_relationships_as_caller(
+    info: StrawberryInfo, inputs: list[RelationshipInput]
+) -> list[RelationshipOutcome]:  # REQ-019, REQ-1914
+    """Each of ``inputs`` created by createRelationship's body (``_save_relationship_as_caller``:
+    the same rights, checks, queued requests, refusals and owners as creating it alone), in
+    order, and what each one answered. A refusal raised by its rights check is that
+    relationship's answer, as a refusal returned is. The schema is built once, after the last."""
+    outcomes: list[RelationshipOutcome] = []
+    async with relationships_built_once():
+        for input in inputs:
+            try:
+                result = await _save_relationship_as_caller(info, input, creating=True)
+            except PermissionError as refused:
+                result = MutationResult(success=False, message=str(refused))
+            outcomes.append(RelationshipOutcome(id=input.id, result=result))
+    return outcomes
+
+
 async def _save_relationship_as_caller(
     info: StrawberryInfo, input: RelationshipInput, *, creating: bool
 ) -> MutationResult:  # REQ-019, REQ-020, REQ-366, REQ-434
@@ -3369,6 +3387,18 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         from provisa.core.repositories import source as _source_repo
         from provisa.api.admin._connector_values import settle_on_create
 
+        # REQ-2251: a type Provisa seeds the one source of is never registered.
+        from provisa.core.source_type_descriptor import seeded_type_refusal
+
+        _seeded = seeded_type_refusal(input.type)
+        if _seeded is not None:
+            return MutationResult(
+                success=False,
+                message=_seeded,
+                code="schema.source_type_seeded",
+                params={"type": input.type},
+            )
+
         # REQ-2221: first, so every rule below judges the values the source will have.
         _connector_refusal = await settle_on_create(input)
         if _connector_refusal is not None:
@@ -6432,9 +6462,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
     ) -> list[RelationshipOutcome]:
         """Several relationships created in one action, each by createRelationship's own body,
         the schema built once at the end. Not all or nothing: each answers for itself."""
-        from provisa.api.admin._batch_relationships import create_relationships
-
-        return await create_relationships(info, inputs)
+        return await _create_relationships_as_caller(info, inputs)
 
     @strawberry.mutation
     async def update_relationship(  # REQ-019, REQ-020

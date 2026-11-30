@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2006: the visitor's walk (tests/integration/test_sandbox_visitor_walk.py) sends each step in
+"""REQ-2006: the visitor's walk (scripts/demo_walk.py, which tests/integration/test_sandbox_visitor_walk.py
+and the cloud deploy's verify walk) sends each step in
 the role, environment and time travel the steps before it chose, as provisa-ui/src/tour/demoTour.ts
 sets them: a role picked on the SQL explorer is its run-as and reaches only its statements, one
 picked elsewhere is the app's, a set of roles goes to the explorer, an environment reaches every
@@ -21,24 +22,16 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from tests.integration import test_sandbox_visitor_walk as walk_module
+from scripts import demo_walk as walk_module
+from tests.integration import test_sandbox_visitor_walk as walk_test
 
 pytestmark = pytest.mark.unit
 
 _TOKEN = {"Authorization": "Bearer t", "x-org-provisa": "sbx1"}
 
 
-def _walk() -> walk_module.Walk:
-    walk = object.__new__(walk_module.Walk)
-    walk.tier = None
-    walk.token = _TOKEN
-    walk.app_role = walk.all_roles = "analyst,sandbox"
-    walk.sql_role = None
-    walk.page = None
-    walk.env = None
-    walk.bound = []
-    walk.answers = {}
-    return walk
+def _walk(client: httpx.Client | None = None) -> walk_module.Walk:
+    return walk_module.Walk(client, _TOKEN, "analyst,sandbox", AssertionError)  # type: ignore[arg-type]
 
 
 def test_the_first_request_acts_as_every_role_the_visitor_holds():
@@ -92,6 +85,7 @@ def test_a_recorded_time_taken_from_an_answer_is_bound_and_no_request_carries_a_
 
 
 def test_every_published_demo_is_a_parameter():
+    assert walk_test.published_demos is walk_module.published_demos
     names = walk_module.published_demos()
     assert "testdata" in names and "weblogs" in names
     assert "retail" in names  # a regions-tier demo is walked like any other published one
@@ -116,37 +110,33 @@ def _refused(view: str) -> httpx.Response:
 def test_a_step_reading_a_view_outside_its_read_window_is_answered_by_the_refusal():
     """REQ-2066: outside its window the page shows the refusal naming the view (the provisioning
     tour's close step is written for it), so the walk takes it as the step's answer."""
-    said, answer = walk_module._answered("close (sql)", _refused("view_close_by_category"), _CLOSE)
+    said, answer = walk_module.answered("close (sql)", _refused("view_close_by_category"), _CLOSE)
     assert answer is None
     assert said == "close (sql): refused outside view_close_by_category's read window"
 
 
 def test_a_refusal_for_a_view_the_step_does_not_read_fails_it():
     with pytest.raises(AssertionError):
-        walk_module._answered("close (sql)", _refused("view_order_margins"), _CLOSE)
+        walk_module.answered("close (sql)", _refused("view_order_margins"), _CLOSE)
 
 
 def test_a_refusal_off_the_sql_explorer_fails_the_step():
     with pytest.raises(AssertionError):
-        walk_module._answered("close (graphql)", _refused("view_close_by_category"))
+        walk_module.answered("close (graphql)", _refused("view_close_by_category"))
 
 
-def test_the_agentdata_tour_runs_a_step_the_walk_can_send(monkeypatch):
+def test_the_agentdata_tour_runs_a_step_the_walk_can_send():
     """The publish gate (demo-bundles.yml) refused agentdata, whose tour is pages and live agent
     questions: "agentdata's tour runs nothing". Its Connect step opens the explorer's panel, which
     reads the MCP server's status -- the one request of the tour the walk sends, as the page does."""
     sent: list[tuple[str, str]] = []
 
-    def answer(method, url, **kwargs):
-        sent.append((method, url))
-        return httpx.Response(200, json={"enabled": True}, request=httpx.Request(method, url))
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, str(request.url)))
+        return httpx.Response(200, json={"enabled": True})
 
-    monkeypatch.setattr(httpx, "request", answer)
-    walk = _walk()
-    walk.tier = type("Tier", (), {"base_url": "http://tier"})()
-    from pathlib import Path
-
-    directory = Path(walk_module.__file__).resolve().parents[2] / "demo" / "named" / "agentdata"
-    walked = walk.run(directory)
+    client = httpx.Client(base_url="http://tier", transport=httpx.MockTransport(answer))
+    walk = _walk(client)
+    walked = walk.run(walk_module.NAMED / "agentdata")
     assert ("GET", "http://tier/admin/mcp-server") in sent
     assert any(line.startswith("agentdataConnect ") for line in walked), walked

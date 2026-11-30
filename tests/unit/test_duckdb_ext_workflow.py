@@ -172,3 +172,29 @@ def test_the_release_and_its_locator_name_the_same_version_and_nothing_pins_a_pa
     assert re.search(rf'^__version__ = "{re.escape(EXT_PACKAGE_RELEASE)}"$', init, re.MULTILINE)
     root = (REPO / "pyproject.toml").read_text()
     assert '"provisa-duckdb-ext' not in root
+
+
+def test_each_patched_extension_is_published_by_one_call_of_the_shared_release_action():
+    jobs = _jobs()
+    names = (
+        __import__("subprocess")
+        .run(
+            [sys.executable, str(REPO / "packaging/duckdb-ext/patched_extensions.py"), "names"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        .stdout.split()
+    )
+    assert jobs["patched-publish"]["strategy"]["matrix"]["extension"] == names
+    assert jobs["patched-build"]["strategy"]["matrix"]["extension"] == names
+    publish = [s for s in jobs["patched-publish"]["steps"] if "ensure-release" in s.get("uses", "")]
+    assert len(publish) == 1
+    with_ = publish[0]["with"]
+    assert with_["prerelease"] == "true"
+    assert with_["draft"] == "false"
+    assert with_["fail-if-exists"] == "true"
+    assert with_["target"] == "${{ github.sha }}"
+    assert with_["files"] == "dist-patched/${{ matrix.extension }}/*"
+    assert "gh release create" not in WORKFLOW.read_text()
+    assert jobs["mirror"]["needs"] == "patched-publish"

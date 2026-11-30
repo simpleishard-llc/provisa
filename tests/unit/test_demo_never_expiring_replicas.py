@@ -50,6 +50,26 @@ def test_a_table_that_never_expires_is_one_a_template_serves_from_its_replica(mo
     ]
 
 
+_REVIEWS = _INSIDER.parent.parent / "reviews" / "config.yaml"
+
+
+def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkeypatch):
+    """The reviews tour's graph step joins the Cypher table of what was bought together: it is
+    built into the template, so a sandbox's first graph step reads its copy and never waits on
+    Neo4j's 16,000 pairs."""
+    from provisa.api.demo_templates import replicated_tables
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+    from provisa.core.demo_bundles import store_namespaces
+
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(_REVIEWS.parent))
+    for name, value in store_namespaces(_REVIEWS.parent).items():
+        monkeypatch.setenv(name, value)
+    config = parse_config_dict(read_config_with_includes(_REVIEWS))
+    assert sorted((t.source_id, t.table_name) for t in replicated_tables(config)) == [
+        ("purchases", "bought_together"),
+    ]
+
+
 def test_a_never_expiring_table_on_a_source_that_does_not_is_served_from_its_replica():
     """The table's own cache_ttl decides, over its source's."""
     from provisa.api.demo_templates import replicated_tables
