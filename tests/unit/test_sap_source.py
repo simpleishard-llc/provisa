@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: b61fb0e7-6b08-491a-a572-1fa217ed8765
 # Canary: placeholder
 #
 # This source code is licensed under the Business Source License 1.1
@@ -70,8 +71,32 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(code_source, "context_for", _context)
     monkeypatch.setattr(code_source, "_prepared", {})
     monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
-    yield SimpleNamespace(ctx=ctx, code=tmp_path / "data" / "orgs" / "acme" / "code" / "builtin")
+    audited = _vault(monkeypatch)
+    yield SimpleNamespace(
+        ctx=ctx, code=tmp_path / "data" / "orgs" / "acme" / "code" / "builtin", audited=audited
+    )
     w.pool.stop_source(_SOURCE)
+
+
+def _vault(monkeypatch) -> list:
+    """The org ``acme``'s vault, which the host reads the credential from through Provisa's
+    services at each call (REQ-2267): it stores nothing, so the ``${env:...}`` references resolve
+    from the environment; each read is audited into the list returned."""
+    from provisa.codesource import services
+    from provisa.core import secrets_store
+
+    audited: list = []
+
+    async def decrypted(admin_db, org_id, owner_id):
+        assert org_id == "acme", org_id
+        return {}
+
+    async def audit(grant, name, outcome):
+        audited.append((grant.source_id, name, outcome))
+
+    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
+    monkeypatch.setattr(services, "_audit", audit)
+    return audited
 
 
 def _api_key_auth() -> dict:
@@ -431,6 +456,8 @@ async def test_basic_auth_is_sent_on_every_request(saving, monkeypatch):
         assert all(
             r["headers"].get("Authorization", "").startswith("Basic ") for r in gateway.requests
         )
+        # The password is read through Provisa's services, never handed to the host.
+        assert saving.audited and set(saving.audited) == {(_SOURCE, "credential", "read")}
     finally:
         gateway.stop()
 
