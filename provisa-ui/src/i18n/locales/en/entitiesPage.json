@@ -40,7 +40,8 @@
     "survivorshipHelp": "Which spelling the hub shows when several values resolve to one entity.",
     "survivorship": {
       "preferred_source": "A record of the entity first",
-      "most_complete": "The most complete value"
+      "most_complete": "The most complete value",
+      "most_recent": "The value dated last"
     },
     "edit": "Edit",
     "definitionLabel": "Definition",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} in {{place}}",
     "reversed": "Reversed",
     "reverse": "Reverse",
-    "reverseReasonLabel": "Why reverse it"
+    "reverseReasonLabel": "Why reverse it",
+    "columnScan": "Scan status",
+    "refresh": "Refresh",
+    "scan": {
+      "never": "Never scanned",
+      "running": "Scanning",
+      "built": "Built",
+      "failed": "Failed"
+    }
   }
 }

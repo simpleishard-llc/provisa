@@ -40,7 +40,8 @@
     "survivorshipHelp": "Welke schrijfwijze de hub toont als meerdere waarden naar één entiteit leiden.",
     "survivorship": {
       "preferred_source": "Eerst een record van de entiteit",
-      "most_complete": "De meest volledige waarde"
+      "most_complete": "De meest volledige waarde",
+      "most_recent": "De laatst gedateerde waarde"
     },
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} in {{place}}",
     "reversed": "Teruggedraaid",
     "reverse": "Terugdraaien",
-    "reverseReasonLabel": "Waarom terugdraaien"
+    "reverseReasonLabel": "Waarom terugdraaien",
+    "columnScan": "Scanstatus",
+    "refresh": "Vernieuwen",
+    "scan": {
+      "never": "Nooit gescand",
+      "running": "Bezig met scannen",
+      "built": "Gebouwd",
+      "failed": "Mislukt"
+    }
   }
 }

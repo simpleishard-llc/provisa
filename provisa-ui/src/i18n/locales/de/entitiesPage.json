@@ -40,7 +40,8 @@
     "survivorshipHelp": "Welche Schreibweise der Hub zeigt, wenn mehrere Werte zu einer Entität aufgelöst werden.",
     "survivorship": {
       "preferred_source": "Zuerst ein Datensatz der Entität",
-      "most_complete": "Der vollständigste Wert"
+      "most_complete": "Der vollständigste Wert",
+      "most_recent": "Der zuletzt datierte Wert"
     },
     "edit": "Bearbeiten",
     "definitionLabel": "Definition",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} in {{place}}",
     "reversed": "Aufgehoben",
     "reverse": "Aufheben",
-    "reverseReasonLabel": "Warum aufheben"
+    "reverseReasonLabel": "Warum aufheben",
+    "columnScan": "Scan-Status",
+    "refresh": "Aktualisieren",
+    "scan": {
+      "never": "Nie gescannt",
+      "running": "Wird gescannt",
+      "built": "Erstellt",
+      "failed": "Fehlgeschlagen"
+    }
   }
 }

@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import type { RegisteredTable, TableColumn } from "../../types/admin";
 import { ColumnBadge } from "./ColumnBadge";
 import { ColumnGlossaryHover, type ColumnDefinitionLine } from "./ColumnGlossaryHover";
+import { useColumnEntity } from "./entityColumns";
 
 /**
  * The table editor's column-name cell: the name, its hover (the column's full definition and its
@@ -28,6 +29,7 @@ export function ColumnNameCell({
   definition?: ColumnDefinitionLine[];
 }) {
   const { t } = useTranslation();
+  const entity = useColumnEntity(table.id, c.columnName);
   return (
     <Table.Td>
       {/* REQ-1387: glossary term summary card on column-name hover. */}
@@ -40,6 +42,12 @@ export function ColumnNameCell({
             ? t("tableEditForm.pathBadge")
             : t("tableEditForm.queryBadge")}
         </ColumnBadge>
+      )}
+      {/* REQ-2281: the entity a column tagged entity:<name> feeds. */}
+      {entity && (
+        <span data-testid={`column-entity-${c.columnName}`}>
+          <ColumnBadge color="teal">{t("tableEditForm.entityBadge", { entity })}</ColumnBadge>
+        </span>
       )}
       {c.isForeignKey && <ColumnBadge color="green">{t("tableEditForm.fkBadge")}</ColumnBadge>}
       {c.isAlternateKey && <ColumnBadge color="yellow">{t("tableEditForm.akBadge")}</ColumnBadge>}

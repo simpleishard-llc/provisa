@@ -40,7 +40,8 @@
     "survivorshipHelp": "Qual grafia o hub mostra quando vários valores se resolvem em uma entidade.",
     "survivorship": {
       "preferred_source": "Primeiro um registro da entidade",
-      "most_complete": "O valor mais completo"
+      "most_complete": "O valor mais completo",
+      "most_recent": "O valor datado por último"
     },
     "edit": "Editar",
     "definitionLabel": "Definição",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} em {{place}}",
     "reversed": "Revertida",
     "reverse": "Reverter",
-    "reverseReasonLabel": "Por que reverter"
+    "reverseReasonLabel": "Por que reverter",
+    "columnScan": "Estado da varredura",
+    "refresh": "Atualizar",
+    "scan": {
+      "never": "Nunca varrida",
+      "running": "Varrendo",
+      "built": "Construída",
+      "failed": "Falhou"
+    }
   }
 }

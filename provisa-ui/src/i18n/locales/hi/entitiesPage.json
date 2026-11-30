@@ -40,7 +40,8 @@
     "survivorshipHelp": "जब कई मान एक एंटिटी में बदलते हैं तो हब कौन सी वर्तनी दिखाता है।",
     "survivorship": {
       "preferred_source": "पहले एंटिटी का रिकॉर्ड",
-      "most_complete": "सबसे पूर्ण मान"
+      "most_complete": "सबसे पूर्ण मान",
+      "most_recent": "सबसे बाद में दिनांकित मान"
     },
     "edit": "संपादित करें",
     "definitionLabel": "परिभाषा",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{place}} में {{value}}",
     "reversed": "उलटा गया",
     "reverse": "उलटें",
-    "reverseReasonLabel": "क्यों उलटें"
+    "reverseReasonLabel": "क्यों उलटें",
+    "columnScan": "स्कैन स्थिति",
+    "refresh": "रीफ़्रेश करें",
+    "scan": {
+      "never": "कभी स्कैन नहीं हुआ",
+      "running": "स्कैन हो रहा है",
+      "built": "बनाया गया",
+      "failed": "विफल"
+    }
   }
 }

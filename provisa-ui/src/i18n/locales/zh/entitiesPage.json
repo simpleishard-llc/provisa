@@ -40,7 +40,8 @@
     "survivorshipHelp": "当多个值解析为同一实体时，中心表显示哪种写法。",
     "survivorship": {
       "preferred_source": "优先使用实体的记录",
-      "most_complete": "最完整的值"
+      "most_complete": "最完整的值",
+      "most_recent": "最后标注日期的值"
     },
     "edit": "编辑",
     "definitionLabel": "定义",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{place}} 中的 {{value}}",
     "reversed": "已撤销",
     "reverse": "撤销",
-    "reverseReasonLabel": "撤销原因"
+    "reverseReasonLabel": "撤销原因",
+    "columnScan": "扫描状态",
+    "refresh": "刷新",
+    "scan": {
+      "never": "从未扫描",
+      "running": "扫描中",
+      "built": "已构建",
+      "failed": "失败"
+    }
   }
 }

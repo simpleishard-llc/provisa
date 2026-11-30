@@ -40,7 +40,8 @@
     "survivorshipHelp": "複数の値が 1 つのエンティティに解決されるときにハブが表示する表記。",
     "survivorship": {
       "preferred_source": "エンティティのレコードを優先",
-      "most_complete": "最も完全な値"
+      "most_complete": "最も完全な値",
+      "most_recent": "最後に日付付けされた値"
     },
     "edit": "編集",
     "definitionLabel": "定義",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{place}} の {{value}}",
     "reversed": "取り消し済み",
     "reverse": "取り消す",
-    "reverseReasonLabel": "取り消す理由"
+    "reverseReasonLabel": "取り消す理由",
+    "columnScan": "スキャン状態",
+    "refresh": "更新",
+    "scan": {
+      "never": "未スキャン",
+      "running": "スキャン中",
+      "built": "構築済み",
+      "failed": "失敗"
+    }
   }
 }

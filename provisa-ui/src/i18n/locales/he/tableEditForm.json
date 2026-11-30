@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "מיסוך",
     "sparqlQueryUse_grant": "הגבלת כתיבה",
     "sparqlQueryUse_relationship": "קשר",
-    "sparqlQueryDropAgree": "הסרת העמודות האלה"
+    "sparqlQueryDropAgree": "הסרת העמודות האלה",
+    "entityBadge": "ישות: {{entity}}"
   }
 }

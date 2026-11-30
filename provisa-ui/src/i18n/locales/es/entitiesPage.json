@@ -40,7 +40,8 @@
     "survivorshipHelp": "Qué escritura muestra el hub cuando varios valores se resuelven en una entidad.",
     "survivorship": {
       "preferred_source": "Primero un registro de la entidad",
-      "most_complete": "El valor más completo"
+      "most_complete": "El valor más completo",
+      "most_recent": "El valor fechado más recientemente"
     },
     "edit": "Editar",
     "definitionLabel": "Definición",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} en {{place}}",
     "reversed": "Revertida",
     "reverse": "Revertir",
-    "reverseReasonLabel": "Por qué revertirla"
+    "reverseReasonLabel": "Por qué revertirla",
+    "columnScan": "Estado del escaneo",
+    "refresh": "Actualizar",
+    "scan": {
+      "never": "Nunca escaneada",
+      "running": "Escaneando",
+      "built": "Construida",
+      "failed": "Fallida"
+    }
   }
 }

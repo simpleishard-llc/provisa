@@ -40,7 +40,8 @@
     "survivorshipHelp": "Какое написание показывает хаб, когда несколько значений сводятся к одной сущности.",
     "survivorship": {
       "preferred_source": "Сначала запись сущности",
-      "most_complete": "Самое полное значение"
+      "most_complete": "Самое полное значение",
+      "most_recent": "Значение с самой поздней датой"
     },
     "edit": "Изменить",
     "definitionLabel": "Определение",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} в {{place}}",
     "reversed": "Отменено",
     "reverse": "Отменить",
-    "reverseReasonLabel": "Почему отменить"
+    "reverseReasonLabel": "Почему отменить",
+    "columnScan": "Статус сканирования",
+    "refresh": "Обновить",
+    "scan": {
+      "never": "Не сканировалась",
+      "running": "Сканирование",
+      "built": "Построена",
+      "failed": "Ошибка"
+    }
   }
 }

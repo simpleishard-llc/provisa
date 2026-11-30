@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "एक मास्किंग",
     "sparqlQueryUse_grant": "एक लेखन प्रतिबंध",
     "sparqlQueryUse_relationship": "एक संबंध",
-    "sparqlQueryDropAgree": "ये कॉलम हटाएँ"
+    "sparqlQueryDropAgree": "ये कॉलम हटाएँ",
+    "entityBadge": "इकाई: {{entity}}"
   }
 }

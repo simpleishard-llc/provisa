@@ -31,12 +31,14 @@ import {
   createEntity,
   fetchEntities,
   fetchEntity,
+  refreshEntity,
   removeEntityAlias,
   reverseEntityExclusion,
   updateEntity,
   type EntityDetail,
   type EntityDisclosure,
   type EntityRule,
+  type EntityScan,
   type EntitySource,
   type EntitySummary,
   type EntitySurvivorship,
@@ -249,14 +251,20 @@ export function EntitiesPage() {
                   label: t("entitiesPage.columnFeeding"),
                   sortValue: (e) => e.sources.length + e.hidden_sources,
                 },
+                {
+                  key: "scan",
+                  label: t("entitiesPage.columnScan"),
+                  sortValue: (e) => e.scan.refreshed_at ?? "",
+                },
               ]}
               headers={[
                 { col: "name" },
                 { col: "description" },
                 { col: "owner" },
                 { col: "feeding" },
+                { col: "scan" },
               ]}
-              colSpan={4}
+              colSpan={5}
               rowKey={(e) => e.name}
               empty={
                 state.entities.length === 0 ? t("entitiesPage.empty") : t("entitiesPage.noMatch")
@@ -290,6 +298,9 @@ export function EntitiesPage() {
                       </Text>
                     )}
                   </Table.Td>
+                  <Table.Td>
+                    <ScanStatus name={e.name} scan={e.scan} />
+                  </Table.Td>
                 </ListRow>
               )}
             />
@@ -299,6 +310,35 @@ export function EntitiesPage() {
         </SplitPane>
       </Stack>
     </>
+  );
+}
+
+const SCAN_COLOR: Record<EntityScan["state"], string> = {
+  never: "gray",
+  running: "blue",
+  built: "green",
+  failed: "red",
+};
+
+/** An entity's last refresh: its state, when, and why it failed. */
+function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2} data-testid={`entity-scan-${name}`}>
+      <Badge variant="light" color={SCAN_COLOR[scan.state]}>
+        {t(`entitiesPage.scan.${scan.state}`)}
+      </Badge>
+      {scan.refreshed_at && (
+        <Text fz="xs" c="dimmed">
+          {scan.refreshed_at}
+        </Text>
+      )}
+      {scan.error && (
+        <Text fz="xs" c="red">
+          {scan.error}
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -607,6 +647,13 @@ function EntityPanel({
               <Button data-testid={`entity-edit-${entity.name}`} onClick={onEdit}>
                 {t("entitiesPage.edit")}
               </Button>
+              <Button
+                variant="default"
+                data-testid={`entity-refresh-${entity.name}`}
+                onClick={() => void act(() => refreshEntity(entity.name))}
+              >
+                {t("entitiesPage.refresh")}
+              </Button>
             </Group>
           </fieldset>
         </PanelActions>
@@ -631,6 +678,8 @@ function EntityPanel({
           { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
         ]}
       />
+      <Text fw={600}>{t("entitiesPage.columnScan")}</Text>
+      <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
       <Text fw={600}>{t("entitiesPage.referencesTitle")}</Text>
       {byDomain.size === 0 && entity.hidden_sources === 0 && (
         <Text c="dimmed" fz="sm">

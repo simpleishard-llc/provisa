@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "un masquage",
     "sparqlQueryUse_grant": "une restriction d'écriture",
     "sparqlQueryUse_relationship": "une relation",
-    "sparqlQueryDropAgree": "Retirer ces colonnes"
+    "sparqlQueryDropAgree": "Retirer ces colonnes",
+    "entityBadge": "entité : {{entity}}"
   }
 }

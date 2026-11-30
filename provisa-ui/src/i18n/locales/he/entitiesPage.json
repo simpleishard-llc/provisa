@@ -40,7 +40,8 @@
     "survivorshipHelp": "איזה איות המרכז מציג כשכמה ערכים מתמפים לישות אחת.",
     "survivorship": {
       "preferred_source": "קודם רשומה של הישות",
-      "most_complete": "הערך השלם ביותר"
+      "most_complete": "הערך השלם ביותר",
+      "most_recent": "הערך שתוארך אחרון"
     },
     "edit": "עריכה",
     "definitionLabel": "הגדרה",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} ב־{{place}}",
     "reversed": "בוטלה",
     "reverse": "ביטול",
-    "reverseReasonLabel": "למה לבטל"
+    "reverseReasonLabel": "למה לבטל",
+    "columnScan": "מצב סריקה",
+    "refresh": "רענון",
+    "scan": {
+      "never": "לא נסרקה מעולם",
+      "running": "בסריקה",
+      "built": "נבנתה",
+      "failed": "נכשלה"
+    }
   }
 }

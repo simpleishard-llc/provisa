@@ -40,7 +40,8 @@
     "survivorshipHelp": "當多個值解析為同一實體時，中心表顯示哪種寫法。",
     "survivorship": {
       "preferred_source": "優先使用實體的記錄",
-      "most_complete": "最完整的值"
+      "most_complete": "最完整的值",
+      "most_recent": "最後標註日期的值"
     },
     "edit": "編輯",
     "definitionLabel": "定義",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{place}} 中的 {{value}}",
     "reversed": "已撤銷",
     "reverse": "撤銷",
-    "reverseReasonLabel": "撤銷原因"
+    "reverseReasonLabel": "撤銷原因",
+    "columnScan": "掃描狀態",
+    "refresh": "重新整理",
+    "scan": {
+      "never": "從未掃描",
+      "running": "掃描中",
+      "built": "已建立",
+      "failed": "失敗"
+    }
   }
 }

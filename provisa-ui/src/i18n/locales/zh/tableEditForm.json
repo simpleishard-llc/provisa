@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "一项脱敏",
     "sparqlQueryUse_grant": "一项写入限制",
     "sparqlQueryUse_relationship": "一个关系",
-    "sparqlQueryDropAgree": "删除这些列"
+    "sparqlQueryDropAgree": "删除这些列",
+    "entityBadge": "实体：{{entity}}"
   }
 }

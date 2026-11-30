@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   addEntityAlias: vi.fn(),
   removeEntityAlias: vi.fn(),
   reverseEntityExclusion: vi.fn(),
+  refreshEntity: vi.fn(),
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
@@ -52,6 +53,7 @@ const PARTY: EntitySummary = {
   created_at: "2026-11-30T10:00:00Z",
   sources: [{ domain_id: "crm", table_id: 1, table_name: "customers", column_name: "email" }],
   hidden_sources: 1,
+  scan: { state: "built", refreshed_at: "2026-11-30 10:00:00", domains: ["crm"], error: null },
 };
 
 const detail = (canEdit: boolean): EntityDetail => ({
@@ -137,5 +139,38 @@ describe("EntitiesPage", () => {
     await userEvent.type(within(form).getByRole("textbox"), "same Bob");
     await userEvent.click(within(form).getByTestId("entity-reverse-submit"));
     expect(api.reverseEntityExclusion).toHaveBeenCalledWith(3, "same Bob");
+  });
+
+  it("shows each entity's scan status in the list", async () => {
+    const failed = {
+      ...PARTY,
+      name: "vessel",
+      scan: { state: "failed", refreshed_at: "2026-11-30 11:00:00", domains: [], error: "boom" },
+    } satisfies EntitySummary;
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, failed] });
+    render(<EntitiesPage />);
+    const built = await screen.findByTestId("entity-scan-party");
+    expect(built.textContent).toContain("Built");
+    expect(built.textContent).toContain("2026-11-30 10:00:00");
+    expect((await screen.findByTestId("entity-scan-vessel")).textContent).toContain("Failed");
+  });
+
+  it("lets a steward refresh an entity from its panel", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.refreshEntity.mockResolvedValue({ name: "party", schema_rebuilt: false, scan: PARTY.scan });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await userEvent.click(await screen.findByTestId("entity-refresh-party"));
+    expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("offers most-recent survivorship", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [] });
+    render(<EntitiesPage />);
+    await userEvent.click(await screen.findByTestId("entities-add"));
+    await userEvent.click(await screen.findByTestId("entity-survivorship"));
+    expect(
+      await screen.findByRole("option", { name: "The value dated last", hidden: true }),
+    ).toBeInTheDocument();
   });
 });

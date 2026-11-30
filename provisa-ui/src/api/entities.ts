@@ -29,7 +29,7 @@ export type EntityRule = (typeof ENTITY_RULES)[number];
 export const ENTITY_DISCLOSURES = ["count", "hidden"] as const;
 export type EntityDisclosure = (typeof ENTITY_DISCLOSURES)[number];
 
-export const ENTITY_SURVIVORSHIP = ["preferred_source", "most_complete"] as const;
+export const ENTITY_SURVIVORSHIP = ["preferred_source", "most_complete", "most_recent"] as const;
 export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 
 /** A tagged column feeding an entity, in a domain the caller reaches. */
@@ -38,6 +38,15 @@ export interface EntitySource {
   table_id: number;
   table_name: string;
   column_name: string;
+}
+
+/** An entity's last refresh (provisa/entities/runner.py ScanStatus). */
+export interface EntityScan {
+  state: "never" | "running" | "built" | "failed";
+  refreshed_at: string | null;
+  /** The domains whose links the refresh rebuilt. */
+  domains: string[];
+  error: string | null;
 }
 
 export interface EntitySummary {
@@ -51,6 +60,7 @@ export interface EntitySummary {
   created_at: string | null;
   sources: EntitySource[];
   hidden_sources: number;
+  scan: EntityScan;
 }
 
 export interface EntityAlias {
@@ -136,6 +146,14 @@ export const removeEntityAlias = (name: string, alias: string) =>
     "removeEntityAlias",
     `/admin/entities/${encodeURIComponent(name)}/aliases/${encodeURIComponent(alias)}`,
     { method: "DELETE" },
+  );
+
+/** Refresh the entity's hub and links now. */
+export const refreshEntity = (name: string) =>
+  call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(
+    "refreshEntity",
+    `/admin/entities/${encodeURIComponent(name)}/refresh`,
+    { method: "POST" },
   );
 
 export const reverseEntityExclusion = (id: number, reason: string) =>

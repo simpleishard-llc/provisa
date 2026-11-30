@@ -40,7 +40,8 @@
     "survivorshipHelp": "L'orthographe que le hub affiche quand plusieurs valeurs se résolvent en une entité.",
     "survivorship": {
       "preferred_source": "D'abord un enregistrement de l'entité",
-      "most_complete": "La valeur la plus complète"
+      "most_complete": "La valeur la plus complète",
+      "most_recent": "La valeur datée en dernier"
     },
     "edit": "Modifier",
     "definitionLabel": "Définition",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} dans {{place}}",
     "reversed": "Annulée",
     "reverse": "Annuler",
-    "reverseReasonLabel": "Pourquoi l'annuler"
+    "reverseReasonLabel": "Pourquoi l'annuler",
+    "columnScan": "État de l'analyse",
+    "refresh": "Actualiser",
+    "scan": {
+      "never": "Jamais analysée",
+      "running": "Analyse en cours",
+      "built": "Construite",
+      "failed": "Échec"
+    }
   }
 }

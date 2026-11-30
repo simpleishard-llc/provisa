@@ -40,7 +40,8 @@
     "survivorshipHelp": "Quale grafia mostra l'hub quando più valori si risolvono in un'entità.",
     "survivorship": {
       "preferred_source": "Prima un record dell'entità",
-      "most_complete": "Il valore più completo"
+      "most_complete": "Il valore più completo",
+      "most_recent": "Il valore datato per ultimo"
     },
     "edit": "Modifica",
     "definitionLabel": "Definizione",
@@ -61,6 +62,14 @@
     "exclusionLink": "{{value}} in {{place}}",
     "reversed": "Annullata",
     "reverse": "Annulla",
-    "reverseReasonLabel": "Perché annullarla"
+    "reverseReasonLabel": "Perché annullarla",
+    "columnScan": "Stato della scansione",
+    "refresh": "Aggiorna",
+    "scan": {
+      "never": "Mai scansionata",
+      "running": "Scansione in corso",
+      "built": "Costruita",
+      "failed": "Non riuscita"
+    }
   }
 }
