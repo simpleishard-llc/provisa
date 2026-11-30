@@ -15,4 +15,13 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("druid", "druid"),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "druid",
+        "druid",
+        adapter="provisa.druid.source",
+        materialize_only=True,
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_druid_keyed_loader",
+    ),
+)

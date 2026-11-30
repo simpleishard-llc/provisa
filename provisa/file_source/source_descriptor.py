@@ -16,8 +16,24 @@ from __future__ import annotations
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("sqlite", "sqlite", engine_only=True),
-    SourceDescriptor("csv", None),
-    SourceDescriptor("parquet", None),
-    SourceDescriptor("files", None),
+    SourceDescriptor(
+        "sqlite",
+        "sqlite",
+        engine_only=True,
+        sqlalchemy_driver="sqlite",
+        adapter="provisa.file_source.source",
+        adapter_fetch=True,
+        materialize_only=True,
+        path_columns="extracted",
+    ),
+    SourceDescriptor("csv", None, adapter="provisa.file_source.source", path_columns="extracted"),
+    SourceDescriptor(
+        "parquet", None, adapter="provisa.file_source.source", path_columns="extracted"
+    ),
+    SourceDescriptor(
+        "files",
+        None,
+        pgwire_replica=True,
+        row_fetch_by_keys="provisa.federation.pgwire_replica:make_pgwire_keyed_loader",
+    ),
 )

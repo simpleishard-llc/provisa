@@ -15,4 +15,8 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("microsoft_365", "postgres"),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "microsoft_365", "postgres", adapter_fetch=True, materialize_only=True, api_written=True
+    ),
+)

@@ -15,4 +15,12 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
-DESCRIPTORS: tuple[SourceDescriptor, ...] = (SourceDescriptor("saphana", None),)
+DESCRIPTORS: tuple[SourceDescriptor, ...] = (
+    SourceDescriptor(
+        "saphana",
+        None,
+        sqlalchemy_driver="hana+hdbcli",
+        path_columns="extracted",
+        row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+    ),
+)

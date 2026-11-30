@@ -26,5 +26,12 @@ def _read_once(table: dict, state: Any) -> bool:
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
-    SourceDescriptor("jdbc", None, read_once_per_statement=_read_once, engine_only=True),
+    SourceDescriptor(
+        "jdbc",
+        None,
+        read_once_per_statement=_read_once,
+        engine_only=True,
+        driver="provisa.executor.drivers.jdbc_source:JdbcSourceDriver",
+        path_columns="extracted",
+    ),
 )
