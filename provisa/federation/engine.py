@@ -2032,7 +2032,8 @@ def isolated_engine_endpoint(org_id: str) -> tuple[str, int]:  # REQ-1043/REQ-10
     from provisa.federation import k8s_provisioner as k8s
 
     if k8s.provisioning_available():
-        return k8s.shard_endpoint(k8s.isolated_shard(org_id))
+        # REQ-1459: after a failover the org's Pro HA standby shard answers it.
+        return k8s.shard_endpoint(k8s.serving_isolated_shard(org_id))
 
     # REQ-1459: an org with the Pro HA add-on whose primary coordinator died is answered by its
     # warm standby; the failover recorded which of the two serves now.
