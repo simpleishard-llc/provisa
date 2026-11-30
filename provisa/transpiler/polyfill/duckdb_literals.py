@@ -36,7 +36,13 @@ from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
-from provisa.transpiler.polyfill.trino_literals import _decimal_type, days_from_civil
+from provisa.transpiler.polyfill import clickhouse
+from provisa.transpiler.polyfill.trino_literals import (
+    NUMERIC_PAST,
+    _decimal_type,
+    _plain_text_cast,
+    days_from_civil,
+)
 
 FAMILY = "literals"
 
@@ -192,8 +198,10 @@ _EMPTY_BITS_MENTIONED = r"\bb''|''\s*::\s*(?:bit|varbit)\b|\bcast\s*\(\s*''\s+as
 
 def _of_bits(node: exp.Expr) -> bool:
     """Whether ``node`` is a type of bit strings: bit, or bit varying (pg_syntax's varbit)."""
+    # sqlglot's is_type of USERDEFINED compares the whole type, so the kind is read itself: CAST(''
+    # AS varbit), which governance writes ''::bit varying as, is one (polyfill.bits._bit_type).
     return node.is_type(exp.DataType.Type.BIT) or (
-        node.is_type(exp.DataType.Type.USERDEFINED)
+        node.this == exp.DataType.Type.USERDEFINED
         and str(node.args.get("kind")).lower() == "varbit"
     )
 
@@ -419,6 +427,26 @@ _BIGINT_DIGITS = 19
 _FORM_SCALE = 18
 
 
+#: The refusal of a numeric past DuckDB's DECIMAL (trino_literals.numeric_read's, on DuckDB).
+NUMERIC_PAST_DUCKDB = f"{NUMERIC_PAST} {_DUCKDB}"
+
+
+def _refuse_past_digits(args: list[exp.Expr]) -> None:
+    """A numeric text the statement writes of more than 38 digits, which no DECIMAL of DuckDB holds
+    (its cast of a numeric of no precision is a DECIMAL(18,3) and raises its conversion error),
+    refused by name; PostgreSQL's numeric holds it."""
+    for arg in args:
+        plain = _plain_text_cast(arg.unnest(), exp.DataType.Type.DECIMAL)
+        if plain is None:
+            continue
+        value = clickhouse._numeric_of_text(plain[1])  # noqa: SLF001 -- numeric_in's one reader
+        if value is None or not value.is_finite():
+            continue  # its own input's error, or a value no row here reads
+        _, digits, exponent = value.as_tuple()
+        if max(len(digits), -int(exponent)) > _MOST_DIGITS:
+            raise Refused(Refusal("0A000", NUMERIC_PAST_DUCKDB), ruling=True)
+
+
 def _remainder(scale: int) -> str:
     """The remainder of $a by $b, each a DECIMAL(38, ``scale``): DuckDB's remainder of two
     decimals of one type is exact. A zero divisor raises PostgreSQL's 22012 by the guard DuckDB's
@@ -439,6 +467,7 @@ def scaled_remainder(node: exp.Expr, dialect: str) -> exp.Expr | None:
         if call is None or "numeric_mod" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
             return None
         names, args = call
+    _refuse_past_digits(list(args))
     said = [_decimal_type(a) for a in args]
     if None in said:
         return None
@@ -461,6 +490,7 @@ def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if call is None or "int8_sum" not in call[0] or len(call[1]) != 2:  # noqa: PLR2004
         return None
     state, value = call[1]
+    _refuse_past_digits([state])
     said = _decimal_type(state)
     if said is None or said[1] <= _FORM_SCALE:
         return None
@@ -473,8 +503,8 @@ def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
 
 
 _PAST_DIGITS = (
-    f"A value of more than {_MOST_DIGITS} digits less the scale before its point raises DuckDB's "
-    "conversion error, where PostgreSQL answers."
+    f"A numeric the statement writes of more than {_MOST_DIGITS} digits, which no DECIMAL of DuckDB "
+    f"holds, raises 0A000 ({NUMERIC_PAST_DUCKDB})."
 )
 
 FEATURES += (
