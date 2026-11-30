@@ -220,3 +220,103 @@ async def test_an_open_of_a_demo_landing_nothing_copies_nothing(monkeypatch):
     config = SimpleNamespace(sources=[_source("warehouse", "postgresql")], tables=[])
     await demo_sandbox.carry_landed_data("sbxtplstarthere", "sbx1234", config, "starthere")
     assert order == []
+
+
+class _StartingBroker(_Broker):
+    """The demo stores' Kafka still starting after its stack was recreated (cloud-dev,
+    2026-11-30): its first bootstraps are refused, then its partitions have no leader, then it
+    serves."""
+
+    def __init__(self, refusals: list[Exception], ends) -> None:
+        super().__init__({}, ends=ends)
+        self.refusals = refusals
+
+    async def end_offsets(self, bootstrap, topic, *, security):
+        if self.refusals:
+            raise self.refusals.pop(0)
+        return await super().end_offsets(bootstrap, topic, security=security)
+
+
+async def test_a_templates_topic_ends_wait_for_the_demo_stores_kafka_to_serve(monkeypatch):
+    """REQ-2006 (amended 2026-11-30): a live-landing template waits for the demo stores' Kafka to
+    accept a bootstrap with every partition led, within its bound, before its preparation fails."""
+    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
+
+    from provisa.kafka.landed_offsets import TopicNotServed
+
+    monkeypatch.setattr(demo_replicas, "KAFKA_SERVED_POLL_S", 0.01)
+    broker = _StartingBroker(
+        [
+            KafkaConnectionError("Unable to bootstrap from [('broker', 9092)]"),
+            KafkaConnectionError("Unable to bootstrap from [('broker', 9092)]"),
+            TopicNotServed("orders_ns: partitions with no leader: 0"),
+        ],
+        ends={"orders_ns": {0: 412}, "prices_ns": {0: 26}},
+    )
+    _patch(monkeypatch, broker)
+    assert await demo_replicas.live_topic_ends(_config()) == {
+        "orders_ns": {0: 412},
+        "prices_ns": {0: 26},
+    }
+    assert broker.refusals == []
+
+
+async def test_a_kafka_that_does_not_serve_within_the_bound_fails_the_template(monkeypatch):
+    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
+
+    monkeypatch.setattr(demo_replicas, "KAFKA_SERVED_POLL_S", 0.01)
+    monkeypatch.setattr(demo_replicas, "KAFKA_SERVED_WAIT_S", 0.05)
+    broker = _StartingBroker(
+        [KafkaConnectionError("Unable to bootstrap from [('broker', 9092)]")] * 1000,
+        ends={"orders_ns": {0: 412}},
+    )
+    _patch(monkeypatch, broker)
+    with pytest.raises(KafkaConnectionError, match="Unable to bootstrap"):
+        await demo_replicas.live_topic_ends(_config())
+
+
+async def test_end_offsets_refuses_a_topic_whose_partitions_have_no_leader(monkeypatch):
+    """After a resume the shared Kafka answered with no leader for its partitions (cloud-dev,
+    2026-11-29; scripts/demo_stores.kafka_probe): its end offsets are not read from it."""
+    from aiokafka import TopicPartition  # type: ignore[import-untyped]
+
+    from provisa.kafka import landed_offsets
+    from provisa.kafka.security import KafkaSecurity
+
+    leaders = {0: 1, 1: -1}
+
+    class _Cluster:
+        def partitions_for_topic(self, topic):
+            return set(leaders)
+
+        def leader_for_partition(self, tp):
+            return leaders[tp.partition]
+
+    class _Consumer:
+        stopped = False
+
+        def __init__(self):
+            self._client = SimpleNamespace(fetch_all_metadata=self._metadata)
+
+        async def _metadata(self):
+            return _Cluster()
+
+        async def start(self):
+            return None
+
+        async def stop(self):
+            _Consumer.stopped = True
+
+        async def end_offsets(self, partitions):
+            return {tp: 7 for tp in partitions}
+
+    monkeypatch.setattr(landed_offsets, "_consumer", lambda *_a: _Consumer())
+    security = KafkaSecurity.of_source(_source("feeds", "kafka"))
+    with pytest.raises(landed_offsets.TopicNotServed, match="orders_ns.*1"):
+        await landed_offsets.end_offsets("broker:9092", "orders_ns", security=security)
+    assert _Consumer.stopped
+    leaders[1] = 2
+    assert await landed_offsets.end_offsets("broker:9092", "orders_ns", security=security) == {
+        TopicPartition("orders_ns", 0): 7,
+        TopicPartition("orders_ns", 1): 7,
+    }

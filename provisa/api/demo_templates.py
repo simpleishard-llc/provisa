@@ -910,6 +910,14 @@ def _start_builds() -> None:
     task.add_done_callback(_build_tasks.discard)
 
 
+#: A template that failed to prepare goes back on the build queue by itself this long after,
+#: at most :data:`TEMPLATE_RETRIES` times (REQ-2006, amended 2026-11-30 in 823f4da12e): on
+#: cloud-dev the streaming template failed once while the demo stores' Kafka was still starting,
+#: and nothing prepared it again until a restart.
+TEMPLATE_RETRY_DELAY_S = 120.0
+TEMPLATE_RETRIES = 5
+
+
 class TemplateBuilds:
     """The templates waiting to be built (or loaded), in order, and the workers that take them:
     ``at_once`` of them, each building the next waiting template until none is left. Visitors'
@@ -919,8 +927,9 @@ class TemplateBuilds:
     demo) first, lowest first; then each demo a visitor has asked for (:meth:`prefer`), in the
     order asked, whether asked before or after it was queued; then the rest, in the order queued;
     and last each template whose preparation failed, queued again (an open asks for it again,
-    follow_latest). A failed one keeps its failure (``state_of`` says ``failed``) until it is
-    taken again: a visitor is refused by name, not left waiting on it. After a restart on
+    follow_latest, or by itself :data:`TEMPLATE_RETRY_DELAY_S` after it failed, at most
+    :data:`TEMPLATE_RETRIES` times). A failed one keeps its failure (``state_of`` says ``failed``)
+    until it is taken again: a visitor is refused by name, not left waiting on it. After a restart on
     cloud-dev (2026-11-29), Start here's stores came up after about 30 others' and it was queued
     behind them, among them templates that kept failing and were moved to the front at each
     open; it waited over 30 minutes."""
@@ -938,6 +947,11 @@ class TemplateBuilds:
         #: The workers taking templates now, and whether ones claimed (``claim``) are starting.
         self._workers = 0
         self._starting = False
+        #: Each failed template's pending retry, and how many times it has been queued again by
+        #: itself since it was last ready.
+        self._retry_at: dict[str, asyncio.TimerHandle] = {}
+        self._retried: dict[str, int] = {}
+        self._retry_runs: set[asyncio.Task] = set()
 
     def state_of(self, name: str) -> str:
         """Where demo ``name``'s template is: ``queued``, ``building``, ``ready``, ``failed``, or
@@ -961,6 +975,8 @@ class TemplateBuilds:
         """A template built (or replaced) outside the queue: its outcome (``follow_latest``)."""
         with self._lock:
             self._finished[name] = "ready" if ready else "failed"
+            if ready:
+                self._retried.pop(name, None)
 
     def _rank(self, demo: Any) -> tuple[int, int]:
         """Where ``demo`` goes among the waiting: lower first (the class's order). Under the lock."""
@@ -1040,6 +1056,78 @@ class TemplateBuilds:
         with self._lock:
             self._building.discard(name)
             self._finished[name] = state
+            if state == "ready":
+                self._retried.pop(name, None)
+
+    def _retry_later(
+        self,
+        demo: Any,
+        build: bool,
+        cause: str,
+        at_once: int,
+        prepare: Callable[[Any, bool], Awaitable[bool]],
+    ) -> None:
+        """Queue failed ``demo`` again by itself after :data:`TEMPLATE_RETRY_DELAY_S`, unless it
+        has been :data:`TEMPLATE_RETRIES` times since it was last ready (REQ-2006, amended
+        2026-11-30). Logged either way, with its cause."""
+        import logging
+
+        log = logging.getLogger(__name__)
+        with self._lock:
+            tries = self._retried.get(demo.name, 0)
+            if tries >= TEMPLATE_RETRIES:
+                log.error(
+                    "demo template %s failed (%s); not queued again: it was queued again %d "
+                    "times by itself",
+                    demo.name,
+                    cause,
+                    tries,
+                )
+                return
+            pending = self._retry_at.pop(demo.name, None)
+            if pending is not None:
+                pending.cancel()
+            self._retry_at[demo.name] = asyncio.get_running_loop().call_later(
+                TEMPLATE_RETRY_DELAY_S, self._retry, demo, build, at_once, prepare
+            )
+        log.warning(
+            "demo template %s failed (%s); queued again in %.0f seconds (%d of %d)",
+            demo.name,
+            cause,
+            TEMPLATE_RETRY_DELAY_S,
+            tries + 1,
+            TEMPLATE_RETRIES,
+        )
+
+    def _retry(
+        self,
+        demo: Any,
+        build: bool,
+        at_once: int,
+        prepare: Callable[[Any, bool], Awaitable[bool]],
+    ) -> None:
+        """A failed template's retry is due: queue it again, at the back, and start workers when
+        none is working. Nothing to do when it was queued again since (an open) or prepared."""
+        import logging
+
+        with self._lock:
+            self._retry_at.pop(demo.name, None)
+            if (
+                self._finished.get(demo.name) != "failed"
+                or demo.name in self._building
+                or any(waiting.name == demo.name for waiting, _build in self._waiting)
+            ):
+                return
+            self._retried[demo.name] = self._retried.get(demo.name, 0) + 1
+            tries = self._retried[demo.name]
+            self._place(demo, build)
+        logging.getLogger(__name__).warning(
+            "demo template %s queued again by itself (%d of %d)", demo.name, tries, TEMPLATE_RETRIES
+        )
+        if self.claim():
+            task = asyncio.ensure_future(self.run(at_once, prepare))
+            self._retry_runs.add(task)
+            task.add_done_callback(self._retry_runs.discard)
 
     async def run(self, at_once: int, prepare: Callable[[Any, bool], Awaitable[bool]]) -> None:
         """Build every waiting template, ``at_once`` at a time."""
@@ -1070,14 +1158,18 @@ class TemplateBuilds:
                         _start_worker()
 
                 token = _queue_place.set(_step_aside)
+                cause = "its preparation said it is not ready"
                 try:
                     ready = await prepare(demo, build)
-                except Exception:  # allow-ble: one template that cannot be built leaves the others to build; logged with its cause, and its demo is refused as not ready by name
+                except Exception as failed:  # allow-ble: one template that cannot be built leaves the others to build; logged with its cause, its demo is refused as not ready by name, and it is queued again by itself (REQ-2006)
                     log.exception("demo template %s could not be prepared", demo.name)
+                    cause = f"{type(failed).__name__}: {failed}"
                     ready = False
                 finally:
                     _queue_place.reset(token)
                 self._done(demo.name, "ready" if ready else "failed")
+                if not ready:
+                    self._retry_later(demo, build, cause, at_once, prepare)
                 if aside:
                     return
 

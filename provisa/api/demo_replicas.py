@@ -172,26 +172,61 @@ async def continue_live_landing(template_org: str, org_id: str, config: Any) -> 
         )
 
 
+#: How long a live-landing template waits for the demo stores' Kafka to accept a bootstrap with
+#: every partition led before its preparation fails (REQ-2006, amended 2026-11-30 in 823f4da12e):
+#: on cloud-dev the streaming template failed on the first refused bootstrap while the broker was
+#: still starting after the sandbox stack was recreated, and was healthy minutes later.
+KAFKA_SERVED_WAIT_S = 120.0
+#: How often it asks again meanwhile.
+KAFKA_SERVED_POLL_S = 2.0
+
+
 async def live_topic_ends(config: Any) -> dict[str, dict[int, int]]:
     """Where each live-landed table's topic ends now, by partition: what a template being prepared
-    lands to before it is ready."""
+    lands to before it is ready. Each is read once the source's Kafka serves the topic, within
+    :data:`KAFKA_SERVED_WAIT_S`."""
     from provisa.events.push_wiring import kafka_bootstrap
-    from provisa.kafka import landed_offsets
     from provisa.kafka.security import KafkaSecurity
 
     return {
         topic: {
             tp.partition: offset
             for tp, offset in (
-                await landed_offsets.end_offsets(
+                await _served_end_offsets(
                     kafka_bootstrap(source),
                     topic,
-                    security=KafkaSecurity.of_source(source),  # REQ-147
+                    KafkaSecurity.of_source(source),  # REQ-147
                 )
             ).items()
         }
         for _table, source, topic in _live_topics(config)
     }
+
+
+async def _served_end_offsets(bootstrap: str, topic: str, security: Any) -> dict[Any, int]:
+    """``topic``'s end offsets once its Kafka accepts a bootstrap with every partition led: a
+    refused bootstrap or a partition with no leader is asked again every
+    :data:`KAFKA_SERVED_POLL_S` until :data:`KAFKA_SERVED_WAIT_S` has passed (REQ-2006, amended
+    2026-11-30), then raised with its cause."""
+    import asyncio
+    import logging
+    import time
+
+    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
+
+    from provisa.kafka import landed_offsets
+
+    deadline = time.monotonic() + KAFKA_SERVED_WAIT_S
+    while True:
+        try:
+            return await landed_offsets.end_offsets(bootstrap, topic, security=security)
+        except (KafkaConnectionError, landed_offsets.TopicNotServed) as not_served:
+            if time.monotonic() >= deadline:
+                raise
+            logging.getLogger(__name__).info(
+                "kafka %s does not serve %s yet; asking again: %s", bootstrap, topic, not_served
+            )
+        await asyncio.sleep(KAFKA_SERVED_POLL_S)
 
 
 async def live_landing_waits(
