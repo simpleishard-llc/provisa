@@ -186,6 +186,9 @@ class JunctionMapping:  # REQ-1586
     #: Each attribute's registered data type, (property, type), where it is known: what a read of
     #: every relationship (translator_union) reads it as, not its text.
     attribute_types: tuple[tuple[str, str], ...] = ()
+    #: The attributes whose registered column is declared a number (money, an unsized numeric:
+    #: ``ctx.number_columns``, REQ-2171), written as its number in an answer.
+    number_attributes: frozenset[str] = frozenset()
     #: The junction column a row's own identity is, where one row is one edge of its own: a
     #: session relationship's rel_id (REQ-2176), so two between the same ends are two edges.
     #: None for a model junction, whose edge is named by its two ends.
@@ -1012,10 +1015,12 @@ def junction_rel_type(via: JunctionMapping) -> str:  # REQ-1586
 
 
 def _junction_mapping(
-    via: "JunctionMeta | None", column_types: "dict[str, str]"
+    via: "JunctionMeta | None",
+    column_types: "dict[str, str]",
+    number_columns: "set[tuple[int, str]]",
 ) -> JunctionMapping | None:  # REQ-1586
     """Convert a compiler JunctionMeta into the Cypher-side JunctionMapping (``column_types``: the
-    junction table's columns' data types, by column)."""
+    junction table's columns' data types, by column; ``number_columns``: ``ctx.number_columns``)."""
     if via is None:
         return None
     return JunctionMapping(
@@ -1030,6 +1035,11 @@ def _junction_mapping(
         attributes=dict(via.attributes),
         attribute_types=tuple(
             (prop, column_types[col]) for prop, col in via.attributes if col in column_types
+        ),
+        number_attributes=frozenset(
+            prop
+            for prop, col in via.attributes
+            if (via.table.table_id, col.lower()) in number_columns
         ),
         type_attribute=via.type_attribute,
         label_source=via.label_source,
@@ -1056,6 +1066,7 @@ def _build_relationship_mappings(
             dict(ctx_typed.aggregate_columns.get(_via_meta.table.table_id, []))
             if _via_meta is not None
             else {},
+            ctx_typed.number_columns,
         )
         # REQ-467: the edge's type is the names table's (REQ-194): a junction edge named by its
         # nomination (REQ-1586), any other by its alias or its field.
@@ -1104,7 +1115,10 @@ def _junction_from_rel_dict(  # REQ-1586
     source_catalogs: dict[str, str] | None,
 ) -> JunctionMapping | None:
     """Build a JunctionMapping from a raw relationship row on the cross-domain traversal path."""
+    from graphql import GraphQLFloat
+
     from provisa.compiler.naming import source_to_catalog as _s2c
+    from provisa.compiler.type_map import registered_graphql_type
 
     via_id = rel.get("via_table_id")
     if not via_id:
@@ -1136,6 +1150,12 @@ def _junction_from_rel_dict(  # REQ-1586
             (_apply_cql_property(c.column_name), c.data_type)
             for c in all_column_types.get(via_id, [])
             if c.column_name not in keys
+        ),
+        number_attributes=frozenset(
+            _apply_cql_property(c.column_name)
+            for c in all_column_types.get(via_id, [])
+            if c.column_name not in keys
+            and registered_graphql_type(c.data_type, c.subtype) is GraphQLFloat
         ),
         type_attribute=_apply_cql_property(type_column) if type_column else None,
         label_source=rel["via_label_source"],
