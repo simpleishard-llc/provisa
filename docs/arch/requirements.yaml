@@ -67102,7 +67102,7 @@
     VALUES:) Maintainer 2026-11-16, two decisions on the amendment above. In a discovery run''s result a
     row starts ticked by the model''s score; Jev''s score is shown beside it and does not replace it. Jev
     is sent no sample values: the tables'' and columns'' names, descriptions, classes, tags and glossary
-    terms only.'
+    terms only. (Amended 2026-11-30, maintainer) With a Jev key configured and Key value overlap chosen, after the band pairs are measured (REQ-413) Jev is asked once more about those pairs only, its evidence now carrying each pair''s measured overlap (share of child values found among the parent''s, distinct counts on each side, whether the parent column is unique). A band pair is admitted when that informed Jev score is at the run''s threshold or more. Pairs above the threshold or below the cutoff are judged as before. Without a Jev key, or when that call fails (counted and reported as today), band pairs are admitted on the measure''s score.'
   use_case: MCP-connected agents can delegate typed decision evaluation to TypeSafe AI's Jev service instead
     of reasoning through decisions internally, improving confidence scores and decision consistency. The
     optional registration pattern allows deployments to offer the tool only when an API key is available,
