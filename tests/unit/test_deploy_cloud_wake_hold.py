@@ -31,8 +31,10 @@ _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 _HOTPATCH = _REPO / "scripts" / "deploy-cloud.sh"
 _RELEASE = _REPO / "scripts" / "deploy-cloud-release.sh"
 
-_ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox-reset"}
+_ARMS = {"ui", "api", "cfg", "all", "reset", "patch", "sandbox-reset", "verify-demos"}
 _SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox-reset"}
+# verify-demos deploys nothing, but walks the demos the sandbox VM serves: it holds that VM too.
+_HOLDS_SANDBOX = _SANDBOX_ARMS | {"verify-demos"}
 
 # gcloud, as the wake sees it: describe answers the next status of $STATUSES (the last one
 # repeats), resume/start answer $VERB_RC (on success the instance is RUNNING; on a refusal with
@@ -297,7 +299,7 @@ def test_every_hot_patch_arm_wakes_and_holds_its_vms_before_its_first_ssh():
     wake = _case_arms(wake_block)
     assert set(wake) == _ARMS
     for arm, body in wake.items():
-        if arm in _SANDBOX_ARMS:
+        if arm in _HOLDS_SANDBOX:
             assert (
                 'if sandbox_on_own_vm; then wake_and_hold "$NODE" "$SANDBOX_NODE"; '
                 'else wake_and_hold "$NODE"; fi' in body
