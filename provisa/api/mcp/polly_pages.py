@@ -56,7 +56,10 @@ PAGES: dict[str, PollyPage] = {
         "layout=<saved layout name>, profile=<run id or latest> (with table: its Profile Runs "
         "dialog) and profileView=<terrain, relationsMap, jointCloud, driftStrata, drift, columns, "
         "quantiles, histogram, top_values, ...> (the result shown in it; columns when absent), as "
-        "in /tables?table=<id>&profile=latest&profileView=terrain. + Model (tables-model-toggle) "
+        "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
+        "review=classifications (with table: the review of its latest run's proposed constraints "
+        "or suggested classifications); suggestions=<table id> (the product suggestions naming "
+        "that table). + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
@@ -71,7 +74,8 @@ PAGES: dict[str, PollyPage] = {
         "relationships, as a list or the same ERD",
         "query parameters: view=erd, relationship=<id>, domains, objects, collapsed, layout, "
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
-        "discover=<run id> (the dialog showing that run)",
+        "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "
+        "workbench)",
         "inputs: view, relationship, domains, objects, collapsed, layout, layoutUnsaved, discover",
         tags=True,
     ),
@@ -126,11 +130,19 @@ PAGES: dict[str, PollyPage] = {
         "full), draft (the text in its input), messageCount, messages (the last 4: role, text "
         "cut at 500 characters, cut true when it was)",
     ),
-    "/views": PollyPage("views"),
+    "/views": PollyPage(
+        "views",
+        "query parameters as /tables: table=<id>, profile=<run id or latest> with profileView, "
+        "review=constraints or review=classifications, suggestions=<table id>",
+    ),
     "/metrics": PollyPage("governed metrics", tags=True),
     "/data-products": PollyPage(
         "data products",
-        "query parameters: product=<id>, contract=<id>, search=<text>",
+        "query parameters: product=<id>, contract=<id>, search=<text>; with product: "
+        "table=<dataset id> and profile=<run id or latest> (that dataset's Profile Runs dialog, "
+        "profileView as on /tables) or review=constraints or review=classifications (the review "
+        "of its latest run), dq=promises or dq=expectations (the product's checks and their "
+        "latest runs), rules=<checker table id> (a checker table's contract as its rules)",
         "inputs: product, contract, search, toReviewOnly, creating, editing",
         tags=True,
     ),
@@ -144,7 +156,9 @@ PAGES: dict[str, PollyPage] = {
         "state.panel 'graph' or 'terms', state.term <id>, and state.graph, the graph's controls: "
         "flat true (2D) or false (3D), layout 'auto', 'force' or 'layered', preset 'ontology' or "
         "'taxonomy', layers from 'ontology', 'domains', 'data', 'columns'; or query parameters "
-        "panel= and term=. Find terms (glossary-generate-menu, then glossary-find-terms-btn) "
+        "panel= and term=, and findTerms=open (the Find terms dialog: its scan form and scans) or "
+        "findTerms=<scan id> (the review of that scan's drafts). Find terms (glossary-generate-menu, "
+        "then glossary-find-terms-btn) "
         "reads a document by URL or file, or a registered table; find-terms-start starts the "
         "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm",
         "inputs: panel, term, termName, editing, graph, findTerms (the dialog is open)",
@@ -261,11 +275,20 @@ TAG_CONTROLS = (
 )
 
 
+# What holds on every page: the dialogs the shell draws, each with its deep link (REQ-2277 rules
+# 4 and 5).
+EVERY_PAGE = (
+    "On every page, query parameters open the dialogs the shell draws: account=open (the user's "
+    "own profile: name, tokens, account) and telemetry=trace:<id> or telemetry=span:<id> (a "
+    "trace's or a span's details, as a results grid opens them from an id)."
+)
+
+
 SYSTEM_SECTION = (
     "THE PAGES: every page of the app, how to set it and what read_screen reports. On every "
     "page read_screen also reports dataNode: the data node a coordinator-served UI sends its "
     "data calls to (the address chosen in the NavBar's data address control), or null when the "
-    "UI is not coordinator-served. A navigate "
+    "UI is not coordinator-served. " + EVERY_PAGE + " A navigate "
     "with state or query parameters on these reads the screen back before it answers. On the "
     "ERD (/tables or /relationships with view=erd) a table's panel, the focus, the collapsed "
     "domains and the saved layout shown are all in the link; its exports are in the canvas "

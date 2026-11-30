@@ -41,7 +41,6 @@ import {
 } from "../api/branding";
 import { applyOrgBranding } from "../lib/orgBranding";
 
-
 export function OrgBrandingSettings({
   orgId,
   onError,
@@ -56,7 +55,10 @@ export function OrgBrandingSettings({
   const [logoVersion, setLogoVersion] = useState(0);
   const resetFile = useRef<() => void>(null);
   // The picker's hidden file input, named for assistive tech and found by tests.
-  const logoInput = { "aria-label": t("orgBranding.logoLabel"), "data-testid": "branding-logo-input" };
+  const logoInput = {
+    "aria-label": t("orgBranding.logoLabel"),
+    "data-testid": "branding-logo-input",
+  };
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
 
   useEffect(() => {

@@ -157,7 +157,10 @@ describe("two kinds of page (REQ-2277 rule 1)", () => {
     for (const path of Object.keys(NOT_CONSOLE_PAGES)) {
       expect(PAGE_ROUTES.map((r) => r.path)).toContain(path);
     }
-    for (const file of [...EMBEDDED, ...Object.keys(STANDARD_COMPONENTS).map((f) => resolve(SRC, f))]) {
+    for (const file of [
+      ...EMBEDDED,
+      ...Object.keys(STANDARD_COMPONENTS).map((f) => resolve(SRC, f)),
+    ]) {
       expect(existsSync(file), rel(file)).toBe(true);
     }
   });
@@ -179,7 +182,10 @@ describe("two kinds of page (REQ-2277 rule 1)", () => {
   it("draws no hand-made form control on any page", () => {
     const found = new Set<string>();
     for (const page of PAGES) {
-      for (const [file, chain] of drawnClosure(page.file, page.workSurface ? new Set() : EMBEDDED)) {
+      for (const [file, chain] of drawnClosure(
+        page.file,
+        page.workSurface ? new Set() : EMBEDDED,
+      )) {
         const name = rel(file);
         if (name in STANDARD_COMPONENTS) continue;
         if (page.workSurface && (name in SURFACE_CONTROLS || drawsBespoke(file))) continue;
@@ -194,12 +200,14 @@ describe("two kinds of page (REQ-2277 rule 1)", () => {
     expect(drawsBespoke("x.tsx", `import cytoscape from "cytoscape";`)).toBe(true);
     expect(drawsBespoke("x.tsx", `const X = () => <canvas ref={r} />;`)).toBe(true);
     expect(drawsBespoke("x.tsx", `import { Button } from "@mantine/core";`)).toBe(false);
-    expect(rawControls(`const X = () => (\n  <div>\n    <select value={v}>\n</select></div>);`)).toEqual([
-      "3: <select",
-    ]);
+    expect(
+      rawControls(`const X = () => (\n  <div>\n    <select value={v}>\n</select></div>);`),
+    ).toEqual(["3: <select"]);
     expect(rawControls(`const X = () => <input type="file" hidden />;`)).toEqual(["1: <input"]);
     // The forms' native select is the standard one (useRequiredFields' native).
-    expect(rawControls(`const X = () => <select className="form-select" value={v} />;`)).toEqual([]);
+    expect(rawControls(`const X = () => <select className="form-select" value={v} />;`)).toEqual(
+      [],
+    );
     expect(rawControls(`const X = () => <Button onClick={f}>Go</Button>;`)).toEqual([]);
   });
 });

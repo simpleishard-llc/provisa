@@ -74,8 +74,14 @@ import { buildTableUpdateInput } from "./tables/helpers";
 import { RegisterTableForm } from "./tables/RegisterTableForm";
 import { ListedNamesBlock } from "./tables/ListedNamesBlock";
 import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestions";
+import { useDialogParam } from "../components/modal/useDialogParam";
 import { ParameterizedBadge } from "./tables/ParameterizedBadge";
-import { countOf, useSuggestionCounts, type SuggestedTable } from "./tables/suggestionCounts";
+import {
+  countOf,
+  SUGGESTIONS_PARAM,
+  useSuggestionCounts,
+  type SuggestedTable,
+} from "./tables/suggestionCounts";
 import { ViewDefinitionForm } from "./tables/ViewDefinitionForm";
 import { profileDialogInputs } from "./tables/useProfileRunsParam";
 import { ModelingForm } from "./tables/ModelingForm";
@@ -332,7 +338,12 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   // REQ-2180 (amended 2026-11-24): each table's suggestion count, seen by its domain's stewards
   // and owners, and the table whose suggestions are open.
   const suggestionCounts = useSuggestionCounts(setError);
-  const [suggestionsOf, setSuggestionsOf] = useState<SuggestedTable | null>(null);
+  // REQ-2277 rule 4: the open suggestions are the URL's, `?suggestions=<table id>`.
+  const suggestionsParam = useDialogParam(SUGGESTIONS_PARAM);
+  const suggestionsOf: SuggestedTable | null =
+    suggestionsParam.value === null
+      ? null
+      : (tables.find((tb) => tb.id === Number(suggestionsParam.value)) ?? null);
   // `?column=<name>` with `?table=`: that column's row is marked and brought into view.
   const columnParam = searchParams.get("column");
   // `?tab=<tab>`: the Columns section's tab.
@@ -1531,7 +1542,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                 <SuggestionsBadge
                                   count={countOf(suggestionCounts, t)}
                                   table={t}
-                                  onOpen={setSuggestionsOf}
+                                  onOpen={() => suggestionsParam.open(String(t.id))}
                                 />
                                 {/* REQ-1921: out of production, by itself or through its source. */}
                                 {(t.withdrawn || t.sourceWithdrawn) && (
@@ -1707,7 +1718,10 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
 
               {/* REQ-2153: what other domains list -- names only, nothing more about them. */}
               {!viewsOnly && <ListedNamesBlock listed={listedNames} />}
-              <TableSuggestionsModal table={suggestionsOf} onClose={() => setSuggestionsOf(null)} />
+              <TableSuggestionsModal
+                table={suggestionsOf}
+                onClose={() => suggestionsParam.close()}
+              />
             </>
           )
         }

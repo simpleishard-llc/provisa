@@ -131,9 +131,9 @@ describe("navigation depth (REQ-2277 rule 3)", () => {
   });
 
   it("fails a third navigation level", () => {
-    expect(drawsNavigation(`const X = () => <nav className="sub-sub"><a href="/x">X</a></nav>;`)).toBe(
-      true,
-    );
+    expect(
+      drawsNavigation(`const X = () => <nav className="sub-sub"><a href="/x">X</a></nav>;`),
+    ).toBe(true);
     expect(
       drawsNavigation(
         `import { NavLink } from "react-router-dom";\nconst X = () => <NavLink to="/x">X</NavLink>;`,
