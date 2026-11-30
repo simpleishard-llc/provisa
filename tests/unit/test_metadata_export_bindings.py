@@ -633,6 +633,9 @@ def _route_publish(monkeypatch, snapshot, db, exporters: dict) -> None:
         # The role reads every column here: what a role is sent is test_metadata_export_scope.
         return lambda table: None
 
+    async def _no_profiles(state, snapshot, role):
+        return []
+
     async def _model(*args, **kwargs):
         # An empty config: the publish path reads the DQ outcomes off it (REQ-1443), and a
         # config with no checker source has no results table to read.
@@ -640,6 +643,9 @@ def _route_publish(monkeypatch, snapshot, db, exporters: dict) -> None:
 
     monkeypatch.setattr(publishing, "_export_config", _export_config)
     monkeypatch.setattr(publishing, "role_reader", _reads_everything)
+    # No member is profiled here: what a catalog is sent of profiles is
+    # test_metadata_export_profiles (REQ-1953).
+    monkeypatch.setattr(publishing, "entry_profiles", _no_profiles)
     monkeypatch.setattr(publishing, "role_reach", lambda state, role: lambda domain_id: True)
     monkeypatch.setattr(publishing, "_model_for_export", _model)
     monkeypatch.setattr(
@@ -989,11 +995,17 @@ async def test_a_retired_product_is_sent_only_where_it_was_published(
     async def _reads_everything(state, role):
         return lambda table: None
 
+    async def _no_profiles(state, snapshot, role):
+        return []
+
     async def _model(*args, **kwargs):
         return ProvisaConfig(sources=[], domains=[], tables=[], roles=[])
 
     monkeypatch.setattr(publishing, "_export_config", _export_config)
     monkeypatch.setattr(publishing, "role_reader", _reads_everything)
+    # No member is profiled here: what a catalog is sent of profiles is
+    # test_metadata_export_profiles (REQ-1953).
+    monkeypatch.setattr(publishing, "entry_profiles", _no_profiles)
     monkeypatch.setattr(publishing, "role_reach", lambda state, role: lambda domain_id: True)
     monkeypatch.setattr(publishing, "_model_for_export", _model)
     monkeypatch.setattr(publishing, "build_snapshot", lambda *a, **k: current["snapshot"])

@@ -181,6 +181,11 @@ def _stub_publish(monkeypatch, exporter=None):
         return lambda table: None  # what a role is sent is test_metadata_export_scope
 
     monkeypatch.setattr(sync_mod, "role_reader", _reads_everything)
+
+    async def _no_profiles(state, snapshot, role):
+        return []  # what a catalog is sent of profiles is test_metadata_export_profiles
+
+    monkeypatch.setattr(sync_mod, "entry_profiles", _no_profiles)
     monkeypatch.setattr(sync_mod, "role_reach", lambda state, role: lambda domain_id: True)
     built: list = []
 
