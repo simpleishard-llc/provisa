@@ -67,7 +67,9 @@ export function ResultPanel({
       {head && (
         <div className="result-panel__strip">
           {title !== undefined && (
-            <Text size="xs" fw={600} tt="uppercase" className="result-panel__title">
+            // A div, not Text's default <p>: a title may be a block (NL's branch Badge), which a
+            // <p> may not contain.
+            <Text component="div" size="xs" fw={600} tt="uppercase" className="result-panel__title">
               {title}
             </Text>
           )}
