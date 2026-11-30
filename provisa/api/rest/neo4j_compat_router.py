@@ -118,16 +118,17 @@ async def neo4j_query_v2(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-35
     if ctx is None:
         return _error_response("Schema not loaded", "ServiceUnavailable")
 
-    try:
-        ast = parse_cypher(body.statement)
-    except CypherParseError as exc:
-        return _error_response(str(exc), "SyntaxError")
-
     from provisa.security.rights import require_role
 
     label_map = CypherLabelMap.from_schema(
         ctx, domain_access=require_role(state.roles, role_id)["domain_access"]
     )
+
+    try:
+        # With the role's label map: a table's internal type name is refused as a label.
+        ast = parse_cypher(body.statement, label_map)
+    except CypherParseError as exc:
+        return _error_response(str(exc), "SyntaxError")
 
     param_names = collect_param_names(body.statement)
     try:

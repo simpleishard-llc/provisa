@@ -7,7 +7,7 @@
 # generative AI models, or for building datasets for such purposes.
 #
 # This applies to all user agents, including any not listed in robots.txt.
-# For licensing inquiries: kennethstott@gmail.com
+# For licensing inquiries: support@provisa.dev
 
 User-Agent: *
 Disallow: /

@@ -2673,7 +2673,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
           (n:Orders:SalesAnalytics)  — reversed (AND'd, same result)
           (n:Orders)                 — table only (unique or union)
           (n:SalesAnalytics)         — domain only (union over all tables in domain)
-          (n:SalesAnalytics_Orders)  — legacy full type_name (backward compat)
+          (n:SalesAnalytics_Orders)  — a full type_name: what the system's own lowerings name
+                                       (SPARQL's, a bound end's); a statement's own is refused
+                                       at parse (mistakes.type_name_label)
         """
         # Normalize labels to canonical case before lookup
         labels = [self._lm.canonical_label(label) for label in labels]
@@ -2693,7 +2695,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if full_type and domain_hits and full_type[0] not in self._lm.domains[domain_hits[0]]:
             full_type = []
             table_hits = table_hits or [label for label in labels if label not in self._lm.domains]
-        # Legacy: full type_name used directly (e.g. SalesAnalytics_Orders)
+        # A full type_name (e.g. SalesAnalytics_Orders), as a lowering names it
         if full_type:
             if len(full_type) > 1 and all(is_session_node(self._lm.nodes[t]) for t in full_type):
                 # A graph session's node of several labels: those of its labels' nodes having

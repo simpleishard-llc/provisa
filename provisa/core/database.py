@@ -490,6 +490,16 @@ _NotifyCallback = Callable[[Any, int, str, str], None]
 
 #: How long closing waits for the LISTEN thread to end before it says so (``_PgListener.close``).
 _LISTENER_STOP_S = 10.0
+#: How long the LISTEN thread waits on its socket per turn, and before connecting again after a
+#: failure (REQ-2006).
+_LISTENER_RETRY_S = 5.0
+#: Every LISTEN connection's holder in this process, for the resume watch (REQ-2006).
+_pg_listeners: "weakref.WeakSet[_PgListener]" = weakref.WeakSet()
+
+
+def reconnect_listeners() -> list[Callable[[], None]]:
+    """How to replace each LISTEN connection of this process (REQ-2006: after a resume)."""
+    return [listener.reconnect for listener in list(_pg_listeners)]
 
 
 class _PgListener:
@@ -502,7 +512,13 @@ class _PgListener:
     its callback on the event loop that registered it (``call_soon_threadsafe``) — the callbacks
     feed ``asyncio.Queue``s owned by that loop. LISTEN/UNLISTEN are issued on the listener thread
     (the only user of that connection), and ``subscribe`` returns only once the LISTEN is in
-    effect."""
+    effect.
+
+    REQ-2006: a connection that fails (its server restarted, its peer gave up on it while this VM
+    was suspended) is replaced by a new one that LISTENs on every subscribed channel again, and
+    so is one :meth:`reconnect` is asked to replace (the resume watch); a NOTIFY sent while no
+    connection listened is not delivered. While the server cannot be reached the thread tries
+    again every :data:`_LISTENER_RETRY_S`."""
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -513,7 +529,35 @@ class _PgListener:
         self._wake_r, self._wake_w = os.pipe()
         self._stopping = False
         self._closed = False
+        self._reconnect = False
         self._conn: Any = None
+        _pg_listeners.add(self)
+
+    def reconnect(self) -> None:
+        """Have the listener thread replace its connection (REQ-2006), as after a failure."""
+        with self._lock:
+            if self._thread is None:
+                return  # nothing listens yet; the first subscribe connects
+            self._reconnect = True
+        os.write(self._wake_w, b"x")
+
+    def _reopen(self) -> Any:
+        """On the listener thread: close the connection, open a new one, LISTEN on every
+        subscribed channel and return it. One that cannot be opened leaves ``_conn`` None, to try
+        again."""
+        old, self._conn = self._conn, None
+        if old is not None:
+            old.close()
+        conn = self._connect()
+        with self._lock:
+            channels = list(self._callbacks)
+        cur = conn.cursor()
+        for channel in channels:
+            cur.execute(f'LISTEN "{channel}"')
+        cur.close()
+        self._conn = conn
+        log.warning("LISTEN connection replaced; listening again on %d channel(s)", len(channels))
+        return conn
 
     def _connect(self) -> Any:
         cargs, cparams = self._engine.dialect.create_connect_args(self._engine.url)
@@ -566,6 +610,10 @@ class _PgListener:
             pending, self._commands = self._commands, []
         for verb, channel, done, errors in pending:
             try:
+                if self._conn is None:
+                    raise ConnectionError(
+                        f"the LISTEN connection is down; {verb} {channel!r} not applied"
+                    )
                 cur = self._conn.cursor()
                 cur.execute(f'{verb} "{channel}"')
                 cur.close()
@@ -596,13 +644,30 @@ class _PgListener:
 
     def _run(self) -> None:
         while not self._stopping:
-            sock = self._conn.fileno()
-            ready, _, _ = select.select([sock, self._wake_r], [], [], 5.0)
-            if self._wake_r in ready:
-                os.read(self._wake_r, 4096)
-                self._apply_commands()
-            if sock in ready:
-                self._dispatch()
+            with self._lock:
+                replace, self._reconnect = self._reconnect, False
+            try:
+                conn = self._conn
+                if replace or conn is None:
+                    conn = self._reopen()
+                    # A command that came while the connection was down: applied on the new one.
+                    self._apply_commands()
+                sock = conn.fileno()
+                ready, _, _ = select.select([sock, self._wake_r], [], [], _LISTENER_RETRY_S)
+                if self._wake_r in ready:
+                    os.read(self._wake_r, 4096)
+                    self._apply_commands()
+                if sock in ready:
+                    self._dispatch()
+            except Exception:
+                # REQ-2006: the connection failed or could not be opened. The next turn opens a new
+                # one, after waiting on the wake pipe so a server that is down is not hammered.
+                log.warning("LISTEN connection lost; connecting again", exc_info=True)
+                with self._lock:
+                    self._reconnect = True
+                ready, _, _ = select.select([self._wake_r], [], [], _LISTENER_RETRY_S)
+                if ready:
+                    os.read(self._wake_r, 4096)
 
     def close(self) -> None:
         """Stop the listener thread, then close what it used: its connection and the wake pipe.
@@ -2108,7 +2173,24 @@ def create_engine_from_url(
     if backend == "postgresql":
         return pg_engine(normalized, use_pgbouncer=use_pgbouncer, direct=direct, **kwargs)
     engine = sa.create_engine(normalized, **kwargs)
+    if backend not in ("duckdb", "sqlite"):
+        _pooled_server_engines.add(engine)
     return engine
+
+
+#: Every engine this process built that pools connections to a database server (REQ-2006): the
+#: control planes, the org and region stores, the materialization and ingest stores. A pooled
+#: connection to another machine does not survive this VM's suspend, and the first checkout of one
+#: can hang until TCP gives up (pool_pre_ping included), so the resume watch drops every pool
+#: named here (:func:`pooled_server_engines`). Weak: an engine built for one landing and disposed
+#: leaves with its last reference. An embedded file store (DuckDB, SQLite) has no peer and is not
+#: named; nor is an unpooled engine (NullPool), whose connections are each its holder's own.
+_pooled_server_engines: "weakref.WeakSet[Engine]" = weakref.WeakSet()
+
+
+def pooled_server_engines() -> list[Engine]:
+    """The live engines of :data:`_pooled_server_engines`."""
+    return list(_pooled_server_engines)
 
 
 def pg_engine(
@@ -2134,6 +2216,8 @@ def pg_engine(
         **kwargs,
     )
     event.listen(engine, "connect", _on_pg_connect)
+    if kwargs.get("poolclass") is not NullPool:
+        _pooled_server_engines.add(engine)
     return engine
 
 

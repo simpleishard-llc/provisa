@@ -217,6 +217,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("airport", "Airport (Arrow Flight)", "Other", 50051, None),
     # API
     ("openapi", "REST API (OpenAPI)", "API", 443, None),
+    ("odata", "OData", "API", 443, None),
     ("dbt", "dbt", "API", 0, None),
     ("graphql", "GraphQL", "API", 443, None),
     ("grpc", "gRPC", "API", 50051, None),
@@ -522,6 +523,30 @@ SHAREPOINT_DEFAULT_AUTH = "CLIENT_CREDENTIALS"
 
 #: Each type's own fields, beyond its family's.
 _OWN: dict[str, tuple[Field, ...]] = {
+    # REQ-2192: a URI the interpreter offers tables from, saved as a built-in code source.
+    "odata": (
+        _in(
+            "path",
+            required=True,
+            note="the service root URL (every entity set), or an entity set or navigation path, "
+            "with $select and $filter defining its table",
+        ),
+        _map(
+            "auth",
+            note="{type: bearer|basic|header, ...}, its token or password a "
+            "${secret:NAME} reference; left out, none",
+        ),
+        _map(
+            "capabilities",
+            note="by table: {filterable: [columns], top, skip}; seeded from $metadata's "
+            "Capabilities annotations when the source is saved",
+        ),
+        _map(
+            "max_pages",
+            note="the most pages one read follows (a whole number); a read with more to read "
+            "is refused by name, never cut; 100 when the source is first saved",
+        ),
+    ),
     "govdata": (
         _in(
             "database",

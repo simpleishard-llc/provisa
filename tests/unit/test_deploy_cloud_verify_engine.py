@@ -16,7 +16,8 @@ personal access token can never pass after it. verify_engine instead sends
 scripts/cloud_engine_probe.py to the API container, which runs the app's own engine resolution:
 the selected engine must be the pin, the boot shard is woken as a query wakes it, and the statement
 must be answered by the coordinator at the address the app dials (its query id carries that
-coordinator's id).
+coordinator's id). The probe is a process of its own, so it loads the platform fake key from the
+platform control plane, as the app's startup does, before the wake hands it to the shard.
 
 The probe runs here against the app's real resolution with the cluster calls stubbed; the shell
 function runs as the deploy runs it, with ssh_node replaced by a local shell and `sudo docker exec`
@@ -74,21 +75,49 @@ class _Connection:
 
 
 @pytest.fixture
-def engine(monkeypatch):
-    """The node's environment with the cluster stubbed: what the probe woke, dialled and ran."""
+def platform(control_plane, tmp_path, monkeypatch):
+    """The node's platform control plane, named by the container's config, holding the platform
+    fake key the running app created at its first start; this process holds no key yet."""
+    from provisa.core import deployment_settings, settings_registry
+    from provisa.fakes import digest, platform_key
+
+    monkeypatch.setattr(deployment_settings, "_db", None)
+    monkeypatch.setattr(deployment_settings, "_held", None)
+    monkeypatch.delenv(settings_registry.IGNORE_STORED_ENV, raising=False)
+    monkeypatch.delenv(platform_key.KEY_DIR_ENV, raising=False)
+    monkeypatch.delenv(platform_key.DEPLOYMENT_KEY_ENV, raising=False)
+    db = control_plane.platform
+    deployment_settings.bind(db)
+    key = platform_key.ensure(db)
+    monkeypatch.setattr(deployment_settings, "_db", None)
+    monkeypatch.setattr(deployment_settings, "_held", None)
+    monkeypatch.setattr(digest, "_key", None)
+    config = tmp_path / "provisa.yaml"
+    config.write_text(f"control_plane:\n  platform_url: {control_plane.url}\n")
+    monkeypatch.setenv("PROVISA_CONFIG", str(config))
+    return key
+
+
+@pytest.fixture
+def engine(platform, monkeypatch):
+    """The node's environment with the cluster stubbed: what the probe woke, dialled and ran. The
+    wake hands the shard the platform fake key (k8s_provisioner's fake-key Secret) as the real
+    provisioner does."""
     import trino
 
     from provisa.federation import engine as engine_mod
-    from provisa.federation import engine_wake, trino_lifecycle
+    from provisa.federation import engine_wake, k8s_provisioner, trino_lifecycle
 
     monkeypatch.delenv("PROVISA_CLOUD_ORG_ADMIN_PAT", raising=False)
     monkeypatch.setenv("PROVISA_ENGINE", "trino")
     monkeypatch.setenv("PROVISA_ENGINE_SHARD", "shared_1")
     monkeypatch.setenv("ORG_ID", "acme")
+    monkeypatch.setattr(k8s_provisioner, "provisioner_settings", lambda: {"namespace": "engines"})
 
     seen: dict = {"events": [], "rows": [[1]], "query_id": f"20261128_120000_00001_{_COORDINATOR}"}
 
     async def wake(shard, **_kw):
+        seen["fake_key_secret"] = k8s_provisioner._fake_key_manifest()
         seen["events"].append(("wake", shard))
         return False
 
@@ -129,6 +158,20 @@ def test_the_probe_needs_no_account_and_names_the_engine_that_answered(engine, c
     assert kwargs["user"] == "provisa"
     assert kwargs["source"] == "provisa/acme"
     assert not {"auth", "password", "access_token", "http_headers"} & set(kwargs)
+
+
+def test_the_probe_loads_the_platform_fake_key_before_it_wakes_the_shard(engine, platform):
+    import base64
+
+    from provisa.fakes.digest import fingerprint
+
+    assert _probe_module().main(["trino"]) == 0
+    # The shard was handed the key the platform holds, which only the probe's own load could give
+    # this process (the fixture left it holding none).
+    secret = engine["fake_key_secret"]
+    assert secret["data"] == {
+        f"{fingerprint(platform)}.key": base64.b64encode(platform.hex().encode()).decode()
+    }
 
 
 def test_the_probe_refuses_an_engine_other_than_the_pin(engine, monkeypatch, capsys):
@@ -175,7 +218,14 @@ def _run_verify_engine(tmp_path: Path, *, answer: str, code: int) -> subprocess.
         capture_output=True,
         text=True,
         timeout=30,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "REPO": str(repo), "CAPTURE": str(tmp_path)},
+        # REPO_ENV named: the library reads the primary checkout's .env from `git worktree list`
+        # when it is not, and this stand-in repo is no git checkout.
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "REPO": str(repo),
+            "REPO_ENV": str(repo / ".env"),
+            "CAPTURE": str(tmp_path),
+        },
     )
 
 

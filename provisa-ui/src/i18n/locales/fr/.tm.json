@@ -5528,7 +5528,7 @@
   "fr/pageHelp.json::pageHelp.purpose.sparql": "Query the model as RDF in SPARQL and explore the result as a graph.",
   "fr/pageHelp.json::pageHelp.purpose.sql": "Write and run SQL across every registered source, or compose a query on the table canvas.",
   "fr/pageHelp.json::pageHelp.purpose.tables": "Register a source's tables and set what each column is called, who sees it and how it is masked.",
-  "fr/pageHelp.json::pageHelp.purpose.tags": "Define the tags and tag categories that label tables, columns and other objects.",
+  "fr/pageHelp.json::pageHelp.purpose.tags": "Define the tags that mark what an object is, what governs it and where it stands in its workflow and lifecycle.",
   "fr/pageHelp.json::pageHelp.purpose.team": "Invite people into your organization and choose the role each of them receives.",
   "fr/pageHelp.json::pageHelp.purpose.triggers": "Run a webhook, a SQL statement or a command automatically: on a schedule, when a table changes, or on a table's error.",
   "fr/pageHelp.json::pageHelp.purpose.views": "Define views: governed datasets computed from registered tables, read live or kept materialized.",

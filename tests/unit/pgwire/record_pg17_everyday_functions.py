@@ -29,7 +29,7 @@ from tests.unit.pgwire.everyday_function_statements import PROBES, SETUP, STATEM
 from tests.unit.pgwire.record_pg17_function_rules import _answer
 
 _ANSWERS = Path(__file__).with_name("pg17_everyday_function_answers.py")
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 6d7e18b2-c45a-4f09-8e31-b2a4c97f0d15
 #
 # This source code is licensed under the Business Source License 1.1

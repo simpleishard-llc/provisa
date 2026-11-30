@@ -1,8 +1,7 @@
 # RAG features — chonk integration design
 
-Working design notes for integrating the sibling project `chonk`
-(`/Volumes/main/Users/kennethstott/PycharmProjects/chonk`) as Provisa's document
-retrieval layer. Nothing here is a requirement yet; requirement entries get
+Working design notes for integrating the sibling `chonk` repository as Provisa's
+document retrieval layer. Nothing here is a requirement yet; requirement entries get
 written into `docs/arch/requirements.yaml` once the design settles.
 
 ## The configuration surface

@@ -444,4 +444,4 @@ Business Source License 1.1（未经修改，遵循 MariaDB 的 Licensor 承诺�
 
 Licensor 不同意将本作品用于 AI/ML 训练。参见
 [NOTICE](NOTICE)、[ai.txt](ai.txt) 和 [robots.txt](robots.txt)。如需商业
-或 AI 训练许可证：<kennethstott@gmail.com>
+或 AI 训练许可证：<support@provisa.dev>

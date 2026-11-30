@@ -638,7 +638,7 @@ data_products:
   id: pet_health
   tables: [pets, pets_quality, vets, vets_quality]
   name: Pet Health
-  support_contact: kennethstott@gmail.com
+  support_contact: support@provisa.dev
 glossary_terms:
 - name: referral
   approve: true

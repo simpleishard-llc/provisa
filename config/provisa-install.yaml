@@ -14,13 +14,13 @@ data_products:
   tables: [pets, pets_quality, vets, vets_quality]
   commands: [add_pet]
   name: Pet Health
-  support_contact: kennethstott@gmail.com
+  support_contact: support@provisa.dev
 - purpose: "Shelter staffing — employee roster and shift coverage"
   domain_id: shelter
   id: workforce_ops
   tables: [assignments, employees, schedules]
   name: Workforce Ops
-  support_contact: kennethstott@gmail.com
+  support_contact: support@provisa.dev
 discovery:
   api_key: ${env:ANTHROPIC_API_KEY:-}
   min_confidence: 0.7

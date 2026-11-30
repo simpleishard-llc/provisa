@@ -38,10 +38,14 @@ def _function(name: str) -> str:
 
 
 def _steps() -> list[str]:
-    """The top-level calls the script makes, in order, after its last function."""
+    """The top-level calls the script makes, in order, after its last function. A wake names the
+    VM it wakes (``wake_and_hold $NODE``), so the coordinator's and the sandbox VM's are told apart."""
     text = _SCRIPT.read_text()
     tail = text[text.rindex("\n}\n") + 3 :]
-    return re.findall(r"^([a-z_]+)(?: [^\n]*)?$", tail, re.M)
+    return [
+        m.group(0).replace('"', "") if m.group(1) == "wake_and_hold" else m.group(1)
+        for m in re.finditer(r"^([a-z_]+)(?: [^\n]*)?$", tail, re.M)
+    ]
 
 
 def _node_installer(tmp_path: Path) -> str:
@@ -69,7 +73,7 @@ def test_the_steps_run_in_order():
     steps = _steps()
     order = [
         "check_release",
-        "wake_node",
+        "wake_and_hold $NODE",
         "wait_for_stack",
         "install_release",
         "recreate_stack",
@@ -191,10 +195,10 @@ def test_the_render_and_asset_check_come_before_the_node_is_touched():
     steps = _steps()
     assert steps.index("check_release") < steps.index("render_startup")
     assert steps.index("render_startup") < steps.index("check_startup_assets")
-    assert steps.index("check_startup_assets") < steps.index("wake_node")
+    assert steps.index("check_startup_assets") < steps.index("wake_and_hold $NODE")
     text = _SCRIPT.read_text()
     check_only = text[text.index('if [ -n "$CHECK_ONLY" ]') :]
-    assert check_only.index("exit 0") < check_only.index("wake_node")
+    assert check_only.index("exit 0") < check_only.index("wake_and_hold")
 
 
 _TAG = "v0.1.0-alpha.513"
@@ -342,11 +346,19 @@ def test_the_install_runs_detached_and_is_checked_after():
     assert body.index("systemd-run") < body.index("$SENTINEL") < body.index("$IMAGES_MARKER")
 
 
-def test_wake_hits_the_site_until_running_then_waits_for_ssh():
-    body = _function("wake_node")
-    assert '"$SITE/health"' in body
-    assert body.index("RUNNING") < body.index("ssh_node true")
-    assert "instances start" not in body  # the front door wakes it, as a visitor's hit does
+def test_the_node_is_woken_and_held_before_its_first_ssh():
+    """REQ-2006: the coordinator suspends when idle. The shared wake (cloud-node-lib.sh wake_vm,
+    test_deploy_cloud_wake_hold.py) runs before any step that reaches the node over ssh, and the
+    steps before it are local."""
+    steps = _steps()
+    wake = steps.index("wake_and_hold $NODE")
+    assert wake < steps.index("wait_for_stack")
+    text = _SCRIPT.read_text()
+    before = [step for step in steps[:wake] if re.search(rf"^{step}\(\) \{{", text, re.M)]
+    assert "check_release" in before and "render_startup" in before, before
+    for step in before:
+        assert "ssh_node" not in _function(step) and "ssh_sandbox" not in _function(step), step
+    assert "wake_node" not in _SCRIPT.read_text() and "keep_awake" not in _SCRIPT.read_text()
 
 
 def test_the_stack_is_awaited_before_its_environment_is_read():
@@ -515,7 +527,7 @@ def test_each_hand_step_of_the_515_deploy_is_a_step_in_order():
     sandbox = [
         "prune_old_images",
         "pin_sandbox_release",
-        "wake_sandbox",
+        "wake_and_hold $SANDBOX_NODE",
         "remove_sandbox_overlay",
         "reinstall_sandbox",
         "verify_sandbox",
@@ -523,7 +535,7 @@ def test_each_hand_step_of_the_515_deploy_is_a_step_in_order():
     assert [s for s in steps if s in sandbox] == sandbox, steps
     assert steps[-len(sandbox) - 1 : -1] == sandbox, steps
     # The tfvars the pin rewrites are checked before the node is touched, and by --check-only.
-    assert steps.index("check_sandbox_tfvars") < steps.index("wake_node")
+    assert steps.index("check_sandbox_tfvars") < steps.index("wake_and_hold $NODE")
     text = _SCRIPT.read_text()
     check_only = text.index('if [ -n "$CHECK_ONLY" ]')
     assert text.index("\ncheck_sandbox_tfvars\n") < check_only

@@ -55,7 +55,7 @@ select json_agg(json_build_array(c.oid::bigint, pg_get_viewdef(c.oid, {FAR}),
   pg_get_viewdef(c.oid, {TOP})) order by c.oid) {_VIEWS}
 """
 
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 8e2c47a1-5b90-4d36-a1f8-c0d93b6e7f25
 #
 # This source code is licensed under the Business Source License 1.1

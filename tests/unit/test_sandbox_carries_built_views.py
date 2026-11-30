@@ -1,0 +1,366 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c60bce7d-e39e-479a-be20-fb1df1f27f63
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A demo sandbox opens with its template's built views, fresh, as it carries its replicas
+(REQ-2006).
+
+A sandbox's runtime registers every view stale (app_rebuild), and a stale view is read by
+expanding its SQL against its sources. The sandbox was given only the template's replicas and its
+bitemporal views' append logs, so each other view's first reads in a fresh sandbox went to its
+sources. The open now carries each view the template's record holds as built -- its stored rows
+and its build record -- and its runtime build registers it fresh, read from those rows: its
+after-answer pass and lifecycle wiring run detached from the build, so a mark made after the
+build left a window in which they read the view stale."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import duckdb
+import pytest
+from sqlalchemy import insert, select
+
+from provisa.api import demo_region_seed, demo_replicas
+from provisa.core.config_loader import parse_config_dict, views_as_tables
+from provisa.core.environments import org_schema
+from provisa.core.schema_org import mv_build_state
+from provisa.federation.replica_address import MVS_SUFFIX
+from provisa.mv.models import MVDefinition, MVStatus
+from provisa.mv.registry import MVRegistry
+from provisa.mv.view_read import _stored_rows
+
+_TEMPLATE = "sbxtplshop"
+_SANDBOX = "sbx0c4f"
+_MART = [("h1", 30), ("h2", 12)]
+
+
+def _view(view_id: str, **declared) -> dict:
+    return {
+        "id": view_id,
+        "domain_id": "shop",
+        "sql": "SELECT customer_hk, total FROM src.orders",
+        "columns": [{"name": "customer_hk", "data_type": "varchar", "visible_to": []}],
+        **declared,
+    }
+
+
+def test_the_built_views_carried_are_the_materialized_ones_keeping_no_history():
+    config = views_as_tables(
+        {
+            "domains": [{"id": "shop"}],
+            "roles": [],
+            "sources": [],
+            "views": [
+                _view(
+                    "sat_customer",
+                    materialize=True,
+                    business_key=["customer_hk"],
+                    valid_time="effective_at",
+                    recorded_time="loaded_at",
+                    columns=[
+                        {"name": n, "data_type": t, "visible_to": []}
+                        for n, t in (
+                            ("customer_hk", "varchar"),
+                            ("effective_at", "timestamp"),
+                            ("loaded_at", "timestamp"),
+                        )
+                    ],
+                ),
+                _view("mart", materialize=True),
+                _view("live"),
+            ],
+        }
+    )
+    assert demo_replicas.built_view_tables(parse_config_dict(config)) == ["mv_view_mart"]
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    for org in (_TEMPLATE, _SANDBOX):
+        (tmp_path / "data" / "orgs" / org).mkdir(parents=True)
+    return tmp_path / "data" / "orgs"
+
+
+def _views(org: str) -> str:
+    return org_schema(org, None, MVS_SUFFIX)
+
+
+def _template_store(data_dir) -> None:
+    """The template's store: the view's built rows, and no source table at all."""
+    con = duckdb.connect(str(data_dir / _TEMPLATE / "materialize.duckdb"))
+    try:
+        con.execute(f'CREATE SCHEMA "{_views(_TEMPLATE)}"')
+        con.execute(f'CREATE TABLE "{_views(_TEMPLATE)}"."mv_view_mart" (hk VARCHAR, total INT)')
+        con.executemany(f'INSERT INTO "{_views(_TEMPLATE)}"."mv_view_mart" VALUES (?, ?)', _MART)
+    finally:
+        con.close()
+
+
+@pytest.fixture
+async def states(control_plane, monkeypatch):
+    """The template's and the sandbox's state stores, each an org of its own on the plane."""
+    from provisa.core.db import init_schema
+    from tests.pg_control_plane import SCHEMA_SQL
+
+    dbs = {}
+    for org in (_TEMPLATE, _SANDBOX):
+        dbs[org] = control_plane.org(org, holds="state")
+        await init_schema(dbs[org], SCHEMA_SQL, org_id=org)
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: False)
+    monkeypatch.setattr(demo_replicas, "_state_db", lambda org: dbs[org])
+    return dbs
+
+
+async def _record_build(db, mv_id: str, status: str, rows: int | None) -> None:
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(mv_build_state).values(
+                mv_id=mv_id,
+                region="default",
+                status=status,
+                row_count=rows,
+                writer="template-node:1",
+            )
+        )
+
+
+def _sandbox_runtime_registry(built: list[dict]) -> MVRegistry:
+    """The view as the sandbox's runtime build registers it (app_rebuild: stale), into a registry
+    the build was given the carried builds before it registered anything (app._build_org_runtime)."""
+    registry = MVRegistry()
+    registry.carry(built)
+    registry.register(
+        MVDefinition(
+            id="view-view_mart",
+            source_tables=[],
+            target_catalog="mat_store",
+            target_schema=_views(_SANDBOX),
+            target_table="mv_view_mart",
+            sql="SELECT customer_hk, total FROM src.orders",
+            view_table="view_mart",
+            status=MVStatus.STALE,
+        )
+    )
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from_its_rows(
+    data_dir, states
+):
+    _template_store(data_dir)
+    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", len(_MART))
+
+    # The open's steps (demo_sandbox._build): carried before its runtime is built, fresh in it.
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    registry = _sandbox_runtime_registry(built)
+    registry.require_carried_registered()
+
+    mv = registry.get("view-view_mart")
+    assert (mv.status, mv.row_count) == (MVStatus.FRESH, len(_MART))
+    # Its read is its stored rows, never its SQL over the source.
+    read = _stored_rows("shop.view_mart", SimpleNamespace(mv_registry=registry))
+    assert read == f'SELECT * FROM "mat_store"."{_views(_SANDBOX)}"."mv_view_mart"'
+    con = duckdb.connect()
+    try:
+        con.execute(
+            f"ATTACH '{data_dir / _SANDBOX / 'materialize.duckdb'}' AS mat_store (READ_ONLY)"
+        )
+        # The sandbox's store holds no source: the read is answered from the carried rows alone.
+        assert sorted(con.execute(read).fetchall()) == _MART
+    finally:
+        con.close()
+
+    # And the sandbox's own record holds the build, with no claim of the template's on it.
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert (row.mv_id, row.status, row.row_count, row.writer) == (
+        "view-view_mart",
+        "fresh",
+        len(_MART),
+        None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_view_the_template_has_not_built_is_not_carried(data_dir, states):
+    _template_store(data_dir)
+    await _record_build(states[_TEMPLATE], "view-view_mart", "stale", None)
+
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    registry = _sandbox_runtime_registry(built)
+
+    assert built == []
+    assert registry.get("view-view_mart").status == MVStatus.STALE
+    assert _stored_rows("shop.view_mart", SimpleNamespace(mv_registry=registry)) is None
+
+
+@pytest.mark.asyncio
+async def test_a_view_recorded_as_built_and_not_in_the_store_is_refused_by_name(data_dir, states):
+    con = duckdb.connect(str(data_dir / _TEMPLATE / "materialize.duckdb"))
+    con.execute(f'CREATE SCHEMA "{_views(_TEMPLATE)}"')
+    con.close()
+    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", 2)
+    with pytest.raises(RuntimeError, match="mv_view_mart"):
+        await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+
+
+def test_a_carried_view_its_runtime_does_not_register_is_refused_by_name():
+    registry = MVRegistry()
+    registry.carry([{"mv_id": "view-view_gone", "row_count": 1}])
+    with pytest.raises(RuntimeError, match="view-view_gone"):
+        registry.require_carried_registered()
+
+
+# --- the runtime build registers a carried view fresh, itself ---------------------------------
+
+
+@pytest.fixture
+def sandbox_model(control_plane):
+    """The sandbox's model as cloned from its template: one materialized view, ``mart``."""
+    from provisa.core.schema_org import domains, registered_tables, sources
+
+    with control_plane.engine().begin() as c:
+        c.exec_driver_sql('SET LOCAL search_path TO "org_default"')
+        c.execute(insert(domains).values(id="shop", description=""))
+        c.execute(insert(sources).values(id="__derived__", type="derived"))
+        c.execute(
+            insert(registered_tables).values(
+                source_id="__derived__",
+                domain_id="shop",
+                schema_name="views",
+                table_name="view_mart",
+                view_sql="SELECT customer_hk, total FROM src.orders",
+                materialize=True,
+            )
+        )
+    return control_plane.org()
+
+
+@pytest.mark.asyncio
+async def test_the_runtime_build_registers_a_carried_view_fresh_in_the_registration_itself(
+    sandbox_model, monkeypatch
+):
+    """The real registration step of the sandbox's runtime build (app_rebuild): the view is fresh
+    the moment it is registered, so nothing the build starts detached -- its after-answer pass,
+    its lifecycle wiring (wire_event_loop reads last_refresh_at) -- can read it stale."""
+    import provisa.api.app as appmod
+    from provisa.api import app_rebuild
+
+    state = appmod.state
+    registry = MVRegistry()
+    registry.carry([{"mv_id": "view-view_mart", "row_count": len(_MART)}])
+    seen: list[tuple] = []
+    register = registry.register
+
+    def observed_register(mv):
+        register(mv)
+        # What any reader sees from the moment the view is in the registry.
+        held = registry.get(mv.id)
+        seen.append((held.status, held.row_count, held.last_refresh_at is not None))
+
+    monkeypatch.setattr(registry, "register", observed_register)
+    monkeypatch.setattr(state, "mv_registry", registry, raising=False)
+    monkeypatch.setattr(state, "view_sql_map", {}, raising=False)
+    monkeypatch.setattr(state, "bitemporal_view_reads", {}, raising=False)
+    monkeypatch.setattr(state, "stored_view_reads", set(), raising=False)
+    monkeypatch.setattr(
+        state,
+        "federation_engine",
+        SimpleNamespace(
+            materialize_store_target=lambda org: ("mat_store", _views(_SANDBOX)),
+            engine=SimpleNamespace(catalog_qualified=True),
+        ),
+        raising=False,
+    )
+
+    async with sandbox_model.acquire() as conn:
+        await app_rebuild._register_user_views_in_state(conn, None, [], [])
+
+    assert seen == [(MVStatus.FRESH, len(_MART), True)]
+    registry.require_carried_registered()
+    assert [mv.id for mv in registry.get_fresh()] == ["view-view_mart"]
+    assert registry.get_due_for_refresh() == []
+
+
+@pytest.mark.asyncio
+async def test_a_view_carried_into_no_runtime_build_is_registered_stale(sandbox_model, monkeypatch):
+    """Without a carried build the registration is as before: stale, its first build due."""
+    import provisa.api.app as appmod
+    from provisa.api import app_rebuild
+
+    state = appmod.state
+    monkeypatch.setattr(state, "mv_registry", MVRegistry(), raising=False)
+    monkeypatch.setattr(state, "view_sql_map", {}, raising=False)
+    monkeypatch.setattr(state, "bitemporal_view_reads", {}, raising=False)
+    monkeypatch.setattr(state, "stored_view_reads", set(), raising=False)
+    monkeypatch.setattr(
+        state,
+        "federation_engine",
+        SimpleNamespace(
+            materialize_store_target=lambda org: ("mat_store", _views(_SANDBOX)),
+            engine=SimpleNamespace(catalog_qualified=True),
+        ),
+        raising=False,
+    )
+    async with sandbox_model.acquire() as conn:
+        await app_rebuild._register_user_views_in_state(conn, None, [], [])
+    mv = state.mv_registry.get("view-view_mart")
+    assert (mv.status, mv.last_refresh_at) == (MVStatus.STALE, None)
+
+
+# --- the carried build record survives the runtime build's prune -------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_carried_build_row_survives_the_runtime_builds_prune(
+    data_dir, control_plane, states
+):
+    """The runtime build prunes the region's state rows whose model owner is gone
+    (model_reload.prune_region_state). A carried build row's owner is the view's definition
+    (materialized_views), which the template's build seeded and the sandbox's model clone
+    carries: the row is kept."""
+    from provisa.core.env_classes import COPIED
+    from provisa.core.env_copy import clone_model
+    from provisa.core.repositories.integrity import prune_state_parts
+    from provisa.core.schema_org import materialized_views
+
+    template_model = control_plane.org(_TEMPLATE, holds="model")
+    sandbox_model = control_plane.org(_SANDBOX, holds="model")
+    # The template's build seeded the view's definition with its build (coordination.ensure_mv_row).
+    async with template_model.acquire() as conn:
+        await conn.execute_core(
+            insert(materialized_views).values(
+                id="view-view_mart",
+                source_tables=[],
+                target_catalog="mat_store",
+                target_schema=_views(_TEMPLATE),
+                target_table="mv_view_mart",
+            )
+        )
+    _template_store(data_dir)
+    await _record_build(states[_TEMPLATE], "view-view_mart", "fresh", len(_MART))
+
+    # The open's steps (demo_sandbox._build): its model cloned, its built views carried.
+    await clone_model(
+        control_plane.org(_SANDBOX), org_schema(_TEMPLATE), org_schema(_SANDBOX), landing=COPIED
+    )
+    built = await demo_replicas.copy_built_views_to_sandbox(_TEMPLATE, _SANDBOX, ["mv_view_mart"])
+    assert [b["mv_id"] for b in built] == ["view-view_mart"]
+
+    removed = await prune_state_parts(sandbox_model, states[_SANDBOX])
+
+    assert "mv_build_state.mv_id" not in removed
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert (row.mv_id, row.status, row.row_count) == ("view-view_mart", "fresh", len(_MART))

@@ -149,7 +149,7 @@ def _element(value: Any, column: Column | None = None) -> str:  # noqa: PLR0911
         return base64.b64encode(bytes(value)).decode()
     if isinstance(value, float):
         return _float_out(value)
-    if isinstance(value, decimal.Decimal):
+    if isinstance(value, decimal.Decimal) and (column is None or column.oid == _NUMERIC):
         return str(value)
     return _escape(column.text(value) if column is not None else str(value))
 

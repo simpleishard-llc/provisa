@@ -16,7 +16,9 @@ and the place after it; a literal text of flags is read. mod, numeric_mod and in
 of a scale past 18 are exact at the larger scale of their operands, where DuckDB's remainder of two
 decimals of more than 38 digits together was a double's, and numeric_mod's and int8_sum's forms
 held 18 places. lcm of two integers past an integer raises 22003, where DuckDB's answers a
-bigint. array_to_string of an array of NULLs only is the empty text, where DuckDB's answers NULL.
+bigint. array_to_string of an array of NULLs only is the empty text, where DuckDB's answers NULL,
+and of an array of more than one dimension joins every element, where DuckDB's joined the
+sub-arrays' texts.
 Each answer PostgreSQL's, compared as a number, as the measure compares a
 numeric (its number-value rule)."""
 
@@ -126,6 +128,11 @@ JOINED: dict[str, str | None] = {
     _call("array_to_string", _NULLS, "'abc'::text", "'*'::text"): "*",
     _call("array_to_string", "'{}'::integer[]", "','::text"): "",
     _call("array_to_string", "NULL::integer[]", "','::text"): None,
+    # run 46307805647's wrong answer: an array of two dimensions joins every element
+    _call("array_to_string", "'{{1,2},{3,4}}'::integer[]", "'abc'::text"): "1abc2abc3abc4",
+    _call("array_to_string", "'{{1,NULL},{3,4}}'::integer[]", "','::text"): "1,3,4",
+    _call("array_to_string", "'{{1,NULL},{3,4}}'::integer[]", "','::text", "'*'::text"): "1,*,3,4",
+    _call("array_to_string", "'{{{1,2}},{{3,4}}}'::integer[]", "'-'::text"): "1-2-3-4",
 }
 
 

@@ -481,6 +481,16 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         }
         return set(self.domains.get(domain, ())) & table_set
 
+    def type_name_label(self, label: str) -> NodeMapping | None:  # REQ-572
+        """The node whose internal type name ``label`` is, where ``label`` is no served label (a
+        table's or a domain's): a type name depends on the deployment's naming (naming.domain_prefix
+        makes S__Products of Store:Products), so a statement written with one is refused by name,
+        offering the served label (``NodeMapping.label``), never read. None for a served label and
+        for the names the system keeps to itself (``__``)."""
+        if label in self.nodes_by_table or label in self.domains or label.startswith("__"):
+            return None
+        return self.nodes.get(label)
+
     def node(self, label: str) -> NodeMapping:  # REQ-572
         try:
             return self.nodes[label]

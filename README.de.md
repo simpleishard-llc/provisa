@@ -444,4 +444,4 @@ Lizenz. Siehe [LICENSE](LICENSE).
 
 Der Licensor stimmt der Nutzung dieses Werks für KI-/ML-Training nicht zu. Siehe
 [NOTICE](NOTICE), [ai.txt](ai.txt) und [robots.txt](robots.txt). Für kommerzielle
-Lizenzen oder KI-Trainingslizenzen: <kennethstott@gmail.com>
+Lizenzen oder KI-Trainingslizenzen: <support@provisa.dev>

@@ -175,3 +175,11 @@ def test_entries_written_without_credentials_deploy_on_the_next_credentialed_run
     _commit(repo, "canary stamps")
     stamper.main()
     assert deploys == [1, 1]
+
+
+def test_new_file_header_names_the_company(repo: Path, stamper) -> None:
+    (repo / "app.ts").write_text("export const A = 1;\n")
+    _commit(repo, "ts file")
+    stamper.main()
+    assert (repo / "base.py").read_text().startswith("# Copyright (c) 2026 SimpleIsHard LLC\n")
+    assert (repo / "app.ts").read_text().startswith("// Copyright (c) 2026 SimpleIsHard LLC\n")

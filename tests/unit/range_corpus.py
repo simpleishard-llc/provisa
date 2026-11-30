@@ -360,7 +360,7 @@ def record(dsn: str) -> None:
     answers["constructors"] = {s: _run(conn, s) for s in constructor_statements()}
     out = Path(__file__).with_name("pg17_range_answers.py")
     head = (
-        "# Copyright (c) 2026 Kenneth Stott\n"
+        "# Copyright (c) 2026 SimpleIsHard LLC\n"
         "#\n"
         "# This source code is licensed under the Business Source License 1.1\n"
         "# found in the LICENSE file in the root directory of this source tree.\n"

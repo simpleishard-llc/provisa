@@ -445,4 +445,4 @@ commerciale. Vedi [LICENSE](LICENSE).
 
 Il Licenziante non acconsente all'uso di quest'opera per l'addestramento AI/ML. Vedi
 [NOTICE](NOTICE), [ai.txt](ai.txt) e [robots.txt](robots.txt). Per licenze commerciali
-o di addestramento AI: <kennethstott@gmail.com>
+o di addestramento AI: <support@provisa.dev>

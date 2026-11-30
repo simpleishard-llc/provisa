@@ -26,20 +26,17 @@ A unit test holds the result to the schemas recorded for the pinned bundle
 (provisa/govdata/bundle_schemas.json). It is not part of the app's runtime or CI (the
 sibling repo isn't guaranteed to be checked out everywhere Provisa runs).
 
-Usage: python3 scripts/build_govdata_catalog.py [path to govdata resources dir]
+Usage: python3 scripts/build_govdata_catalog.py <govdata resources dir>
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import sys
 from pathlib import Path
 
 import yaml
 
-DEFAULT_SRC = Path(
-    "/Volumes/main/Users/kennethstott/IdeaProjects/calcite/govdata/src/main/resources"
-)
 OUT_PATH = Path(__file__).resolve().parent.parent / "provisa" / "govdata" / "catalog_metadata.json"
 
 
@@ -70,7 +67,11 @@ def build(src_dir: Path) -> dict[str, dict]:
 
 
 def main() -> None:
-    src_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SRC
+    parser = argparse.ArgumentParser(description="Build provisa/govdata/catalog_metadata.json.")
+    parser.add_argument(
+        "src_dir", type=Path, help="the govdata resources dir of the pinned release's schema YAML"
+    )
+    src_dir = parser.parse_args().src_dir
     if not src_dir.is_dir():
         raise SystemExit(f"govdata resources dir not found: {src_dir}")
     catalog = build(src_dir)

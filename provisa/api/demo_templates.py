@@ -118,6 +118,10 @@ class PublishedDemo:
     name: str
     title: str
     directory: Path
+    #: demo.yaml's optional ``order`` (a positive integer): a demo with one is listed first on the
+    #: live demos page, lowest first (scripts/gen-site-demos.mjs), and its template is prepared
+    #: first (TemplateBuilds). ``None`` is a demo.yaml that gives none, as most do.
+    order: int | None = None
 
     @property
     def template_org(self) -> str:
@@ -148,7 +152,14 @@ def published_demos() -> dict[str, PublishedDemo]:
         if published:
             # A bundle's directory is its version; the demo is the directory above it.
             name = directory.parent.name if bundled else directory.name
-            found[name] = PublishedDemo(name=name, title=spec["title"], directory=directory)
+            order = spec.get("order")
+            if order is not None and not (
+                isinstance(order, int) and not isinstance(order, bool) and order > 0
+            ):
+                raise ValueError(f"{spec_file}: order must be a positive integer")
+            found[name] = PublishedDemo(
+                name=name, title=spec["title"], directory=directory, order=order
+            )
     return found
 
 
@@ -901,9 +912,18 @@ def _start_builds() -> None:
 
 class TemplateBuilds:
     """The templates waiting to be built (or loaded), in order, and the workers that take them:
-    ``at_once`` of them, each building the next waiting template until none is left. A visitor's
-    open of a demo still waiting moves it to the front (:meth:`prefer`). Visitors' requests run on
-    threads of their own, so the waiting list is guarded by a thread lock."""
+    ``at_once`` of them, each building the next waiting template until none is left. Visitors'
+    requests run on threads of their own, so the waiting list is guarded by a thread lock.
+
+    The order (REQ-2006): a demo whose demo.yaml gives an ``order`` (Start here, the default
+    demo) first, lowest first; then each demo a visitor has asked for (:meth:`prefer`), in the
+    order asked, whether asked before or after it was queued; then the rest, in the order queued;
+    and last each template whose preparation failed, queued again (an open asks for it again,
+    follow_latest). A failed one keeps its failure (``state_of`` says ``failed``) until it is
+    taken again: a visitor is refused by name, not left waiting on it. After a restart on
+    cloud-dev (2026-11-29), Start here's stores came up after about 30 others' and it was queued
+    behind them, among them templates that kept failing and were moved to the front at each
+    open; it waited over 30 minutes."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -911,6 +931,10 @@ class TemplateBuilds:
         #: The demos whose templates are being built now, and each finished one's outcome.
         self._building: set[str] = set()
         self._finished: dict[str, str] = {}
+        #: The demos visitors have asked for that are not yet taken, each with its place in the
+        #: order asked.
+        self._asked: dict[str, int] = {}
+        self._asks = 0
         #: The workers taking templates now, and whether ones claimed (``claim``) are starting.
         self._workers = 0
         self._starting = False
@@ -918,12 +942,14 @@ class TemplateBuilds:
     def state_of(self, name: str) -> str:
         """Where demo ``name``'s template is: ``queued``, ``building``, ``ready``, ``failed``, or
         ``unknown`` when this process has not been asked to build it (the tier has not started its
-        builds). Read without building or loading anything."""
+        builds). One that failed and is queued again is ``failed`` until it is taken. Read without
+        building or loading anything."""
         with self._lock:
-            if any(demo.name == name for demo, _build in self._waiting):
-                return "queued"
             if name in self._building:
                 return "building"
+            waiting = any(demo.name == name for demo, _build in self._waiting)
+            if waiting and self._finished.get(name) != "failed":
+                return "queued"
             return self._finished.get(name, "unknown")
 
     def at_work(self) -> bool:
@@ -936,16 +962,55 @@ class TemplateBuilds:
         with self._lock:
             self._finished[name] = "ready" if ready else "failed"
 
+    def _rank(self, demo: Any) -> tuple[int, int]:
+        """Where ``demo`` goes among the waiting: lower first (the class's order). Under the lock."""
+        if self._finished.get(demo.name) == "failed":
+            return (3, 0)
+        if demo.order is not None:
+            return (0, demo.order)
+        if demo.name in self._asked:
+            return (1, self._asked[demo.name])
+        return (2, 0)
+
+    def _place(self, demo: Any, build: bool) -> None:
+        """Put ``demo`` behind every waiting template that goes before it or with it. Under the
+        lock."""
+        rank = self._rank(demo)
+        at = len(self._waiting)
+        while at and self._rank(self._waiting[at - 1][0]) > rank:
+            at -= 1
+        self._waiting.insert(at, (demo, build))
+
     def add(self, demo: Any, *, build: bool) -> None:
         with self._lock:
-            self._waiting.append((demo, build))
+            for i, (waiting, _build) in enumerate(self._waiting):
+                if waiting.name == demo.name:
+                    # Already waiting: queued again, it keeps its place, built as now asked.
+                    self._waiting[i] = (demo, build)
+                    return
+            self._place(demo, build)
+
+    def waits(self, name: str) -> bool:
+        """Whether demo ``name``'s template is waiting to be taken: queued, or queued again after
+        it failed."""
+        with self._lock:
+            return any(demo.name == name for demo, _build in self._waiting)
 
     def prefer(self, name: str) -> bool:
-        """Move demo ``name`` to the front when it is still waiting; whether it was."""
+        """A visitor asks for demo ``name``: it goes ahead of every demo not asked for, behind
+        the default demo and the ones asked for before it -- when it is still waiting, or when it
+        is queued later (its stores not up yet). One that failed stays at the back. Whether it
+        was waiting."""
         with self._lock:
-            for i, (demo, _build) in enumerate(self._waiting):
+            if name in self._building:
+                return False
+            if name not in self._asked:
+                self._asks += 1
+                self._asked[name] = self._asks
+            for i, (demo, build) in enumerate(self._waiting):
                 if demo.name == name:
-                    self._waiting.insert(0, self._waiting.pop(i))
+                    self._waiting.pop(i)
+                    self._place(demo, build)
                     return True
         return False
 
@@ -968,6 +1033,7 @@ class TemplateBuilds:
             demo, build = self._waiting.pop(0)
             self._building.add(demo.name)
             self._finished.pop(demo.name, None)
+            self._asked.pop(demo.name, None)
             return demo, build
 
     def _done(self, name: str, state: str) -> None:
@@ -1269,7 +1335,9 @@ async def follow_latest(name: str) -> None:
         # (demo_sandbox._template_ready). Its ready record is written only when it finishes, so
         # it read as built from another version, and queueing it again built it twice at once --
         # one build's rollback dropping the schema the other was creating its tables in.
-        if template_builds.state_of(name) in ("queued", "building"):
+        # One that failed and is queued again waits at the back (TemplateBuilds): asked for
+        # again, it is not queued twice.
+        if template_builds.state_of(name) in ("queued", "building") or template_builds.waits(name):
             return
         # One that failed is built again: an open is what asks for it again.
         if await _templated(_admin_pool(), name) == ready and template_builds.state_of(

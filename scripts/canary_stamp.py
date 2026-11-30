@@ -53,7 +53,7 @@ EXCLUDE_DIRS = {
 
 # Python/shell style
 PY_COPYRIGHT_HEADER = """\
-# Copyright (c) 2026 Kenneth Stott
+# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: {uuid}
 #
 # This source code is licensed under the Business Source License 1.1
@@ -66,7 +66,7 @@ PY_COPYRIGHT_HEADER = """\
 
 # TypeScript/JavaScript style
 TS_COPYRIGHT_HEADER = """\
-// Copyright (c) 2026 Kenneth Stott
+// Copyright (c) 2026 SimpleIsHard LLC
 // Canary: {uuid}
 //
 // This source code is licensed under the Business Source License 1.1

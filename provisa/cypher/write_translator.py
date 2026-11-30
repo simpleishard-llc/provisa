@@ -57,6 +57,7 @@ from provisa.gql.label_map import (
     NodeMapping,
     RelationshipMapping,
 )
+from provisa.gql.mistakes import unknown_label
 
 
 # ---------------------------------------------------------------------------
@@ -1170,6 +1171,12 @@ class WriteTranslator:
 
     def _resolve_mapping(self, label: str) -> NodeMapping:
         parts = [self._label_map.canonical_label(p) for p in label.split(":")]
+        for part in parts:
+            # A table's internal type name is no served label: refused naming the one it stands
+            # for (REQ-572), as a read's is (mistakes.type_name_label).
+            nm = self._label_map.type_name_label(part)
+            if nm is not None:
+                raise CypherWriteParseError(str(unknown_label(part, self._label_map, nm.label)))
         full_type = [p for p in parts if p in self._label_map.nodes]
         domain_hits = [p for p in parts if p in self._label_map.domains]
         table_hits = [p for p in parts if p in self._label_map.nodes_by_table]

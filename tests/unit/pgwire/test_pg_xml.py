@@ -856,6 +856,27 @@ def test_a_statement_of_xml_and_money_describes_each_column_as_its_own_type():
     assert [c.oid for c in result_casts("SELECT p FROM (SELECT '<a/>'::xml AS p) s")] == [142]
 
 
+def test_a_money_column_is_written_as_cash_out_writes_it():
+    # map_sql_value_to_xml_value writes a type it has no rule for by its output function: money
+    # reads as a Decimal, and its text is cash_out's '$1,000.00', not the number's '1000.00'.
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire.server import ProvisaQueryResult, _SessionReads
+
+    stream = QueryResult(
+        rows=[(1, Decimal("12.34")), (2, Decimal("-5.00")), (3, Decimal("1000.00"))],
+        column_names=["id", "m"],
+        column_types=["integer", "money"],
+    )
+    result = ProvisaQueryResult(stream, "SELECT id, m FROM t")
+    reads = _SessionReads(_OneResult(result))  # type: ignore[arg-type]
+    document = xml_mapping._query_to_xml(reads, "SELECT id, m FROM t", True, True, "")
+    assert [line for line in document.split("\n") if "<m>" in line] == [
+        "  <m>$12.34</m>",
+        "  <m>-$5.00</m>",
+        "  <m>$1,000.00</m>",
+    ]
+
+
 class _WithProvisasOwnDomains(_FixtureReads):
     """The fixture, with the domains Provisa keeps for itself listed beside its schemas."""
 

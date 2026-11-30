@@ -93,8 +93,9 @@ LANGUAGES: dict[str, CodeLanguage] = {
     )
 }
 
-#: Every code source type.
-CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES)
+#: Every code source type. REQ-2192 (amended 2026-11-29): an OData source has no serving path
+#: but its built-in code, so its tables are code tables wherever a code table is asked about.
+CODE_SOURCE_TYPES: frozenset[str] = frozenset(LANGUAGES) | {"odata"}
 
 #: REQ-2267 (amended 2026-11-24): the code kind of a built-in code source, whose code is
 #: Provisa's own, written by its save into a server-owned directory (provisa/codesource/builtin.py).
@@ -105,6 +106,8 @@ BUILTIN_KIND = "builtin"
 BUILTIN_TYPES: dict[str, str] = {
     "openapi": "provisa.openapi.code_source",
     "graphql_remote": "provisa.graphql_remote.discovered",
+    # REQ-2192 (amended 2026-11-29): the generic OData source.
+    "odata": "provisa.odata_source.code_source",
 }
 
 

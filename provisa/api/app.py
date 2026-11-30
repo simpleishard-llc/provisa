@@ -301,13 +301,6 @@ class AppState:
     otel_snapshot_retention_hours: int | None = None  # Iceberg snapshot expiry hours
 
     def __init__(self) -> None:
-        # Mandatory terminal-execution binding (REQ-825, REQ-840): every AppState is born with its
-        # federation engine, so the query path always routes through it — there is no unbound state
-        # and no per-call-site fallback. The runtime reads self.engine_conn lazily at execute time,
-        # so binding before the connection exists is correct; startup may swap the reference engine.
-        from provisa.federation.engine import build_engine  # $PROVISA_ENGINE selects
-        from provisa.federation.runtime import EngineRuntime
-
         # REQ-1266: per-request multi-org data plane. The routed maps below (source
         # pools, roles, compiled schemas/contexts, catalog names, masking, …) live on
         # a per-org OrgRuntime; the properties resolve the runtime of the org the work is bound
@@ -329,9 +322,10 @@ class AppState:
         from provisa.federation.replica_hot import HotCounts
 
         deployment.hot_counts = HotCounts(None)
-
-        # REQ-1244: the SHARED engine every org without a dedicated binding resolves to.
-        deployment.federation_engine = EngineRuntime(build_engine(), self)
+        # REQ-1244: the SHARED engine every org without a dedicated binding resolves to is built
+        # on its first use (_shared_engine_runtime), not here: ``state = AppState()`` runs at
+        # import, and an import reads no configuration (REQ-2269: the engine is chosen by the
+        # config file the platform-config provider reads, registered at import).
 
     # --- Per-request org routing (REQ-1266) -----------------------------------
     @property
@@ -398,12 +392,30 @@ class AppState:
         assert rt is not None, "default-org runtime missing — AppState not initialized"
         return rt
 
+    def _shared_engine_runtime(self) -> OrgRuntime:
+        """The deployment org's runtime, holding the SHARED engine (REQ-1244).
+
+        Mandatory terminal-execution binding (REQ-825, REQ-840): the query path always routes
+        through an engine; there is no unbound state and no per-call-site fallback. The shared
+        engine is built here, on its first use, from the configuration (``build_engine``:
+        $PROVISA_ENGINE, then the config file's ``federation_engine``, REQ-2269), so importing
+        the application reads none. A region deployment binds the boot org's engine itself
+        (_bind_boot_engine) before anything uses it. The runtime reads ``engine_conn`` lazily at
+        execute time, so building before the connection exists is correct."""
+        rt = self._default_runtime()
+        if rt.federation_engine is None:
+            from provisa.federation.engine import build_engine
+            from provisa.federation.runtime import EngineRuntime
+
+            rt.federation_engine = EngineRuntime(build_engine(), self)
+        return rt
+
     @property
     def shared_federation_engine(self) -> Any:
         """REQ-1243/REQ-1244: the deployment's SHARED engine -- the pooled lane every org without
         a dedicated one runs on, held on the deployment org's runtime. Named explicitly for the
         deployment-level work that serves no org (writing the engine's config at app creation)."""
-        return self._default_runtime().federation_engine
+        return self._shared_engine_runtime().federation_engine
 
     @property
     def platform_model_db(self) -> Database | None:
@@ -427,7 +439,7 @@ class AppState:
         rt = self._active_runtime()
         if rt.federation_engine is not None:
             return rt
-        return self._default_runtime()
+        return self._shared_engine_runtime()
 
     @property
     def federation_engine(self) -> Any:
@@ -1406,9 +1418,10 @@ class AppState:
 
 
 # REQ-2269: the engine layer reads the persisted platform config through core.request_context
-# (REQ-1678). Registered before ``state = AppState()`` below, which builds the deployment's engine:
-# registered after it, the config's ``federation_engine`` was never read for that engine, so an
-# install whose config names its engine (install-host.sh: trino) ran the embedded default.
+# (REQ-1678). Registered at import, before anything can use the deployment's engine (built on its
+# first use, AppState._shared_engine_runtime): an engine built before it never read the config's
+# ``federation_engine``, so an install whose config names its engine (install-host.sh: trino) ran
+# the embedded default.
 from provisa.core.request_context import register_platform_config_provider  # noqa: E402
 
 # The platform config as last read, with the config generation it was read under. Asked on request
@@ -1634,9 +1647,7 @@ async def _load_and_build(
     from provisa.core import org_files
 
     await org_files.prepare(state.org_id, state.admin_db, _stop_org_servers)
-    _deployment_rt = state.org_registry.get(state.org_id)
-    assert _deployment_rt is not None and _deployment_rt.federation_engine is not None
-    _deployment_rt.federation_engine.engine.temp_org = state.org_id
+    state.shared_federation_engine.engine.temp_org = state.org_id
 
     _mark("pg-pool")
     _mark("schema-init")
@@ -2569,6 +2580,7 @@ async def build_org_runtime(
     storage_url: str | None = None,
     model_cloned: bool = False,
     provisioned: bool = False,
+    carried_views: list[dict] | None = None,
 ) -> OrgRuntime:  # REQ-1266, REQ-1524
     """Build the org's runtime (``_build_org_runtime``) as one model change.
 
@@ -2585,6 +2597,10 @@ async def build_org_runtime(
     ``provisioned``: the org's schema was created a moment ago, in this process
     (orgs_router._provision_org_task), and holds none of the built-in views, which the seed makes
     as one script.
+
+    ``carried_views`` (REQ-2006): the view builds carried into the org's store with their rows
+    before this build (demo_replicas.copy_built_views_to_sandbox, a demo sandbox's first build):
+    each view is registered fresh by the build itself (MVRegistry.carry).
 
     Whether the schema's script runs is the schema's own answer: its layout stamp
     (_set_up_org_schema)."""
@@ -2604,6 +2620,7 @@ async def build_org_runtime(
             storage_url=storage_url,
             model_cloned=model_cloned,
             provisioned=provisioned,
+            carried_views=carried_views,
         )
 
 
@@ -2696,6 +2713,7 @@ async def _build_org_runtime(
     storage_url: str | None = None,
     model_cloned: bool = False,
     provisioned: bool = False,
+    carried_views: list[dict] | None = None,
 ) -> OrgRuntime:  # REQ-1266
     """Build (or rebuild) the per-org data-plane runtime for ``org_id`` and register it.
 
@@ -2745,6 +2763,11 @@ async def _build_org_runtime(
         data_mode=data_mode,
         mutation_handling=mutation_handling,
     )
+    if carried_views:
+        # REQ-2006: registered fresh as the schema build registers them (app_rebuild): the
+        # after-answer pass and the lifecycle wiring run detached from this build, and either
+        # could read a carried view before a mark made after the build.
+        rt.mv_registry.carry(carried_views)
     key = runtime_key(org_id, env)
     # REQ-1448: sampled BEFORE the CREATE CATALOG statements below are issued, not after. A shard
     # that restarts part-way through this build must leave the runtime stamped with the OLD
@@ -3106,6 +3129,7 @@ async def _build_org_runtime(
                 # REQ-2006: the replica convergence is started below, after a template's seed is adopted.
                 await _rebuild_schemas(converge=False, cause=rebuild_trace.ORG_BUILD)
             clock.mark("its schemas")
+            rt.mv_registry.require_carried_registered()  # REQ-2006
         await _converge_after_seed(org_id, env)
 
         # REQ-1882 (amended 2026-09-29): the wiring below starts process-lifetime scheduler jobs and

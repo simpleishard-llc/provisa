@@ -23,6 +23,7 @@ from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
     FunctionCall,
+    LabelPredicate,
     ListComprehension,
     ListLiteral,
     Literal,
@@ -143,9 +144,10 @@ def invalid_regex(left: CypherExpr, pattern: str, why: str) -> CypherMistake:
     )
 
 
-def unknown_label(label: str, label_map: CypherLabelMap) -> CypherMistake:
+def unknown_label(label: str, label_map: CypherLabelMap, meant: str | None = None) -> CypherMistake:
     """The refusal of a label no table this role reads has, offering three registered labels,
-    the nearest to it first."""
+    the nearest to it first: ``meant`` first of all, the served label a table's internal type
+    name stands for (CypherLabelMap.type_name_label)."""
     registered = (
         {nm.label for nm in label_map.nodes.values()}
         | set(label_map.nodes_by_table)
@@ -158,13 +160,43 @@ def unknown_label(label: str, label_map: CypherLabelMap) -> CypherMistake:
             f"There is no label :{label}: this role can read no table.",
             label=label,
         )
-    near = ", ".join(f":{n}" for n in closest_names(label, registered))
+    nearest = closest_names(label, registered)
+    if meant is not None:
+        nearest = [meant, *(n for n in nearest if n != meant)][:3]
+    near = ", ".join(f":{n}" for n in nearest)
     return CypherMistake(
         "cypher.unknown_label",
         f"There is no label :{label}. Registered labels: {near}.",
         label=label,
         suggestions=near,
     )
+
+
+def _written_labels(node: object, out: list[str]) -> None:
+    """Every node label the statement writes, in its order: its patterns' and its label
+    predicates' (``n:Label``), through every clause and expression."""
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _written_labels(item, out)
+        return
+    if not dataclasses.is_dataclass(node) or isinstance(node, type):
+        return
+    if isinstance(node, (NodePattern, LabelPredicate)):
+        out.extend(node.labels)
+    for f in dataclasses.fields(node):
+        _written_labels(getattr(node, f.name), out)
+
+
+def type_name_label(ast: CypherAST, label_map: CypherLabelMap) -> CypherMistake | None:
+    """The refusal of a node label that is a table's internal type name, not a served label
+    (Domain:Table): naming the served label it stands for (REQ-572)."""
+    labels: list[str] = []
+    _written_labels(ast, labels)
+    for label in labels:
+        nm = label_map.type_name_label(label_map.canonical_label(label))
+        if nm is not None:
+            return unknown_label(label, label_map, meant=nm.label)
+    return None
 
 
 _NUMBER_TYPES = re.compile(

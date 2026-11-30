@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.integration]
 
 _IMAGE = "postgres:17.11"
 _READY_S = 120
-_HEADER = '''# Copyright (c) 2026 Kenneth Stott
+_HEADER = '''# Copyright (c) 2026 SimpleIsHard LLC
 # Canary: 5f1a7c34-92e8-4b06-a3d1-07ce8f46b2d9
 #
 # This source code is licensed under the Business Source License 1.1

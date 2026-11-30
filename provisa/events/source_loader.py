@@ -84,6 +84,8 @@ _ADAPTER_FETCH_ONLY: frozenset[str] = frozenset(
         "node",
         "python",
         "spark",
+        # REQ-2192: an OData source is a built-in code source; its rows come from its code.
+        "odata",
         # REQ-1730: same gap as neo4j/sparql above — firebird/airport rows are produced by a
         # scratch DuckDB connection ATTACHed via their own community extension
         # (make_firebird_loader/make_airport_loader), not scanned from a relation Trino can reach
