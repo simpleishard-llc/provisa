@@ -26,14 +26,6 @@ from provisa.elasticsearch.native_query import QUERY_ARG
 _BATCH_ROWS = 1000
 
 
-def is_native_search_table(table: dict, source_types: dict[str, str]) -> bool:
-    """Whether a registered table (a ``state.tables`` row) is an Elasticsearch native search."""
-    return (
-        bool(table.get("query_template"))
-        and source_types.get(table["source_id"]) == "elasticsearch"
-    )
-
-
 def _arguments(table: dict, given: dict | None) -> dict[str, Any]:
     """Each declared argument with its converted value (None where the read gives none). A
     required argument left without a value was refused before this (REQ-1986)."""
