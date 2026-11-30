@@ -2209,15 +2209,27 @@ def pg_engine(
         **kwargs.pop("connect_args", {}),
         "prepare_threshold": None if use_pgbouncer else 0,
     }
+    engine_url: "str | sa.engine.URL" = url
     if not use_pgbouncer:
         # REQ-2006. PgBouncer refuses the ``options`` startup parameter, and a session setting
         # would not bind the server connections it multiplexes, so a pooled store gets this
         # from the server side, not from the client.
+        # connect_args override the URL query in psycopg, so an ``options`` carried by the URL
+        # (e.g. ``-csearch_path=...``) is folded into the one combined value and removed from the URL.
+        parsed = sa.engine.make_url(url)
+        url_options = parsed.query.get("options")
+        if url_options is not None:
+            url_parts = [url_options] if isinstance(url_options, str) else list(url_options)
+            engine_url = parsed.difference_update_query(["options"])
+        else:
+            url_parts = []
         connect_args["options"] = " ".join(
-            part for part in (_IDLE_TXN_TIMEOUT_OPTION, connect_args.get("options")) if part
+            part
+            for part in (_IDLE_TXN_TIMEOUT_OPTION, *url_parts, connect_args.get("options"))
+            if part
         )
     engine = sa.create_engine(
-        url,
+        engine_url,
         connect_args=connect_args,
         execution_options={_PGBOUNCER_OPTION: use_pgbouncer, _DIRECT_OPTION: direct},
         **kwargs,
