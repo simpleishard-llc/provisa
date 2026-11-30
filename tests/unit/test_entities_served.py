@@ -53,7 +53,7 @@ def _all_built(_table) -> bool:
 def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
     hub = hub_table("party", 3)
     assert (hub.domain_id, hub.schema_name, hub.table_name) == ("entities", ENTITY_SCHEMA, "party")
-    row = hub.row()
+    row = hub.row(["analyst", "steward"])
     assert row["source_id"] == DERIVED_SOURCE_ID
     assert row["view_sql"] is None
     cols = {c["column_name"]: c for c in row["columns"]}
@@ -61,12 +61,15 @@ def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
     assert cols["hub_key"]["data_type"] == "varchar"
     assert cols["first_seen"]["data_type"] == "timestamp"
     assert set(cols) >= {"canonical_value", "display_value", "last_seen", "retired", "excluded"}
+    # Granted to every role: who reads it is who reaches its domain (rights.column_served).
+    assert all(c["visible_to"] == ["analyst", "steward"] for c in row["columns"])
+    assert all(c["scope"] == "domain" for c in row["columns"])
 
 
 def test_each_domains_link_table_is_its_own_domains_table():
     crm = link_table("crm")
     assert (crm.domain_id, crm.schema_name, crm.table_name) == ("crm", "crm", LINK_TABLE)
-    cols = {c["column_name"]: c["data_type"] for c in crm.row()["columns"]}
+    cols = {c["column_name"]: c["data_type"] for c in crm.row([])["columns"]}
     assert cols["score"] == "double"
     assert cols["preferred"] == "boolean"
     assert link_table("billing").id != crm.id
@@ -85,7 +88,9 @@ def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
 
 
 def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
-    tables, rels = build_rows(ENTITIES, DECLARED, registered=[], naming_rules=[], built=_all_built)
+    tables, rels = build_rows(
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
     by_name = {(t["domain_id"], t["table_name"]): t for t in tables}
     assert set(by_name) == {("entities", "party"), ("crm", LINK_TABLE), ("billing", LINK_TABLE)}
     hub_id = by_name[("entities", "party")]["id"]
@@ -101,7 +106,7 @@ def test_an_entity_not_built_yet_serves_nothing():
         return table.table_name != "party"
 
     tables, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], built=hub_only_unbuilt
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=hub_only_unbuilt
     )
     assert [t["table_name"] for t in tables if t["domain_id"] == "entities"] == []
     assert rels == []
@@ -112,7 +117,7 @@ def test_a_domain_whose_links_are_not_built_generates_no_relationship():
         return table.domain_id != "billing"
 
     tables, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], built=billing_unbuilt
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=billing_unbuilt
     )
     assert ("billing", LINK_TABLE) not in {(t["domain_id"], t["table_name"]) for t in tables}
     assert {r["source_table_id"] for r in rels} == {7}
@@ -121,6 +126,8 @@ def test_a_domain_whose_links_are_not_built_generates_no_relationship():
 def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     declared = [*DECLARED, {**DECLARED[0], "entity": "contact", "table_id": 8}]
     entities = [*ENTITIES, {"name": "contact", "term_id": 4}]
-    tables, _ = build_rows(entities, declared, registered=[], naming_rules=[], built=_all_built)
+    tables, _ = build_rows(
+        entities, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
     links = [t for t in tables if t["table_name"] == LINK_TABLE]
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]

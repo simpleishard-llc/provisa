@@ -45,6 +45,7 @@ from provisa.entities.build import (
     link_store_statements,
 )
 from provisa.entities.plans import EntityPlan, TaggedColumn
+from provisa.entities.references import Link
 from provisa.entities.served import ServedTable, hub_table, link_table
 
 #: A domain's change signal: its tagged tables' input token, or None when a table has none.
@@ -62,6 +63,7 @@ class EntityStore(Protocol):
     def stage_ref(self, entity_name: str) -> str: ...
     async def prepare(self) -> None: ...
     async def run(self, pg_sql: str) -> None: ...
+    async def read(self, pg_sql: str) -> list[tuple]: ...
     async def write_links(
         self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None: ...
@@ -117,6 +119,12 @@ class EngineStore(_Addressed):
             self._runtime.engine_physical(pg_sql), authorization=self._auth
         )
 
+    async def read(self, pg_sql: str) -> list[tuple]:
+        result = await self._runtime.execute_engine(
+            self._runtime.engine_physical(pg_sql), authorization=self._auth
+        )
+        return [tuple(r) for r in result.rows]
+
     async def write_links(
         self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None:
@@ -166,6 +174,11 @@ class BrokerStore(_Addressed):
 
     async def run(self, pg_sql: str) -> None:
         await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
+
+    async def read(self, pg_sql: str) -> list[tuple]:
+        return [
+            tuple(r) for r in await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
+        ]
 
     async def write_links(
         self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
@@ -302,3 +315,21 @@ async def refresh_plan(
         raise
     book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)))
     return RefreshResult(newly_built=newly_built)
+
+
+async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:
+    """Every built link of ``entity_name`` in the link tables of ``domains`` that stand in the
+    store: what the entity's references are drawn from. Read as the system: what a reader is shown
+    of them is the references' governance (:func:`provisa.entities.references.references`)."""
+    name = entity_name.replace("'", "''")
+    out: list[Link] = []
+    for domain_id in domains:
+        table = link_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            "SELECT source_table, source_column, raw_value, hub_key, score "
+            f"FROM {store.ref(table)} WHERE entity = '{name}' ORDER BY source_table, raw_value"
+        )
+        out.extend(Link(domain_id, t, c, raw, key, float(score)) for t, c, raw, key, score in rows)
+    return out

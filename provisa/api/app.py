@@ -3957,7 +3957,9 @@ async def _rebuild_schemas_impl(
         # generate, before the routes that read them from the store are published below.
         from provisa.api._entity_tables import register_entity_tables
 
-        await register_entity_tables(conn, tables, relationships, naming_rules)
+        await register_entity_tables(
+            conn, tables, relationships, naming_rules, [r["id"] for r in roles]
+        )
 
         # Schema-currency reconcile (REQ-846/932): converge this environment's own landing tables
         # to the registered shape before introspection reads them. Boot and post-mutation registration

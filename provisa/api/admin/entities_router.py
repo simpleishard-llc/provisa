@@ -207,6 +207,82 @@ async def get_entity(request: Request, name: str) -> dict:
     }
 
 
+def _input_judge(request: Request):
+    """Whether the caller is shown the links drawn from a column: the column is served to one of
+    its acting roles, and none of them reads the column masked or its table under a row rule.
+
+    A link carries its input's value, so a mask or a row rule on the input would be undone by
+    showing it; until the link tables carry their inputs' rules (REQ-2281 GOVERNANCE), such a
+    link is withheld from the caller, never shown unmasked or outside the rule."""
+    from provisa.api.app import state
+    from provisa.security.rights import acting_claims, column_served
+
+    identity = getattr(request.state, "identity", None)
+    role_ids = [c.split(":", 1)[0] for c in acting_claims(identity)] if identity else []
+    roles = [state.roles[r] for r in role_ids if r in state.roles]
+    contexts = [state.rls_contexts[r] for r in role_ids if r in state.rls_contexts]
+    by_place = {(t["domain_id"], t["table_name"]): t for t in state.tables}
+
+    def sees(domain_id: str, table_name: str, column_name: str) -> bool:
+        table = by_place.get((domain_id, table_name))
+        if table is None:
+            return False
+        column = next((c for c in table["columns"] if c["column_name"] == column_name), None)
+        if column is None or not any(
+            column_served(role, domain_id, column, reaches=True) for role in roles
+        ):
+            return False
+        if column.get("masks"):
+            return False
+        return not any(
+            table["id"] in ctx.rules or domain_id in ctx.domain_rules for ctx in contexts
+        )
+
+    return sees
+
+
+@router.get("/{name}/references")
+async def entity_references(request: Request, name: str) -> dict:
+    """The entity's references the caller may see, grouped by domain, table and column, each a
+    link with its score; references in domains the caller cannot read are a count, unless the
+    entity's disclosure hides even that."""
+    from provisa.api import _entity_tables
+    from provisa.entities.references import references
+
+    _require_reader(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        entity = await store.get_entity(c, name)
+        if entity is None:
+            raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
+        columns = await store.declared_columns(c, name)
+    links = await _entity_tables.entity_links(name, sorted({col["domain_id"] for col in columns}))
+    seen = references(
+        links,
+        reads_domain=lambda d: allowed is None or d in allowed,
+        sees_column=_input_judge(request),
+        disclosure=entity["disclosure"],
+    )
+    return {
+        "references": {
+            domain: {
+                table: {
+                    column: [
+                        {"raw_value": link.raw_value, "hub_key": link.hub_key, "score": link.score}
+                        for link in found
+                    ]
+                    for column, found in by_column.items()
+                }
+                for table, by_column in by_table.items()
+            }
+            for domain, by_table in seen.grouped.items()
+        },
+        "hidden_count": seen.hidden_count,
+    }
+
+
 @router.post("")
 async def create_entity(request: Request) -> dict:
     _require_steward(request)

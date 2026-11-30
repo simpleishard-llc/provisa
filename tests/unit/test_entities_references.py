@@ -18,7 +18,7 @@ CRM = Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0)
 BILLING = Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0)
 
 
-def _sees_all(_t: str, _c: str) -> bool:
+def _sees_all(_d: str, _t: str, _c: str) -> bool:
     return True
 
 
@@ -48,7 +48,7 @@ def test_a_link_from_a_column_the_reader_cannot_see_is_not_shown():
     seen = references(
         [CRM, BILLING],
         reads_domain=lambda _d: True,
-        sees_column=lambda t, _c: t != "accounts",
+        sees_column=lambda _d, t, _c: t != "accounts",
         disclosure="count",
     )
     assert seen.grouped == {"crm": {"customers": {"email": [CRM]}}}
@@ -61,3 +61,14 @@ def test_a_reader_of_every_domain_sees_every_reference_grouped():
     )
     assert set(seen.grouped) == {"crm", "billing"}
     assert seen.hidden_count == 0
+
+
+def test_a_column_is_judged_in_its_own_domain():
+    # Two domains may each hold a table of one name: the column is the domain's.
+    seen = references(
+        [CRM, Link("billing", "customers", "email", "bob@x.com", "k1", 1.0)],
+        reads_domain=lambda _d: True,
+        sees_column=lambda d, _t, _c: d == "crm",
+        disclosure="count",
+    )
+    assert set(seen.grouped) == {"crm"}

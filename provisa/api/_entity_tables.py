@@ -31,6 +31,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanB
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.plans import TaggedColumn
+    from provisa.entities.references import Link
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,11 @@ def entity_store(state: Any, reason: str) -> EntityStore:
 
 
 async def register_entity_tables(
-    conn: "Connection", tables: list[dict], relationships: list[dict], naming_rules: list[dict]
+    conn: "Connection",
+    tables: list[dict],
+    relationships: list[dict],
+    naming_rules: list[dict],
+    role_ids: list[str],
 ) -> None:
     """Add each built hub and link table to ``tables``, and each relationship the entity tags
     generate to ``relationships``; publish them for the replica routes."""
@@ -77,6 +82,7 @@ async def register_entity_tables(
         declared,
         registered=relationships,
         naming_rules=naming_rules,
+        role_ids=role_ids,
         built=lambda t: t.id in built,
     )
     tables.extend(rows)
@@ -148,3 +154,11 @@ async def refresh_entities(names: "set[str] | None" = None) -> bool:
         return False
     await _rebuild_schemas(cause="entity refresh built a table")
     return True
+
+
+async def entity_links(name: str, domains: list[str]) -> "list[Link]":
+    """Every built link of entity ``name`` in the link tables of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_links
+
+    return await read_links(entity_store(state, f"references of {name}"), name, domains)

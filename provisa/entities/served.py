@@ -72,12 +72,12 @@ def is_entity_table_id(table_id: int) -> bool:
     return table_id <= -_HUB_ID_BASE
 
 
-def _column(name: str, kind: str, *, key: bool) -> dict[str, Any]:
+def _column(name: str, kind: str, *, key: bool, visible_to: list[str]) -> dict[str, Any]:
     """A served column, in the shape a registered table's column takes (``fetch_tables``)."""
     return {
         "column_name": name,
         "data_type": _REGISTERED_TYPE[kind],
-        "visible_to": [],
+        "visible_to": list(visible_to),
         "masks": [],
         "alias": None,
         "description": None,
@@ -117,8 +117,10 @@ class ServedTable:
     key: str | None
     description: str
 
-    def row(self) -> dict[str, Any]:
-        """The table in the shape a registered table's row takes (``fetch_tables``)."""
+    def row(self, role_ids: list[str]) -> dict[str, Any]:
+        """The table in the shape a registered table's row takes (``fetch_tables``). Each column
+        is granted to every role of ``role_ids``: who reads it is who reaches its domain, as for
+        any domain-scoped column (``rights.column_served``)."""
         return {
             "id": self.id,
             "source_id": DERIVED_SOURCE_ID,
@@ -167,7 +169,9 @@ class ServedTable:
             "mv_refresh_interval": None,
             "mv_allowed_lateness": None,
             "write_grants": [],
-            "columns": [_column(n, k, key=n == self.key) for n, k in self.columns],
+            "columns": [
+                _column(n, k, key=n == self.key, visible_to=role_ids) for n, k in self.columns
+            ],
         }
 
 
@@ -225,6 +229,7 @@ def build_rows(
     *,
     registered: Iterable[dict],
     naming_rules: list[dict],
+    role_ids: list[str],
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub, each built link
@@ -264,7 +269,7 @@ def build_rows(
                 )
             )
     tables = [*served_hubs.values(), *served_links.values()]
-    return [t.row() for t in tables], rels
+    return [t.row(role_ids) for t in tables], rels
 
 
 # -- the tables each org environment serves, as the last schema build published them -------------

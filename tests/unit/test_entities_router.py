@@ -249,3 +249,101 @@ async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
     with pytest.raises(ApiError) as missing:
         await entities_router.refresh_entity(_request("entity_steward"), "nobody")  # type: ignore[arg-type]
     assert missing.value.status_code == 404
+
+
+def _served_tables(ids: dict, *, mask_on: str | None = None) -> list[dict]:
+    def column(table: str) -> dict:
+        return {
+            "column_name": "email",
+            "visible_to": ["entity_steward", "entity_reader", "outsider"],
+            "masks": [{"mask": "redact"}] if table == mask_on else [],
+            "scope": "domain",
+        }
+
+    return [
+        {
+            "id": ids["customers"],
+            "domain_id": "crm",
+            "table_name": "customers",
+            "columns": [column("customers")],
+        },
+        {
+            "id": ids["accounts"],
+            "domain_id": "billing",
+            "table_name": "accounts",
+            "columns": [column("accounts")],
+        },
+    ]
+
+
+def _links():
+    from provisa.entities.references import Link
+
+    return [
+        Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0),
+        Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0),
+    ]
+
+
+async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_other(
+    plane, monkeypatch
+):
+    from provisa.api import _entity_tables
+
+    term_id, ids = plane
+    await _create(term_id)
+    asked: list[object] = []
+
+    async def links(name, domains):
+        asked.append((name, domains))
+        return _links()
+
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
+    monkeypatch.setattr(appmod.state, "rls_contexts", {}, raising=False)
+    out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert asked == [("party", ["billing", "crm"])]
+    assert out["references"] == {
+        "crm": {"customers": {"email": [{"raw_value": "Bob@X.com", "hub_key": "k1", "score": 1.0}]}}
+    }
+    assert out["hidden_count"] == 1
+
+
+async def test_a_masked_input_column_withholds_its_links(plane, monkeypatch):
+    from provisa.api import _entity_tables
+
+    term_id, ids = plane
+    await _create(term_id)
+
+    async def links(name, domains):
+        return _links()
+
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(
+        appmod.state, "tables", _served_tables(ids, mask_on="customers"), raising=False
+    )
+    monkeypatch.setattr(appmod.state, "rls_contexts", {}, raising=False)
+    out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert out["references"] == {}
+
+
+async def test_a_row_rule_on_an_input_table_withholds_its_links(plane, monkeypatch):
+    from provisa.api import _entity_tables
+    from provisa.compiler.rls import RLSContext
+
+    term_id, ids = plane
+    await _create(term_id)
+
+    async def links(name, domains):
+        return _links()
+
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
+    monkeypatch.setattr(
+        appmod.state,
+        "rls_contexts",
+        {"entity_steward": RLSContext(rules={ids["customers"]: "id > 0"})},
+        raising=False,
+    )
+    out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert out["references"] == {}

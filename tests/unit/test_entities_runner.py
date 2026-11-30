@@ -241,3 +241,21 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
     assert all(s.lstrip().upper().startswith("SELECT") for s in runtime.executed)
     assert store.ref(link_table("crm")).startswith('mat_store."store"."')
     assert LINK_TABLE in store.ref(link_table("crm"))
+
+
+def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
+    from provisa.entities.runner import read_links
+    from provisa.federation.materialize_broker import get_broker
+
+    runtime = FakeRuntime(con)
+    for store in (
+        _engine_store(runtime),
+        BrokerStore(runtime, get_broker(str(tmp_path / "s.duckdb")), reason="test"),
+    ):
+        _run(_plan(), store, ScanBook(), Signals())
+        links = asyncio.run(read_links(store, "party", ["billing", "crm"]))
+        assert sorted((link.domain_id, link.table_name, link.raw_value) for link in links) == [
+            ("billing", "accounts", "bob@x.com"),
+            ("crm", "customers", "Bob@X.com"),
+        ]
+        assert {link.score for link in links} == {1.0}

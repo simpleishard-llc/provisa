@@ -49,19 +49,19 @@ def references(
     links: Iterable[Link],
     *,
     reads_domain: Callable[[str], bool],
-    sees_column: Callable[[str, str], bool],
+    sees_column: Callable[[str, str, str], bool],
     disclosure: str,
 ) -> References:
     """The references of ``links`` a reader sees. ``reads_domain(domain)`` is whether the reader
-    reads that domain's link table; ``sees_column(table, column)`` whether the reader sees the
-    column a link is drawn from (its column visibility)."""
+    reads that domain's link table; ``sees_column(domain, table, column)`` whether the reader sees
+    the column a link is drawn from (its column visibility)."""
     grouped: dict[str, dict[str, dict[str, list[Link]]]] = {}
     hidden = 0
     for link in links:
         if not reads_domain(link.domain_id):
             hidden += 1
             continue
-        if not sees_column(link.table_name, link.column_name):
+        if not sees_column(link.domain_id, link.table_name, link.column_name):
             continue
         by_table = grouped.setdefault(link.domain_id, {})
         by_table.setdefault(link.table_name, {}).setdefault(link.column_name, []).append(link)
