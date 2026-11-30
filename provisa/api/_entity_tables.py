@@ -22,6 +22,7 @@ built, refreshed on the serving engine, and the schema rebuilt when a refresh fi
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -37,6 +38,9 @@ log = logging.getLogger(__name__)
 
 #: Each org environment's refresh record, by (org, env).
 _BOOKS: dict[tuple[str, str], ScanBook] = {}
+#: One refresh of an entity at a time in this process, by (org, env, entity): two would interleave
+#: their link and hub statements (a tag change's refresh and a steward's, say).
+_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
 
 
 def _bound() -> tuple[str, str]:
@@ -139,13 +143,14 @@ async def refresh_entities(names: "set[str] | None" = None) -> bool:
         if names is not None and plan.entity.name not in names:
             continue
         writer = entity_store(state, plan.entity.name)
-        await refresh_plan(
-            plan,
-            writer,
-            book=book,
-            now=now,
-            signals=lambda d, tagged: _signal(state, d, tagged),
-        )
+        async with _LOCKS.setdefault((*_bound(), plan.entity.name), asyncio.Lock()):
+            await refresh_plan(
+                plan,
+                writer,
+                book=book,
+                now=now,
+                signals=lambda d, tagged: _signal(state, d, tagged),
+            )
     from provisa.entities import served
 
     async with state.model_db.acquire() as conn:

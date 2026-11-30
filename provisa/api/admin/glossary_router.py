@@ -426,8 +426,6 @@ async def create_abstract_term(request: Request) -> dict:
             )
         except glossary_repo.TermNameTaken as exc:  # REQ-1591
             raise _name_taken(exc) from exc
-        except glossary_repo.TermIsEntity as exc:  # REQ-2281
-            raise ApiError(409, exc.code, str(exc), term=exc.term, entity=exc.entity) from exc
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     await _notify(org_id, "ontology term created")
@@ -498,6 +496,8 @@ async def update_term(request: Request, term_id: int) -> dict:
             ) from exc
         except glossary_repo.TermNameTaken as exc:  # REQ-1591
             raise _name_taken(exc) from exc
+        except glossary_repo.TermIsEntity as exc:  # REQ-2281
+            raise ApiError(409, exc.code, str(exc), term=exc.term, entity=exc.entity) from exc
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     if not found:

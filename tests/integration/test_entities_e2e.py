@@ -1,0 +1,290 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281's scenario, on one real server with auth enforced.
+
+An Entities steward creates entity ``party``; two domains each tag an email column
+``entity:party``, whose values are ``Bob@X.com`` and ``bob@x.com``. When the party hub is built:
+
+* the hub holds one party with a stable key;
+* each domain's own link table maps its row to that key with score 1;
+* a query reaches both sources through the hub with no registered relationship, by a role that
+  may relate tables only along relationships;
+* a role that can read only the first domain sees one reference and a count of one more;
+* a link a steward excluded is shown to nobody after the next refresh.
+
+Lands on the TEST instance only: one real server over a database the harness creates."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+
+import bcrypt
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_PASSWORD = "correct horse"
+_READS = ["query_development", "full_results"]
+_ROLES = ["org_admin", "crm_reader", "joiner"]
+
+
+def _table(domain: str, table: str) -> dict:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": domain,
+        "schema": "public",
+        "table": table,
+        "columns": [
+            {"name": "id", "data_type": "integer", "visible_to": _ROLES, "is_primary_key": True},
+            {"name": "email", "data_type": "varchar", "visible_to": _ROLES},
+        ],
+    }
+
+
+def _user(name: str, roles: list[str]) -> dict:
+    hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
+    return {"username": name, "password_hash": hashed, "roles": roles}
+
+
+def _model() -> dict:
+    return {
+        "auth": {
+            "provider": "simple",
+            "allow_simple_auth": True,
+            "jwt_secret": "entities-scenario-test-signing-key",
+            "default_role": "crm_reader",
+            "simple": {
+                "users": [
+                    _user("steward", ["org_admin"]),
+                    _user("carla", ["crm_reader"]),
+                    _user("jo", ["joiner"]),
+                ]
+            },
+        },
+        "domains": [
+            {"id": "crm", "description": "customers"},
+            {"id": "billing", "description": "accounts"},
+        ],
+        "tables": [_table("crm", "customers"), _table("billing", "accounts")],
+        "roles": [
+            {
+                "description": "Reads the crm domain and the Entities domain.",
+                "id": "crm_reader",
+                "capabilities": [*_READS, "glossary_read"],
+                "domain_access": ["crm", "entities"],
+            },
+            {
+                "description": "Reads every domain; relates tables only along relationships.",
+                "id": "joiner",
+                "capabilities": _READS,
+                "domain_access": ["*"],
+            },
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def server():
+    boot = WorkerBoot(
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        extra_config=_model(),
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    boot.create_database()
+    own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with own.connect() as conn:
+        conn.execute(sa.text("CREATE TABLE public.customers (id integer PRIMARY KEY, email text)"))
+        conn.execute(sa.text("INSERT INTO public.customers VALUES (1, 'Bob@X.com')"))
+        conn.execute(sa.text("CREATE TABLE public.accounts (id integer PRIMARY KEY, email text)"))
+        conn.execute(sa.text("INSERT INTO public.accounts VALUES (10, 'bob@x.com')"))
+    own.dispose()
+    try:
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+def _login(boot, user: str) -> str:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/auth/login",
+        data=json.dumps({"username": user, "password": _PASSWORD}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read())["access_token"]
+
+
+def _call(boot, user: str, role: str, method: str, path: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {_login(boot, user)}",
+            "X-Provisa-Role": role,
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+
+
+def _steward(boot, method: str, path: str, body: dict | None = None) -> dict:
+    return _call(boot, "steward", "org_admin", method, path, body)
+
+
+def _admin_graphql(boot, query: str) -> dict:
+    out = _steward(boot, "POST", "/admin/graphql", {"query": query})
+    assert "errors" not in out, out
+    return out["data"]
+
+
+def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
+    return _call(boot, user, role, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
+
+
+@pytest.fixture(scope="module")
+def party(server):
+    """Entity party, created by the Entities steward, fed by both domains' email columns, and
+    built by a refresh."""
+    term = _steward(
+        server,
+        "POST",
+        "/admin/glossary/terms",
+        {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]},
+    )
+    created = _steward(
+        server, "POST", "/admin/entities", {"term_id": term["id"], "rules": ["trim", "lowercase"]}
+    )
+    assert created == {"name": "party"}
+    tables = {
+        t["tableName"]: t["id"]
+        for t in _admin_graphql(server, "{ tables { id tableName } }")["tables"]
+    }
+    for table in ("customers", "accounts"):
+        assignment = (
+            f'{{tagId: "entity:party", objectType: "column", tableId: {tables[table]}, '
+            'columnName: "email"}'
+        )
+        tagged = _admin_graphql(
+            server, f"mutation {{ assignTag(input: {assignment}) {{ success message }} }}"
+        )["assignTag"]
+        assert tagged["success"], tagged["message"]
+    refreshed = _steward(server, "POST", "/admin/entities/party/refresh")
+    assert refreshed["scan"]["state"] == "built", refreshed
+    return server
+
+
+def _hub(boot) -> list[dict]:
+    return _sql(
+        boot,
+        "steward",
+        "org_admin",
+        "SELECT hub_key, canonical_value, retired FROM entities.party ORDER BY hub_key",
+    )
+
+
+def _link_rows(boot, domain: str) -> list[dict]:
+    return _sql(
+        boot,
+        "steward",
+        "org_admin",
+        f"SELECT source_table, raw_value, hub_key, score FROM {domain}.entity_links "
+        "WHERE entity = 'party' ORDER BY raw_value",
+    )
+
+
+def test_the_hub_holds_one_party_with_a_stable_key(party):
+    hub = _hub(party)
+    assert len(hub) == 1, hub
+    assert hub[0]["canonical_value"] == "bob@x.com"
+    assert hub[0]["retired"] is False
+    _steward(party, "POST", "/admin/entities/party/refresh")
+    assert _hub(party)[0]["hub_key"] == hub[0]["hub_key"]
+
+
+def test_each_domains_link_table_maps_its_row_to_that_key_with_score_one(party):
+    key = _hub(party)[0]["hub_key"]
+    assert [
+        (r["source_table"], r["raw_value"], r["hub_key"], r["score"])
+        for r in _link_rows(party, "crm")
+    ] == [("customers", "Bob@X.com", key, 1.0)]
+    assert [
+        (r["source_table"], r["raw_value"], r["hub_key"], r["score"])
+        for r in _link_rows(party, "billing")
+    ] == [("accounts", "bob@x.com", key, 1.0)]
+
+
+def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relationship(party):
+    registered = _admin_graphql(party, "{ relationships { id } }")["relationships"]
+    assert registered == [], registered
+    rows = _sql(
+        party,
+        "jo",
+        "joiner",
+        "SELECT c.id AS customer, a.id AS account "
+        "FROM crm.customers c "
+        "JOIN crm.entity_links lc ON lc.raw_value = c.email AND lc.source_ref = 'customers.email' "
+        "JOIN entities.party h ON h.hub_key = lc.hub_key "
+        "JOIN billing.entity_links lb ON lb.hub_key = h.hub_key "
+        "AND lb.source_ref = 'accounts.email' "
+        "JOIN billing.accounts a ON a.email = lb.raw_value",
+    )
+    assert [(r["customer"], r["account"]) for r in rows] == [(1, 10)]
+
+
+def test_a_reader_of_one_domain_sees_one_reference_and_a_count_of_one_more(party):
+    seen = _call(party, "carla", "crm_reader", "GET", "/admin/entities/party/references")
+    assert list(seen["references"]) == ["crm"], seen
+    [link] = seen["references"]["crm"]["customers"]["email"]
+    assert (link["raw_value"], link["score"]) == ("Bob@X.com", 1.0)
+    assert seen["hidden_count"] == 1
+
+
+def test_an_excluded_link_is_shown_to_nobody_after_the_next_refresh(party):
+    key = _hub(party)[0]["hub_key"]
+    _steward(
+        party,
+        "POST",
+        "/admin/entities/party/exclusions",
+        {
+            "hub_key": key,
+            "domain_id": "billing",
+            "table_name": "accounts",
+            "column_name": "email",
+            "raw_value": "bob@x.com",
+            "reason": "another Bob",
+        },
+    )
+    _steward(party, "POST", "/admin/entities/party/refresh")
+    assert _link_rows(party, "billing") == []
+    seen = _steward(party, "GET", "/admin/entities/party/references")
+    assert list(seen["references"]) == ["crm"], seen
+    assert seen["hidden_count"] == 0
+    seen = _call(party, "carla", "crm_reader", "GET", "/admin/entities/party/references")
+    assert seen["hidden_count"] == 0
