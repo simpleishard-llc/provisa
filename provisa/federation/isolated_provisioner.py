@@ -49,6 +49,17 @@ _DOCKER_BASE = "http://docker/v1.43"
 # pod"), in seconds. It is the bound a dedicated coordinator gets to become ready.
 ENGINE_COLD_RECOVERY_TARGET_SECONDS = 300
 
+# REQ-1459: the published engine recovery target WITH the Pro HA add-on ("about 30 seconds ... repoint
+# to a running standby coordinator"), in seconds. It is the bound a failover gets for the standby to
+# answer; the standby is already running, so this covers the dial and readiness check, not a start.
+ENGINE_STANDBY_RECOVERY_TARGET_SECONDS = 30
+
+# REQ-1459: which coordinator serves an add-on org after a failover, when it is NOT its primary. A
+# coordinator holds no data and its catalogs are reissued from the org's config, so the repoint is
+# the whole failover. Per process: REQ-1451 gives each org one writing control plane, and that plane
+# is the one that dials the org's engine.
+_repointed: dict[str, tuple[str, int]] = {}
+
 
 def engine_ready_timeout() -> float:
     return float(
@@ -135,10 +146,25 @@ def provisioning_available() -> bool:
 
 
 def container_name(org_id: str) -> str:
-    """The dedicated coordinator's container name — the same string the org's terminal dials."""
-    from provisa.federation.engine import isolated_engine_endpoint
+    """The dedicated coordinator's container name — the same string the org's terminal dials until a
+    failover repoints it to the standby (REQ-1459)."""
+    from provisa.federation.engine import isolated_primary_endpoint
 
-    return isolated_engine_endpoint(org_id)[0]
+    return isolated_primary_endpoint(org_id)[0]
+
+
+def standby_container_name(org_id: str) -> str:
+    """REQ-1459: the Pro HA add-on's standby coordinator, beside the primary on the same network."""
+    return f"{container_name(org_id)}-standby"
+
+
+def repointed_endpoint(org_id: str) -> tuple[str, int] | None:
+    """The coordinator a failover repointed ``org_id`` to, or None while its primary serves."""
+    return _repointed.get(org_id)
+
+
+def reset_repoints_for_tests() -> None:
+    _repointed.clear()
 
 
 def _memory_bytes(spec: str) -> int:
@@ -241,7 +267,9 @@ async def _wait_until_ready(host: str, port: int, timeout: float) -> None:
     )
 
 
-async def provision_isolated_engine(org_id: str, wait: bool = True, size: Any = None) -> dict:
+async def provision_isolated_engine(
+    org_id: str, wait: bool = True, size: Any = None, standby: bool = False
+) -> dict:
     """Create and start the org's dedicated coordinator, and (by default) wait until it answers.
 
     Idempotent: an existing container is started if stopped and left alone if already running, so
@@ -256,12 +284,15 @@ async def provision_isolated_engine(org_id: str, wait: bool = True, size: Any = 
     ``None`` is the deployment that does not size engines by plan — a self-hosted install, or an
     org an operator placed on the isolated lane without a plan that sells one. Those use
     PROVISA_ISOLATED_ENGINE_MEMORY, which is what every org used before sizes existed.
+
+    ``standby`` is the Pro HA add-on (REQ-1459): a second coordinator built identically and kept
+    running beside the primary, so a failover is a repoint (:func:`recover_isolated_engine`) rather
+    than a cold start. It is pinned, never scaled to zero: a standby that has to start is not one.
     """
-    from provisa.federation.engine import isolated_engine_endpoint
+    from provisa.federation.engine import isolated_primary_endpoint
 
     settings = provisioner_settings()
-    host, port = isolated_engine_endpoint(org_id)
-    name = host
+    host, port = isolated_primary_endpoint(org_id)
     memory_bytes = (
         size.pod_memory_gib * 1024**3 if size is not None else _memory_bytes(settings["memory"])
     )
@@ -273,43 +304,109 @@ async def provision_isolated_engine(org_id: str, wait: bool = True, size: Any = 
     }
     if size is not None:
         host_config["NanoCpus"] = int(float(size.pod_cpu) * 1_000_000_000)
+    coordinators = [(host, "isolated-federation-engine")]
+    if standby:
+        coordinators.append((standby_container_name(org_id), "isolated-federation-engine-standby"))
     async with _client(settings["socket"]) as client:
-        info = await _inspect(client, name)
-        if info is None:
-            body = {
-                "Image": settings["image"],
-                "Hostname": name,
-                "Labels": {
-                    "dev.provisa.role": "isolated-federation-engine",
-                    "dev.provisa.org": org_id,
-                },
-                "ExposedPorts": {f"{port}/tcp": {}},
-                "HostConfig": host_config,
-                "NetworkingConfig": {"EndpointsConfig": {settings["network"]: {"Aliases": [name]}}},
-            }
-            created = await client.post("/containers/create", params={"name": name}, json=body)
-            if created.status_code == 404:
-                raise IsolatedProvisioningError(
-                    f"image {settings['image']!r} is not present on the node and this process does "
-                    "not pull images; pre-pull it and retry"
-                )
-            created.raise_for_status()
-            cid = created.json()["Id"]
-            archive = await client.put(
-                f"/containers/{cid}/archive",
-                params={"path": "/etc/trino"},
-                content=_config_archive(port, budget_gb),
-                headers={"Content-Type": "application/x-tar"},
+        for name, role in coordinators:
+            await _ensure_coordinator(
+                client, name, role, org_id, port, settings, host_config, budget_gb
             )
-            archive.raise_for_status()
-            log.info("created dedicated federation engine %s for org %s", name, org_id)
-        started = await client.post(f"/containers/{name}/start")
-        # 304 = already running, which is the idempotent case, not an error.
-        if started.status_code != 304:
-            started.raise_for_status()
     if wait:
-        await _wait_until_ready(host, port, engine_ready_timeout())
-    return {"container": name, "host": host, "port": port}
+        for name, _role in coordinators:
+            await _wait_until_ready(name, port, engine_ready_timeout())
+    return {
+        "container": host,
+        "host": host,
+        "port": port,
+        "standby": standby_container_name(org_id) if standby else None,
+    }
+
+
+async def _ensure_coordinator(
+    client: httpx.AsyncClient,
+    name: str,
+    role: str,
+    org_id: str,
+    port: int,
+    settings: dict[str, str],
+    host_config: dict[str, Any],
+    budget_gb: int,
+) -> None:
+    """Create the coordinator container ``name`` if absent, then start it (idempotent)."""
+    info = await _inspect(client, name)
+    if info is None:
+        body = {
+            "Image": settings["image"],
+            "Hostname": name,
+            "Labels": {"dev.provisa.role": role, "dev.provisa.org": org_id},
+            "ExposedPorts": {f"{port}/tcp": {}},
+            "HostConfig": host_config,
+            "NetworkingConfig": {"EndpointsConfig": {settings["network"]: {"Aliases": [name]}}},
+        }
+        created = await client.post("/containers/create", params={"name": name}, json=body)
+        if created.status_code == 404:
+            raise IsolatedProvisioningError(
+                f"image {settings['image']!r} is not present on the node and this process does "
+                "not pull images; pre-pull it and retry"
+            )
+        created.raise_for_status()
+        cid = created.json()["Id"]
+        archive = await client.put(
+            f"/containers/{cid}/archive",
+            params={"path": "/etc/trino"},
+            content=_config_archive(port, budget_gb),
+            headers={"Content-Type": "application/x-tar"},
+        )
+        archive.raise_for_status()
+        log.info("created dedicated federation engine %s (%s) for org %s", name, role, org_id)
+    await _start(client, name)
+
+
+async def _start(client: httpx.AsyncClient, name: str) -> None:
+    started = await client.post(f"/containers/{name}/start")
+    # 304 = already running, which is the idempotent case, not an error.
+    if started.status_code != 304:
+        started.raise_for_status()
+
+
+async def recover_isolated_engine(
+    org_id: str, *, standby: bool, size: Any = None
+) -> tuple[str, int]:
+    """Bring ``org_id``'s engine back after its serving coordinator died; returns what to dial.
+
+    REQ-1459. With the Pro HA add-on (``standby``) the OTHER coordinator of the pair is already
+    running, so recovery is a repoint: it must answer within
+    :data:`ENGINE_STANDBY_RECOVERY_TARGET_SECONDS`, the org's address is repointed to it, and the
+    dead one is started again to be the next failover's standby. A pair whose other half does not
+    answer in that bound raises naming the bound — nothing is repointed at a coordinator that is not
+    serving. Without the add-on recovery is the cold path: the dead coordinator is started again
+    and given :data:`ENGINE_COLD_RECOVERY_TARGET_SECONDS` to become ready.
+
+    In-flight queries on the dead coordinator are lost either way; the client retries (REQ-1459).
+    """
+    from provisa.federation.engine import isolated_engine_endpoint, isolated_primary_endpoint
+
+    primary = isolated_primary_endpoint(org_id)
+    if not standby:
+        await provision_isolated_engine(org_id, size=size)
+        return primary
+    port = primary[1]
+    standby_endpoint = (standby_container_name(org_id), port)
+    dead = isolated_engine_endpoint(org_id)
+    target = standby_endpoint if dead == primary else primary
+    await _wait_until_ready(target[0], port, ENGINE_STANDBY_RECOVERY_TARGET_SECONDS)
+    if target == primary:
+        _repointed.pop(org_id)
+    else:
+        _repointed[org_id] = target
+    log.warning(
+        "federation engine for org %s failed over from %s to %s", org_id, dead[0], target[0]
+    )
+    settings = provisioner_settings()
+    async with _client(settings["socket"]) as client:
+        await _start(client, dead[0])
+    return target
 
 
 async def deprovision_isolated_engine(org_id: str) -> dict:
@@ -320,7 +417,14 @@ async def deprovision_isolated_engine(org_id: str) -> dict:
     """
     settings = provisioner_settings()
     name = container_name(org_id)
+    _repointed.pop(org_id, None)  # REQ-1459: an org that never failed over has no repoint to drop
     async with _client(settings["socket"]) as client:
+        # REQ-1459: the add-on's standby goes with the primary; an org without it has none (404).
+        standby = await client.delete(
+            f"/containers/{standby_container_name(org_id)}", params={"force": "true", "v": "true"}
+        )
+        if standby.status_code != 404:
+            standby.raise_for_status()
         removed = await client.delete(f"/containers/{name}", params={"force": "true", "v": "true"})
         if removed.status_code == 404:
             return {"container": name, "state": "absent"}

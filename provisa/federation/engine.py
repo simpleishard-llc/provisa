@@ -2029,12 +2029,25 @@ def isolated_engine_endpoint(org_id: str) -> tuple[str, int]:  # REQ-1043/REQ-10
     stable name to template. The org's own shard (``k8s.isolated_shard``) is the one to ask about,
     and the wake that precedes every dial is what recorded its address (REQ-1510).
     """
-    import os
-
     from provisa.federation import k8s_provisioner as k8s
 
     if k8s.provisioning_available():
         return k8s.shard_endpoint(k8s.isolated_shard(org_id))
+
+    # REQ-1459: an org with the Pro HA add-on whose primary coordinator died is answered by its
+    # warm standby; the failover recorded which of the two serves now.
+    from provisa.federation.isolated_provisioner import repointed_endpoint
+
+    repointed = repointed_endpoint(org_id)
+    if repointed is not None:
+        return repointed
+    return isolated_primary_endpoint(org_id)
+
+
+def isolated_primary_endpoint(org_id: str) -> tuple[str, int]:  # REQ-1416/REQ-1459
+    """The templated address of an isolated org's PRIMARY coordinator — the container the
+    provisioner creates under that name, whichever coordinator currently serves the org."""
+    import os
 
     template = os.environ.get("PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE")
     if not template:
