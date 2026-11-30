@@ -687,6 +687,7 @@ export function JsonApiPage() {
               <Button
                 variant="default"
                 size="xs"
+                justify="space-between"
                 onClick={() => setFieldsOpen((o) => !o)}
                 aria-expanded={fieldsOpen}
                 rightSection={
@@ -728,6 +729,7 @@ export function JsonApiPage() {
                 <Button
                   variant="default"
                   size="xs"
+                  justify="space-between"
                   onClick={() => setIncludeOpen((o) => !o)}
                   aria-expanded={includeOpen}
                   rightSection={
