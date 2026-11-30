@@ -687,6 +687,21 @@ def store_counts(org_id: str) -> dict[str, dict[str, int]]:
     return out
 
 
+def adopted_rows(
+    rows: list[dict], renamed: dict[tuple[str, str, str], tuple[str, str, str]]
+) -> list[dict]:
+    """A seed's replica records (``rows``, by the bundle build's names), each naming the table it
+    is the replica of on this node: ``renamed`` (demo_templates.seed_identities) gives the tables
+    the node's stores name otherwise; every other table, a built-in one included, is named alike."""
+    out = []
+    for row in rows:
+        source_id, schema_name, table_name = renamed.get(_key(row), _key(row))
+        out.append(
+            {**row, "source_id": source_id, "schema_name": schema_name, "table_name": table_name}
+        )
+    return out
+
+
 async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     """Land the template's replicas from the demo's seed, when its bundle carries one: copied into
     the template's store, and recorded as built for it, over anything recorded before. Run within
@@ -694,8 +709,10 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     wired, so convergence finds them built and asks for no build -- a build would read a source
     the deployment does not run. Whether there was a seed."""
     from provisa.api import demo_region_seed
+    from provisa.api.demo_templates import seed_identities
     from provisa.federation import replica_state
     from provisa.federation.materialize_broker import copy_schema
+    from provisa.federation.replica_address import replica_table_name
 
     if demo_region_seed.regional():
         return await demo_region_seed.adopt_seed(template_org, demo_directory)
@@ -704,14 +721,18 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     if not record.exists():
         return False
     seed = json.loads(record.read_text())
+    renamed = seed_identities(template_org)
     await asyncio.to_thread(
         copy_schema,
         str(store),
         seed["schema"],
         _store_path(template_org),
         _replicas_schema(template_org),
+        renamed={
+            replica_table_name(*was): replica_table_name(*now) for was, now in renamed.items()
+        },
     )
-    rows = seed["replicas"]
+    rows = adopted_rows(seed["replicas"], renamed)
     keys = [_key(row) for row in rows]
     defined = await _bound_definitions(template_org, keys, template_org)
     adopted = _as_built(rows, template_org, defined, datetime.now(UTC))

@@ -377,29 +377,56 @@ def _with_directory(node: Any, directory: str) -> Any:
 def template_seed(org_id: str) -> Any:  # a ProvisaConfig
     """The configuration template org ``org_id`` is rebuilt from: its demo's config.yaml, with the
     demo's directory written in."""
-    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+    from provisa.core.demo_bundles import store_namespaces, stores_env
 
     demo = demo_of_template(org_id)
-    raw = _with_directory(
-        read_config_with_includes(demo.directory / "config.yaml"), str(demo.directory)
-    )
     if bundled_demos():
         # The demo's own stores, where the node runs them (its sources are read live there), and
         # the names of their data in the node's shared stores.
-        from provisa.core.demo_bundles import stores_env
+        return _demo_config(org_id, demo.directory, stores_env(demo.directory))
+    # Served from its directory, the demo runs its stores as its own: its data has the names its
+    # configuration gives it, with no suffix.
+    return _demo_config(org_id, demo.directory, store_namespaces(demo.directory))
 
-        raw = _with_stores(raw, stores_env(demo.directory))
-    else:
-        # Served from its directory, the demo runs its stores as its own: its data has the names
-        # its configuration gives it, with no suffix.
-        from provisa.core.demo_bundles import store_namespaces
 
-        raw = _with_stores(raw, store_namespaces(demo.directory))
+def _demo_config(org_id: str, directory: Path, stores: dict[str, str]) -> Any:
+    """The demo's configuration at ``directory`` for the template org ``org_id``, its stores'
+    ``${env:NAME}`` references taken from ``stores``."""
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_secrets import resolving
 
+    raw = _with_stores(
+        _with_directory(read_config_with_includes(directory / "config.yaml"), str(directory)),
+        stores,
+    )
     # REQ-2095: the secrets it names, from its own secrets.yaml, wherever it is parsed.
-    with resolving(demo.directory, org_id):
+    with resolving(directory, org_id):
         return parse_config_dict(raw)
+
+
+def seed_identities(org_id: str) -> dict[tuple[str, str, str], tuple[str, str, str]]:
+    """The template org ``org_id``'s tables whose identity ``(source_id, schema_name, table_name)``
+    its node's stores rename, as the bundle build named each -- the demo running its stores as its
+    own, its data with no suffix (``store_namespaces``) -- to as the node names it (its stores.env:
+    a search index's or a document database's name carries the demo version's suffix there). A
+    bundle's seed records its replicas by the build's names (REQ-2006); adopted on a node, each is
+    the replica of the node's table. Empty where the demo is served from its directory: the
+    names are the build's."""
+    from provisa.core.demo_bundles import store_namespaces, stores_env
+
+    if not bundled_demos():
+        return {}
+    directory = demo_of_template(org_id).directory
+    built = _demo_config(org_id, directory, store_namespaces(directory)).tables
+    served = _demo_config(org_id, directory, stores_env(directory)).tables
+    # The same configuration parsed twice: its tables in the same order, one for one.
+    renamed = {}
+    for b, s in zip(built, served, strict=True):
+        was = (b.source_id, b.schema_name, b.table_name)
+        now = (s.source_id, s.schema_name, s.table_name)
+        if was != now:
+            renamed[was] = now
+    return renamed
 
 
 async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -> list[str]:

@@ -1811,6 +1811,28 @@ def test_the_odbc_install_refreshes_only_microsofts_package_list():
     assert "APT_OPTS" in step["env"] and "CURL_OPTS" in step["env"]
 
 
+def test_the_suite_prepare_install_asks_again_for_a_fetch_that_times_out():
+    """Five demo walks of run 46423385171 failed at once (apt exit 100) on one gocryptfs .deb
+    security.ubuntu.com did not send ("Could not wait for server fd"): the lane's prepare step
+    installs with the retry and timeout options the mssql-odbc action's APT_OPTS carries."""
+    script = re.sub(
+        r"\\\n\s*", " ", (REPO / "scripts" / "ci" / "lanes" / "suite-prepare.sh").read_text()
+    )
+    installs = [
+        line
+        for line in script.splitlines()
+        if "apt-get" in line and " install" in line and not line.lstrip().startswith("#")
+    ]
+    assert installs, "suite-prepare.sh installs nothing with apt-get"
+    for line in installs:
+        for option in (
+            "-o Acquire::Retries=5",
+            "-o Acquire::http::Timeout=30",
+            "-o Acquire::https::Timeout=30",
+        ):
+            assert option in line, (option, line)
+
+
 def test_every_odbc_install_goes_through_the_one_action_that_refreshes_only_microsofts_list():
     """No workflow installs msodbcsql18 itself: the action is the one place that does."""
     for path in WORKFLOWS:

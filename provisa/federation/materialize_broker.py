@@ -910,12 +910,15 @@ def copy_schema(
     dst_path: str,
     dst_schema: str,
     tables: list[str] | None = None,
+    renamed: dict[str, str] | None = None,
 ) -> list[str]:
     """Copy every table of ``src_schema`` in the store ``src_path`` -- or those of ``tables`` it
     holds -- into ``dst_schema`` of the store ``dst_path``, rows and all, each replacing a table of
     its name there; the tables copied, by name (REQ-2006: a demo's replicas -- its seed, its
     template's, a sandbox's -- copied from rows already landed, never read from the demo's sources;
-    its bitemporal views' append logs likewise, REQ-1162).
+    its bitemporal views' append logs likewise, REQ-1162). ``renamed`` names the tables whose copy
+    takes another name, ``{name in src_schema: name in dst_schema}`` (a seed adopted on a node
+    whose stores suffix its data's names); every other keeps its own.
 
     Both stores are held under their own locks for the whole copy: the source READ_ONLY, so a
     template is never changed by being copied, and the target written as one operation."""
@@ -936,8 +939,10 @@ def copy_schema(
             try:
                 target.execute(f'CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}."{dst_schema}"')
                 for name in names:
+                    # Only the tables ``renamed`` names take another name; the rest keep theirs.
+                    copy = (renamed or {}).get(name, name)
                     target.execute(
-                        f'CREATE OR REPLACE TABLE {_MAT_STORE_ALIAS}."{dst_schema}"."{name}" AS '
+                        f'CREATE OR REPLACE TABLE {_MAT_STORE_ALIAS}."{dst_schema}"."{copy}" AS '
                         f'SELECT * FROM copy_source."{src_schema}"."{name}"'
                     )
             finally:
