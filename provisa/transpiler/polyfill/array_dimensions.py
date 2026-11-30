@@ -325,6 +325,7 @@ def of_dimensions(node: exp.Expr, dialect: str) -> exp.Expr | None:
 # dimensions dropped: each nested array the statement writes is given them as that flattened array.
 _READ_FLAT = frozenset(
     {
+        "array_to_string",
         "cardinality",
         "unnest",
         "explode",
@@ -661,7 +662,8 @@ FEATURE = Feature(
                     ),
                     "duckdb": Rewrite(
                         duckdb_of_dimensions,
-                        mentions=r"\b(?:cardinality|unnest|hash_array|hash_array_extended|"
+                        mentions=r"\b(?:cardinality|unnest|array_to_string|hash_array|"
+                        r"hash_array_extended|"
                         r"arraycontains|arraycontained|arrayoverlap|array_to_tsvector|setweight|"
                         r"ts_delete|jsonb_exists_any|jsonb_exists_all|jsonb?_object|array_append|"
                         r"array_prepend|array_positions?|array_remove|width_bucket|array_cat|"

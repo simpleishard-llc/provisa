@@ -15,6 +15,34 @@ inputs:
       The release's tag. By default the pushed ref's name; a leg of the release orchestrator
       passes the version it was given.
     default: ""
+  title:
+    description: >-
+      The release's title. Empty means the tag.
+    default: ""
+  notes:
+    description: >-
+      The release's body. Empty means the tag's notes page, docs/releases/<tag>.md, which must exist.
+    default: ""
+  target:
+    description: >-
+      The commit the tag is created at when it does not exist yet. Empty means the repository default.
+    default: ""
+  files:
+    description: >-
+      Whitespace-separated paths (globs expand) attached when the release is created. Empty means none.
+    default: ""
+  prerelease:
+    description: >-
+      "true" or "false" forces it, and empty marks a tag naming an alpha, beta or rc a prerelease.
+    default: ""
+  draft:
+    description: >-
+      "true" creates the release as a draft; "false" publishes it on creation.
+    default: "true"
+  fail-if-exists:
+    description: >-
+      "true" fails when the release already exists; "false" leaves an existing release as it is.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -23,29 +51,54 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
         TAG: ${{ inputs.tag || github.ref_name }}
+        TITLE: ${{ inputs.title }}
+        NOTES: ${{ inputs.notes }}
+        TARGET: ${{ inputs.target }}
+        FILES: ${{ inputs.files }}
+        PRERELEASE: ${{ inputs.prerelease }}
+        DRAFT: ${{ inputs.draft }}
+        FAIL_IF_EXISTS: ${{ inputs.fail-if-exists }}
       run: |
         set -euo pipefail
         if gh release view "$TAG" >/dev/null 2>&1; then
+          if [ "$FAIL_IF_EXISTS" = true ]; then
+            echo "::error::$TAG is already published"
+            exit 1
+          fi
           echo "Release $TAG already exists."
           exit 0
         fi
-        case "$TAG" in
-          *-alpha*|*-beta*|*-rc*) pre=--prerelease ;;
-          *) pre= ;;
-        esac
+        if [ -z "$PRERELEASE" ]; then
+          case "$TAG" in
+            *-alpha*|*-beta*|*-rc*) PRERELEASE=true ;;
+            *) PRERELEASE=false ;;
+          esac
+        fi
+        args=(--title "${TITLE:-$TAG}" --latest=false)
+        if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
+        if [ "$DRAFT" = true ]; then args+=(--draft); fi
+        if [ -n "$TARGET" ]; then args+=(--target "$TARGET"); fi
         # The body is the release's notes page, written and committed by the
         # Release: cut workflow before it made the tag. A tag with no page was not
-        # cut by it, and has no release made for it.
-        notes="docs/releases/$TAG.md"
-        if [ ! -f "$notes" ]; then
-          echo "::error::$notes is not in the tagged tree; a release is cut by the Release: cut workflow"
-          exit 1
+        # cut by it, and has no release made for it. A caller that passes notes
+        # names its own body.
+        if [ -n "$NOTES" ]; then
+          args+=(--notes "$NOTES")
+        else
+          notes="docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            echo "::error::$notes is not in the tagged tree; a release is cut by the Release: cut workflow"
+            exit 1
+          fi
+          args+=(--notes-file "$notes")
         fi
-        # Created as --draft: never published on creation. publish-release in
+        # Created as a draft by default: never published on creation. publish-release in
         # build-dmg.yml undrafts it once every installer build has succeeded.
         # Concurrent creators: exactly one POST wins; the losers get 422
         # "already_exists". That is tolerated ONLY when the release genuinely
         # exists afterward (the `gh release view` below). Any other failure —
         # bad token, network, invalid tag — leaves no release and fails loudly.
-        gh release create "$TAG" --title "$TAG" --notes-file "$notes" --draft --latest=false $pre \
+        # FILES is split on whitespace and globbed on purpose: it names the assets.
+        # shellcheck disable=SC2086
+        gh release create "$TAG" $FILES "${args[@]}" \
           || gh release view "$TAG" >/dev/null 2>&1

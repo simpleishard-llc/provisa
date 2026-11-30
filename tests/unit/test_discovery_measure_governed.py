@@ -105,7 +105,7 @@ def _pair_sql(state) -> str:
     reader = measure.governed_reader(state, "r")
     source, target = reader.column(ORDERS, "id"), reader.column(LEDGER, "id")
     assert isinstance(source, measure.Column) and isinstance(target, measure.Column)
-    return measure.join_count_sql(source, target, 500)
+    return measure.join_count_sql(source, target, 500, whole=(True, True))
 
 
 def _governed(routing) -> str:

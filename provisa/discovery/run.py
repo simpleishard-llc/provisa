@@ -447,7 +447,9 @@ def _semantics_report(tally: Tally, outcome: Outcome) -> dict[str, Any]:
 
 async def _refiner(state: Any, tables: dict[int, TableFacts]) -> Rescore | None:
     """REQ-1789: with a Jev key configured, each proposal is also scored by Jev, on what the run
-    knows of its tables and columns; Jev's score is shown beside the model's."""
+    knows of its tables and columns; Jev's score is shown beside the model's. With Key value
+    overlap chosen, the measured band pairs are asked once more with their measured overlap, and
+    that informed score decides them (amended 2026-11-30, :func:`provisa.discovery.runner.informed`)."""
     from provisa.core.org_secrets import JEV, org_ai_key_or_none
 
     jev_key = await org_ai_key_or_none(state.model_db, JEV)

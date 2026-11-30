@@ -3463,3 +3463,25 @@ def test_arm64_core_images_build_natively_with_a_bound():
     assert job["timeout-minutes"] == 60
     uses = [s.get("uses") or "" for s in job["steps"]]
     assert not any(u.startswith("docker/setup-qemu-action") for u in uses), uses
+
+
+def test_ensure_release_defaults_keep_every_existing_callers_behaviour():
+    # No input given: a draft, tagged-name title, the tag's notes page, no target or assets,
+    # a prerelease only by the tag's name, an existing release left alone.
+    action = yaml.safe_load((REPO / ".github/actions/ensure-release/action.yml").read_text())
+    defaults = {name: spec.get("default") for name, spec in action["inputs"].items()}
+    assert defaults == {
+        "tag": "",
+        "title": "",
+        "notes": "",
+        "target": "",
+        "files": "",
+        "prerelease": "",
+        "draft": "true",
+        "fail-if-exists": "false",
+    }
+    script = action["runs"]["steps"][0]["run"]
+    assert "docs/releases/$TAG.md" in script
+    assert '--title "${TITLE:-$TAG}"' in script
+    assert "*-alpha*|*-beta*|*-rc*) PRERELEASE=true" in script
+    assert "--latest=false" in script

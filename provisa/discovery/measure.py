@@ -31,6 +31,16 @@ declared and keeps its direction. Its score is given by the measure
 A table that requires a parameter is never read (REQ-1986): the pair is measured on what its other
 column gives, and says which side was not read. A column the person cannot read is not measured
 either, and the pair says so. Such a pair's score is the model's: no values were compared.
+
+A whole-number column's sample is also read as a serial key (REQ-413, amended 2026-11-30): its
+values read are unique and the column's non-null values fill at least :data:`SERIAL_DENSITY` of the
+range from its least to its greatest (counted in the engine; neither bound leaves it). Small
+integers of any child are found among a serial parent's 1..N whether or not they refer to it, so
+for a serial parent a high share found is not evidence of the pair (:attr:`Measure.parent_serial`,
+:attr:`provisa.discovery.direction.Proposal.admitted_by`); a low share still rules it out. Two
+statistics tell such pairs apart: how many of the child's distinct values read lie beyond the
+parent's greatest, and how many distinct values the child's rows read hold (a key's spread, or a
+few codes repeated).
 """
 
 # Requirements: REQ-413, REQ-1986
@@ -41,7 +51,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from provisa.discovery.columns import TableFacts
+from provisa.discovery.columns import WHOLE, TableFacts
 from provisa.discovery.context import (
     Scoring,
     likely_coincidence,
@@ -65,6 +75,11 @@ NOT_READABLE = "not_readable"
 #: on the measure (:attr:`Measure.unreadable`).
 UNREADABLE = "unreadable"
 Unmeasured = Literal["not_read", "not_readable", "unreadable"]
+
+#: The least share of the range from a whole-number column's least value to its greatest that its
+#: non-null values fill for it to be read as a serial key (REQ-413, amended 2026-11-30): dense
+#: enough that a few deleted rows do not hide an auto-incrementing id.
+SERIAL_DENSITY = 0.9
 
 Cardinality = Literal["many-to-one", "one-to-one", "many-to-many", "one-to-many"]
 
@@ -129,14 +144,23 @@ def _sample(column: Column, bound: int) -> str:
     return f"SELECT v FROM ({_projected(column)}) AS r WHERE v IS NOT NULL LIMIT {bound}"
 
 
-def _counted(alias: str, column: Column, bound: int) -> list[str]:
+def _counted(alias: str, column: Column, bound: int, whole: bool) -> list[str]:
     """The rows read of ``alias`` (a column's sample), its distinct values among them, and the
-    rows found up to one past ``bound`` (more than ``bound``: the column holds more)."""
-    return [
+    rows found up to one past ``bound`` (more than ``bound``: the column holds more). A
+    whole-number column (``whole``) also gives its non-null values and the width of the range
+    from its least to its greatest, over the column (REQ-413, amended 2026-11-30): counts only,
+    neither bound leaves the engine."""
+    out = [
         f"(SELECT COUNT(*) FROM {alias})",
         f"(SELECT COUNT(DISTINCT v) FROM {alias})",
         f"(SELECT COUNT(*) FROM ({_sample(column, bound + 1)}) AS {alias}_more)",
     ]
+    if whole:
+        out += [
+            f"(SELECT COUNT(v) FROM ({_projected(column)}) AS {alias}_all)",
+            f"(SELECT MAX(v) - MIN(v) + 1 FROM ({_projected(column)}) AS {alias}_span)",
+        ]
+    return out
 
 
 def _matched(alias: str, other: Column) -> str:
@@ -147,17 +171,32 @@ def _matched(alias: str, other: Column) -> str:
     )
 
 
-def join_count_sql(source: Column | None, target: Column | None, bound: int) -> str:
+def _beyond(alias: str, other: Column) -> str:
+    """How many distinct values of ``alias`` (a whole-number column's sample) are greater than
+    ``other``'s greatest value (REQ-413, amended 2026-11-30)."""
+    return (
+        f"(SELECT COUNT(DISTINCT {alias}.v) FROM {alias} "
+        f"WHERE {alias}.v > (SELECT MAX(v) FROM ({_projected(other)}) AS {alias}_max))"
+    )
+
+
+def join_count_sql(
+    source: Column | None, target: Column | None, bound: int, *, whole: tuple[bool, bool]
+) -> str:
     """The one query that measures a pair in the engine. Per side read (None: not measured), in
     order source then target: its rows read, its distinct values read, its rows up to
-    ``bound + 1``; then, both read, the source's distinct values read found in the target and the
-    target's found in the source."""
-    sides = [(a, c) for a, c in (("s", source), ("t", target)) if c is not None]
+    ``bound + 1``, and for a whole-number side (``whole``: source's, target's) its non-null
+    values and its range's width; then, both read, the source's distinct values read found in
+    the target and the target's found in the source, and, both whole numbers, the source's
+    distinct values read beyond the target's greatest and the target's beyond the source's."""
+    sides = [(a, c, w) for a, c, w in (("s", source, whole[0]), ("t", target, whole[1])) if c]
     assert sides, "a pair with neither column read is not queried"
-    ctes = ", ".join(f"{a} AS ({_sample(c, bound)})" for a, c in sides)
-    out = [item for a, c in sides for item in _counted(a, c, bound)]
+    ctes = ", ".join(f"{a} AS ({_sample(c, bound)})" for a, c, _ in sides)
+    out = [item for a, c, w in sides for item in _counted(a, c, bound, w)]
     if source is not None and target is not None:
         out += [_matched("s", target), _matched("t", source)]
+        if all(whole):
+            out += [_beyond("s", target), _beyond("t", source)]
     return f"WITH {ctes} SELECT {', '.join(out)}"
 
 
@@ -188,12 +227,16 @@ def governed_reader(state: Any, role: str) -> Reader:
 @dataclass(frozen=True)
 class Side:
     """One column of a measured pair: how many distinct values were read (``more``: it holds
-    more), whether its values are distinct, and why it was not measured (None: it was)."""
+    more), whether its values are distinct, why it was not measured (None: it was), how many
+    non-null rows were read, and whether it is a serial key (REQ-413, amended 2026-11-30: a whole
+    number, distinct, filling :data:`SERIAL_DENSITY` of its range; None: not measured)."""
 
     values: int | None
     more: bool
     distinct: bool | None
     unmeasured: Unmeasured | None
+    rows: int | None
+    serial: bool | None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -201,17 +244,30 @@ class Side:
             "more": self.more,
             "distinct": self.distinct,
             "unmeasured": self.unmeasured,
+            "rows": self.rows,
+            "serial": self.serial,
         }
 
 
 def _unmeasured(why: Unmeasured) -> Side:
-    return Side(None, False, None, why)
+    return Side(None, False, None, why, None, None)
 
 
-def _read(counts: Sequence[Any], bound: int) -> Side:
-    """A side read, from its rows read, distinct values read and rows up to ``bound + 1``."""
-    rows, distinct, upto = (int(c) for c in counts)
-    return Side(distinct, upto > bound, rows == distinct, None)
+def _read(counts: Sequence[Any], bound: int, whole: bool) -> Side:
+    """A side read, from its rows read, distinct values read and rows up to ``bound + 1``, and for
+    a whole-number column its non-null values and its range's width (:func:`_counted`)."""
+    rows, distinct, upto = (int(c) for c in counts[:3])
+    unique = rows == distinct
+    serial = False
+    if whole:
+        filled, span = counts[3], counts[4]
+        serial = unique and bool(span) and int(filled) / int(span) >= SERIAL_DENSITY
+    return Side(distinct, upto > bound, unique, None, rows, serial)
+
+
+def _width(whole: bool) -> int:
+    """How many of the query's columns one side read takes (:func:`_counted`)."""
+    return 5 if whole else 3
 
 
 @dataclass(frozen=True)
@@ -232,6 +288,17 @@ class Measure:
     #: Both columns are their own tables' surrogate keys by name and type
     #: (:func:`provisa.discovery.context.own_surrogate_key`, REQ-413 amended 2026-11-28).
     surrogate_keys: bool = False
+    #: How many of the source's distinct values read are greater than the target's greatest
+    #: value, and the reverse (REQ-413, amended 2026-11-30); None unless both columns are whole
+    #: numbers and both were read.
+    source_beyond_target: int | None = None
+    target_beyond_source: int | None = None
+
+    @property
+    def parent_serial(self) -> bool:
+        """Whether the target (the parent) is a serial key (:attr:`Side.serial`, REQ-413 amended
+        2026-11-30): a high share of the source found in it is then not evidence of the pair."""
+        return bool(self.target.serial)
 
     def likely_coincidence(self, named: bool) -> bool:
         """Whether the pair's values likely only coincide
@@ -293,7 +360,36 @@ class Measure:
             self.scoring,
             self.unreadable,
             self.surrogate_keys,
+            self.target_beyond_source,
+            self.source_beyond_target,
         )
+
+    def statistics(self) -> dict[str, Any]:
+        """The measured overlap as Jev is shown it for a band pair (REQ-1789, amended 2026-11-30):
+        the share of the child's (source's) distinct values read found among the parent's
+        (target's), the distinct values read on each side (``more``: the column holds more),
+        whether the parent's values read are unique, and whether the parent is a serial key. Two
+        statistics tell a serial parent's coincidental match from a reference (REQ-413, amended
+        2026-11-30): the child's distinct values read beyond the parent's greatest, and the share
+        of the child's rows read that are distinct values (a key's spread near 1, a few codes near
+        0). A side not measured says why; no value is shown."""
+        rows = self.source.rows
+        return {
+            "child_in_parent": self.contained,
+            "child_distinct": self.source.values,
+            "child_more": self.source.more,
+            "child_distinct_share": (
+                None if not rows or self.source.values is None else self.source.values / rows
+            ),
+            "child_beyond_parent_max": self.source_beyond_target,
+            "parent_distinct": self.target.values,
+            "parent_more": self.target.more,
+            "parent_unique": self.target.distinct,
+            "parent_serial": self.target.serial,
+            "child_unmeasured": self.source.unmeasured,
+            "parent_unmeasured": self.target.unmeasured,
+            "unreadable": self.unreadable,
+        }
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -304,7 +400,15 @@ class Measure:
             "target_in_source": self.target_in_source,
             "unreadable": self.unreadable,
             "surrogate_keys": self.surrogate_keys,
+            "source_beyond_target": self.source_beyond_target,
+            "target_beyond_source": self.target_beyond_source,
         }
+
+
+def _whole(table: TableFacts, column: str) -> bool:
+    """Whether ``column`` of ``table`` is a whole number (REQ-413, amended 2026-11-30): only such a
+    column is read as a serial key."""
+    return any(c.name == column and WHOLE in c.groups for c in table.columns)
 
 
 class Measurer:
@@ -338,8 +442,12 @@ class Measurer:
         t = self._reader.column(tables[1], target[1])
         if isinstance(s, str) and isinstance(t, str):
             return Measure(_unmeasured(s), _unmeasured(t), None, None, self._bound, self._scoring)
+        whole = (_whole(tables[0], source[1]), _whole(tables[1], target[1]))
         sql = join_count_sql(
-            None if isinstance(s, str) else s, None if isinstance(t, str) else t, self._bound
+            None if isinstance(s, str) else s,
+            None if isinstance(t, str) else t,
+            self._bound,
+            whole=whole,
         )
         read = [tables[i] for i, c in enumerate((s, t)) if not isinstance(c, str)]
         try:
@@ -350,18 +458,23 @@ class Measurer:
             side = _unmeasured(UNREADABLE)
             return Measure(side, side, None, None, self._bound, self._scoring, str(exc))
         if isinstance(s, str):
-            read = _read(row[0:3], self._bound)
+            read = _read(row, self._bound, whole[1])
             return Measure(_unmeasured(s), read, None, None, self._bound, self._scoring)
         if isinstance(t, str):
-            read = _read(row[0:3], self._bound)
+            read = _read(row, self._bound, whole[0])
             return Measure(read, _unmeasured(t), None, None, self._bound, self._scoring)
+        at = _width(whole[0])
+        matched = at + _width(whole[1])
+        beyond = row[matched + 2 : matched + 4] if all(whole) else (None, None)
         return Measure(
-            _read(row[0:3], self._bound),
-            _read(row[3:6], self._bound),
-            int(row[6]),
-            int(row[7]),
+            _read(row[:at], self._bound, whole[0]),
+            _read(row[at:matched], self._bound, whole[1]),
+            int(row[matched]),
+            int(row[matched + 1]),
             self._bound,
             self._scoring,
+            source_beyond_target=None if beyond[0] is None else int(beyond[0]),
+            target_beyond_source=None if beyond[1] is None else int(beyond[1]),
         )
 
     async def pair(self, source: ColumnRef, target: ColumnRef) -> Measure:

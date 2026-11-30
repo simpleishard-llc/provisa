@@ -149,7 +149,9 @@ def federate(
     source_type = reach_type(source, engine)
     # REQ-1867: a source that asks to be read in place gets the engine's opt-in reach for its type
     # (refused by name when there is none); any other source gets its type's reach.
-    if engine.asks_in_place(source):
+    if engine.asks_in_place(source) or engine.computes(source_type):
+        # REQ-2251: a type the engine computes itself (the derived source) is reached by every
+        # engine through connector_for, never by a connector in its collection.
         connector = engine.connector_for_source(source)
     else:
         connector = engine.connectors.get(source_type)

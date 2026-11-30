@@ -172,8 +172,15 @@ class Tally:
     #: :attr:`threshold`. Its score removes none (REQ-1789).
     scored: int = 0
     scored_below_threshold: int = 0
-    #: Requests whose proposals the second scorer could not score: they kept the model's.
+    #: Requests whose proposals the second scorer could not score: they kept the model's, or,
+    #: for an informed call about band pairs, the measure's (REQ-1789, amended 2026-11-30).
     scoring_failed: int = 0
+    #: Band pairs put to Jev once more with their measured overlap (REQ-1789, amended
+    #: 2026-11-30).
+    informed: int = 0
+    #: Each measured band pair: its edge, which scorer decided it (:data:`BY_JEV` or
+    #: :data:`BY_MEASURE`), the score it was judged by, and whether it was admitted.
+    band: list[dict[str, Any]] = field(default_factory=list)
     cut_short: int = 0
     unreadable: int = 0
     #: Each failed call: its ``table_pairs`` by name and its catalogued message (``code``, ``params`` and the
@@ -201,6 +208,8 @@ class Tally:
             "scored": self.scored,
             "scored_below_threshold": self.scored_below_threshold,
             "scoring_failed": self.scoring_failed,
+            "informed": self.informed,
+            "band": [dict(b) for b in self.band],
             "threshold": self.threshold,
             "cut_short": self.cut_short,
             "unreadable": self.unreadable,
@@ -412,6 +421,39 @@ def rescored(
     return out
 
 
+#: Which scorer decided a band pair (REQ-1789, amended 2026-11-30): Jev's informed score, or
+#: the measure's where there is no Jev key or Jev gave no score.
+BY_JEV = "jev"
+BY_MEASURE = "measure"
+
+
+async def informed(
+    measured: list[Proposal], refine: Rescore | None, tally: Tally
+) -> list[tuple[Proposal, str, float]]:
+    """Each measured band pair with the scorer that decides it and the score it is judged by
+    (REQ-1789, amended 2026-11-30): with a Jev key (``refine``), Jev is asked once more about
+    these pairs only, each with its measured overlap in the evidence, and its informed score,
+    kept beside the model's, decides. Without a Jev key, or when that call fails (counted in
+    :attr:`Tally.scoring_failed`), or for a pair Jev gave no score, the measure's score decides
+    (:attr:`Proposal.admitted_by`)."""
+    scores: list[float | None] | None = None
+    if refine is not None and measured:
+        tally.informed += len(measured)
+        scores = await refine(measured)
+        if scores is None:
+            tally.scoring_failed += 1
+    out: list[tuple[Proposal, str, float]] = []
+    for i, proposal in enumerate(measured):
+        score = None if scores is None else scores[i]
+        if score is None:
+            # REQ-1789 (amended 2026-11-30): without a Jev key, or when the informed call fails,
+            # band pairs are admitted on the measure's score.
+            out.append((proposal, BY_MEASURE, proposal.admitted_by))
+        else:
+            out.append((replace(proposal, scored=score), BY_JEV, score))
+    return out
+
+
 async def judged(
     found: list[Proposal],
     apart: list[Proposal],
@@ -425,9 +467,11 @@ async def judged(
     the pairs whose model confidence lies in the band from the cutoff up to the run's threshold
     (:attr:`Tally.threshold`, REQ-413 amended 2026-11-18). At or above the threshold a proposal is
     kept on the model's confidence, unmeasured; below the band, or in it without ``key_values``,
-    it is left out below the threshold, unmeasured. A band pair is kept when its measure scores
-    it at the threshold or more (admitted on matching key values), and is left out with its
-    measure otherwise. Proposals whose columns are not compared are left out unmeasured.
+    it is left out below the threshold, unmeasured. A measured band pair is then put to Jev once
+    more with its measured overlap (:func:`informed`, REQ-1789 amended 2026-11-30): it is kept
+    when that informed score is at the threshold or more, and is left out with its measure
+    otherwise; without a Jev key, or when that call fails, its measure's score decides in the
+    same way (admitted on matching key values). Proposals whose columns are not compared are left out unmeasured.
     ``zeros``: column pairs the model was asked about and did not name, scored zero (REQ-413,
     amended 2026-11-18); the second scorer is not asked of them, and they are judged with the
     rest, so the band and the list see them. A same-name pair (:func:`same_name`) under the
@@ -454,8 +498,17 @@ async def judged(
         assert key_values is not None
         measured = await key_values.measure(band)
         tally.measured += len(measured)
-        for proposal in measured:
-            if proposal.admitted_by >= threshold:
+        for proposal, by, score in await informed(measured, refine, tally):
+            admitted = score >= threshold
+            tally.band.append(
+                {
+                    "edge": list(proposal.edge),
+                    "decided_by": by,
+                    "score": score,
+                    "admitted": admitted,
+                }
+            )
+            if admitted:
                 tally.admitted += 1
                 out.append(proposal)
             else:
@@ -541,6 +594,6 @@ async def execute(
     if not tally.stopped:
         rest = unanswered_same_name(plan, covered, tally)
         if rest:
-            proposals.extend(await judged([], [], key_values, None, tally, rest))
+            proposals.extend(await judged([], [], key_values, refine, tally, rest))
             await control.returned(tally, proposals)
     return tally, proposals

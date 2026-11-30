@@ -107,9 +107,11 @@ def _reasons(tally: Tally) -> dict[str, str | None]:
 
 async def test_jev_rescores_every_semantic_proposal_before_the_measure_runs():
     _, _, events = await _judged([HIGH, BAND, LOW], refine=lambda ev: _jev(ev, 0.5))
-    assert [name for name, _ in events] == ["jev", "measure"]
+    # REQ-1789 (amended 2026-11-30): the measured band pairs are put to Jev once more.
+    assert [name for name, _ in events] == ["jev", "measure", "jev"]
     assert events[0][1] == [(1, "high"), (1, "band"), (1, "low")]
     assert events[1][1] == [(1, "band")]
+    assert events[2][1] == [(1, "band")]
 
 
 async def test_a_pair_at_or_above_the_threshold_is_suggested_on_the_models_confidence_unmeasured():
@@ -152,13 +154,16 @@ async def test_a_band_pair_whose_values_do_not_match_is_left_out_with_its_measur
     assert (tally.measured, tally.admitted, tally.below_threshold) == (1, 0, 1)
 
 
-async def test_the_band_is_judged_on_the_models_confidence_never_jevs():
+async def test_the_band_is_chosen_on_the_models_confidence_never_jevs():
     # Jev rates the band pair high and the confident pair low: neither moves between bands.
     _, _, events = await _judged([HIGH, BAND, LOW], refine=lambda ev: _jev(ev, 0.95))
-    assert events[-1] == ("measure", [(1, "band")])
-    out, _, events = await _judged([HIGH, BAND], refine=lambda ev: _jev(ev, 0.05))
-    assert events[-1] == ("measure", [(1, "band")])
-    assert [(p.start[1], p.scored) for p in out] == [("high", 0.05), ("band", 0.05)]
+    assert events[1] == ("measure", [(1, "band")])
+    out, tally, events = await _judged([HIGH, BAND], refine=lambda ev: _jev(ev, 0.05))
+    assert events[1] == ("measure", [(1, "band")])
+    # REQ-1789 (amended 2026-11-30): the confident pair stays; the band pair, its key values
+    # matching, is left out on Jev's informed score.
+    assert [(p.start[1], p.scored) for p in out] == [("high", 0.05)]
+    assert _reasons(tally) == {"band": BELOW_THRESHOLD}
 
 
 async def test_without_key_value_overlap_a_band_pair_is_left_out_below_the_threshold_unmeasured():
@@ -258,13 +263,13 @@ async def test_a_run_asks_the_model_then_jev_then_measures_only_the_band():
         refine=_jev(events, 0.6),
         to_thread=_direct,
     )
-    assert [name for name, _ in events] == ["model", "jev", "measure"]
+    assert [name for name, _ in events] == ["model", "jev", "measure", "jev"]
     assert events[2][1] == [(1, "store_id")]
-    assert {p.start[1]: (p.score, p.scored) for p in found} == {
-        "customer_id": (None, 0.6),
-        "store_id": (KEY_SCORE, 0.6),
-    }
-    assert (tally.measured, tally.admitted) == (1, 1)
+    assert events[3][1] == [(1, "store_id")]
+    # REQ-1789 (amended 2026-11-30): Jev's informed 0.6 is under the threshold, so the band
+    # pair is left out though its key values match.
+    assert {p.start[1]: (p.score, p.scored) for p in found} == {"customer_id": (None, 0.6)}
+    assert (tally.measured, tally.admitted, tally.informed) == (1, 0, 1)
 
 
 # --- the band's top is the run's threshold, the starting person's tick threshold -----------------

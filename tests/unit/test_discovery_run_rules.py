@@ -888,7 +888,7 @@ async def test_both_sides_repeating_in_the_sample_is_listed_once_as_many_to_many
 
 async def test_a_measured_many_to_many_pair_is_listed_with_its_score_and_a_note():
     a, b = _pair_tables()
-    repeating = Side(10, False, False, None)
+    repeating = Side(10, False, False, None, 20, False)
     measure = Measure(repeating, repeating, 5, 5, 100, Scoring(CONTAINED_AT, SHARED_CEILING))
     many = replace(_sem((1, "customer_id"), (2, "id")), measure=measure, score=0.2)
     out = await _settle([many], a, b)
