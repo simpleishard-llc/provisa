@@ -33,9 +33,9 @@ Encoders that read `arrow_batches()` get no Python row at all. The row consumers
 
 ### 1.1 Every encoder takes the result in the form it has
 
-pgwire's DataRow messages are written by the Rust encoder (`provisa._encoders.pgwire`, crate `rust/pgwire`) and by nothing else. So are gRPC's messages (`provisa._encoders.grpc`) and the JSON surfaces' documents (`provisa._encoders.json`).
+pgwire's DataRow messages are written by the Rust encoder (`provisa._encoders.pgwire`, crate `rust/pgwire`). So are gRPC's messages (`provisa._encoders.grpc`) and the JSON surfaces' documents (`provisa._encoders.json`).
 
-Each encoder takes a result in the form it has. Nothing converts a result into another form only to encode it.
+Each encoder takes a result in the form it has.
 
 | Form | Results | What the encoder reads |
 |---|---|---|
