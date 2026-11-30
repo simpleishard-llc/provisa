@@ -52,7 +52,6 @@
       "mailboxes_failed": "Postvakken waarvan het lezen halverwege is mislukt: {{total}}. Wat ervan is gelezen blijft bewaard en het lezen gaat verder bij de volgende vernieuwing. Het zijn: {{accounts}}",
       "place_not_kept": "Deze replica is volledig, maar tot waar de leesactie kwam kon niet worden bewaard, dus de volgende wijzigingscontrole vraagt de leesactie opnieuw: {{reason}}",
       "indexes_not_planned": "Deze replica is volledig en leesbaar, maar de indexen konden niet worden gepland, dus hij wordt zonder indexen gelezen tot hij opnieuw wordt gebouwd: {{reason}}",
-      "column_not_landed": "Kolom {{column}} ({{subtype}}) staat niet in deze replica: {{reader}} kan hem niet als {{subtype}} lezen, dus hij is weggelaten, en een leesactie ervan wordt geweigerd.",
       "andMore": "{{ids}} en nog {{more}}",
       "other": "De laatste build meldde: {{code}}"
     },
