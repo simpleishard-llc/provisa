@@ -68,29 +68,26 @@ function listItems(value: string): string[] {
 }
 
 /** A list parameter renders as an "Add item" editor, one field per item, and no field for the
- * list. The list is typed in item by item, as the user would. */
+ * list. The list is typed in item by item, as the user would.
+ *
+ * Every item is added before any is typed. Swagger UI's list editor builds an added item from the
+ * list as last rendered, and an item's field reports its value to the list only after a 350 ms
+ * debounce: an item added while a typed value was still on its way replaced the list without that
+ * value, so only the last item typed kept its own and the rest kept the added item's example
+ * (run 46425702185: `id,breedName,...,employee.lastName` sent as `breedName` nine times, then
+ * `employee.lastName`). With the list's length settled first, each field's report sets its own
+ * item. */
 async function typeItems(row: Element, items: string[], waitFor: WaitFor): Promise<void> {
   const add = () => row.querySelector<HTMLElement>(ADD_ITEM);
   const fields = () => row.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(ITEM_FIELD);
   for (const remove of row.querySelectorAll<HTMLElement>(REMOVE_ITEM)) remove.click();
   await waitFor(() => fields().length === 0);
-  for (const [i, item] of items.entries()) {
+  for (let i = 0; i < items.length; i++) {
     add()?.click();
     await waitFor(() => fields().length > i);
-    const field = fields()[i];
-    typeInto(field, item);
-    commit(field);
   }
-}
-
-/** Leaves a field, as the user tabbing to the next one does. A list item's field is a debounced
- * input (350 ms): typed into, it reports its value to the list only once typing pauses, and an item
- * added meanwhile is pushed onto the list without it, which then overwrote the item with another's
- * value (run 46420419785: `id,breedName,role` sent as `breedName,breedName,breedName`). Leaving
- * the field reports it at once. */
-function commit(field: HTMLElement): void {
-  const view = (field.ownerDocument.defaultView ?? window) as typeof window;
-  field.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true }));
+  const added = fields();
+  for (const [i, item] of items.entries()) typeInto(added[i], item);
 }
 
 /** Sets a parameter as the user would. */

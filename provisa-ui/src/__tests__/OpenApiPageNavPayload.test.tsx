@@ -364,10 +364,12 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
     );
   });
 
-  /** Swagger UI's "Add item" editor: each press adds one item, a field and its remove button.
-   * `debounced` holds the list as Swagger UI does: a field reports its value to the list only when
-   * it is left (its debounced input), and each press re-renders every field from the list, so a
-   * value typed and not yet reported is overwritten. */
+  /** Swagger UI's "Add item" editor: each press adds one item, a field and its remove button, and
+   * `list` is the value the call is built from. A plain editor reports a field's value as it is
+   * typed. A `debounced` one is Swagger UI's (JsonSchema_array over react-debounce-input): a field
+   * reports its value 350 ms after typing pauses, the report and an added field each land a render
+   * later, and a press builds the longer list from the list as last rendered, so a report still on
+   * its way when an item is added is lost. */
   function itemEditor(
     doc: Document,
     row: Element,
@@ -377,34 +379,54 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
   ) {
     const cell = row.querySelector("td")!;
     const add = cell.querySelector(".json-schema-form-item-add")!;
-    const list: string[] = [];
+    let list: string[] = [];
+    let queued: Array<() => void> = [];
     const fields = () => Array.from(cell.querySelectorAll<HTMLInputElement>(field));
+    const report = (input: HTMLInputElement) => {
+      const set = () => {
+        list = list.map((v, i) => (i === fields().indexOf(input) ? input.value : v));
+      };
+      if (!debounced) {
+        set();
+        return;
+      }
+      // The report's render waits behind the press's (a press renders first), and the whole docs
+      // page renders with it: it lands well after the next press, which drops it.
+      setTimeout(() => {
+        queued.push(set);
+        setTimeout(() => {
+          for (const update of queued.splice(0)) update();
+        }, 100);
+      }, 350);
+    };
     const addItem = (value: string) => {
       const item = doc.createElement("div");
       item.className = "json-schema-form-item";
-      const input = doc.createElement(field);
+      const input = doc.createElement(field) as HTMLInputElement;
       input.value = value;
-      list.push(value);
-      input.addEventListener("focusout", () => {
-        list[fields().indexOf(input as HTMLInputElement)] = input.value;
-      });
+      // The longer list replaces the list, reports not yet landed included.
+      queued = [];
+      list = [...list, value];
+      input.addEventListener("input", () => report(input));
       const remove = doc.createElement("button");
       remove.className = "json-schema-form-item-remove";
       remove.addEventListener("click", () => {
-        list.splice(fields().indexOf(input as HTMLInputElement), 1);
+        list = list.filter((_, i) => i !== fields().indexOf(input));
         item.remove();
       });
       item.append(input, remove);
-      cell.insertBefore(item, add);
-      if (debounced) fields().forEach((f, i) => (f.value = list[i]));
+      // Swagger UI renders the added field a render after the press.
+      if (debounced) setTimeout(() => cell.insertBefore(item, add), 0);
+      else cell.insertBefore(item, add);
     };
     add.addEventListener("click", () => addItem(""));
     if (example !== undefined) addItem(example);
+    return () => list;
   }
 
   it.each([
     ["an editor that keeps each field's value", false],
-    ["Swagger UI's debounced editor, which keeps a field's value only once it is left", true],
+    ["Swagger UI's debounced editor, whose late reports a press of Add item drops", true],
   ])(
     "fills every nested field and the limit, empties the example filter, and runs: %s",
     async (_name, debounced) => {
@@ -432,7 +454,7 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
       <tr data-param-name="fields"><td><button class="json-schema-form-item-add">Add item</button></td></tr>
       <tr data-param-name="filter"><td><button class="json-schema-form-item-add">Add object item</button></td></tr>
       </table><button class="btn execute opblock-control__btn"></button></div>`;
-      itemEditor(
+      const fieldsList = itemEditor(
         doc,
         doc.querySelector('tr[data-param-name="fields"]')!,
         "input",
@@ -462,6 +484,8 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
         (i) => i.value,
       );
       expect(typed).toEqual(FIELDS);
+      // The list the call is built from holds every field, each report landed on its own item.
+      await waitFor(() => expect(fieldsList()).toEqual(FIELDS));
       expect(doc.querySelector<HTMLInputElement>('tr[data-param-name="limit"] input')!.value).toBe(
         "20",
       );
