@@ -11,7 +11,8 @@
 """Generic connector (REQ-842, REQ-947).
 
 ``WarehouseNativeConnector`` — the land-reach connector used by all warehouse engines for source
-types they cannot attach live. Trino connectors live in trino_connectors.py; ClickHouse connectors
+types they cannot attach live. ``EngineComputedConnector`` — the reach every engine has of a type
+whose relations it computes itself (the derived source). Trino connectors live in trino_connectors.py; ClickHouse connectors
 live in clickhouse_connectors.py; DuckDB/Postgres connectors live in connector_duckdb.py.
 """
 
@@ -53,3 +54,25 @@ class WarehouseNativeConnector(Connector):
 
     def details(self, source: Source) -> dict:
         return {}  # land: nothing to attach; the engine reads the replica in its store
+
+
+class EngineComputedConnector(Connector):
+    """A source type whose relations the serving engine computes itself, in its own SQL, from the
+    relations their definitions read (a descriptor's ``computed_by_engine``: the derived source,
+    REQ-1328, REQ-2251). Every engine reaches it: nothing is attached, scanned or landed, and the
+    engine reads the relation in place (``ATTACH_R``: live, read-only)."""
+
+    mechanism = Mechanism.ATTACH_R
+
+    def __init__(self, engine: str, source_type: str) -> None:
+        self.engine = engine
+        self.source_type = source_type
+        self.key = f"computed_{engine}_{source_type}"
+
+    def capability(self) -> Capability:
+        # The relation is the engine's own SQL: predicates, joins and aggregates over it are the
+        # engine's to evaluate. Nothing upstream is written through it.
+        return Capability(predicate_pushdown=True, join_pushdown=True, aggregate_pushdown=True)
+
+    def details(self, source: Source) -> dict:
+        return {}  # nothing to attach: the engine computes the relation from its definition

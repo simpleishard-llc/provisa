@@ -89,6 +89,9 @@ class SourceDescriptor:
     seeded: bool = False
 
     # --- How it is reached: its own driver, an API call, the engine only, or landed ---------
+    #: The serving engine computes its relations itself, in its own SQL, from the relations their
+    #: definitions read (the derived source, REQ-1328): every engine reaches it, in place.
+    computed_by_engine: bool = False
     #: Its own direct driver: ``module:callable``, the callable taking no argument and returning
     #: a ``DirectDriver`` (executor.drivers.registry, REQ-229, REQ-550).
     driver: str | None = None

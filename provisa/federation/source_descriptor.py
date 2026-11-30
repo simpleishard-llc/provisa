@@ -112,5 +112,5 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     # REQ-1328: the derived source's relations (views, entities, facts, metric views) are computed
     # by the federation engine from the relations their definitions read. No connector, driver or
     # dialect of its own: nothing reaches it but the engine.
-    SourceDescriptor("derived", None, seeded=True),
+    SourceDescriptor("derived", None, seeded=True, computed_by_engine=True),
 )
