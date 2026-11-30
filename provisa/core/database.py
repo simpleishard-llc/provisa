@@ -2209,6 +2209,13 @@ def pg_engine(
         **kwargs.pop("connect_args", {}),
         "prepare_threshold": None if use_pgbouncer else 0,
     }
+    if not use_pgbouncer:
+        # REQ-2006. PgBouncer refuses the ``options`` startup parameter, and a session setting
+        # would not bind the server connections it multiplexes, so a pooled store gets this
+        # from the server side, not from the client.
+        connect_args["options"] = " ".join(
+            part for part in (_IDLE_TXN_TIMEOUT_OPTION, connect_args.get("options")) if part
+        )
     engine = sa.create_engine(
         url,
         connect_args=connect_args,
@@ -2226,6 +2233,11 @@ def pg_uses_pgbouncer(engine: Engine) -> bool:
     return engine.get_execution_options()[_PGBOUNCER_OPTION]
 
 
+#: REQ-2006: every control-plane PostgreSQL connection sets idle_in_transaction_session_timeout to
+#: 60 seconds, so the server ends a transaction left idle that long (a VM suspended mid-transaction,
+#: a hung thread) and frees its locks. The pools reconnect after the cut.
+IDLE_TXN_TIMEOUT_MS = 60_000
+_IDLE_TXN_TIMEOUT_OPTION = f"-c idle_in_transaction_session_timeout={IDLE_TXN_TIMEOUT_MS}"
 _PGBOUNCER_OPTION = "provisa_use_pgbouncer"
 _DIRECT_OPTION = "provisa_direct_server"
 
