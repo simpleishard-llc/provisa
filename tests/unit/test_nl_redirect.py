@@ -184,3 +184,78 @@ async def test_a_money_column_the_engine_types_money_is_a_number(monkeypatch):  
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
     out = await executor.execute("SELECT price FROM t", "sql", "analyst", object(), deliver=None)
     assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
+
+
+def _stub_cypher(monkeypatch, plan, result):
+    """Everything in the NL Cypher branch up to the compiled pipeline, stubbed: the statement
+    the branch compiles is not under test, the typing of its result is."""
+
+    class _Ast:
+        def sql(self, dialect):
+            return "SELECT 1"
+
+    async def _route(*a, **k):
+        return plan
+
+    async def _plan(p, state):
+        return result
+
+    monkeypatch.setattr(executor, "_get_ctx", lambda state, role: object())
+    monkeypatch.setattr(
+        "provisa.security.rights.require_role", lambda roles, role: {"domain_access": []}
+    )
+    monkeypatch.setattr(
+        "provisa.gql.label_map.CypherLabelMap.from_schema", classmethod(lambda cls, *a, **k: None)
+    )
+    monkeypatch.setattr("provisa.cypher.parser.parse_cypher", lambda q, lm: None)
+    monkeypatch.setattr("provisa.cypher.params.collect_param_names", lambda q: [])
+    monkeypatch.setattr("provisa.cypher.params.bind_params", lambda n, p: None)
+    monkeypatch.setattr("provisa.gql.translator.cypher_to_sql", lambda *a, **k: (_Ast(), None, {}))
+    monkeypatch.setattr("provisa.gql.graph_rewriter.apply_graph_rewrites", lambda s, g, lm: s)
+    monkeypatch.setattr("provisa.compiler.sql_rewrite.make_semantic_sql", lambda s, c: s)
+    monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", _route)
+    monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _plan)
+
+
+async def test_a_money_column_is_a_number_in_an_nl_cypher_answer(monkeypatch):  # REQ-2171
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.result import QueryResult
+    from provisa.nl.job import _json_default
+
+    async def _shape():
+        return [("id", "integer"), ("price", "money"), ("total", "numeric(18,2)")]
+
+    result = QueryResult(
+        rows=[(1, Decimal("12.34"), Decimal("5.60"))], column_names=["id", "price", "total"]
+    )
+    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=_shape), result)
+    out = await executor.execute(
+        "MATCH (o:Order) RETURN o.id AS id, o.price AS price, o.total AS total",
+        "cypher",
+        "analyst",
+        SimpleNamespace(roles={}),
+        deliver=None,
+    )
+    written = json.loads(json.dumps(out, default=_json_default))
+    assert written["rows"] == [{"id": 1, "price": 12.34, "total": "5.60"}]
+
+
+async def test_a_money_column_the_engine_types_money_is_a_number_in_nl_cypher(monkeypatch):
+    import json
+    from decimal import Decimal
+
+    from provisa.executor.result import QueryResult
+    from provisa.nl.job import _json_default
+
+    result = QueryResult(rows=[(Decimal("12.34"),)], column_names=["price"], column_types=["money"])
+    _stub_cypher(monkeypatch, SimpleNamespace(result_shape=None), result)
+    out = await executor.execute(
+        "MATCH (o:Order) RETURN o.price AS price",
+        "cypher",
+        "analyst",
+        SimpleNamespace(roles={}),
+        deliver=None,
+    )
+    assert json.loads(json.dumps(out, default=_json_default))["rows"] == [{"price": 12.34}]
