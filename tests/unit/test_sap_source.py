@@ -38,6 +38,7 @@ from provisa.codesource import worker as w
 from provisa.codesource.arrow_rows import row_schema, schema_text
 from provisa.codesource.discovery import declared_columns
 from tests.fixtures.sap_gateway.replay import Gateway, captured_orders
+from tests.fixtures.sap_gateway.vault import org_vault
 
 pytestmark = pytest.mark.unit
 
@@ -71,32 +72,11 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(code_source, "context_for", _context)
     monkeypatch.setattr(code_source, "_prepared", {})
     monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
-    audited = _vault(monkeypatch)
+    audited = org_vault(monkeypatch)
     yield SimpleNamespace(
         ctx=ctx, code=tmp_path / "data" / "orgs" / "acme" / "code" / "builtin", audited=audited
     )
     w.pool.stop_source(_SOURCE)
-
-
-def _vault(monkeypatch) -> list:
-    """The org ``acme``'s vault, which the host reads the credential from through Provisa's
-    services at each call (REQ-2267): it stores nothing, so the ``${env:...}`` references resolve
-    from the environment; each read is audited into the list returned."""
-    from provisa.codesource import services
-    from provisa.core import secrets_store
-
-    audited: list = []
-
-    async def decrypted(admin_db, org_id, owner_id):
-        assert org_id == "acme", org_id
-        return {}
-
-    async def audit(grant, name, outcome):
-        audited.append((grant.source_id, name, outcome))
-
-    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
-    monkeypatch.setattr(services, "_audit", audit)
-    return audited
 
 
 def _api_key_auth() -> dict:

@@ -36,6 +36,7 @@ import pytest
 from provisa.codesource import source as code_source
 from provisa.codesource import worker as w
 from provisa.codesource.arrow_rows import row_schema, schema_text
+from tests.fixtures.sap_gateway.vault import org_vault
 
 pytestmark = [
     pytest.mark.integration,
@@ -78,6 +79,7 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(code_source, "context_for", _context)
     monkeypatch.setattr(code_source, "_prepared", {})
     monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
+    org_vault(monkeypatch)  # the key is read through the services (REQ-2267)
     yield ctx
     w.pool.stop_source(_SOURCE)
 
