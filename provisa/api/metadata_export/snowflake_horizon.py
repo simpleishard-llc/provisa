@@ -77,7 +77,6 @@ from provisa.api.metadata_export.registry import register_provider
 from provisa.federation.engine import configured_engine_url
 from provisa.federation.snowflake_runtime import SnowflakeFederationRuntime
 from provisa.federation.snowflake_store import TAGS_SCHEMA
-from snowflake.connector.errors import ProgrammingError
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import (
@@ -540,6 +539,11 @@ def _object_kind(runtime: SnowflakeFederationRuntime, parts: tuple[str, str, str
     (source never landed, or its database/schema doesn't exist — same "not there" outcome).
     COMMENT DDL (:func:`_set_comment`) needs the kind, and ``None`` is how every caller tells a
     landing terminal that is missing."""
+    # Imported here, not at the module's top: the connector (and the pandas it imports) is
+    # ~140 MB resident, and every API process imports this module at startup (REQ-2006: a
+    # process per demo sandbox) while only an export to Snowflake reaches this call.
+    from snowflake.connector.errors import ProgrammingError
+
     database, schema, table = parts
     cur = runtime.connection.cursor()
     try:

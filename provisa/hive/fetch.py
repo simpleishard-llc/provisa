@@ -40,9 +40,6 @@ from typing import Any
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-import boto3
-from botocore.client import Config
-
 
 @dataclass(frozen=True)
 class HiveS3Connection:
@@ -80,6 +77,12 @@ class HiveS3Connection:
         return parsed.netloc, parsed.path.lstrip("/")
 
     def _s3_client(self):
+        # Imported here, not at the module's top: boto3 is ~40 MB resident, and every API process
+        # imports this module at startup (the event loop's hive_s3 loader; REQ-2006: a process
+        # per demo sandbox) while only a hive_s3 read reaches this call.
+        import boto3
+        from botocore.client import Config
+
         return boto3.client(
             "s3",
             endpoint_url=self.endpoint,

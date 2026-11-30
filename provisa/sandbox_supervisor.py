@@ -96,6 +96,9 @@ STOP_GRACE_S = 20.0
 #: sandbox machine carries it.
 OPEN_KEY_ENV = "PROVISA_SANDBOX_OPEN_KEY"
 
+#: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
+CHILD_MALLOC_ARENAS = 2
+
 #: How often the tier's once-only work runs in its designated process (:class:`Housekeeping`): the
 #: cadence of the single tier process's reaper and VM idle stop jobs.
 HOUSEKEEP_S = 60.0
@@ -296,6 +299,11 @@ class Supervisor:
         folder.mkdir(parents=True, exist_ok=True)
         env = {
             **self._env,
+            # glibc's malloc keeps up to eight arenas per core, one per thread that contends: a
+            # child's request, engine and loader threads each grow one and free little of it
+            # back, so on the sandbox VM (8 vCPUs, ~40 children) the arenas, not the objects in
+            # them, set much of a child's resident memory. Two serve a single-org process.
+            "MALLOC_ARENA_MAX": str(CHILD_MALLOC_ARENAS),
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_SANDBOX_ORG": child.org,
             "PROVISA_TELEMETRY_DIR": str(folder),

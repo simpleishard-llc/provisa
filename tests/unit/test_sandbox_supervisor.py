@@ -51,6 +51,7 @@ class Handler(BaseHTTPRequestHandler):
                 "pid": os.getpid(),
                 "org": os.environ["PROVISA_SANDBOX_ORG"],
                 "telemetry": os.environ["PROVISA_TELEMETRY_DIR"],
+                "malloc_arenas": os.environ["MALLOC_ARENA_MAX"],
             }
         ).encode()
         self.send_response(200)
@@ -122,6 +123,8 @@ async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
                 "pid": child.pid,
                 "org": child.org,
                 "telemetry": str(supervisor.telemetry_folder(child.org)),
+                # A child keeps few glibc malloc arenas: its resident memory is the VM's budget.
+                "malloc_arenas": str(sandbox_supervisor.CHILD_MALLOC_ARENAS),
             }
         assert supervisor.routes()[SANDBOX_A] == {
             "port": first.port,

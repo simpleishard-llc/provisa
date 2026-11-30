@@ -49,6 +49,12 @@ import pytest
 import yaml
 
 from scripts.demo_walk import Walk, all_roles
+from tests.integration.sandbox_rss import (
+    CHILD_RSS_BUDGET_MB,
+    LANDING_RSS_BUDGET_MB,
+    memory_breakdown,
+    rss_mb,
+)
 from tests.integration.test_demo_sandboxes_e2e import _deployment_config
 from tests.integration.test_sandbox_visitor_walk import _AUTH, _CLOUD_TIER_CONFIG, _bundle
 
@@ -155,7 +161,7 @@ def _await_state(tier: _Tier, client: httpx.Client, demo: str, states: set[str])
 
 
 def _rss_mb(pid: int) -> float:
-    return round(psutil.Process(pid).memory_info().rss / (1024 * 1024), 1)
+    return rss_mb(pid)
 
 
 class _PeakRss:
@@ -277,6 +283,7 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
         _await_state(tier, client, _WALKED, {"ready"})
         walked_template = tier.pid(_template(_WALKED))
         rss["template idle"] = {_WALKED: _rss_mb(walked_template)}
+        breakdown = {"template idle": memory_breakdown(walked_template)}
         # The second demo's template takes its turn in a process of its own once the first's is
         # ready; the sandboxes open while it is being prepared.
         building = _await_state(tier, client, _OTHER, {"building", "ready"})
@@ -298,6 +305,7 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
             assert len(set(pids.values())) == 4, pids
             assert tier.pid(_template(_OTHER)) == other_template, "its preparation was restarted"
             rss["sandbox idle"] = {org: _rss_mb(pids[org]) for org in sandboxes}
+            breakdown["sandbox idle"] = memory_breakdown(pids[sandboxes[0]])
             print(f"{_OTHER}'s template was {during} once both sandboxes were open; pids {pids}")
             assert _places_free(client, _WALKED) == free - 2
             _await_state(tier, client, _OTHER, {"ready"})
@@ -312,6 +320,7 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
         steps = {s["key"] for s in demo_tour(tier.directory(_WALKED))}
         assert any(line.split(" ", 1)[0] in steps for line in walked), "its tour runs nothing"
         rss["sandbox after its tour"] = {sandbox["org_id"]: _rss_mb(pids[sandbox["org_id"]])}
+        breakdown["sandbox after its tour"] = memory_breakdown(pids[sandbox["org_id"]])
 
         # What sandboxClosing.ts sends as the visitor's tab unloads: deleted once the grace has
         # passed (the designated process's reaper, each minute), its process stopped.
@@ -325,6 +334,18 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
         assert not psutil.pid_exists(pids[sandbox["org_id"]]), "its process outlived it"
 
     print(f"resident memory (MB): {json.dumps(rss)}")
+    print(f"memory by kind (MB): {json.dumps(breakdown)}")
     out = Path(os.environ.get("PROVISA_TEST_LOG_DIR", tier.bundles.parent)) / "supervised-rss.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rss, indent=2))
+    (out.parent / "supervised-memory.json").write_text(json.dumps(breakdown, indent=2))
+    # The sandbox VM's budget per process (tests/integration/sandbox_rss.py): an idle or toured
+    # process under CHILD_RSS_BUDGET_MB, a template's landing under LANDING_RSS_BUDGET_MB.
+    over = {
+        f"{measure} {org}": mb
+        for measure, by_org in rss.items()
+        for org, mb in by_org.items()
+        if mb
+        >= (LANDING_RSS_BUDGET_MB if measure == "template landing peak" else CHILD_RSS_BUDGET_MB)
+    }
+    assert not over, (over, CHILD_RSS_BUDGET_MB, LANDING_RSS_BUDGET_MB)
