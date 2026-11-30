@@ -98266,7 +98266,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     one connector for each engine that reaches it. It is reached in steps that each leave behaviour unchanged:
     the descriptor as data, with every existing set generated from it and a test that the generated set
     equals the hand-kept one; the hand-kept sets removed; the type branches moved into hooks one at a
-    time, each with its existing tests; the endpoint and the UI; the two checks. (Amended 2026-11-27 after verification. The generated file provisa-ui/src/generated/sourceTypes.json, built from the descriptors by scripts/gen_source_types.py, satisfies the UI''s reading of source types, fields and sign-in; no endpoint is required.)'
+    time, each with its existing tests; the endpoint and the UI; the two checks. (Amended 2026-11-27 after verification. The generated file provisa-ui/src/generated/sourceTypes.json, built from the descriptors by scripts/gen_source_types.py, satisfies the UI''s reading of source types, fields and sign-in; no endpoint is required.) (Amended 2026-11-30, maintainer accepts recommended option) Views belong to the seeded source __derived__, typed derived on every engine (never the engine''s name). A descriptor fact seeded marks a type whose one source Provisa seeds itself; the Sources picker never offers it, and registering a source of a seeded type is refused by name in createSource and in config validation.'
 - id: REQ-2252
   status: complete
   since: 2026-11
