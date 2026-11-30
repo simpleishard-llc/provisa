@@ -459,6 +459,10 @@ _PKG_NAMED = Path(__file__).resolve().parents[1] / "_config" / "demo" / "named"
 _REPO_NAMED = Path(__file__).resolve().parents[2] / "demo" / "named"
 #: Touched whenever the tier asks for a demo: the node's path unit watches this one file.
 WANTED_SIGNAL = ".wanted"
+#: Touched when a process of the tier sees its VM resume from a suspend (REQ-2006): the node's
+#: path unit runs the sync, which checks every demo store and restarts what the suspend left
+#: unhealthy (scripts/demo_stores.py heal).
+RESUMED_SIGNAL = ".resumed"
 
 
 def named_demos_dir() -> Path:
@@ -519,6 +523,15 @@ def request(name: str) -> None:
     (bundles_root() / name / "failed").unlink(missing_ok=True)
     _write(bundles_root() / name / "requested", "requested")
     (bundles_root() / WANTED_SIGNAL).touch()
+
+
+def signal_resumed() -> None:
+    """Tell the node this VM resumed from a suspend (REQ-2006), for its demo stores' check. Only
+    where the node keeps bundles: its sync makes the directory, and a node without it runs no demo
+    stores to check."""
+    root = bundles_root()
+    if root.is_dir():
+        (root / RESUMED_SIGNAL).touch()
 
 
 def stores_failed(name: str) -> str | None:

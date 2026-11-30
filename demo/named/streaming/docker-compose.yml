@@ -89,7 +89,7 @@ services:
       retries: 60
       start_period: 30s
   producer:
-    image: provisa-demo-streaming-producer:2
+    image: provisa-demo-streaming-producer:4
     build:
       context: .
       dockerfile: Dockerfile.producer

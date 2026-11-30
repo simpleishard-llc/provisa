@@ -42,6 +42,13 @@ Usage (scripts/demo_stores_sync.sh runs it):
     demo_stores.py stop <name> <version>               take down its own services alone, its
                                                        data and images kept: a demo whose stores
                                                        lingered out comes back quickly
+    demo_stores.py heal                                after the node's VM resumed from a
+                                                       suspend (REQ-2006): each store's own
+                                                       healthcheck run now, and for Kafka every
+                                                       partition's leader and a produce; what fails
+                                                       restarted, shared stores first and a demo's
+                                                       producers last; exits 1 naming any store
+                                                       still unhealthy
 
 Environment:
     DEMO_STORES_PROJECT   the shared instances' compose project (provisa-demo-stores on a node)
@@ -64,6 +71,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -151,17 +159,25 @@ def stores_of(config: dict) -> list[Store]:
 class Runner:
     """Runs a command, its standard input given or a file's; what it printed."""
 
-    def run(self, cmd: list[str], *, stdin: Path | str | None = None) -> str:
-        if isinstance(stdin, Path):
-            with stdin.open("rb") as handle:
-                done = subprocess.run(cmd, stdin=handle, capture_output=True, check=False)
-        else:
-            done = subprocess.run(
-                cmd,
-                input=None if stdin is None else stdin.encode(),
-                capture_output=True,
-                check=False,
-            )
+    def run(
+        self, cmd: list[str], *, stdin: Path | str | None = None, timeout: float | None = None
+    ) -> str:
+        try:
+            if isinstance(stdin, Path):
+                with stdin.open("rb") as handle:
+                    done = subprocess.run(
+                        cmd, stdin=handle, capture_output=True, check=False, timeout=timeout
+                    )
+            else:
+                done = subprocess.run(
+                    cmd,
+                    input=None if stdin is None else stdin.encode(),
+                    capture_output=True,
+                    check=False,
+                    timeout=timeout,
+                )
+        except subprocess.TimeoutExpired as late:
+            raise StoreError(f"{' '.join(cmd[:6])}... gave no answer in {timeout:g}s") from late
         if done.returncode != 0:
             raise StoreError(
                 f"{' '.join(cmd[:6])}... failed ({done.returncode}): "
@@ -937,6 +953,183 @@ def running_shared(runner: Runner) -> set[str]:
     return set(listed.split())
 
 
+# -- after a resume (REQ-2006) ---------------------------------------------------------------------
+
+#: The shared stores in the order they are checked and restarted. A demo's own services come after
+#: all of them, its producers -- the shared Kafka's clients -- last.
+SHARED_ORDER = ("postgres", "mongo", "elasticsearch", "qdrant", "kafka")
+#: The topic the shared Kafka is produced to when it is checked: its own, never a demo's, whose
+#: readers land every message on it as a row.
+PROBE_TOPIC = "provisa_demo_probe"
+#: How long one check (a healthcheck, a produce) may take before it counts as failed.
+PROBE_TIMEOUT_S = 60
+#: How long a restarted container has to pass its checks, and how often they are run meanwhile.
+HEAL_WAIT_S = 240
+HEAL_LOOK_S = 5
+_sleep = time.sleep
+#: A partition with no leader, as kafka-topics --describe lists it.
+_LEADERLESS = re.compile(r"Topic:\s*(\S+)\s+Partition:\s*(\d+)\s+Leader:\s*(?:none|-1)\b")
+
+
+@dataclass(frozen=True)
+class Container:
+    """A demo store's container on this node, as docker ps lists it."""
+
+    cid: str
+    name: str
+    service: str
+    role: str
+    state: str
+
+
+def _containers(runner: Runner, label: str) -> list[Container]:
+    listed = runner.run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            f"label={label}",
+            "--format",
+            '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.service"}}'
+            '\t{{.Label "com.provisa.demo.role"}}\t{{.State}}',
+        ]
+    )
+    return [Container(*line.split("\t")) for line in listed.splitlines() if line.strip()]
+
+
+def _healthcheck(runner: Runner, cid: str) -> None:
+    """Run the container's own healthcheck (its compose file's) now: the status docker reports
+    after a resume is the one it had before the suspend, until enough checks fail to change it."""
+    check = json.loads(runner.run(["docker", "inspect", "-f", "{{json .Config.Healthcheck}}", cid]))
+    if check is None:
+        return
+    test = check["Test"]
+    if test[0] == "NONE":
+        return
+    if test[0] == "CMD-SHELL":
+        cmd = ["sh", "-c", test[1]]
+    elif test[0] == "CMD":
+        cmd = list(test[1:])
+    else:
+        raise StoreError(f"{cid}: healthcheck {test!r} is neither CMD nor CMD-SHELL")
+    runner.run(["docker", "exec", cid, *cmd], timeout=PROBE_TIMEOUT_S)
+
+
+def kafka_probe(runner: Runner, cid: str) -> None:
+    """A broker that answers is not one that serves: after a resume the shared Kafka answered its
+    healthcheck with no leader for its partitions (cloud-dev, 2026-11-29). So every partition must
+    have a leader, and a produce to the probe topic must be acknowledged by it."""
+    described = runner.run(
+        [
+            "docker",
+            "exec",
+            cid,
+            "kafka-topics",
+            "--bootstrap-server",
+            "localhost:9092",
+            "--describe",
+            "--exclude-internal",
+        ],
+        timeout=PROBE_TIMEOUT_S,
+    )
+    leaderless = [f"{m.group(1)}/{m.group(2)}" for m in _LEADERLESS.finditer(described)]
+    if leaderless:
+        raise StoreError(f"partitions with no leader: {', '.join(leaderless)}")
+    # --sync: the send's failure is the command's (an asynchronous send's is only logged).
+    runner.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            cid,
+            "kafka-console-producer",
+            "--bootstrap-server",
+            "localhost:9092",
+            "--topic",
+            PROBE_TOPIC,
+            "--sync",
+            "--request-required-acks",
+            "-1",
+            "--producer-property",
+            "max.block.ms=20000",
+            "--producer-property",
+            "delivery.timeout.ms=30000",
+            "--producer-property",
+            "request.timeout.ms=20000",
+        ],
+        stdin="probe\n",
+        timeout=PROBE_TIMEOUT_S,
+    )
+
+
+def _unwell(runner: Runner, container: Container, kafka: bool) -> str | None:
+    """Why the container is not serving, or None when it is."""
+    if container.state != "running":
+        return f"it is {container.state}"
+    try:
+        _healthcheck(runner, container.cid)
+        if kafka:
+            kafka_probe(runner, container.cid)
+    except StoreError as failed:
+        # One line, its end: what the check said last.
+        return " ".join(str(failed).split())[-300:]
+    return None
+
+
+def _restart(runner: Runner, container: Container, kafka: bool) -> str | None:
+    """Restart the container and wait for its checks to pass; why they still fail, if they do."""
+    runner.run(["docker", "restart", container.cid])
+    running = Container(container.cid, container.name, container.service, container.role, "running")
+    why = None
+    for _ in range(max(1, HEAL_WAIT_S // HEAL_LOOK_S)):
+        why = _unwell(runner, running, kafka)
+        if why is None:
+            return None
+        _sleep(HEAL_LOOK_S)
+    return why
+
+
+def heal(runner: Runner, shared: Shared) -> list[str]:
+    """After the node's VM resumed from a suspend: check every demo store, restart each that fails,
+    in order, and return the ones still unhealthy, by container name and why. A container docker
+    has only created is a sync's, starting it: left alone."""
+    order = {kind: i for i, kind in enumerate(SHARED_ORDER)}
+    shared_containers = sorted(
+        (
+            c
+            for c in _containers(runner, f"com.docker.compose.project={shared.base[3]}")
+            if c.state != "created"
+        ),
+        key=lambda c: order.get(c.service, len(order)),
+    )
+    # The demos' own services, stores before producers.
+    own = sorted(
+        (c for c in _containers(runner, "com.provisa.demo") if c.state != "created"),
+        key=lambda c: c.role == "producer",
+    )
+    still: list[str] = []
+    broker_restarted = False
+    for container in [*shared_containers, *own]:
+        kafka = container in shared_containers and container.service == "kafka"
+        if broker_restarted and container.role == "producer":
+            # Its client was talking to the broker that was not serving: started again, it reads
+            # the restarted broker's metadata afresh.
+            why: str | None = "its broker was restarted"
+        else:
+            why = _unwell(runner, container, kafka)
+        if why is None:
+            continue
+        print(f"demo stores: {container.name} after the resume: {why}; restarting it", flush=True)
+        broker_restarted = broker_restarted or kafka
+        left = _restart(runner, container, kafka)
+        if left is not None:
+            still.append(f"{container.name} ({left})")
+        else:
+            print(f"demo stores: {container.name} restarted and serving", flush=True)
+    return still
+
+
 def _write_atomically(path: Path, text: str) -> None:
     staged = path.with_name(f".{path.name}.writing")
     staged.write_text(text)
@@ -960,6 +1153,15 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 3 and argv[0] == "stop":
         Demo(runner, argv[1], argv[2], None).stop()
+        return 0
+    if argv == ["heal"]:
+        still = heal(runner, shared_instances(runner))
+        if still:
+            print(
+                f"demo stores still unhealthy after the resume: {'; '.join(still)}",
+                file=sys.stderr,
+            )
+            return 1
         return 0
     print(__doc__, file=sys.stderr)
     return 2

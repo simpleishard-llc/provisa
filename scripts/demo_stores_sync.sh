@@ -34,6 +34,10 @@
 # asked for or ready, since none of its stores is running.
 # Run at boot, on a timer, and whenever the tier touches <bundles>/.wanted (systemd units in
 # packaging/linux/demo-stores/), and again at once when the tier touches it during a run.
+# After the node's VM resumes from a suspend (REQ-2006) a process of the tier touches
+# <bundles>/.resumed: the run first checks every demo store (scripts/demo_stores.py heal) and
+# restarts what the suspend left unhealthy -- a Kafka broker that lost its partition leadership
+# and its producers (cloud-dev, 2026-11-29) -- and fails naming any store still unhealthy.
 #
 # Environment:
 #   PROVISA_DEMO_BUNDLES   the demos, comma-separated (as the tier is told)
@@ -192,8 +196,17 @@ IFS=',' read -r -a demos <<< "$PROVISA_DEMO_BUNDLES"
 # as it starts and goes again while the tier has touched it since: the ask is served now, not at
 # the timer's next tick.
 signal="$DEMO_BUNDLES_DIR/.wanted"
+resumed="$DEMO_BUNDLES_DIR/.resumed"
 while :; do
   rm -f "$signal"
+  if [ -e "$resumed" ]; then
+    rm -f "$resumed"
+    echo "demo stores: the node resumed from a suspend; checking every store"
+    if ! python3 "$DEMO_STORES" heal; then
+      echo "demo stores: not every store serves after the resume" >&2
+      failed=1
+    fi
+  fi
   # A demo asked for and not up first: a visitor's open is waiting on it. Then the rest, those up
   # among them, which are brought up again (a shared store stopped since is started). In the
   # node's order alone, an open of a demo late in the list waited behind every demo up.
@@ -228,8 +241,8 @@ while :; do
       failed=1
     fi
   done
-  [ -e "$signal" ] || break
-  echo "demo stores: asked for again during the run; syncing again"
+  [ -e "$signal" ] || [ -e "$resumed" ] || break
+  echo "demo stores: asked for again or resumed during the run; syncing again"
 done
 if [ "${DEMO_PRUNE_ENGINES:-}" = "true" ]; then
   $DEMO_PULL prune-engines || { echo "demo stores: engine releases not pruned" >&2; failed=1; }
