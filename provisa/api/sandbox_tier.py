@@ -21,6 +21,11 @@ The tier is named by the org id. A sandbox's id begins ``sbx`` and a demo's temp
 ``sbxtpl``; an ordinary org may not take either prefix (orgs_router._validate_new_org_id). Each
 process builds runtimes for its own tier's orgs only (app._build_org_runtime), so a request that
 reaches the other tier is refused by name rather than opening the file a second time.
+
+(Amended 2026-11-30.) Within the tier each template and each sandbox has a process of its own,
+started by the sandbox machine's supervisor (provisa/sandbox_supervisor.py) with
+``PROVISA_SANDBOX_ORG`` naming its org. Such a process builds that org's runtime alone, so no
+other process opens its DuckDB file and no other org's work shares its interpreter.
 """
 
 # Requirements: REQ-2006, REQ-1992, REQ-1309
@@ -43,10 +48,12 @@ __all__ = [
     "SANDBOX_PREFIX",
     "TEMPLATE_PREFIX",
     "is_demo_sandbox",
+    "is_minted_sandbox",
     "is_sandbox_tier_org",
     "is_template_org",
     "is_this_nodes_sandbox",
     "new_sandbox_org_id",
+    "own_org",
     "require_this_tier",
     "serves_sandboxes",
     "template_org_id",
@@ -74,6 +81,11 @@ def new_sandbox_org_id() -> str:
 _MINTED = re.compile(r"sbx(r[a-z]+)?[0-9a-f]{12}")
 
 
+def is_minted_sandbox(org_id: str) -> bool:
+    """Whether ``org_id`` is a sandbox's id as :func:`new_sandbox_org_id` mints them."""
+    return _MINTED.fullmatch(org_id) is not None
+
+
 def is_this_nodes_sandbox(org_id: str) -> bool:
     """Whether sandbox ``org_id`` is this node's to serve and reap: on the regions sandbox tier,
     one this node's region minted (REQ-2068); on the other tier, any that is not the regions
@@ -94,11 +106,36 @@ def serves_sandboxes() -> bool:
     return serves_sandbox_tier()
 
 
+def own_org() -> str | None:
+    """The one org this process serves, when the sandbox supervisor started it for one
+    (``PROVISA_SANDBOX_ORG``, REQ-2006 amended 2026-11-30); None for a process serving its tier's
+    orgs. Set by the supervisor, never per request."""
+    import os
+
+    org = os.environ.get("PROVISA_SANDBOX_ORG")
+    if org is None:
+        return None
+    if not is_sandbox_tier_org(org):
+        raise ValueError(f"PROVISA_SANDBOX_ORG must name a sandbox-tier org, got {org!r}")
+    if not serves_sandboxes():
+        raise ValueError("PROVISA_SANDBOX_ORG is set on a process that is not the sandbox tier")
+    return org
+
+
 def require_this_tier(org_id: str) -> None:
-    """Refuse to serve ``org_id`` here when it belongs to the other tier.
+    """Refuse to serve ``org_id`` here when it belongs to the other tier, or, in a process of one
+    org's own (:func:`own_org`), when it is any other org.
 
     421 Misdirected Request: the request was well formed and the org exists, but this process does
     not serve it -- a sandbox opened here would be its DuckDB file opened by a second process."""
+    own = own_org()
+    if own is not None and org_id != own:
+        raise ApiError(
+            421,
+            "sandbox.wrong_process",
+            f"Org {org_id!r} is served by its own process of the sandbox tier, not {own!r}'s",
+            org=org_id,
+        )
     sandbox = is_sandbox_tier_org(org_id)
     if sandbox == serves_sandboxes():
         if sandbox and _MINTED.fullmatch(org_id) and not is_this_nodes_sandbox(org_id):

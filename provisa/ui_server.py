@@ -76,6 +76,15 @@ _API_VERIFY = not API_BASE_URL.startswith("https://")
 # open a demo, is proxied there. Unset, there is no sandbox tier, and the API refuses a sandbox org
 # by name.
 SANDBOX_API_URL = os.environ.get("PROVISA_SANDBOX_API_URL")
+# REQ-2006 (amended 2026-11-30): each template and each sandbox runs in its own process on the
+# sandbox machine, started by its supervisor (provisa/sandbox_supervisor.py). Set, the UI server
+# asks the supervisor at this address which port serves the org (starting its process when it has
+# none) and reaches that process on the supervisor's host, in place of one tier address.
+SANDBOX_SUPERVISOR_URL = os.environ.get("PROVISA_SANDBOX_SUPERVISOR_URL")
+if SANDBOX_SUPERVISOR_URL is not None and SANDBOX_API_URL is not None:
+    raise RuntimeError(
+        "PROVISA_SANDBOX_SUPERVISOR_URL and PROVISA_SANDBOX_API_URL name two sandbox tiers; set one"
+    )
 # REQ-2068: the regions sandbox tier, which serves the demos whose models select regions and their
 # sandboxes (an ``sbxr`` id). It runs a node per visitor region: PROVISA_SANDBOX_REGIONS_NODES
 # names each node's API by its region (``us=https://...,warehouse=https://...``), and
@@ -136,6 +145,95 @@ class RegionUnrouted(Exception):  # REQ-2068
     def __init__(self, region: str, what: str) -> None:
         self.region = region
         super().__init__(f"No regions-tier node serves region {region!r} ({what})")
+
+
+class SandboxProcessRefused(Exception):  # REQ-2006
+    """The sandbox supervisor could not give the org a process: its answer, passed on as it is."""
+
+    def __init__(self, status: int, body: dict) -> None:
+        self.status = status
+        self.body = body
+        super().__init__(f"sandbox supervisor answered {status}: {body}")
+
+
+#: How long the supervisor's answer for an org is used before it is asked again: a stopped
+#: process's port is reused by the next org started, so it is held briefly.
+CHILD_ROUTE_TTL_S = 5.0
+_child_routes: dict[str, tuple[str, float]] = {}
+
+
+def _sandbox_org_of(full_path: str, org: str | None) -> str | None:
+    """The sandbox-tier org whose process serves this request: the org it is for, or, opening a
+    demo (``public/demos/<name>``, ``sandboxes/<name>``), the demo's template org."""
+    from provisa.api.sandbox_tier import is_sandbox_tier_org, template_org_id
+
+    if org is not None and is_sandbox_tier_org(org):
+        return org
+    for prefix in DEMO_OPEN_PREFIXES:
+        if full_path.startswith(prefix):
+            demo = full_path[len(prefix) :].split("/", 1)[0]
+            # POST /sandboxes/closing is a sandbox's own request, never an open.
+            if demo and demo != "closing":
+                return template_org_id(demo)
+    return None
+
+
+def _child_base(port: int) -> str:
+    assert SANDBOX_SUPERVISOR_URL is not None
+    supervisor = httpx.URL(SANDBOX_SUPERVISOR_URL)
+    return f"{supervisor.scheme}://{supervisor.host}:{port}"
+
+
+async def child_base_for(org: str) -> str:
+    """The address of the process serving sandbox-tier ``org``, from the supervisor."""
+    held = _child_routes.get(org)
+    if held is not None and held[1] > time.monotonic():
+        return held[0]
+    assert SANDBOX_SUPERVISOR_URL is not None
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(300.0, connect=UPSTREAM_CONNECT_TIMEOUT_S),
+        verify=not SANDBOX_SUPERVISOR_URL.startswith("https://"),
+    ) as client:
+        answer = await client.put(f"{SANDBOX_SUPERVISOR_URL}/children/{org}")
+    if answer.status_code != 200:
+        raise SandboxProcessRefused(answer.status_code, answer.json())
+    base = _child_base(int(answer.json()["port"]))
+    _child_routes[org] = (base, time.monotonic() + CHILD_ROUTE_TTL_S)
+    return base
+
+
+def forget_child(base: str) -> None:
+    """A process at ``base`` refused a connection: ask the supervisor again next time."""
+    for org, (held, _expires) in list(_child_routes.items()):
+        if held == base:
+            del _child_routes[org]
+
+
+async def resolve_api_base(full_path: str, headers: Mapping[str, str]) -> str:
+    """:func:`api_base_for`, with each sandbox-tier org reached at its own process when the
+    sandbox machine runs a supervisor (REQ-2006, amended 2026-11-30)."""
+    if SANDBOX_SUPERVISOR_URL is None:
+        return api_base_for(full_path, headers)
+    from provisa.security.sni import org_from_host
+
+    org = org_from_host(headers.get("host")) or headers.get("x-org-provisa")
+    node = _regions_node(full_path, org)
+    if node is not None:
+        return node
+    target = _sandbox_org_of(full_path, org)
+    if target is None:
+        return API_BASE_URL
+    return await child_base_for(target)
+
+
+def _is_sandbox_base(base: str) -> bool:
+    """Whether ``base`` is on the sandbox machine: the tier, a regions node, or one of the
+    supervisor's processes."""
+    if base == SANDBOX_API_URL or base in SANDBOX_REGIONS_NODES.values():
+        return True
+    if SANDBOX_SUPERVISOR_URL is None:
+        return False
+    return httpx.URL(base).host == httpx.URL(SANDBOX_SUPERVISOR_URL).host
 
 
 def api_base_for(full_path: str, headers: Mapping[str, str]) -> str:
@@ -467,7 +565,16 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
 
     # ── API proxy — forward to the provisa API, surfacing its real status ─────
     try:
-        base = api_base_for(full_path, request.headers)
+        base = await resolve_api_base(full_path, request.headers)
+    except SandboxProcessRefused as exc:  # REQ-2006
+        _log.error("%s: %s %s", exc, request.method, full_path)
+        return JSONResponse(exc.body, status_code=exc.status)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        # The supervisor refused or did not answer: the sandbox VM is off, suspended or starting.
+        assert SANDBOX_SUPERVISOR_URL is not None
+        if sandbox_wake.SANDBOX_INSTANCE is not None:
+            return await _sandbox_starting(sandbox_wake.SANDBOX_INSTANCE, SANDBOX_SUPERVISOR_URL)
+        return HTMLResponse("API unavailable", status_code=502)
     except RegionUnrouted as exc:  # REQ-2068
         _log.error("%s: %s %s", exc, request.method, full_path)
         return JSONResponse(
@@ -535,7 +642,8 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
                     request.method,
                     target,
                 )
-            sandbox = base == SANDBOX_API_URL or base in SANDBOX_REGIONS_NODES.values()
+            sandbox = _is_sandbox_base(base)
+            forget_child(base)
             if sandbox and sandbox_wake.SANDBOX_INSTANCE is not None:
                 return await _sandbox_starting(sandbox_wake.SANDBOX_INSTANCE, base)
             return HTMLResponse("API unavailable", status_code=502)

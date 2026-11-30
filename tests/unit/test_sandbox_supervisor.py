@@ -1,0 +1,322 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: CANARY_PLACEHOLDER
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006 (amended 2026-11-30): each demo template and each visitor sandbox runs in its own
+process, started, stopped and restarted by the sandbox machine's supervisor, and the UI server
+reaches each sandbox-tier org at its own process."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import socket
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+from provisa import sandbox_supervisor
+from provisa.api.errors import ApiError
+from provisa.sandbox_supervisor import Supervisor, SupervisorError
+
+#: A child: answers /live, its pid and the org its environment names; exits at once with
+#: CHILD_EXIT when that is set.
+_CHILD = """
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+if os.environ.get("CHILD_EXIT"):
+    sys.exit(int(os.environ["CHILD_EXIT"]))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"pid": os.getpid(), "org": os.environ["PROVISA_SANDBOX_ORG"]}).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+TEMPLATE, SANDBOX_A, SANDBOX_B = "sbxtplweblogs", "sbx0123456789ab", "sbxba9876543210"
+
+
+def _free_ports(count: int) -> range:
+    """``count`` consecutive ports nothing listens on."""
+    for first in range(42000, 60000, count):
+        sockets = []
+        try:
+            for port in range(first, first + count):
+                sock = socket.socket()
+                sock.bind(("127.0.0.1", port))
+                sockets.append(sock)
+        except OSError:
+            continue
+        finally:
+            for sock in sockets:
+                sock.close()
+        return range(first, first + count)
+    raise RuntimeError("no free port range")
+
+
+async def _probe(port: int) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            return (await client.get(f"http://127.0.0.1:{port}/live")).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+async def _served(port: int) -> dict:
+    async with httpx.AsyncClient(timeout=2.0) as client:
+        return (await client.get(f"http://127.0.0.1:{port}/")).json()
+
+
+def _supervisor(tmp_path: Path, *, max_children: int = 4, env: dict | None = None) -> Supervisor:
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD)
+    return Supervisor(
+        lambda _org, port: [sys.executable, str(script), str(port)],
+        _free_ports(max_children),
+        _probe,
+        admit=lambda org: None if org != "sbxtplunpublished" else "No published demo",
+        max_children=max_children,
+        ready_timeout_s=20.0,
+        env={**os.environ, **(env or {})},
+    )
+
+
+async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
+    supervisor = _supervisor(tmp_path)
+    try:
+        template = await supervisor.ensure(TEMPLATE)
+        first, again = await asyncio.gather(
+            supervisor.ensure(SANDBOX_A), supervisor.ensure(SANDBOX_A)
+        )
+        second = await supervisor.ensure(SANDBOX_B)
+        assert first is again  # two calls at once start one process
+        assert len({template.pid, first.pid, second.pid}) == 3
+        assert len({template.port, first.port, second.port}) == 3
+        for child in (template, first, second):
+            assert await _served(child.port) == {"pid": child.pid, "org": child.org}
+        assert supervisor.routes()[SANDBOX_A] == {
+            "port": first.port,
+            "pid": first.pid,
+            "ready": True,
+        }
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_stopped_process_is_gone_and_its_port_is_reused(tmp_path):
+    supervisor = _supervisor(tmp_path)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        pid, port = child.pid, child.port
+        assert await supervisor.stop(SANDBOX_A)
+        assert not await supervisor.stop(SANDBOX_A)
+        assert SANDBOX_A not in supervisor.routes()
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        assert (await supervisor.ensure(SANDBOX_B)).port == port
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_crashed_process_is_started_again_on_its_port(tmp_path):
+    supervisor = _supervisor(tmp_path)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        crashed, port = child.pid, child.port
+        os.kill(crashed, signal.SIGKILL)
+        for _ in range(100):
+            if child.pid != crashed:
+                break
+            await asyncio.sleep(0.05)
+        restarted = await supervisor.ensure(SANDBOX_A)
+        assert restarted.pid != crashed and restarted.port == port
+        assert await _served(port) == {"pid": restarted.pid, "org": SANDBOX_A}
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_process_that_never_starts_is_left_stopped_and_refused_by_its_exit(tmp_path):
+    supervisor = _supervisor(tmp_path, env={"CHILD_EXIT": "3"})
+    with pytest.raises(SupervisorError) as refused:
+        await supervisor.ensure(SANDBOX_A)
+    assert refused.value.status == 502
+    assert "exited with 3" in str(refused.value)
+    assert f"{sandbox_supervisor.MAX_RESTARTS} times" in str(refused.value)
+    assert SANDBOX_A not in supervisor.routes()
+
+
+async def test_past_its_cap_an_unknown_or_a_foreign_org_is_refused_by_name(tmp_path):
+    supervisor = _supervisor(tmp_path, max_children=1)
+    try:
+        await supervisor.ensure(SANDBOX_A)
+        with pytest.raises(SupervisorError) as full:
+            await supervisor.ensure(SANDBOX_B)
+        assert (full.value.status, full.value.code) == (503, "sandbox.at_capacity")
+        with pytest.raises(SupervisorError) as unknown:
+            await supervisor.ensure("sbxtplunpublished")
+        assert (unknown.value.status, unknown.value.code) == (404, "sandbox.unknown_org")
+        with pytest.raises(SupervisorError) as foreign:
+            await supervisor.ensure("acme")
+        assert (foreign.value.status, foreign.value.code) == (400, "sandbox.not_sandbox_org")
+    finally:
+        await supervisor.stop_all()
+
+
+def test_the_deployment_admits_published_templates_and_minted_sandboxes_only(monkeypatch):
+    from provisa.api import demo_templates
+
+    monkeypatch.setattr(demo_templates, "published_demos", lambda: {"weblogs": object()})
+    assert sandbox_supervisor.admit_org("sbxtplweblogs") is None
+    assert sandbox_supervisor.admit_org(SANDBOX_A) is None
+    assert "nope" in str(sandbox_supervisor.admit_org("sbxtplnope"))
+    assert sandbox_supervisor.admit_org("sbxclosing") is not None
+
+
+async def test_the_http_surface_starts_routes_and_stops(tmp_path):
+    supervisor = _supervisor(tmp_path)
+    app = sandbox_supervisor.build_app(supervisor)
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            started = (await client.put(f"/children/{SANDBOX_A}")).json()
+            assert started["org"] == SANDBOX_A
+            assert (await client.get("/routes")).json()[SANDBOX_A]["pid"] == started["pid"]
+            refused = await client.put("/children/acme")
+            assert refused.status_code == 400
+            assert refused.json()["code"] == "sandbox.not_sandbox_org"
+            assert (await client.delete(f"/children/{SANDBOX_A}")).json()["stopped"] is True
+            assert (await client.get("/routes")).json() == {}
+    finally:
+        await supervisor.stop_all()
+
+
+# ── one process per org: the guard ────────────────────────────────────────────
+
+
+def test_a_process_of_one_org_builds_that_org_alone(monkeypatch):
+    from provisa.api.sandbox_tier import own_org, require_this_tier
+
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", SANDBOX_A)
+    assert own_org() == SANDBOX_A
+    require_this_tier(SANDBOX_A)
+    for other in (SANDBOX_B, TEMPLATE, "acme"):
+        with pytest.raises(ApiError) as refused:
+            require_this_tier(other)
+        assert (refused.value.status_code, refused.value.code) == (421, "sandbox.wrong_process")
+
+
+def test_a_process_of_one_org_is_named_only_on_the_sandbox_tier(monkeypatch):
+    from provisa.api.sandbox_tier import own_org
+
+    monkeypatch.delenv("PROVISA_SANDBOX_ORG", raising=False)
+    assert own_org() is None
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", "acme")
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    with pytest.raises(ValueError, match="sandbox-tier org"):
+        own_org()
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", SANDBOX_A)
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "false")
+    with pytest.raises(ValueError, match="not the sandbox tier"):
+        own_org()
+
+
+# ── the UI server's routing ───────────────────────────────────────────────────
+
+
+def _routed(monkeypatch, answers: dict[str, httpx.Response]) -> list[str]:
+    """The UI server pointed at a supervisor answering ``answers`` by org; the orgs it asked."""
+    import provisa.ui_server as ui_server
+
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "PUT"
+        org = request.url.path.rsplit("/", 1)[1]
+        asked.append(org)
+        return answers[org]
+
+    real = httpx.AsyncClient
+
+    def client(**kwargs):
+        return real(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(ui_server.httpx, "AsyncClient", client)
+    monkeypatch.setattr(ui_server, "API_BASE_URL", "http://provisa:8000")
+    monkeypatch.setattr(ui_server, "SANDBOX_API_URL", None)
+    monkeypatch.setattr(ui_server, "SANDBOX_SUPERVISOR_URL", "https://10.0.0.7:8000")
+    monkeypatch.setattr(ui_server, "_child_routes", {})
+    monkeypatch.setenv("VITE_ORG_BASE_DOMAIN", "provisa.dev")
+    return asked
+
+
+async def test_the_ui_server_reaches_each_sandbox_and_each_demos_opening_at_its_process(
+    monkeypatch,
+):
+    import provisa.ui_server as ui_server
+
+    asked = _routed(
+        monkeypatch,
+        {
+            SANDBOX_A: httpx.Response(200, json={"org": SANDBOX_A, "port": 8201, "pid": 11}),
+            SANDBOX_B: httpx.Response(200, json={"org": SANDBOX_B, "port": 8202, "pid": 12}),
+            TEMPLATE: httpx.Response(200, json={"org": TEMPLATE, "port": 8200, "pid": 10}),
+        },
+    )
+    route = ui_server.resolve_api_base
+    assert await route("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"}) == "https://10.0.0.7:8201"
+    assert (
+        await route("data/sql", {"host": "cloud.provisa.dev", "x-org-provisa": SANDBOX_B})
+        == "https://10.0.0.7:8202"
+    )
+    assert await route("public/demos/weblogs", {"host": "cloud.provisa.dev"}) == (
+        "https://10.0.0.7:8200"
+    )
+    assert await route("sandboxes/weblogs", {"host": "cloud.provisa.dev"}) == (
+        "https://10.0.0.7:8200"
+    )
+    # A sandbox's own close goes to its process; with no sandbox named it is the deployment's.
+    assert await route("sandboxes/closing", {"host": f"{SANDBOX_A}.provisa.dev"}) == (
+        "https://10.0.0.7:8201"
+    )
+    assert await route("sandboxes/closing", {"host": "cloud.provisa.dev"}) == "http://provisa:8000"
+    assert await route("data/sql", {"host": "acme.provisa.dev"}) == "http://provisa:8000"
+    # Each org's answer is held briefly: the supervisor was asked once per org.
+    assert sorted(asked) == sorted([SANDBOX_A, SANDBOX_B, TEMPLATE])
+    ui_server.forget_child("https://10.0.0.7:8201")
+    await route("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
+    assert asked.count(SANDBOX_A) == 2
+
+
+async def test_the_ui_server_passes_on_the_supervisors_refusal(monkeypatch):
+    import provisa.ui_server as ui_server
+
+    body = {"detail": "Every sandbox process is in use (8)", "code": "sandbox.at_capacity"}
+    _routed(monkeypatch, {SANDBOX_A: httpx.Response(503, json=body)})
+    with pytest.raises(ui_server.SandboxProcessRefused) as refused:
+        await ui_server.resolve_api_base("data/sql", {"host": f"{SANDBOX_A}.provisa.dev"})
+    assert (refused.value.status, refused.value.body) == (503, body)
+    assert ui_server._is_sandbox_base("https://10.0.0.7:8203")
+    assert not ui_server._is_sandbox_base("http://provisa:8000")
