@@ -14,6 +14,7 @@ HEAD is answered as GET (RFC 9110 §9.3.2, §15.5.2)."""
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 from graphql import GraphQLInt, GraphQLList, GraphQLNonNull, GraphQLString
 from jsonschema import Draft202012Validator
 
@@ -274,3 +275,16 @@ def test_a_money_decimal_from_a_row_reader_is_a_number():
     money = next(c for c in compiled.columns if c.field_name == "c_money")
     written = column_value(Decimal("12.34"), money)
     assert isinstance(written, JsonNumber) and written.text == "12.34"
+
+
+def test_a_two_scheme_provider_challenges_with_each_registered_spelling():
+    """The challenge names each offered scheme as the IANA registry spells it, not as a
+    validator key happens to be cased."""
+    provider = SimpleNamespace(token_validators={"basic": None, "bearer": None})
+    assert AuthMiddleware(app=None, provider=provider)._challenge_schemes() == ["Basic", "Bearer"]
+
+
+def test_an_unregistered_scheme_is_refused_by_name():
+    provider = SimpleNamespace(token_validators={"digest": None})
+    with pytest.raises(KeyError, match="digest"):
+        AuthMiddleware(app=None, provider=provider)._challenge_schemes()
