@@ -84,6 +84,9 @@ class SourceDescriptor:
     distinct_on: bool = False
     #: Registrable, reached by no connector, dialect or driver yet (the ``wrappers`` stubs).
     stub: bool = False
+    #: Provisa seeds the one source of this type itself (the derived source, REQ-1328): no user
+    #: registers one, so no picker entry offers it.
+    seeded: bool = False
 
     # --- How it is reached: its own driver, an API call, the engine only, or landed ---------
     #: Its own direct driver: ``module:callable``, the callable taking no argument and returning

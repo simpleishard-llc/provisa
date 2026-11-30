@@ -49,12 +49,16 @@ class TestEveryTypeIsOffered:
     def test_every_source_type_a_user_can_pick_is_in_the_descriptor(self):
         offered = {d.backend_type for d in st.source_types()}
         members = {m.value for m in SourceType}
-        assert members - offered == st.WRAPPER_STUBS
+        assert members - offered == st.WRAPPER_STUBS | st.SEEDED_TYPES
 
     def test_the_stubs_are_source_types_and_none_is_offered(self):
         members = {m.value for m in SourceType}
         assert st.WRAPPER_STUBS <= members
         assert not st.WRAPPER_STUBS & set(_by_name())
+
+    def test_the_seeded_types_are_the_derived_source_and_none_is_offered(self):
+        assert st.SEEDED_TYPES == {SourceType.derived.value}
+        assert not st.SEEDED_TYPES & {d.backend_type for d in st.source_types()}
 
     def test_every_backend_type_is_a_source_type(self):
         members = {m.value for m in SourceType}
