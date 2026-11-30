@@ -97,6 +97,8 @@ tables:
   table: ratings_by_product
   description: Each product's star ratings, summed up by a MongoDB aggregation pipeline over the
     ratings collection
+  # Built in when the demo is built (REQ-2006): its replica holds the pipeline's rows.
+  cache_ttl: -1
   query_template: '{"inputCollection": "ratings", "pipeline": [{"$group": {"_id": "$product_id",
     "ratings": {"$sum": 1}, "avg_stars": {"$avg": "$stars"}, "one_star": {"$sum": {"$cond":
     [{"$eq": ["$stars", 1]}, 1, 0]}}}}, {"$project": {"_id": 0, "product_id": "$_id", "ratings":
@@ -171,6 +173,9 @@ tables:
   table: bought_together
   description: For each product, each other product its buyers also bought and how many of them
     did, from a Cypher query over who bought what
+  # Built into the demo's template and copied to each sandbox (REQ-2006, REQ-2031): its 16,000
+  # pairs, read from Neo4j at a sandbox's first graph step, held that step past the tour's wait.
+  cache_ttl: -1
   query_template: >-
     MATCH (p:Product)<-[:BOUGHT]-(c:Customer)-[:BOUGHT]->(o:Product)
     WHERE p <> o

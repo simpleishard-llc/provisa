@@ -84,6 +84,9 @@ class SourceDescriptor:
     distinct_on: bool = False
     #: Registrable, reached by no connector, dialect or driver yet (the ``wrappers`` stubs).
     stub: bool = False
+    #: Provisa seeds the one source of this type itself (the derived source, REQ-1328): no user
+    #: registers one, so no picker entry offers it.
+    seeded: bool = False
 
     # --- How it is reached: its own driver, an API call, the engine only, or landed ---------
     #: Its own direct driver: ``module:callable``, the callable taking no argument and returning
@@ -188,6 +191,17 @@ def types_with(fact: str) -> frozenset[str]:
     if fact not in _BOOLEAN_FACTS:
         raise ValueError(f"{fact!r} is not a boolean fact of a source descriptor")
     return frozenset(name for name, d in descriptors().items() if getattr(d, fact))
+
+
+def seeded_type_refusal(source_type: str) -> str | None:
+    """The refusal of registering a source of ``source_type``, naming it, when its descriptor is
+    ``seeded`` (Provisa seeds its one source itself, REQ-2251); None otherwise."""
+    if source_type not in types_with("seeded"):
+        return None
+    return (
+        f"source type {source_type!r} is seeded: Provisa seeds its one source itself, "
+        "so a source of this type is not registered"
+    )
 
 
 @cache

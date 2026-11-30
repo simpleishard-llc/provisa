@@ -375,9 +375,81 @@ def test_a_bounded_walk_is_a_nested_optional_path_and_a_link_of_several_types_a_
     assert sparql.count("FILTER NOT EXISTS") == 2
 
 
+def test_a_link_of_no_type_is_a_branch_per_type_between_its_ends():
+    """``[r]`` from a term to a term is each type the vocabulary has from terms to terms -- the
+    term links, not the hops to the meta elements -- and the branch where none matched."""
+    sparql = _export(
+        "MATCH (a:Ontology:Terms {id: 1}) OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) "
+        "RETURN DISTINCT a, r, b"
+    )
+    assert _GRAPH["links"] == ["KIND_OF", "RELATED_TO"]
+    assert sparql.count("UNION") == 2  # KIND_OF, RELATED_TO, and neither
+    assert "BIND(rel:KIND_OF AS ?r)" in sparql and "BIND(rel:RELATED_TO AS ?r)" in sparql
+    assert sparql.count("FILTER NOT EXISTS") == 2
+    assert "REFERENCED_BY" not in sparql and "IN_DOMAIN" not in sparql
+
+
+def test_not_type_in_drops_the_types_it_names_from_the_branches():
+    sparql = _export(
+        "MATCH (a:Ontology:Terms {id: 1}) OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) "
+        "WHERE NOT type(r) IN ['KIND_OF'] AND b.id IN [1, 2] RETURN DISTINCT a, r, b"
+    )
+    assert "KIND_OF" not in sparql
+    assert sparql.count("UNION") == 1  # RELATED_TO, and not it
+    assert "BIND(rel:RELATED_TO AS ?r)" in sparql
+    assert "type(" not in sparql
+
+
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        "MATCH (a:Ontology:Terms) OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) RETURN a, r, b",
+        "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2, 7] "
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) WHERE NOT type(r) IN ['KIND_OF'] "
+        "RETURN DISTINCT a, r, b",
+        "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2, 3] "
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) "
+        "WHERE NOT type(r) IN ['RELATED_TO'] AND b.id IN [2, 3] RETURN a, r, b",
+        "MATCH (a:Ontology:Terms)-[r]->(b:Ontology:Terms) RETURN a, r, b",
+        "MATCH (a:Ontology:Terms)<-[r]-(b:Ontology:Terms) "
+        "WHERE NOT type(r) IN ['RELATED_TO', 'KIND_OF_X'] RETURN a, r, b",
+        "MATCH (a:Ontology:Terms {id: 6}) OPTIONAL MATCH (a)-[r]->(c:Meta:TableColumns) "
+        "RETURN a, r, c",
+    ],
+)
+def test_a_link_of_no_type_answers_what_its_cypher_does(con, cypher):
+    lm = _model()
+    sparql = _export(cypher)
+    compiled = compile_sparql(sparql, build_vocabulary(lm, BASE, _TYPES, Grounding()), lm)
+    keys = [i.name for i in parse_cypher(cypher).return_clause.items]
+    got = (
+        []
+        if compiled.empty
+        else [tuple(_sparql_value(r[k]) for k in keys) for r in _rows(con, compiled.ast, lm)]
+    )
+    expected = [
+        tuple(_cypher_value(r[k]) for k in keys) for r in _rows(con, parse_cypher(cypher), lm)
+    ]
+    assert expected
+    assert sorted(got, key=repr) == sorted(expected, key=repr), sparql
+
+
 @pytest.mark.parametrize(
     "cypher, why",
     [
+        (
+            "MATCH (a:Ontology:Terms) OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) "
+            "WHERE NOT type(r) IN ['KIND_OF', 'RELATED_TO'] RETURN a, r, b",
+            "has no type the SPARQL vocabulary holds",
+        ),
+        (
+            "MATCH (a:Ontology:Terms) OPTIONAL MATCH (a)-[r]-(b:Ontology:Terms) RETURN a, r, b",
+            "undirected relationship",
+        ),
+        (
+            "MATCH (a:Ontology:Terms)-[]->(b:Ontology:Terms) RETURN a",
+            "no type or of several types",
+        ),
         (
             "MATCH (t:Ontology:Terms)-[:KIND_OF*0..2]-(a:Ontology:Terms) RETURN a.name",
             "variable-length relationship in a statement whose rows are not DISTINCT",

@@ -62,7 +62,13 @@ def _wired() -> dict[str, str]:
         source_types={s.id: t for s, t in zip(sources, _EVERY_TYPE)},
         source_dialects={},
     )
-    with patch("provisa.federation.strategy.engine_attaches", lambda _engine, _type: False):
+    # Whether a driver's client library imports (pyodbc needs the ODBC system library, absent from
+    # the unit lane) is the machine's; the wiring under test is which types declare a driver.
+    declares_driver = set(declared("driver")) | set(declared("sqlalchemy_driver"))
+    with (
+        patch("provisa.federation.strategy.engine_attaches", lambda _engine, _type: False),
+        patch("provisa.executor.drivers.registry.has_driver", lambda t: t in declares_driver),
+    ):
         loaders = build_keyed_adapter_loaders(state, None)
     return {t: fetch.__qualname__.split(".")[0] for t, fetch in loaders.items()}
 

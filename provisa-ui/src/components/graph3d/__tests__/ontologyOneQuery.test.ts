@@ -35,6 +35,7 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
   termsCypherGraph: async () => ({
     label: "Ontology:Terms",
     links: ["KIND_OF", "PART_OF", "RELATED_TO"],
+    otherLinks: [],
     columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
     columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
     tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
@@ -165,7 +166,7 @@ describe("All hops", () => {
         "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
         "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
         "OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) " +
-        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
         "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(b) } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d",
     );

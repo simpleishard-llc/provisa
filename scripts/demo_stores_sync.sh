@@ -173,6 +173,10 @@ prune_versions() { # name version [drop]
       python3 "$DEMO_STORES" drop "$name" "$old"
       rm -f "$DEMO_BUNDLES_DIR/$name/$old/stores.env"
       echo "demo $name: $old taken down"
+    else
+      # Never up (no stores.env): any container its failed run left is removed with the
+      # directory, or nothing would ever remove it (REQ-2006).
+      python3 "$DEMO_STORES" discard "$name" "$old"
     fi
     rm -rf "${DEMO_BUNDLES_DIR:?}/$name/$old"
     echo "demo $name: $old deleted"

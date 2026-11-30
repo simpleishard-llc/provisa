@@ -192,9 +192,11 @@ function AdminEntry() {
  */
 export function HomeEntry() {
   const { capabilities, loading, billing } = useAuth();
+  const { search, hash } = useLocation();
   // REQ-1430: rights still arriving are not a denial; resolving now would pick the wrong page.
   if (loading) return <CredentialCheck />;
-  return <Navigate to={landingPath(capabilities, billing)} replace />;
+  // REQ-2277 rule 4: a deep link opened on `/` (e.g. /?account=open) keeps its query and hash.
+  return <Navigate to={{ pathname: landingPath(capabilities, billing), search, hash }} replace />;
 }
 
 /** Redirects to /login when auth is enabled and no token is present. */
