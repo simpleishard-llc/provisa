@@ -31,7 +31,7 @@ A demo that cannot be opened, or a step whose query fails or answers nothing, fa
 by name, before the bundle is published (demo-bundles.yml runs this test on the bundle it built).
 """
 
-# Requirements: REQ-2006, REQ-2049, REQ-2065
+# Requirements: REQ-2006, REQ-2049, REQ-2065, REQ-2033
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -270,6 +271,91 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
     return f"{first['name']} x{_AT_ONCE} at once: {said[0]}"
 
 
+#: Each demo's views over a live-landed table, with the table they follow: (view, its newest
+#: time, the table, its newest time). REQ-2033: the streaming demo's view is refreshed by every
+#: batch of orders that lands.
+_FOLLOWS_STREAM = {
+    "streaming": (
+        '"shop"."view_orders_last_five_minutes"',
+        "last_order_at",
+        '"shop"."orders"',
+        "ordered_at",
+    ),
+}
+#: How far a view's newest row may trail its stream's: a batch lands at most every two seconds
+#: (push_debounce_max_delay) and the event loop ticks every five; the rest is the request's.
+_STREAM_LAG_S = 30.0
+#: How long a newly opened sandbox's view may take to be built from its own landing.
+_FIRST_BUILD_S = 180.0
+
+
+def _newest(tier, token: dict[str, str], table: str, column: str) -> datetime:
+    resp = httpx.post(
+        f"{tier.base_url}/data/sql",
+        json={"sql": f"SELECT MAX({column}) AS newest FROM {table}"},
+        headers={**token, "X-Provisa-Role": _all_roles(tier, token)},
+        timeout=300,
+    )
+    if resp.status_code != 200:
+        raise _failed(tier, f"{table}: {resp.status_code} {resp.text[:1500]}")
+    [row] = resp.json()["data"]["sql"]
+    if row["newest"] is None:
+        raise _failed(tier, f"{table} holds no {column}")
+    return datetime.fromisoformat(str(row["newest"]).replace("Z", "+00:00")).replace(tzinfo=None)
+
+
+def _view_status(tier, token: dict[str, str], view: str) -> str | None:
+    listed = httpx.post(
+        f"{tier.base_url}/admin/graphql",
+        json={"query": "{ mvList { id status } }"},
+        headers={**token, "X-Provisa-Role": _all_roles(tier, token)},
+        timeout=60,
+    )
+    assert listed.status_code == 200 and not listed.json().get("errors"), listed.text
+    table = view.split(".")[-1].strip('"')
+    return next(
+        (m["status"] for m in listed.json()["data"]["mvList"] if m["id"] == f"view-{table}"), None
+    )
+
+
+def _views_follow_their_stream(tier, token: dict[str, str]) -> list[str]:
+    """A view over a live-landed table answers from the sandbox's own landing, from its first read:
+    its newest row trails the stream's by no more than a batch and a tick -- never the rows the
+    template held when its listener stopped (cloud, 2026-11-30: opened at 11:05, the streaming
+    view answered last_order_at 06:23). The sandbox's event loop then builds it from that landing,
+    and it keeps following the stream."""
+    followed = _FOLLOWS_STREAM.get(tier.demo)
+    if followed is None:
+        return []
+    view, view_column, table, table_column = followed
+    said = []
+
+    def lag() -> float:
+        stream = _newest(tier, token, table, table_column)
+        answered = _newest(tier, token, view, view_column)
+        return (stream - answered).total_seconds()
+
+    first = lag()
+    if first > _STREAM_LAG_S:
+        raise _failed(tier, f"{view} trails {table} by {first:.0f}s at the sandbox's first read")
+    said.append(f"{view} at its first read trails {table} by {first:.1f}s")
+    deadline = time.monotonic() + _FIRST_BUILD_S
+    while (status := _view_status(tier, token, view)) != "fresh":
+        if time.monotonic() > deadline:
+            raise _failed(tier, f"{view} was never built from the sandbox's landing: {status}")
+        time.sleep(5)
+    before = _newest(tier, token, view, view_column)
+    time.sleep(15)
+    after = _newest(tier, token, view, view_column)
+    if after <= before:
+        raise _failed(tier, f"{view} built stopped following {table}: {before} then {after}")
+    later = lag()
+    if later > _STREAM_LAG_S:
+        raise _failed(tier, f"{view} built trails {table} by {later:.0f}s")
+    said.append(f"{view} built follows {table}: {before} then {after}, trailing {later:.1f}s")
+    return said
+
+
 _CREATE_SOURCE = "mutation CreateSource($input: SourceInput!) { createSource(input: $input) { success message code } }"
 
 
@@ -332,6 +418,7 @@ def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
     assert _places_free(tier) == free - 1
     token = {"Authorization": f"Bearer {sandbox['token']}", "x-org-provisa": sandbox["org_id"]}
     print(_first_queries_at_once(tier, token))
+    print("\n".join(_views_follow_their_stream(tier, token)))
 
     with httpx.Client(base_url=tier.base_url) as client:
         walk = Walk(client, token, all_roles(client, token), lambda why: _failed(tier, why))

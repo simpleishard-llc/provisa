@@ -98,8 +98,17 @@ class Proposal:
     def admitted_by(self) -> float:
         """The number a key value overlap band pair is admitted by (REQ-413, amended 2026-11-16):
         its key match where values were compared, else the model's confidence. Admission only
-        says why a listed pair is there; its Score (:attr:`rank`) orders it and ticks it."""
-        return self.confidence if self.score is None else self.score
+        says why a listed pair is there; its Score (:attr:`rank`) orders it and ticks it.
+
+        Toward a serial parent (:attr:`provisa.discovery.measure.Measure.parent_serial`, REQ-413
+        amended 2026-11-30) a child's small integers are found whether or not they refer to it, so
+        the overlap never lifts the pair above the model's confidence, which in the band is under
+        the threshold; a low share still pulls it down and rules it out."""
+        if self.score is None:
+            return self.confidence
+        if self.measure is not None and self.measure.parent_serial:
+            return min(self.score, self.confidence)
+        return self.score
 
     @property
     def rank(self) -> float:

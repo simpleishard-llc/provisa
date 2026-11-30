@@ -115,8 +115,9 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          path: provisa-src
-          sparse-checkout: packaging/duckdb-ext
+          sparse-checkout: |
+            packaging/duckdb-ext
+            .github/actions/free-runner-disk
 
       # The pin and its patches are kept outside the workspace: the next checkout replaces it.
       - name: Read the pin
@@ -128,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/patched"
-          cp -R "provisa-src/packaging/duckdb-ext/$EXTENSION" "$RUNNER_TEMP/patched/"
+          cp -R "packaging/duckdb-ext/$EXTENSION" "$RUNNER_TEMP/patched/"
           "$PY" - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           pin = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "patched", os.environ["EXTENSION"], "pin.json")))
@@ -167,14 +168,24 @@ jobs:
 
       - name: Free disk space
         if: matrix.ci_platform == 'linux'
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+        uses: ./.github/actions/free-runner-disk
 
       - name: Check out the upstream source at the pinned commit
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.pin.outputs.repository }}
-          ref: ${{ steps.pin.outputs.commit }}
-          submodules: recursive
+          fetch-depth: 0
+
+      # A checkout names no ref of its own (test_ci_workflow_structure): the pinned commit is
+      # checked out here, with its submodules.
+      - name: Check out the pinned commit
+        shell: bash
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$COMMIT"
+          git submodule update --init --recursive
 
       - name: Apply the patches
         shell: bash
@@ -281,27 +292,62 @@ jobs:
             python packaging/duckdb-ext/patched_extensions.py verify "$name" "dist-patched/$name/$name-linux_amd64.tar.gz"
           done
 
-      - name: Publish each as the release its pin names
+      - name: Keep the signed builds for the publish jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: patched-signed
+          path: dist-patched/
+          if-no-files-found: error
+
+  # One call of the shared action per extension: published at once as a prerelease with its assets,
+  # failing when the tag exists. The list is the extensions patched-build builds
+  # (patched_extensions.py names; tests/unit/test_duckdb_ext_workflow.py keeps them equal).
+  patched-publish:
+    name: Publish ${{ matrix.extension }}
+    needs: patched-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: [postgres_scanner]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download the signed builds
+        uses: actions/download-artifact@v4
+        with:
+          name: patched-signed
+          path: dist-patched
+
+      - name: Name the release the pin names
+        id: pin
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for name in $(python packaging/duckdb-ext/patched_extensions.py names); do
-            tag=$(python packaging/duckdb-ext/patched_extensions.py tag "$name")
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "::error::$tag is already published; a changed pin or patch names a new tag"; exit 1
-            fi
-            gh release create "$tag" "dist-patched/$name"/* \
-              --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "$name, patched by Provisa ($tag)" \
-              --notes "$name built from packaging/duckdb-ext/$name/pin.json with its patches at $GITHUB_SHA. Signed with a key made for this run; each asset carries the provisa repository's trust anchor."
-          done
+          EXTENSION: ${{ matrix.extension }}
+        run: echo "tag=$(python packaging/duckdb-ext/patched_extensions.py tag "$EXTENSION")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish as the release its pin names
+        uses: ./.github/actions/ensure-release
+        with:
+          tag: ${{ steps.pin.outputs.tag }}
+          title: ${{ matrix.extension }}, patched by Provisa (${{ steps.pin.outputs.tag }})
+          notes: ${{ matrix.extension }} built from packaging/duckdb-ext/${{ matrix.extension }}/pin.json with its patches at ${{ github.sha }}. Signed with a key made for this run; each asset carries the provisa repository's trust anchor.
+          target: ${{ github.sha }}
+          files: dist-patched/${{ matrix.extension }}/*
+          prerelease: 'true'
+          draft: 'false'
+          fail-if-exists: 'true'
 
   mirror:
     name: duckdb-ext ${{ matrix.label }}
-    needs: patched-release
+    needs: patched-publish
     # The patched extensions come from their releases: published earlier, or by this run.
-    if: ${{ !cancelled() && (needs.patched-release.result == 'success' || needs.patched-release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.patched-publish.result == 'success' || needs.patched-publish.result == 'skipped') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

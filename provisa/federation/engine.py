@@ -340,7 +340,18 @@ class FederationEngine:  # REQ-840
     def reachable(self, source_type: str) -> bool:
         if source_type in self.unreachable:
             return False
-        return source_type in self.connectors or self._is_landable(source_type)
+        return (
+            source_type in self.connectors
+            or self._is_landable(source_type)
+            or self.computes(source_type)
+        )
+
+    @staticmethod
+    def computes(source_type: str) -> bool:
+        """Whether the engine computes ``source_type``'s relations itself, from the relations their
+        definitions read: its descriptor's ``computed_by_engine`` (the derived source, REQ-1328,
+        REQ-2251). Every engine does, so every engine reaches it."""
+        return source_type in types_with("computed_by_engine")
 
     def unreachable_reason(self, source_type: str) -> str | None:
         """What is missing for any reader in this deployment to read ``source_type`` sources, or
@@ -442,6 +453,10 @@ class FederationEngine:  # REQ-840
         return source.type.value in CODE_SOURCE_TYPES
 
     def connector_for(self, source_type: str) -> Connector:
+        if self.computes(source_type):
+            from provisa.federation.connector import EngineComputedConnector
+
+            return EngineComputedConnector(self.name, source_type)
         connector = self.connectors.get(source_type)
         if connector is not None:
             return connector
