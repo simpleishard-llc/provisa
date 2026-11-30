@@ -134,3 +134,22 @@ def test_failures_shorter_than_the_bound_keep_the_client(producer):
     assert built == [client]
     assert not client.stopped
     assert len(client.sent) >= 2
+
+
+def test_running_the_script_starts_the_feed(monkeypatch):
+    """The container runs ``python producer.py`` (Dockerfile.producer): run as a script, it starts
+    the feed. Without its entry point it exits at once and no order ever reaches the topic (run
+    46320677312: the sandbox's view of the last five minutes stayed empty)."""
+    import runpy
+
+    monkeypatch.setenv("ORDERS_BOOTSTRAP", "broker:9092")
+    monkeypatch.setenv("TOPIC_SUFFIX", "_ns")
+    ran: list[str] = []
+
+    def _run_main(coro):
+        ran.append(coro.__qualname__)
+        coro.close()
+
+    monkeypatch.setattr(asyncio, "run", _run_main)
+    runpy.run_path(str(_DEMO / "producer.py"), run_name="__main__")
+    assert ran == ["main"]

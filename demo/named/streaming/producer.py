@@ -136,3 +136,7 @@ async def feed(
 
 async def main() -> None:
     await feed(lambda: AIOKafkaProducer(bootstrap_servers=BOOTSTRAP))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
