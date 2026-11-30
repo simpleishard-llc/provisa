@@ -1944,7 +1944,8 @@ def _columns_of(result: Any) -> list[xml_mapping.Column]:
     for index in range(result.column_count()):
         name, bvtype = result.column(index)
         oid = result.column_type_oid(index) or BVTYPE_TO_OID.get(bvtype, PG_UNKNOWN_OID)
-        columns.append(xml_mapping.Column(name, oid, _text_writer(bvtype, kinds[index])))
+        element = _text_writer(BVType.MONEY) if bvtype == BVType.MONEYARRAY else None
+        columns.append(xml_mapping.Column(name, oid, _text_writer(bvtype, kinds[index]), element))
     return columns
 
 
