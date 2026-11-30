@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "URL du service",
+    "uriHint": "La racine du service, ou un ensemble d'entités ou un chemin, avec $select et $filter.",
+    "authentication": "Authentification",
+    "authName": {
+      "none": "Aucune",
+      "bearer": "Jeton Bearer",
+      "basic": "Basique",
+      "header": "Jeton dans un en-tête"
+    },
+    "header": "Nom de l'en-tête",
+    "username": "Nom d'utilisateur",
+    "password": "Mot de passe",
+    "token": "Jeton",
+    "credentialHint": "Une référence ${secret:NAME} au secret de l'organisation.",
+    "maxPages": "Pages maximum par lecture",
+    "maxPagesHint": "Une lecture qui en demande plus est refusée, jamais tronquée. Vide : 100.",
+    "detect": "Détecter",
+    "noTables": "Cliquez sur Détecter pour vérifier chaque table auprès du service.",
+    "filterable": "Colonnes filtrées par le service",
+    "noPaging": "Cette table n'a pas de pagination fonctionnelle : le service ne donne pas de lien vers la page suivante et n'accepte pas à la fois $top et $skip.",
+    "checkName": {
+      "filter": "$filter sur {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Lien vers la page suivante"
+    },
+    "checkPassed": "{{check}} : réussi",
+    "checkFailed": "{{check}} : échoué ({{reason}})"
+  }
+}

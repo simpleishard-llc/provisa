@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "सेवा URL",
+    "uriHint": "सेवा रूट, या $select और $filter के साथ कोई एंटिटी सेट या पथ।",
+    "authentication": "प्रमाणीकरण",
+    "authName": {
+      "none": "कोई नहीं",
+      "bearer": "Bearer टोकन",
+      "basic": "Basic",
+      "header": "हेडर में टोकन"
+    },
+    "header": "हेडर का नाम",
+    "username": "उपयोगकर्ता नाम",
+    "password": "पासवर्ड",
+    "token": "टोकन",
+    "credentialHint": "संगठन के सीक्रेट का ${secret:NAME} संदर्भ।",
+    "maxPages": "प्रति रीड अधिकतम पेज",
+    "maxPagesHint": "जिस रीड को अधिक चाहिए वह अस्वीकार होता है, कभी काटा नहीं जाता। खाली हो तो 100।",
+    "detect": "पता लगाएँ",
+    "noTables": "हर तालिका को सेवा के विरुद्ध जाँचने के लिए 'पता लगाएँ' दबाएँ।",
+    "filterable": "कॉलम जिन्हें सेवा फ़िल्टर करती है",
+    "noPaging": "इस तालिका में कार्यशील पेजिंग नहीं है: सेवा अगले पेज का लिंक नहीं देती और $top व $skip दोनों स्वीकार नहीं करती।",
+    "checkName": {
+      "filter": "{{column}} पर $filter",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "अगले पेज का लिंक"
+    },
+    "checkPassed": "{{check}}: सफल",
+    "checkFailed": "{{check}}: विफल ({{reason}})"
+  }
+}

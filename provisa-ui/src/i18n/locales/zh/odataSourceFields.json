@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "服务 URL",
+    "uriHint": "服务根，或带 $select 和 $filter 的实体集或路径。",
+    "authentication": "身份验证",
+    "authName": {
+      "none": "无",
+      "bearer": "Bearer 令牌",
+      "basic": "基本",
+      "header": "标头中的令牌"
+    },
+    "header": "标头名称",
+    "username": "用户名",
+    "password": "密码",
+    "token": "令牌",
+    "credentialHint": "指向组织密钥的 ${secret:NAME} 引用。",
+    "maxPages": "每次读取的最大页数",
+    "maxPagesHint": "需要更多页的读取会被拒绝，绝不截断。留空则为 100。",
+    "detect": "检测",
+    "noTables": "按“检测”以针对服务检查每个表。",
+    "filterable": "服务可筛选的列",
+    "noPaging": "此表没有可用的分页：服务不提供下一页链接，也不同时支持 $top 和 $skip。",
+    "checkName": {
+      "filter": "{{column}} 上的 $filter",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "下一页链接"
+    },
+    "checkPassed": "{{check}}：通过",
+    "checkFailed": "{{check}}：未通过（{{reason}}）"
+  }
+}

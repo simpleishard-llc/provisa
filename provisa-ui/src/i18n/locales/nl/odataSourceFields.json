@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "Service-URL",
+    "uriHint": "De servicehoofdmap, of een entiteitenset of pad, met $select en $filter.",
+    "authentication": "Authenticatie",
+    "authName": {
+      "none": "Geen",
+      "bearer": "Bearer-token",
+      "basic": "Basic",
+      "header": "Token in een header"
+    },
+    "header": "Headernaam",
+    "username": "Gebruikersnaam",
+    "password": "Wachtwoord",
+    "token": "Token",
+    "credentialHint": "Een ${secret:NAME}-verwijzing naar het geheim van de organisatie.",
+    "maxPages": "Maximaal aantal pagina's per leesactie",
+    "maxPagesHint": "Een leesactie die meer nodig heeft, wordt geweigerd, nooit afgekapt. Leeg: 100.",
+    "detect": "Detecteren",
+    "noTables": "Klik op Detecteren om elke tabel tegen de service te controleren.",
+    "filterable": "Kolommen die de service filtert",
+    "noPaging": "Deze tabel heeft geen werkende paginering: de service geeft geen link naar de volgende pagina en accepteert niet zowel $top als $skip.",
+    "checkName": {
+      "filter": "$filter op {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Link naar volgende pagina"
+    },
+    "checkPassed": "{{check}}: geslaagd",
+    "checkFailed": "{{check}}: mislukt ({{reason}})"
+  }
+}

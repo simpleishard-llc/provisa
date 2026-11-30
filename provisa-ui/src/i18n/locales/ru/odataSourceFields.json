@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "URL сервиса",
+    "uriHint": "Корень сервиса либо набор сущностей или путь, с $select и $filter.",
+    "authentication": "Аутентификация",
+    "authName": {
+      "none": "Нет",
+      "bearer": "Bearer-токен",
+      "basic": "Basic",
+      "header": "Токен в заголовке"
+    },
+    "header": "Имя заголовка",
+    "username": "Имя пользователя",
+    "password": "Пароль",
+    "token": "Токен",
+    "credentialHint": "Ссылка ${secret:NAME} на секрет организации.",
+    "maxPages": "Максимум страниц на чтение",
+    "maxPagesHint": "Чтение, которому нужно больше, отклоняется и никогда не обрезается. Пусто — 100.",
+    "detect": "Определить",
+    "noTables": "Нажмите «Определить», чтобы проверить каждую таблицу на сервисе.",
+    "filterable": "Столбцы, которые фильтрует сервис",
+    "noPaging": "У этой таблицы нет рабочей постраничной выборки: сервис не даёт ссылку на следующую страницу и не принимает одновременно $top и $skip.",
+    "checkName": {
+      "filter": "$filter по {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Ссылка на следующую страницу"
+    },
+    "checkPassed": "{{check}}: пройдено",
+    "checkFailed": "{{check}}: не пройдено ({{reason}})"
+  }
+}

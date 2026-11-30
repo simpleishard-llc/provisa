@@ -1,0 +1,35 @@
+{
+  "odataSourceFields": {
+    "uri": "Service URL",
+    "uriHint": "The service root, or an entity set or path, with $select and $filter.",
+    "authentication": "Authentication",
+    "authName": {
+      "none": "None",
+      "bearer": "Bearer token",
+      "basic": "Basic",
+      "header": "Token in a header"
+    },
+    "header": "Header name",
+    "username": "Username",
+    "password": "Password",
+    "token": "Token",
+    "credentialHint": "A ${secret:NAME} reference to the organization's secret.",
+    "maxPages": "Most pages per read",
+    "maxPagesHint": "A read that needs more is refused, never cut. Left empty, 100.",
+    "detect": "Detect",
+    "noTables": "Press Detect to check each table against the service.",
+    "filterable": "Columns the service filters",
+    "noPaging": "This table has no working paging: the service gives no next-page link and does not take both $top and $skip.",
+    "checkName": {
+      "filter": "$filter on {{column}}",
+      "orderby": "$orderby",
+      "top": "$top",
+      "skip": "$skip",
+      "count": "$count",
+      "select": "$select",
+      "nextlink": "Next-page link"
+    },
+    "checkPassed": "{{check}}: passed",
+    "checkFailed": "{{check}}: failed ({{reason}})"
+  }
+}

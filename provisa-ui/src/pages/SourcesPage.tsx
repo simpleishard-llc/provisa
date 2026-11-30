@@ -90,6 +90,7 @@ import { MICROSOFT_365, m365Mapping } from "./sources/microsoft365";
 import { LOGS, logsMapping } from "./sources/logs";
 import { COSMOSDB, cosmosHints } from "./sources/cosmosdb";
 import { JDBC_SOURCE, jdbcSourceHints } from "./sources/jdbcSource";
+import { ODATA_SOURCE, odataMappingJson } from "./sources/odataSource";
 import { excelHintsOf, filesMappingJson, repeatedNames } from "./sources/excelHints";
 import { KAFKA, kafkaCredentials, kafkaHints } from "./sources/kafka";
 import { QDRANT, qdrantHints } from "./sources/qdrant";
@@ -941,42 +942,46 @@ export function SourcesPage() {
               ? connectorMappingJson(authFields, connector, connectorChose(form, connector))
               : CODE_SOURCE_TYPES.has(form.type)
                 ? codeMappingJson(form.type, heldBy ? heldFields(codeFields, heldBy) : codeFields) // REQ-1984, REQ-1993
-                : form.type === "cloudops"
-                  ? cloudopsMappingJson(authFields) // REQ-1947
-                  : form.type === "sparql"
-                    ? sparqlMappingJson(authFields, authType) // REQ-2138
-                    : form.type === GOOGLE_WORKSPACE
-                      ? JSON.stringify(gwMapping(authFields)) // REQ-1923
-                      : form.type === MICROSOFT_365
-                        ? JSON.stringify(m365Mapping(authFields)) // REQ-1923
-                        : form.type === LOGS
-                          ? JSON.stringify(logsMapping(authFields)) // REQ-1996
-                          : form.type === "salesforce"
-                            ? salesforceMappingJson(authFields) // REQ-1946
-                            : form.type === "quickbooks"
-                              ? quickbooksMappingJson(authFields) // REQ-2197
-                              : form.type === SHAREPOINT
-                                ? JSON.stringify(
-                                    sharepointMapping({
-                                      authType: spAuthType,
-                                      certPath: spCertPath,
-                                      certPassword: spCertPassword,
-                                      username: spUsername,
-                                      password: spPassword,
-                                    }),
-                                  )
-                                : form.type === SPLUNK
+                : form.type === ODATA_SOURCE
+                  ? odataMappingJson(authType, authFields) // REQ-2192
+                  : form.type === "cloudops"
+                    ? cloudopsMappingJson(authFields) // REQ-1947
+                    : form.type === "sparql"
+                      ? sparqlMappingJson(authFields, authType) // REQ-2138
+                      : form.type === GOOGLE_WORKSPACE
+                        ? JSON.stringify(gwMapping(authFields)) // REQ-1923
+                        : form.type === MICROSOFT_365
+                          ? JSON.stringify(m365Mapping(authFields)) // REQ-1923
+                          : form.type === LOGS
+                            ? JSON.stringify(logsMapping(authFields)) // REQ-1996
+                            : form.type === "salesforce"
+                              ? salesforceMappingJson(authFields) // REQ-1946
+                              : form.type === "quickbooks"
+                                ? quickbooksMappingJson(authFields) // REQ-2197
+                                : form.type === SHAREPOINT
                                   ? JSON.stringify(
-                                      splunkMapping({
-                                        disableSsl: splunkDisableSsl,
-                                        authMode: splunkAuthMode,
+                                      sharepointMapping({
+                                        authType: spAuthType,
+                                        certPath: spCertPath,
+                                        certPassword: spCertPassword,
+                                        username: spUsername,
+                                        password: spPassword,
                                       }),
                                     )
-                                  : form.type === GOOGLE_SHEETS
-                                    ? JSON.stringify(googleSheetsMapping(authFields))
-                                    : HIVE_TYPES.has(form.type)
-                                      ? JSON.stringify(hiveMapping(form.type, authType, authFields))
-                                      : undefined;
+                                  : form.type === SPLUNK
+                                    ? JSON.stringify(
+                                        splunkMapping({
+                                          disableSsl: splunkDisableSsl,
+                                          authMode: splunkAuthMode,
+                                        }),
+                                      )
+                                    : form.type === GOOGLE_SHEETS
+                                      ? JSON.stringify(googleSheetsMapping(authFields))
+                                      : HIVE_TYPES.has(form.type)
+                                        ? JSON.stringify(
+                                            hiveMapping(form.type, authType, authFields),
+                                          )
+                                        : undefined;
       const sourcePayload = {
         ...coreForm,
         ...authCredentials,
@@ -1019,24 +1024,26 @@ export function SourcesPage() {
           // same routing here or the engine ATTACHes `None` at query time.
           form.type === "firebird" || form.type === "duckdb"
             ? form.database || null
-            : form.type === WIKIPEDIA
-              ? // REQ-1960: where the crawl's files land; empty lets the server give the source a
-                // directory of its own under the data directory.
-                authFields.wp_directory?.trim() || null
-              : FILE_SOURCES.has(form.type) ||
-                  form.type === "files" ||
-                  form.type === "delta_lake" ||
-                  form.type === "iceberg" ||
-                  // REQ-1739: websocket/rss's path is optional (default "/") — the push_wiring.py /
-                  // subscribe.py URL derivation reads Source.path the same way a file source does.
-                  form.type === "websocket" ||
-                  form.type === "rss"
-                ? form.type === "files" && form.path
-                  ? filesTransport === "file://"
-                    ? form.path
-                    : filesTransport + form.path
-                  : form.path || null
-                : null,
+            : form.type === ODATA_SOURCE
+              ? form.path // REQ-2192: the URI the interpreter offers its tables from
+              : form.type === WIKIPEDIA
+                ? // REQ-1960: where the crawl's files land; empty lets the server give the source a
+                  // directory of its own under the data directory.
+                  authFields.wp_directory?.trim() || null
+                : FILE_SOURCES.has(form.type) ||
+                    form.type === "files" ||
+                    form.type === "delta_lake" ||
+                    form.type === "iceberg" ||
+                    // REQ-1739: websocket/rss's path is optional (default "/") — the push_wiring.py /
+                    // subscribe.py URL derivation reads Source.path the same way a file source does.
+                    form.type === "websocket" ||
+                    form.type === "rss"
+                  ? form.type === "files" && form.path
+                    ? filesTransport === "file://"
+                      ? form.path
+                      : filesTransport + form.path
+                    : form.path || null
+                  : null,
         database:
           form.type === "govdata"
             ? schemasForSubjects(requireGovdataCatalog(), govdataSubjects).join(",")
