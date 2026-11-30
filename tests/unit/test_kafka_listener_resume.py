@@ -91,7 +91,9 @@ class _Consumer:
     @property
     def _client(self) -> SimpleNamespace:
         async def fetch_all_metadata() -> SimpleNamespace:
-            return SimpleNamespace(partitions_for_topic=lambda topic: {0})
+            return SimpleNamespace(
+                partitions_for_topic=lambda topic: {0}, leader_for_partition=lambda tp: 1
+            )
 
         return SimpleNamespace(fetch_all_metadata=fetch_all_metadata)
 

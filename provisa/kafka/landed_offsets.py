@@ -66,13 +66,16 @@ def _consumer(bootstrap: str, group: str | None, security: KafkaSecurity) -> Any
 
 
 async def _partitions(consumer: Any, topic: str) -> list[Any]:
-    from aiokafka import TopicPartition  # type: ignore[import-untyped]
-
     # The cluster's metadata as fetched now, which names the topic's partitions. Not
     # consumer.topics() and partitions_for_topic(): the first returns only the names of the
     # metadata it fetched, and the second reads the client's own, which for a consumer
     # subscribed to nothing names no topic at all.
-    cluster = await consumer._client.fetch_all_metadata()  # noqa: SLF001
+    return _topic_partitions(await consumer._client.fetch_all_metadata(), topic)  # noqa: SLF001
+
+
+def _topic_partitions(cluster: Any, topic: str) -> list[Any]:
+    from aiokafka import TopicPartition  # type: ignore[import-untyped]
+
     return [TopicPartition(topic, p) for p in sorted(cluster.partitions_for_topic(topic) or ())]
 
 
@@ -87,12 +90,24 @@ async def drained_to(consumer: Any) -> dict[Any, int]:
     return {tp: await consumer.position(tp) for tp in consumer.assignment()}
 
 
+class TopicNotServed(Exception):
+    """A partition of the topic has no leader: the broker answers, but does not serve it."""
+
+
 async def end_offsets(bootstrap: str, topic: str, *, security: KafkaSecurity) -> dict[Any, int]:
-    """The offset each of ``topic``'s partitions publishes its next message at."""
+    """The offset each of ``topic``'s partitions publishes its next message at. A partition with no
+    leader is refused (:class:`TopicNotServed`): after a resume the demo stores' Kafka answered
+    with no leader for its partitions (cloud-dev, 2026-11-29; scripts/demo_stores.kafka_probe)."""
     consumer = _consumer(bootstrap, None, security)
     await consumer.start()
     try:
-        partitions = await _partitions(consumer, topic)
+        cluster = await consumer._client.fetch_all_metadata()  # noqa: SLF001
+        partitions = _topic_partitions(cluster, topic)
+        leaderless = [
+            str(tp.partition) for tp in partitions if cluster.leader_for_partition(tp) in (None, -1)
+        ]
+        if leaderless:
+            raise TopicNotServed(f"{topic}: partitions with no leader: {', '.join(leaderless)}")
         return dict(await consumer.end_offsets(partitions)) if partitions else {}
     finally:
         await consumer.stop()

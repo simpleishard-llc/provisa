@@ -100,7 +100,9 @@ class _Consumer:
         self._client = SimpleNamespace(fetch_all_metadata=self._metadata)
 
     async def _metadata(self):
-        return SimpleNamespace(partitions_for_topic=lambda _t: {0})
+        return SimpleNamespace(
+            partitions_for_topic=lambda _t: {0}, leader_for_partition=lambda _tp: 1
+        )
 
     async def start(self) -> None: ...
 

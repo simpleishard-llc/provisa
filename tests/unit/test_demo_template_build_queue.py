@@ -224,3 +224,59 @@ def test_an_order_that_is_not_a_positive_integer_is_refused(monkeypatch, tmp_pat
     monkeypatch.setattr(demo_templates, "named_demos_dir", lambda: tmp_path)
     with pytest.raises(ValueError, match="order must be a positive integer"):
         demo_templates.published_demos()
+
+
+async def _until(check, within_s: float = 5.0) -> None:
+    deadline = asyncio.get_running_loop().time() + within_s
+    while not check():
+        assert asyncio.get_running_loop().time() < deadline, "not reached in time"
+        await asyncio.sleep(0.01)
+
+
+async def test_a_failed_template_is_queued_again_by_itself_after_the_delay(monkeypatch):
+    """REQ-2006 (amended 2026-11-30): cloud-dev's streaming template failed once while the demo
+    stores' Kafka was still starting, and nothing prepared it again until a restart. A failed
+    template goes back on the queue by itself after the stated delay, and is ready once its
+    preparation succeeds."""
+    from provisa.api import demo_templates
+
+    monkeypatch.setattr(demo_templates, "TEMPLATE_RETRY_DELAY_S", 0.05)
+    queue = TemplateBuilds()
+    queue.add(_demo("streaming"), build=True)
+    attempts: list[float] = []
+
+    async def _prepare(demo, _build):
+        attempts.append(asyncio.get_running_loop().time())
+        if len(attempts) == 1:
+            raise ConnectionError("Unable to bootstrap from provisa-demo-stores-kafka-1:29092")
+        return True
+
+    await asyncio.wait_for(queue.run(1, _prepare), 5)
+    assert queue.state_of("streaming") == "failed"
+    await _until(lambda: queue.state_of("streaming") == "ready")
+    assert len(attempts) == 2
+    assert attempts[1] - attempts[0] >= 0.05
+
+
+async def test_a_template_that_keeps_failing_is_retried_at_most_the_bound(monkeypatch, caplog):
+    from provisa.api import demo_templates
+
+    monkeypatch.setattr(demo_templates, "TEMPLATE_RETRY_DELAY_S", 0.01)
+    queue = TemplateBuilds()
+    queue.add(_demo("streaming"), build=True)
+    attempts: list[str] = []
+
+    async def _prepare(demo, _build):
+        attempts.append(demo.name)
+        return False
+
+    caplog.set_level("INFO", logger="provisa.api.demo_templates")
+    await asyncio.wait_for(queue.run(1, _prepare), 5)
+    await _until(lambda: len(attempts) == 1 + demo_templates.TEMPLATE_RETRIES)
+    await asyncio.sleep(0.1)
+    assert len(attempts) == 1 + demo_templates.TEMPLATE_RETRIES
+    assert queue.state_of("streaming") == "failed"
+    assert queue.waits("streaming") is False
+    retried = [r for r in caplog.records if "queued again by itself (" in r.getMessage()]
+    assert len(retried) == demo_templates.TEMPLATE_RETRIES
+    assert any("not queued again" in r.getMessage() for r in caplog.records)
