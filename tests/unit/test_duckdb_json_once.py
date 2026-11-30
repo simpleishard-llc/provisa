@@ -40,13 +40,11 @@ _VALUES = (
 @pytest.mark.parametrize(
     "select",
     [
-        "json_object('a', i, 'b', s)",
         "json_object('a', i, 'o', json_object('s', s, 'n', n, 'l', l))",
         "json_object('a', json_object('b', json_object('c', s)), 'e', json_object())",
         "CASE WHEN i IS NULL THEN NULL ELSE json_object('a', json_object('s', s)) END",
-        "json_object('o', CASE WHEN n IS NULL THEN NULL ELSE json_object('n', n) END)",
         "json_group_array(json_object('s', s, 'o', json_object('i', i)))",
-        "json_object('with space', i, 'quote''s', s)",
+        "json_object('with space', i, 'quote''s', json_object('t', ts))",
     ],
 )
 def test_the_text_is_json_objects(select):
@@ -60,10 +58,13 @@ def test_the_text_is_json_objects(select):
 @pytest.mark.parametrize(
     "select",
     [
+        "json_object('a', i, 'b', s)",  # flat: written once already
         "json_object()",  # no member
-        "json_object(s, i)",  # a key that is no constant
-        "json_object('a', i, 'A', s)",  # one name to DuckDB's STRUCT
-        "json_object('', i)",  # the empty name
+        # an object under a CASE is JSON text to the one around it either way
+        "json_object('o', CASE WHEN n IS NULL THEN NULL ELSE json_object('n', n) END)",
+        "json_object(s, json_object('i', i))",  # a key that is no constant
+        "json_object('a', json_object('i', i), 'A', s)",  # one name to DuckDB's STRUCT
+        "json_object('', json_object('i', i))",  # the empty name
     ],
 )
 def test_an_object_a_struct_holds_otherwise_stays(select):

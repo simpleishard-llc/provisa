@@ -45,8 +45,8 @@ def _pairs(node: exp.Expr) -> list[tuple[exp.Expr, exp.Expr]] | None:
     return None
 
 
-def _as_struct(node: exp.Expr) -> exp.Struct | None:
-    """``node``, a JSON object, as the STRUCT to_json writes as its text; None when it has no
+def _names(node: exp.Expr) -> list[str] | None:
+    """A JSON object's member names, as a STRUCT holds them alike; None when ``node`` has no
     members or a key a STRUCT cannot hold as json_object does: one not a constant string, the
     empty name, or two names DuckDB's STRUCT holds as one (its names ignore case)."""
     pairs = _pairs(node)
@@ -57,6 +57,12 @@ def _as_struct(node: exp.Expr) -> exp.Struct | None:
         return None
     if len({n.lower() for n in names}) != len(names):
         return None
+    return names
+
+
+def _as_struct(node: exp.Expr, names: list[str]) -> exp.Struct:
+    """``node``, a JSON object of member ``names``, as the STRUCT to_json writes as its text."""
+    pairs = _pairs(node) or []
     return exp.Struct(
         expressions=[
             exp.PropertyEQ(this=exp.to_identifier(name, quoted=True), expression=_member(value))
@@ -68,17 +74,19 @@ def _as_struct(node: exp.Expr) -> exp.Struct | None:
 def _member(value: exp.Expr) -> exp.Expr:
     """A member's value: a JSON object in place as its STRUCT, anything else as it was, the
     outermost JSON objects within it written once each."""
-    nested = _as_struct(value)
-    if nested is not None:
-        return nested
+    names = _names(value)
+    if names is not None:
+        return _as_struct(value, names)
     return value.transform(_written_once, copy=False)
 
 
 def _written_once(node: exp.Expr) -> exp.Expr:
-    struct = _as_struct(node)
-    if struct is None:
+    """``node`` as to_json of its STRUCT where it holds a JSON object as a member: a flat object
+    is written once already, and stays json_object."""
+    names = _names(node)
+    if names is None or not any(_names(value) is not None for _, value in _pairs(node) or []):
         return node
-    return exp.Anonymous(this="to_json", expressions=[struct])
+    return exp.Anonymous(this="to_json", expressions=[_as_struct(node, names)])
 
 
 def json_written_once(tree: exp.Expr) -> exp.Expr:
