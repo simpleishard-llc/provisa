@@ -181,6 +181,33 @@ def _create(ref: str, columns: tuple[tuple[str, str], ...]) -> str:
     return f"CREATE TABLE IF NOT EXISTS {ref} ({cols})"
 
 
+def link_select(
+    entity: Entity, sources: list[SourceColumn], exclusions: list[Exclusion], domain_id: str
+) -> str | None:
+    """The SELECT computing domain ``domain_id``'s links of ``entity`` from its sources, in the
+    link table's columns; None when the domain has no source of the entity. It reads the sources
+    only, so the serving engine runs it wherever the link table is written."""
+    mine = [s for s in sources if s.domain_id == domain_id]
+    if not mine:
+        return None
+    cols = ", ".join(name for name, _ in LINK_COLUMNS)
+    union = " UNION ALL ".join(_source_links(entity, s, exclusions) for s in mine)
+    return f"SELECT {cols} FROM ({union}) x"
+
+
+def link_store_statements(entity: Entity, ref: str, fresh: str | None) -> list[str]:
+    """Replace ``entity``'s rows of link table ``ref`` with the rows ``fresh`` selects (None: none,
+    as when the domain's last tag of the entity is taken off). Its rows of other entities stay."""
+    out = [
+        _create(ref, LINK_COLUMNS),
+        f"DELETE FROM {ref} WHERE entity = {_lit(entity.name)}",
+    ]
+    if fresh is not None:
+        cols = ", ".join(name for name, _ in LINK_COLUMNS)
+        out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({fresh}) f")
+    return out
+
+
 def link_statements(
     entity: Entity,
     sources: list[SourceColumn],
@@ -190,17 +217,11 @@ def link_statements(
 ) -> list[str]:
     """Rebuild domain ``domain_id``'s links of ``entity`` from its sources (none: its links of the
     entity are removed, as when its last tag is taken off)."""
-    ref = targets.link_ref(domain_id)
-    mine = [s for s in sources if s.domain_id == domain_id]
-    out = [
-        _create(ref, LINK_COLUMNS),
-        f"DELETE FROM {ref} WHERE entity = {_lit(entity.name)}",
-    ]
-    if mine:
-        cols = ", ".join(name for name, _ in LINK_COLUMNS)
-        union = " UNION ALL ".join(_source_links(entity, s, exclusions) for s in mine)
-        out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({union}) x")
-    return out
+    return link_store_statements(
+        entity,
+        targets.link_ref(domain_id),
+        link_select(entity, sources, exclusions, domain_id),
+    )
 
 
 def _ranking(entity: Entity) -> str:

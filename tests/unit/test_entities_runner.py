@@ -1,0 +1,242 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+
+"""REQ-2281 HUB AND LINKS, run: a refresh builds each entity's hub and its domains' link tables on
+the serving engine -- as engine SQL into the store, or, for an embedded DuckDB store, the engine's
+SELECT streamed into the store broker's write -- and rebuilds a domain's links only when its
+sources' change signal moved (incrementally, from change signals)."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from provisa.entities.build import Exclusion, SourceColumn
+from provisa.entities.model import Entity
+from provisa.entities.plans import EntityPlan, TaggedColumn
+from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
+from provisa.entities.served import LINK_TABLE, hub_table, link_table
+from provisa.federation.replica_address import ReplicaAddress
+
+PARTY = Entity(name="party", rules=("trim", "lowercase"))
+CRM = TaggedColumn(
+    7, "pg", "public", SourceColumn("crm", "customers", '"src"."customers"', "email")
+)
+BILLING = TaggedColumn(
+    9, "pg", "public", SourceColumn("billing", "accounts", '"src"."accounts"', "email")
+)
+
+
+def _plan(exclusions=()):
+    return EntityPlan(3, PARTY, [CRM, BILLING], list(exclusions))
+
+
+class _Result:
+    def __init__(self, rows):
+        self.rows = rows
+
+
+class FakeRuntime:
+    """The serving engine, a DuckDB connection: the sources in schema ``src``, and -- for the
+    engine path -- the store in schema ``store``."""
+
+    def __init__(self, con: duckdb.DuckDBPyConnection) -> None:
+        self.con = con
+        self.executed: list[str] = []
+
+    def engine_physical(self, pg_sql: str) -> str:
+        from provisa.transpiler.transpile import transpile
+
+        return transpile(pg_sql, "duckdb", generated=False)
+
+    async def execute_engine(self, sql, params=None, *, authorization=None):
+        assert authorization is not None
+        self.executed.append(sql)
+        cur = self.con.execute(sql)
+        return _Result(cur.fetchall() if cur.description else [])
+
+    def execute_engine_stream(self, sql, params=None, *, authorization=None):
+        assert authorization is not None
+        self.executed.append(sql)
+        table = self.con.sql(sql).to_arrow_table()
+
+        def batches():
+            yield from table.to_batches()
+
+        return table.schema, batches()
+
+    def replica_address(self, *, source_id, schema_name, table_name):
+        return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
+
+    async def landed_table_exists(self, *, schema, table):
+        return bool(
+            self.con.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
+                [schema, table],
+            ).fetchall()
+        )
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    c.execute("CREATE SCHEMA src")
+    c.execute("CREATE TABLE src.customers (id INTEGER, email VARCHAR)")
+    c.execute("INSERT INTO src.customers VALUES (1, 'Bob@X.com')")
+    c.execute("CREATE TABLE src.accounts (id INTEGER, email VARCHAR)")
+    c.execute("INSERT INTO src.accounts VALUES (10, 'bob@x.com')")
+    yield c
+    c.close()
+
+
+def _engine_store(runtime):
+    return EngineStore(runtime, catalog=None, reason="test")
+
+
+class Signals:
+    """A change signal per domain, set by the test: None is no signal (always rebuilt)."""
+
+    def __init__(self) -> None:
+        self.by_domain: dict[str, str | None] = {}
+        self.asked: list[str] = []
+
+    async def __call__(self, domain_id, tagged):
+        self.asked.append(domain_id)
+        return self.by_domain.get(domain_id)
+
+
+def _run(plan, store, book, signals, at="2026-11-30 10:00:00"):
+    return asyncio.run(refresh_plan(plan, store, book=book, now=at, signals=signals))
+
+
+def _hub_rows(runtime_con, ref):
+    return runtime_con.execute(f"SELECT hub_key, canonical_value, retired FROM {ref}").fetchall()
+
+
+def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    result = _run(_plan(), store, book, Signals())
+    assert result.newly_built is True
+    hub = _hub_rows(con, store.ref(hub_table("party", 3)))
+    assert len(hub) == 1 and hub[0][1] == "bob@x.com"
+    for domain in ("crm", "billing"):
+        links = con.execute(
+            f"SELECT entity, hub_key, score FROM {store.ref(link_table(domain))}"
+        ).fetchall()
+        assert links == [("party", hub[0][0], 1.0)]
+    status = book.status("party")
+    assert status.state == "built"
+    assert status.refreshed_at == "2026-11-30 10:00:00"
+    assert status.domains == ("billing", "crm")
+
+
+def test_a_second_refresh_is_not_newly_built(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    assert _run(_plan(), store, book, Signals()).newly_built is False
+
+
+def test_a_domain_whose_change_signal_did_not_move_is_not_rebuilt(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    signals = Signals()
+    signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
+    _run(_plan(), store, book, signals)
+    con.execute("INSERT INTO src.accounts VALUES (11, 'carol@x.com')")
+    con.execute("INSERT INTO src.customers VALUES (2, 'dave@x.com')")
+    signals.by_domain = {"crm": "wm:1", "billing": "wm:2"}
+    _run(_plan(), store, book, signals, at="2026-11-30 11:00:00")
+    billing = {
+        r[0]
+        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('billing'))}").fetchall()
+    }
+    crm = {
+        r[0]
+        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('crm'))}").fetchall()
+    }
+    assert billing == {"bob@x.com", "carol@x.com"}
+    assert crm == {"Bob@X.com"}  # crm's signal did not move: its links were left as they were
+    assert book.status("party").domains == ("billing",)
+
+
+def test_a_domain_with_no_signal_is_rebuilt_every_refresh(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    con.execute("INSERT INTO src.customers VALUES (2, 'dave@x.com')")
+    _run(_plan(), store, book, Signals(), at="2026-11-30 11:00:00")
+    crm = {
+        r[0]
+        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('crm'))}").fetchall()
+    }
+    assert crm == {"Bob@X.com", "dave@x.com"}
+
+
+def test_a_changed_exclusion_rebuilds_the_domain_though_its_signal_did_not_move(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    signals = Signals()
+    signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
+    _run(_plan(), store, book, signals)
+    key = _hub_rows(con, store.ref(hub_table("party", 3)))[0][0]
+    excluded = Exclusion(key, "crm", "customers", "email", "Bob@X.com")
+    _run(_plan([excluded]), store, book, signals, at="2026-11-30 11:00:00")
+    assert con.execute(f"SELECT * FROM {store.ref(link_table('crm'))}").fetchall() == []
+
+
+def test_a_domain_that_stopped_feeding_the_entity_loses_its_links(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    only_crm = EntityPlan(3, PARTY, [CRM], [])
+    _run(only_crm, store, book, Signals(), at="2026-11-30 11:00:00")
+    assert con.execute(f"SELECT * FROM {store.ref(link_table('billing'))}").fetchall() == []
+
+
+def test_a_failed_refresh_is_recorded_with_its_error(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    con.execute("DROP TABLE src.accounts")
+    with pytest.raises(duckdb.Error):
+        _run(_plan(), store, book, Signals())
+    status = book.status("party")
+    assert status.state == "failed"
+    assert status.error is not None and "accounts" in status.error
+
+
+def test_an_entity_never_refreshed_has_no_status():
+    assert ScanBook().status("party").state == "never"
+
+
+def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: Path):
+    from provisa.federation.materialize_broker import get_broker
+
+    runtime = FakeRuntime(con)
+    broker = get_broker(str(tmp_path / "store.duckdb"))
+    store = BrokerStore(runtime, broker, reason="test")
+    book = ScanBook()
+    assert _run(_plan(), store, book, Signals()).newly_built is True
+    hub = broker.execute(f"SELECT hub_key, canonical_value FROM {store.ref(hub_table('party', 3))}")
+    assert [r[1] for r in hub] == ["bob@x.com"]
+    links = broker.execute(f"SELECT raw_value, hub_key FROM {store.ref(link_table('crm'))}")
+    assert links == [("Bob@X.com", hub[0][0])]
+    # The engine computed the links from the sources; only the SELECT reached it.
+    assert all(s.lstrip().upper().startswith("SELECT") for s in runtime.executed)
+    assert store.ref(link_table("crm")).startswith('mat_store."store"."')
+    assert LINK_TABLE in store.ref(link_table("crm"))
