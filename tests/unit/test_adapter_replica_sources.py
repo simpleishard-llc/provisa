@@ -424,3 +424,80 @@ def test_a_sqlite_source_whose_file_is_gone_is_refused_not_created(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         connector_sqlite.table_names(str(gone))
     assert not gone.exists()
+
+
+def _pipeline_table():
+    """A pipeline table (REQ-1980) named for no collection: its rows are its pipeline's."""
+    return SimpleNamespace(
+        schema_name="db",
+        table_name="ratings_by_product",
+        query_template=(
+            '{"inputCollection": "ratings", "pipeline": [{"$group": {"_id": "$product_id", '
+            '"ratings": {"$sum": 1}}}, {"$project": {"_id": 0, "product_id": "$_id", '
+            '"ratings": 1}}]}'
+        ),
+        columns=[
+            SimpleNamespace(name=c, data_type="integer", native_filter_type=None, path=None)
+            for c in ("product_id", "ratings")
+        ],
+        landing_filter=None,
+    )
+
+
+def _mongo_aggregating(monkeypatch, docs):
+    """A client whose ``db.ratings`` answers an aggregate with ``docs``; each pipeline is kept."""
+    from provisa.mongodb import fetch as mf
+
+    ran: list = []
+
+    class _Collection:
+        def aggregate(self, pipeline, batchSize):
+            ran.append(pipeline)
+            return iter(docs)
+
+    @contextmanager
+    def _client(self):
+        yield {"db": {"ratings": _Collection()}}
+
+    monkeypatch.setattr(mf.MongoConnection, "client", _client)
+    return ran
+
+
+async def test_a_pipeline_tables_replica_runs_its_pipeline_on_an_engine_that_attaches_mongodb(
+    monkeypatch,
+):
+    """On an engine that attaches MongoDB in place (DuckDB) no MongoDB adapter is wired, and the
+    engine's attach has a collection by each collection's name only: a pipeline table's replica is
+    its pipeline's rows, run over the driver, never an engine read of a collection named for the
+    table (which does not exist)."""
+    from provisa.core import operator_floor
+
+    monkeypatch.setattr(operator_floor, "floor_setting", lambda _source: None)
+    ran = _mongo_aggregating(
+        monkeypatch, [{"product_id": 1, "ratings": 3}, {"product_id": 2, "ratings": 1}]
+    )
+    source = SimpleNamespace(
+        id="catalog",
+        type="mongodb",
+        host="localhost",
+        port=27017,
+        username="",
+        password="",
+        database="db",
+    )
+    loader = sl.SourceRowLoader(object())  # no adapter loaders, as on DuckDB
+    reader = loader.replica_source(
+        SimpleNamespace(source_pools=None),
+        source,
+        _pipeline_table(),
+        [("product_id", "integer"), ("ratings", "integer")],
+    )
+    assert await _batches(reader, 10) == [
+        [{"product_id": 1, "ratings": 3}, {"product_id": 2, "ratings": 1}]
+    ]
+    assert ran == [
+        [
+            {"$group": {"_id": "$product_id", "ratings": {"$sum": 1}}},
+            {"$project": {"_id": 0, "product_id": "$_id", "ratings": 1}},
+        ]
+    ]
