@@ -22,6 +22,10 @@ provisa_services.ReadContext).
   and only where the service takes ``$top``.
 - Paging is the service's ``@odata.nextLink`` wherever it gives one, else ``$skip`` where the
   service takes it.
+- OData V2 (``v2``) differs in what is written and read, not in what is sent: its literals carry
+  their type (``datetime'...'``, ``10.5M``, ``5L``, ``guid'...'``), a contains is
+  ``substringof``, its page is ``d.results`` (or ``d`` itself, V1's JSON), its next page
+  ``d.__next``, its ``Edm.DateTime`` values ``/Date(ms)/``, and its error message an object.
 - A read follows at most the source's ``max_pages`` pages (a setting, code_source.py). One that
   reaches it with more to read is refused by name (:class:`ReadBoundReached`), never cut: the
   statement's filters and order are applied to every row the read returns, so a cut read would
@@ -47,16 +51,21 @@ from urllib.parse import quote, urljoin
 #: Edm types by how their values are read and written.
 INTEGER_TYPES = frozenset({"Edm.Int16", "Edm.Int32", "Edm.Int64", "Edm.Byte", "Edm.SByte"})
 FLOAT_TYPES = frozenset({"Edm.Double", "Edm.Single"})
-TEXT_TYPES = frozenset({"Edm.String", "Edm.Guid", "Edm.TimeOfDay", "Edm.Duration", "Edm.Binary"})
+TEXT_TYPES = frozenset(
+    {"Edm.String", "Edm.Guid", "Edm.TimeOfDay", "Edm.Duration", "Edm.Binary", "Edm.Time"}
+)
+#: The Edm types read as a timestamp: V4's DateTimeOffset, V2's DateTime and DateTimeOffset.
+TIMESTAMP_TYPES = frozenset({"Edm.DateTimeOffset", "Edm.DateTime"})
 #: The Edm types a filter's value can be written as a literal of.
 FILTERABLE_TYPES = (
     INTEGER_TYPES
     | FLOAT_TYPES
-    | frozenset(
-        {"Edm.String", "Edm.Guid", "Edm.Decimal", "Edm.Boolean", "Edm.Date", "Edm.DateTimeOffset"}
-    )
+    | frozenset({"Edm.String", "Edm.Guid", "Edm.Decimal", "Edm.Boolean", "Edm.Date"})
+    | TIMESTAMP_TYPES
 )
 _COMPARISON = {"eq": "eq", "ne": "ne", "gt": "gt", "gte": "ge", "lt": "lt", "lte": "le"}
+#: V2's JSON date: milliseconds since the epoch (UTC), with an optional offset in minutes.
+_V2_DATE = re.compile(r"^/Date\((-?\d+)(?:([+-])(\d{4}))?\)/$")
 
 
 class ODataError(RuntimeError):
@@ -110,8 +119,8 @@ def value_of(edm: str, raw: Any) -> Any:
         return decimal.Decimal(str(raw))
     if edm == "Edm.Boolean":
         return bool(raw)
-    if edm == "Edm.DateTimeOffset":
-        found = raw if isinstance(raw, datetime.datetime) else datetime.datetime.fromisoformat(raw)
+    if edm in TIMESTAMP_TYPES:
+        found = raw if isinstance(raw, datetime.datetime) else _timestamp(raw)
         return found if found.tzinfo else found.replace(tzinfo=datetime.UTC)
     if edm == "Edm.Date":
         if isinstance(raw, datetime.date):
@@ -122,13 +131,27 @@ def value_of(edm: str, raw: Any) -> Any:
     return raw  # a complex, enum or collection value, as the service wrote it
 
 
+def _timestamp(raw: str) -> datetime.datetime:
+    """A timestamp as the service wrote it: ISO 8601, or V2's ``/Date(ms)/``."""
+    found = _V2_DATE.match(raw)
+    if found is None:
+        return datetime.datetime.fromisoformat(raw)
+    ms, sign, minutes = found.groups()
+    tz = datetime.UTC
+    if sign is not None:
+        offset = datetime.timedelta(minutes=int(minutes))
+        tz = datetime.timezone(offset if sign == "+" else -offset)
+    return datetime.datetime.fromtimestamp(int(ms) / 1000, tz)
+
+
 def row_of(columns: tuple[tuple[str, str], ...], entity: dict) -> dict:
     """An entity's columns ``(name, Edm type)`` as a row."""
     return {name: value_of(edm, entity.get(name)) for name, edm in columns}
 
 
-def literal(edm: str, value: Any) -> str | None:
-    """``value`` as an OData literal of ``edm``; None when it cannot be written as one."""
+def literal(edm: str, value: Any, *, v2: bool = False) -> str | None:
+    """``value`` as an OData literal of ``edm`` (V4's, or V2's with ``v2``); None when it cannot
+    be written as one."""
     if value is None:
         return "null"
     try:
@@ -139,6 +162,8 @@ def literal(edm: str, value: Any) -> str | None:
         return "'" + str(typed).replace("'", "''") + "'"
     if edm == "Edm.Boolean":
         return "true" if typed else "false"
+    if v2:
+        return _v2_literal(edm, typed)
     if edm == "Edm.DateTimeOffset":
         return typed.isoformat().replace("+00:00", "Z")
     if edm == "Edm.Date":
@@ -148,7 +173,27 @@ def literal(edm: str, value: Any) -> str | None:
     return None
 
 
-def _like(column: str, pattern: Any) -> str | None:
+def _v2_literal(edm: str, typed: Any) -> str | None:
+    """A typed value (not a string, boolean or null) as V2 writes its literal."""
+    if edm == "Edm.DateTime":
+        utc = typed.astimezone(datetime.UTC).replace(tzinfo=None)
+        return f"datetime'{utc.isoformat()}'"
+    if edm == "Edm.DateTimeOffset":
+        return "datetimeoffset'" + typed.isoformat().replace("+00:00", "Z") + "'"
+    if edm == "Edm.Guid":
+        return f"guid'{typed}'"
+    if edm == "Edm.Decimal":
+        return f"{typed}M"
+    if edm == "Edm.Int64":
+        return f"{typed}L"
+    if edm == "Edm.Single":
+        return f"{typed}f"
+    if edm in INTEGER_TYPES or edm == "Edm.Double":
+        return str(typed)
+    return None  # Edm.Date is not a V2 type
+
+
+def _like(column: str, pattern: Any, v2: bool) -> str | None:
     """A SQL LIKE as startswith, endswith or contains; None for any other pattern."""
     if not isinstance(pattern, str) or "_" in pattern or "\\" in pattern:
         return None
@@ -158,7 +203,7 @@ def _like(column: str, pattern: Any) -> str | None:
     text = "'" + inner.replace("'", "''") + "'"
     starts, ends = pattern.startswith("%"), pattern.endswith("%")
     if starts and ends:
-        return f"contains({column},{text})"
+        return f"substringof({text},{column})" if v2 else f"contains({column},{text})"
     if ends:
         return f"startswith({column},{text})"
     if starts:
@@ -166,24 +211,25 @@ def _like(column: str, pattern: Any) -> str | None:
     return f"{column} eq {text}"
 
 
-def condition(column: str, edm: str, op: str, value: Any) -> str | None:
-    """One read filter as an OData condition; None when OData cannot state it."""
+def condition(column: str, edm: str, op: str, value: Any, *, v2: bool = False) -> str | None:
+    """One read filter as an OData condition (V4's, or V2's with ``v2``); None when OData cannot
+    state it."""
     if edm not in FILTERABLE_TYPES:
         return None
     if op in _COMPARISON:
-        written = literal(edm, value)
+        written = literal(edm, value, v2=v2)
         if written is None or (written == "null" and op not in ("eq", "ne")):
             return None
         return f"{column} {_COMPARISON[op]} {written}"
     if op == "in":
         if not isinstance(value, list) or not value:
             return None
-        written = [literal(edm, v) for v in value]
+        written = [literal(edm, v, v2=v2) for v in value]
         if any(w is None or w == "null" for w in written):
             return None
         return "(" + " or ".join(f"{column} eq {w}" for w in written) + ")"
     if op == "like" and edm == "Edm.String":
-        return _like(column, value)
+        return _like(column, value, v2)
     return None
 
 
@@ -261,6 +307,8 @@ def plan_request(
     fixed_filter: str | None,
     capability: Capability,
     context: Any,  # a provisa_services.ReadContext
+    *,
+    v2: bool = False,  # the service speaks V2 (its literals); V4 otherwise
 ) -> Request:
     """The request a read with ``context`` sends (see the module's docstring)."""
     edm = dict(columns)
@@ -271,7 +319,7 @@ def plan_request(
     for f in context.filters:
         if f.column not in capability.filterable or f.column not in edm:
             continue
-        written = condition(f.column, edm[f.column], f.op, f.value)
+        written = condition(f.column, edm[f.column], f.op, f.value, v2=v2)
         if written is not None:
             conditions.append(written)
             sent.append(f)
@@ -291,10 +339,27 @@ async def _get(client: Any, url: str, headers: dict, table: str) -> dict:
     if resp.status_code >= 400:
         try:
             message = resp.json()["error"]["message"]
+            if isinstance(message, dict):  # V2: {"lang": ..., "value": ...}
+                message = message["value"]
         except (ValueError, KeyError, TypeError):
             message = resp.text
         raise ODataError(f"{table}: the OData service answered {resp.status_code}: {message}")
     return resp.json()
+
+
+def _page(body: Any, v2: bool, table: str) -> tuple[list, str | None]:
+    """A response's rows and its next page's link (None: it is the last)."""
+    if not v2:
+        page, next_link = body.get("value"), body.get("@odata.nextLink")
+    else:
+        d = body.get("d") if isinstance(body, dict) else None
+        if isinstance(d, dict):  # V2: {"d": {"results": [...], "__next": ..., "__count": ...}}
+            page, next_link = d.get("results"), d.get("__next")
+        else:  # V1's JSON: {"d": [...]}, never a next page
+            page, next_link = d, None
+    if not isinstance(page, list):
+        raise ODataError(f"{table}: the OData service answered with no value collection")
+    return page, next_link
 
 
 async def read(
@@ -304,6 +369,8 @@ async def read(
     capability: Capability,
     headers: dict,
     max_pages: int,
+    *,
+    v2: bool = False,  # the service speaks V2 (its response shape); V4 otherwise
 ) -> list[dict]:
     """Every row ``request`` reads, page by page, at most ``max_pages`` pages (see the module's
     docstring)."""
@@ -323,9 +390,7 @@ async def read(
                 raise ReadBoundReached(table, max_pages, len(rows))
             body = await _get(client, url, headers, table)
             pages += 1
-            page = body.get("value")
-            if not isinstance(page, list):
-                raise ODataError(f"{table}: the OData service answered with no value collection")
+            page, next_link = _page(body, v2, table)
             fingerprint = json.dumps(page[:1], sort_keys=True, default=str) + str(len(page))
             if skip and fingerprint == last_page:
                 raise ODataError(f"{table}: the OData service answers $skip with the same page")
@@ -337,7 +402,6 @@ async def read(
                     matched += 1
             if request.limit is not None and matched >= request.limit:
                 return rows
-            next_link = body.get("@odata.nextLink")
             if next_link:
                 url = urljoin(url, next_link)
                 continue
