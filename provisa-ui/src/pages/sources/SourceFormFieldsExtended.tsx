@@ -59,6 +59,8 @@ import { MOTHERDUCK, MotherDuckFields } from "./MotherDuckFields";
 import { COSMOSDB } from "./cosmosdb";
 import { JdbcSourceFields } from "./JdbcSourceFields";
 import { JDBC_SOURCE } from "./jdbcSource";
+import { ODataSourceFields } from "./ODataSourceFields";
+import { ODATA_SOURCE } from "./odataSource";
 import { ExcelHintsFields } from "./ExcelHintsFields";
 import { KafkaFields } from "./KafkaFields";
 import { QdrantFields } from "./QdrantFields";
@@ -700,6 +702,9 @@ export function SourceFormFieldsExtended({
           authFields={authFields}
           setAuthFields={setAuthFields}
         />
+      )}
+      {form.type === ODATA_SOURCE && (
+        <ODataSourceFields {...typed} {...{ authType, setAuthType }} />
       )}
       {form.type === QDRANT && ( // REQ-1983
         <QdrantFields form={form} setForm={setForm} fields={authFields} setFields={setAuthFields} />
