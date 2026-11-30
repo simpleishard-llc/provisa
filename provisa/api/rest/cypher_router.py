@@ -253,7 +253,7 @@ async def _execute_multi_call(
 
     combined = take_overrun(combined)
 
-    from provisa.api.rest.cypher_money import (
+    from provisa.executor.money_typing import (
         number_attributes,
         number_graph_values,
         number_properties,
@@ -508,7 +508,7 @@ def _serialize_rows(
     ``columns_of_none`` names the columns where there are no rows; ``numbered``, each node label's
     number-declared properties and ``numbered_edges`` each junction table's number-declared
     attributes (REQ-2171: written as numbers)."""
-    from provisa.api.rest.cypher_money import number_graph_values
+    from provisa.executor.money_typing import number_graph_values
 
     try:
         assembled = [
@@ -1118,7 +1118,7 @@ async def _answered_rows(
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
-    from provisa.api.rest.cypher_money import money_rows, number_attributes, number_properties
+    from provisa.executor.money_typing import money_rows, number_attributes, number_properties
 
     graph_vars, involved = planned.graph_vars, planned.involved
     label_map, temp = planned.label_map, planned.temp

@@ -8,9 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Money in a Cypher over HTTP answer is its number (REQ-2171): a JSON surface writes a money
-column, and a money property of a returned node or relationship, as the number it is, typed by registered column
-metadata, never by the value."""
+"""Money is its number on a JSON surface (REQ-2171), Cypher over HTTP and NL answers alike: a
+money column, and a money property of a returned node or relationship, is written as the number
+it is, typed by registered column metadata, never by the value."""
 
 from __future__ import annotations
 
