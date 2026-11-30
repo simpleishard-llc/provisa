@@ -386,6 +386,9 @@ jobs:
   wheel:
     name: Build + attach provisa-duckdb-ext wheels
     needs: mirror
+    # Explicit: without it the skipped patched jobs upstream (patched_extensions false) skip this
+    # job too, so a release run mirrored every platform and attached no wheel.
+    if: ${{ !cancelled() && needs.mirror.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attaches SBOM/CVE report + upload release assets (workflow default)

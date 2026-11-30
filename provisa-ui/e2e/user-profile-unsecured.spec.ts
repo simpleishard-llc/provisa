@@ -25,7 +25,10 @@ test("the profile dialog opens on an unsecured instance without asking for token
   await page.goto("/sources?account=open");
   const dialog = page.getByTestId("user-profile-modal").getByRole("dialog");
   await expect(dialog).toBeVisible({ timeout: 60_000 });
-  await expect(dialog.getByTestId("profile-memberships")).toBeVisible();
   await expect(dialog.getByTestId("profile-tokens")).toHaveCount(0);
+  // REQ-1263: no account actions for the unsecured dev principal.
+  await expect(dialog.getByTestId("profile-memberships")).toHaveCount(0);
+  await expect(dialog.getByTestId("profile-delete-account")).toHaveCount(0);
+  await expect(dialog.getByTestId("profile-save")).toHaveCount(0);
   expect(tokenRequests).toEqual([]);
 });
