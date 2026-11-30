@@ -48,6 +48,7 @@ import httpx
 import pytest
 import yaml
 
+from scripts.demo_walk import Walk, all_roles, published_demos
 from tests.integration.regions_tier import regions_tier, serves_on_regions_tier
 from tests.integration.test_demo_sandboxes_e2e import _JWT_SECRET, _deployment_config
 
@@ -64,14 +65,6 @@ _CLOUD_TIER_CONFIG = _REPO / "config" / "provisa-install-base.yaml"
 #: just built, so the bundle it publishes is the one walked here). A demo with no bundle there is
 #: built by this test, as that workflow builds it.
 _BUILT = "PROVISA_TEST_DEMO_BUNDLES_DIR"
-
-
-def published_demos() -> list[str]:
-    return sorted(
-        spec.parent.name
-        for spec in _NAMED.glob("*/demo.yaml")
-        if yaml.safe_load(spec.read_text()).get("published") is True
-    )
 
 
 def _bundle(demo: str, out: Path) -> Path:
@@ -220,46 +213,8 @@ def _places_free(tier) -> int:
 
 
 def _all_roles(tier, token: dict[str, str]) -> str:
-    """The visitor's "Role: All", as the page's role picker sends it (AuthContext.tsx): every role
-    the visitor is assigned, those reaching only the control plane last, the rest by id."""
-    me = httpx.get(f"{tier.base_url}/auth/me", headers=token, timeout=60)
-    assert me.status_code == 200, me.text
-    assigned = {a["role_id"] for a in me.json()["assignments"]}
-    listed = httpx.post(
-        f"{tier.base_url}/admin/graphql",
-        json={"query": "{ roles { id capabilities } }"},
-        headers=token,
-        timeout=60,
-    )
-    assert listed.status_code == 200 and not listed.json().get("errors"), listed.text
-    roles = [r for r in listed.json()["data"]["roles"] if r["id"] in assigned]
-    assert roles, (assigned, listed.text)
-    roles.sort(key=lambda r: ("cross_org" in r["capabilities"], r["id"]))
-    return ",".join(r["id"] for r in roles)
-
-
-def _answered(what: str, resp: httpx.Response, sql: str | None = None) -> tuple[str, Any]:
-    """A step's request, answered as its page shows it: with rows, or a spec or schema -- or, for a
-    step reading a materialized view outside its read window, the refusal naming that view, which
-    is what the page shows then (REQ-2066; the provisioning tour's close step)."""
-    if resp.status_code == 503 and sql is not None:
-        refused = resp.json()
-        view = refused.get("params", {}).get("view")
-        if refused.get("code") == "data.view_outside_load_window" and view and view in sql:
-            return f"{what}: refused outside {view}'s read window", None
-    assert resp.status_code == 200, (what, resp.status_code, resp.text[:2000])
-    body = resp.json()
-    if isinstance(body, dict) and "data" in body:
-        assert not body.get("errors"), (what, resp.text[:2000])
-        data = body["data"]
-        if isinstance(data, list):  # a JSON:API document: its resources
-            assert data, (what, resp.text[:2000])
-            return f"{what}: {len(data)} rows", data
-        assert data and all(data.values()), (what, resp.text[:2000])
-        counts = [len(v) if isinstance(v, list) else 1 for v in data.values()]
-        return f"{what}: {sum(counts)} rows", data
-    assert body, (what, resp.text[:2000])
-    return f"{what}: {len(body) if isinstance(body, list) else 'answered'}", body
+    with httpx.Client(base_url=tier.base_url) as client:
+        return all_roles(client, token)
 
 
 #: How many first queries reach a new sandbox at once: a visitor's tabs, and its tour's warm-up.
@@ -313,117 +268,6 @@ def _first_queries_at_once(tier, token: dict[str, str]) -> str | None:
     if len(set(said)) != 1:
         raise _failed(tier, f"{first['name']} sent at once answered unalike: {said}")
     return f"{first['name']} x{_AT_ONCE} at once: {said[0]}"
-
-
-class Walk:
-    """The visitor's page state through the tour, as demoTour.ts keeps it: the page the tour is on,
-    the role the app acts as (the header's picker), the SQL explorer's run-as role, the value an
-    ``as_recorded_from`` step binds to the next statement's $1 (REQ-2083), and the environment
-    every request after an ``env`` step is served from."""
-
-    def __init__(self, tier, token: dict[str, str]) -> None:
-        self.tier = tier
-        self.token = token
-        self.app_role = _all_roles(tier, token)
-        self.all_roles = self.app_role
-        self.sql_role: str | None = None
-        self.page: str | None = None
-        self.env: str | None = None
-        self.bound: list[str] = []
-        self.answers: dict[str, list[dict]] = {}
-
-    def _role(self, chosen: str) -> str:
-        return self.all_roles if chosen == "all" else chosen
-
-    def choose(self, step: dict) -> None:
-        self.page = step.get("route", self.page)
-        if "role" in step:
-            if "," in step["role"] or self.page == "/sql":
-                self.sql_role = self._role(step["role"])
-            else:
-                self.app_role = self._role(step["role"])
-        if "env" in step:
-            self.env = step["env"]
-        if "as_recorded_from" in step:
-            taken = step["as_recorded_from"]
-            self.bound = [str(self.answers[taken["step"]][taken["row"]][taken["column"]])]
-
-    def headers(self, *, sql: bool) -> dict[str, str]:
-        sent = {
-            **self.token,
-            "X-Provisa-Role": (self.sql_role or self.app_role) if sql else self.app_role,
-        }
-        if self.env is not None:
-            sent["x-provisa-env"] = self.env
-        return sent
-
-    def send(
-        self, what: str, method: str, path: str, body: dict | None, *, sql: str | None = None
-    ) -> Any:
-        # A step reading what the sandbox lands after it opens (a demo's log files, first read on
-        # their first query) waits for it, as the visitor's page does.
-        deadline = time.monotonic() + 300
-        while True:
-            resp = httpx.request(
-                method,
-                f"{self.tier.base_url}{path}",
-                json=body,
-                headers=self.headers(sql=sql is not None),
-                timeout=300,
-            )
-            try:
-                said, answer = _answered(what, resp, sql)
-                self.walked.append(said)
-                return answer
-            except AssertionError as unanswered:
-                if time.monotonic() > deadline:
-                    raise _failed(self.tier, str(unanswered)) from unanswered
-                time.sleep(5)
-
-    def run(self, directory: Path) -> list[str]:
-        from provisa.api.demo_warmup import _EXPLORERS, _is_subscription
-        from provisa.core.demo import demo_tour, example_queries
-
-        examples = {q["name"]: q["query"] for q in example_queries(directory)}
-        self.walked: list[str] = []
-        for step in demo_tour(directory):
-            self.choose(step)
-            key = step["key"]
-            if "sql" in step:
-                # A bound value goes with this statement alone, as the page sends it.
-                body = {"sql": step["sql"], **({"params": self.bound} if self.bound else {})}
-                self.bound = []
-                answer = self.send(f"{key} (sql)", "POST", "/data/sql", body, sql=step["sql"])
-                if answer is not None:  # None: refused outside a view's read window (_answered)
-                    self.answers[key] = answer["sql"]
-            if step.get("mcp_connect"):
-                # The explorer's Connect panel reads the MCP server's status; the agent's own
-                # questions (mcp) are answered live by a model, so the walk sends none.
-                self.send(f"{key} (mcp-connect)", "GET", "/admin/mcp-server", None)
-            if "region" in step or step.get("purposes"):
-                # The regions the page lists, as the visitor reads them: the Platform page's, read-only
-                # in a sandbox (REQ-1922), or the org's, which Admin > Regions and Federation's tab
-                # per region both read.
-                path = (
-                    "/admin/platform/regions"
-                    if self.page == "/admin/platform"
-                    else "/admin/regions"
-                )
-                self.send(f"{key} (regions)", "GET", path, None)
-            if "cypher" in step:
-                self.send(f"{key} (cypher)", "POST", "/data/cypher", {"query": step["cypher"]})
-            if "example" in step and not _is_subscription(examples[step["example"]]):
-                query = {"query": examples[step["example"]]}
-                self.send(f"{key} (graphql)", "POST", "/data/graphql", query)
-            for kind in ("api", "jsonapi"):
-                if kind in step:
-                    method, _, path = (
-                        step[kind].partition(" ") if kind == "api" else ("GET", "", step[kind])
-                    )
-                    self.send(f"{key} ({kind})", method, path, None)
-        for method, path, body in _EXPLORERS:
-            self.send(path, method, path, body)
-        return self.walked
 
 
 _CREATE_SOURCE = "mutation CreateSource($input: SourceInput!) { createSource(input: $input) { success message code } }"
@@ -489,7 +333,9 @@ def test_a_visitor_opens_the_demo_walks_its_tour_and_closes_it(tier):
     token = {"Authorization": f"Bearer {sandbox['token']}", "x-org-provisa": sandbox["org_id"]}
     print(_first_queries_at_once(tier, token))
 
-    walked = Walk(tier, token).run(tier.directory)
+    with httpx.Client(base_url=tier.base_url) as client:
+        walk = Walk(client, token, all_roles(client, token), lambda why: _failed(tier, why))
+        walked = walk.run(tier.directory)
     print("\n".join(walked))
     from provisa.core.demo import demo_tour
 

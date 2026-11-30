@@ -20,14 +20,7 @@ export type History = "none" | "scd2" | "snapshot";
 
 /** What a generated table is in its method. */
 export type Role =
-  | "dimension"
-  | "fact"
-  | "hub"
-  | "satellite"
-  | "linkSatellite"
-  | "effectivity"
-  | "link"
-  | "sameAs";
+  "dimension" | "fact" | "hub" | "satellite" | "linkSatellite" | "effectivity" | "link" | "sameAs";
 
 /** A fact's dimension: a table this plan generates (by its id), or one already registered. */
 export type Target = { planned: string } | { existing: string };
@@ -434,9 +427,10 @@ export interface CreateApi {
     input: Record<string, unknown>,
   ) => Promise<{ success: boolean; message: string }>;
   registerFact: (input: Record<string, unknown>) => Promise<{ success: boolean; message: string }>;
-  createRelationship: (
-    input: Record<string, unknown>,
-  ) => Promise<{ success: boolean; message: string }>;
+  /** Every relationship in one action, each answering for itself, in the order given (REQ-1914). */
+  createRelationships: (
+    inputs: Record<string, unknown>[],
+  ) => Promise<{ success: boolean; message: string }[]>;
   /** Each registered table's name as relationships name it: its alias when registration gave one. */
   virtualNames: () => Promise<Record<string, string>>;
 }
@@ -573,30 +567,36 @@ export async function createPlan(
       });
     }
   }
+  const relRows: CreatedTable[] = [];
+  const inputs: Record<string, unknown>[] = [];
   for (const { table, rel } of rels) {
     const source = names[table.id] ?? table.name;
     const target = targetName(rel.target, names);
-    const row: CreatedTable = {
+    relRows.push({
       id: `rel:${table.id}`,
       name: `${source} → ${target}`,
       primitive: "relationship",
       role: table.role,
       status: "notReached",
       relatesTo: [target],
-    };
-    out.push(row);
-    if (stopped) continue;
-    try {
-      const res = await api.createRelationship(
-        relationshipInput(virtual[source] ?? source, virtual[target] ?? target, rel),
-      );
-      row.status = res.success ? "created" : "failed";
-      if (!res.success) row.message = res.message;
-    } catch (e) {
+    });
+    inputs.push(relationshipInput(virtual[source] ?? source, virtual[target] ?? target, rel));
+  }
+  out.push(...relRows);
+  if (stopped || inputs.length === 0) return out;
+  // All of them in one action, built once; each relationship answers for itself (REQ-1914).
+  try {
+    const results = await api.createRelationships(inputs);
+    relRows.forEach((row, i) => {
+      row.status = results[i].success ? "created" : "failed";
+      if (!results[i].success) row.message = results[i].message;
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    for (const row of relRows) {
       row.status = "failed";
-      row.message = e instanceof Error ? e.message : String(e);
+      row.message = message;
     }
-    if (row.status === "failed") stopped = true;
   }
   return out;
 }

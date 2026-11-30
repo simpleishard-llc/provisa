@@ -29,8 +29,11 @@ The SELECT answers what the statement does when the SPARQL front end reads it ba
   predicate IRI, BOUND beside its triple, inside the group that matches it (an OPTIONAL's own,
   unbound where it matched nothing). A relationship variable of several types is one branch per
   type, each the statement's patterns with that type's triple, joined by UNION; an OPTIONAL one
-  adds the branch where no type matched (FILTER NOT EXISTS of each). It is the statement's last
-  step; after an OPTIONAL MATCH, its nodes are new or bound by the required patterns.
+  adds the branch where no type matched (FILTER NOT EXISTS of each). One of no type is the same
+  over each type the vocabulary has from its source's type to its target's, which are the types
+  it matches; a conjunct ``NOT type(r) IN [...]`` of its WHERE drops the types it names from the
+  branches. It is the statement's last step; after an OPTIONAL MATCH, its nodes are new or bound
+  by the required patterns.
 - A variable-length relationship with no variable, in a statement whose rows are DISTINCT, is a
   property path: its types an alternative, each walked as written (``^`` against its direction,
   both ways when undirected), repeated within its bounds -- ``min`` steps, then each step to
@@ -258,7 +261,10 @@ class _Printer:
             self.walk(left, rel, right, group)
             return
         if len(rel.types) != 1:
-            raise SparqlExportRefused("A relationship of no type or of several types")
+            raise SparqlExportRefused(
+                "A relationship of no type or of several types, other than a variable in the "
+                "statement's last step"
+            )
         if rel.direction == "none":
             raise SparqlExportRefused("An undirected relationship")
         src, dst = (left, right) if rel.direction == "right" else (right, left)
@@ -480,7 +486,9 @@ def _renamed(e: _T, names: dict[str, str]) -> _T:
     return dataclasses.replace(e, **changes)
 
 
-def _properties_read(e: object) -> set[tuple[str, str]]:
+def _properties_read(
+    e: object,
+) -> set[tuple[str, str]]:  # object-ok: walks any IR value (dataclass, list, scalar)
     """The node properties ``e`` reads, each (variable, name)."""
     if isinstance(e, Property) and isinstance(e.obj, Variable):
         return {(e.obj.name, e.name)}
@@ -506,7 +514,7 @@ def _same_properties(e: Binary) -> bool:
     return bool(read[0]) and all(r == read[0] for r in read)
 
 
-def _holds_map(e: object) -> bool:
+def _holds_map(e: object) -> bool:  # object-ok: walks any IR value (dataclass, list, scalar)
     """Whether ``e`` builds a map anywhere in it (a nested GraphQL object)."""
     if type(e).__name__ in ("MapLiteral", "MapProjection"):
         return True
@@ -519,17 +527,20 @@ def _holds_map(e: object) -> bool:
 
 def _branched_rel(step: MatchStep) -> RelPattern | None:
     """The relationship variable of ``step`` the query branches on, if one is: one of several
-    types. One of one type is its predicate, BOUND inside the group that matches it -- an
-    OPTIONAL's own, where no match leaves it unbound, as Cypher's null (REQ-2136)."""
+    types, or of no type (each type the vocabulary has between its ends). One of one type is its
+    predicate, BOUND inside the group that matches it -- an OPTIONAL's own, where no match leaves
+    it unbound, as Cypher's null (REQ-2136)."""
     found = [
         rel
         for m in step.matches
         if isinstance(m.pattern, PathPattern)
         for rel in m.pattern.rels
         if rel.variable is not None
-        and len(rel.types) > 1
+        and len(rel.types) != 1
         and rel.path is None
         and not rel.variable_length
+        and rel.min_hops is None
+        and rel.max_hops is None
     ]
     if not found:
         return None
@@ -547,13 +558,91 @@ class _Branches:
     own: set[str]
 
 
+def _types_left_out(e: CypherExpr, rel_var: str) -> list[str] | None:
+    """The types ``NOT type(rel_var) IN [...]`` leaves out, when ``e`` is that conjunct."""
+    while isinstance(e, Paren):
+        e = e.inner
+    if not (isinstance(e, Unary) and e.op.upper() == "NOT"):
+        return None
+    test = e.operand
+    while isinstance(test, Paren):
+        test = test.inner
+    if not (
+        isinstance(test, Binary)
+        and test.op.upper() == "IN"
+        and isinstance(test.left, FunctionCall)
+        and test.left.name.lower() == "type"
+        and len(test.left.args) == 1
+        and isinstance(test.left.args[0], Variable)
+        and test.left.args[0].name == rel_var
+        and isinstance(test.right, ListLiteral)
+    ):
+        return None
+    types: list[str] = []
+    for item in test.right.items:
+        if not (isinstance(item, Literal) and item.kind == "string"):
+            raise SparqlExportRefused(f"type({rel_var}) IN a list of anything but type names")
+        types.append(str(item.value))
+    return types
+
+
+def _branch_types(
+    p: _Printer, pattern: PathPattern, rel: RelPattern, where: CypherExpr | None
+) -> tuple[list[str], CypherExpr | None]:
+    """The types the query branches on for ``rel`` and the rest of the step's WHERE: its own
+    types, or, when it names none, each the vocabulary has from its source's type to its
+    target's (the types a relationship of no type matches between them); less those a conjunct
+    ``NOT type(r) IN [...]`` of the WHERE leaves out, which is no part of the rest."""
+    assert rel.variable is not None  # _branched_rel branches on a relationship variable alone
+    left_out: set[str] = set()
+    rest: list[CypherExpr] = []
+    for conjunct in _and_conjuncts(where) if where is not None else []:
+        types = _types_left_out(conjunct, rel.variable)
+        if types is None:
+            rest.append(conjunct)
+        else:
+            left_out.update(types)
+    if rel.types:
+        candidates = list(rel.types)
+    else:
+        if rel.direction == "none":
+            raise SparqlExportRefused("An undirected relationship")
+        at = next(i for i, r in enumerate(pattern.rels) if r is rel)
+        ends = []
+        for n in (pattern.nodes[at], pattern.nodes[at + 1]):
+            if n.variable is not None and n.variable in p.label:
+                ends.append(p.label[n.variable])
+            elif n.labels:
+                ends.append(p._type_of(n.variable or "", n.labels))
+            else:
+                raise SparqlExportRefused(
+                    f"A relationship of no type to a node of no label ({rel.variable})"
+                )
+        src, dst = ends if rel.direction == "right" else ends[::-1]
+        candidates = sorted(
+            {ep.rel_type for _iri, ep in p.vocab.edges_of.get(src, []) if ep.target == dst}
+        )
+    types = [t for t in candidates if t not in left_out]
+    if not types:
+        raise SparqlExportRefused(
+            f"The relationship {rel.variable} has no type the SPARQL vocabulary holds"
+        )
+    if not rest:
+        return types, None
+    joint = rest[0]
+    for more in rest[1:]:
+        joint = Binary("AND", joint, more)
+    return types, joint
+
+
 def _branches(p: _Printer, step: MatchStep, rel: RelPattern) -> _Branches:
     optional = step.matches[0].optional
     pattern = step.matches[0].pattern
     assert isinstance(pattern, PathPattern)  # _branched_rel found the relationship in one
+    types, where = _branch_types(p, pattern, rel, step.where.expression if step.where else None)
     before = p.snapshot()
     groups: list[_Group] = []
-    for rel_type in rel.types:
+    for rel_type in types:
         p.restore(before)
         group = _Group()
         one = dataclasses.replace(rel, types=[rel_type])
@@ -561,14 +650,14 @@ def _branches(p: _Printer, step: MatchStep, rel: RelPattern) -> _Branches:
             dataclasses.replace(pattern, rels=[one if r is rel else r for r in pattern.rels]),
             group,
         )
-        if step.where is not None:
-            p.where(step.where.expression, group, required_in=group)
+        if where is not None:
+            p.where(where, group, required_in=group)
         groups.append(group)
     own = set(p.label) - set(before[0])
     if optional:
         # No type matched: each type's group, its relationship's BIND aside, holds of no solution.
         groups.append(
-            _Group(absent=[dataclasses.replace(g, binds=[]) for g in groups[: len(rel.types)]])
+            _Group(absent=[dataclasses.replace(g, binds=[]) for g in groups[: len(types)]])
         )
     return _Branches(groups, own)
 
@@ -596,8 +685,8 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
     p.distinct = ret.distinct
     seen_optional = False
     required_where: list[CypherExpr] = []
-    #: The statement's last step, when it holds a relationship variable of several types or an
-    #: OPTIONAL one: a branch of the query per type (the module's rule).
+    #: The statement's last step, when it holds a relationship variable of several types or of
+    #: none: a branch of the query per type (the module's rule).
     branched: tuple[MatchStep, RelPattern] | None = None
     for i, step in enumerate(ast.pipeline):
         if not isinstance(step, MatchStep):

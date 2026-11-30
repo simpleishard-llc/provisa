@@ -14,8 +14,13 @@ from __future__ import annotations
 
 
 import logging
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date
 from provisa.api.engine_error_names import client_text, client_value
+from provisa.api.rebuild_trace import passes_on
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.compiler.naming import (
     LabelClash,
@@ -90,6 +95,7 @@ from provisa.api.admin.types import (
     SourceInput,
     TableInput,
     TableRegistrationOutcome,
+    RelationshipOutcome,
     BulkDeleteResult,
     ColumnInput,
     LibraryCitationInput,
@@ -1333,6 +1339,53 @@ def _cardinality_problem(input: RelationshipInput) -> "MutationResult | None":
     return None
 
 
+@dataclass
+class _HeldBuild:  # REQ-1914
+    """The relationship saves of one batch: how many were stored, the batch's end building once
+    when any was."""
+
+    saved: int = 0
+
+
+# REQ-1914: a batch of writes builds once. Outside a batch (None) each save builds itself.
+_held_build: ContextVar[_HeldBuild | None] = ContextVar("relationship_build_held", default=None)
+
+
+@asynccontextmanager
+async def relationships_built_once() -> AsyncIterator[None]:  # REQ-1914
+    """The relationships saved inside this block are built together, once, when it ends: each
+    save stores and checks its relationship as alone, and leaves the schema build to the block. A
+    block inside another leaves it to the outer one. The build runs however the block ends, since
+    what was stored before an error is committed."""
+    if _held_build.get() is not None:
+        yield
+        return
+    held = _HeldBuild()
+    token = _held_build.set(held)
+    try:
+        yield
+    finally:
+        _held_build.reset(token)
+        if held.saved:
+            await _rebuild_schemas()
+
+
+@passes_on
+def _build_saved_relationship() -> Coroutine[Any, Any, bool]:
+    """The build after one relationship is stored: now, or at the end of the batch it is part of
+    (REQ-1914). A plain function, so the build's recorded cause is the save calling it."""
+    held = _held_build.get()
+    if held is None:
+        return _rebuild_schemas()
+    held.saved += 1
+    return _left_to_batch()
+
+
+async def _left_to_batch() -> bool:
+    """A held save's build: the batch's end runs it. Answers as a build that was not a reload."""
+    return False
+
+
 async def save_relationship(
     input: RelationshipInput,
     *,
@@ -1513,7 +1566,7 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
-    await _rebuild_schemas()
+    await _build_saved_relationship()
     return MutationResult(
         success=True,
         message=f"Relationship {input.id!r} saved",
@@ -4978,12 +5031,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 raise ValueError(f"table {name!r} is not registered")
             return row.alias or name
 
-        for rel in rels:
-            rel.source_table_id = await _virtual_name(rel.source_table_id)
-            rel.target_table_id = await _virtual_name(rel.target_table_id)
-            rr = await _save_relationship_as_caller(info, rel, creating=True)
-            if not rr.success:
-                return rr
+        async with relationships_built_once():  # REQ-1914: its links build once
+            for rel in rels:
+                rel.source_table_id = await _virtual_name(rel.source_table_id)
+                rel.target_table_id = await _virtual_name(rel.target_table_id)
+                rr = await _save_relationship_as_caller(info, rel, creating=True)
+                if not rr.success:
+                    return rr
         # REQ-1320: each fact measure auto-registers as a governed metric (upsert by name).
         async with pool.acquire() as conn:
             for m in fact_metrics:
@@ -6371,6 +6425,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         self, info: StrawberryInfo, input: RelationshipInput
     ) -> MutationResult:
         return await _save_relationship_as_caller(info, input, creating=True)
+
+    @strawberry.mutation
+    async def create_relationships(  # REQ-019, REQ-1914
+        self, info: StrawberryInfo, inputs: list[RelationshipInput]
+    ) -> list[RelationshipOutcome]:
+        """Several relationships created in one action, each by createRelationship's own body,
+        the schema built once at the end. Not all or nothing: each answers for itself."""
+        from provisa.api.admin._batch_relationships import create_relationships
+
+        return await create_relationships(info, inputs)
 
     @strawberry.mutation
     async def update_relationship(  # REQ-019, REQ-020

@@ -36,9 +36,14 @@ Usage (scripts/demo_stores_sync.sh runs it):
     demo_stores.py up <name> <version> <bundle dir>    start, load, write <bundle dir>/stores.env
     demo_stores.py check <name> <version> <bundle dir> fail unless every index its search
                                                        stores restore is in the shared instance,
-                                                       and none is red
+                                                       and none is red; and, with a Kafka, unless
+                                                       every partition of the shared one is led
+                                                       and a produce acknowledged
     demo_stores.py drop <name> <version>               drop the version's data and own services,
                                                        and the images no other container uses
+    demo_stores.py discard <name> <version>            a version that never came up: its own
+                                                       services, their volumes and unused images
+                                                       removed, the shared stores untouched
     demo_stores.py stop <name> <version>               take down its own services alone, its
                                                        data and images kept: a demo whose stores
                                                        lingered out comes back quickly
@@ -787,35 +792,44 @@ class Demo:
         own = [s.service for s in stores if s.kind is None]
         if own:
             # The demo's own services alone: a shared store it names is not started for it.
-            if any(s.kind == "kafka" for s in stores):
-                # Its producers reach the shared Kafka as "kafka", on the shared stores' network,
-                # joined before they first start: started on their own network alone they cannot
-                # resolve it, exit and are restarted, and a container between restarts has no
-                # network sandbox to connect (the streaming and provisioning walks).
-                self.runner.run(self._compose("up", "--no-start", "--no-deps", *own))
-                for cid in self.runner.run(self._compose("ps", "-a", "-q", *own)).split():
-                    self._connect(cid, self.shared.network())
-            up = self._compose("up", "-d", "--wait", "--no-deps", *own)
+            kafka = any(s.kind == "kafka" for s in stores)
             try:
-                self.runner.run(up)
+                self._start_own(own, kafka)
             except StoreError:
                 # A store that never turns healthy is one whose first start was cut off before its
                 # load wrote its marker: it would never load the rest, as it loads only into an
                 # empty volume. The data is the bundle's, so its volumes are recreated, once.
                 self.runner.run(self._compose("down", "-v", "--remove-orphans"))
                 try:
-                    self.runner.run(up)
+                    self._start_own(own, kafka)
                 except StoreError as failed:
                     cids = self.runner.run(self._compose("ps", "-a", "-q", *own)).split()
                     raise StoreError(f"{failed}\n{container_logs(self.runner, cids)}") from failed
-            # Started for this boot alone: docker restarting at the node's next start starts none.
-            cids = self.runner.run(self._compose("ps", "-q")).split()
-            if cids:
-                self.runner.run(["docker", "update", "--restart", "no", *cids])
             for store in stores:
                 if store.kind is None and store.labels.get("com.provisa.demo.host_env"):
                     found.update(self._where(store, *self._own_address(store)))
         return found
+
+    def _start_own(self, own: list[str], kafka: bool) -> None:
+        """Create the version's own services, then start them and wait for their checks.
+
+        Created first so that, before any of them starts, each has no restart policy (REQ-2006): a
+        run file's ``unless-stopped`` left on a container whose start failed brought it back at
+        every boot of the node, a superseded version's producers among them, outside any run of
+        the sync. Each is started for this boot alone; the sync starts what the tier asks for.
+        And, with a Kafka, its producers reach the shared Kafka as "kafka", on the shared stores'
+        network, joined before they first start: started on their own network alone they cannot
+        resolve it, exit and are restarted, and a container between restarts has no network
+        sandbox to connect (the streaming and provisioning walks)."""
+        self.runner.run(self._compose("up", "--no-start", "--no-deps", *own))
+        cids = self.runner.run(self._compose("ps", "-a", "-q", *own)).split()
+        if not cids:
+            raise StoreError(f"{self.project}: compose created none of {', '.join(own)}")
+        self.runner.run(["docker", "update", "--restart", "no", *cids])
+        if kafka:
+            for cid in cids:
+                self._connect(cid, self.shared.network())
+        self.runner.run(self._compose("up", "-d", "--wait", "--no-deps", *own))
 
     def _where(self, store: Store, host: str, port: str) -> dict[str, str]:
         labels = store.labels
@@ -873,6 +887,32 @@ class Demo:
             )
         if any(store.kind == "elasticsearch" for store in self.stores()):
             es_not_red(self.shared, self.suffix)
+        if any(store.kind == "kafka" for store in self.stores()):
+            self._kafka_serves()
+
+    def _kafka_serves(self) -> None:
+        """Refuse a version whose shared Kafka does not serve (REQ-2006): its healthcheck passes
+        before every partition has a leader, after a boot as after a resume (cloud-dev,
+        2026-11-29), and a version marked ready then had its template prepared against a broker
+        that refused its producers. Waited for, as a broker just started elects its leaders: every
+        partition led and a produce acknowledged within :data:`HEAL_WAIT_S`."""
+        cid = self.runner.run(
+            ["env", *self.shared._env(), *self.shared.base, "ps", "-q", "kafka"]
+        ).strip()
+        if not cid:
+            raise StoreError(f"demo {self.name} {self.version}: the shared Kafka is not running")
+        why = ""
+        for _ in range(max(1, HEAL_WAIT_S // HEAL_LOOK_S)):
+            try:
+                kafka_probe(self.runner, cid)
+                return
+            except StoreError as failed:
+                why = " ".join(str(failed).split())[-300:]
+            _sleep(HEAL_LOOK_S)
+        raise StoreError(
+            f"demo {self.name} {self.version}: the shared Kafka does not serve after "
+            f"{HEAL_WAIT_S}s: {why}"
+        )
 
     def stop(self) -> None:
         """A version lingered out (REQ-2049, amended 2026-11-02): only its own services are taken
@@ -893,6 +933,14 @@ class Demo:
             qdrant_drop(self.shared, self.suffix, self.shared.env["DEMO_STORES_QDRANT_KEY"])
         if "kafka" in shared_kinds:
             kafka_drop(self.shared, self.suffix)
+        self.discard()
+
+    def discard(self) -> None:
+        """Remove the version's own services, their volumes, and the images they ran that no other
+        container uses; its data in the shared stores is not touched. A version that never came
+        up (no stores.env: its run failed before writing it) is discarded so when it is
+        superseded: its bundle directory is deleted, and containers left from its failed run would
+        otherwise stay on the node with nothing to ever remove them (REQ-2006)."""
         images = set(
             self.runner.run(
                 [
@@ -1150,6 +1198,9 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 3 and argv[0] == "drop":
         Demo(runner, argv[1], argv[2], None).drop(running_shared(runner))
+        return 0
+    if len(argv) == 3 and argv[0] == "discard":
+        Demo(runner, argv[1], argv[2], None).discard()
         return 0
     if len(argv) == 3 and argv[0] == "stop":
         Demo(runner, argv[1], argv[2], None).stop()

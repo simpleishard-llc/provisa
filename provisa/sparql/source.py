@@ -118,12 +118,12 @@ def is_own_endpoint(endpoint_url: str) -> bool:  # REQ-2138, REQ-2135
     own (its IRIs have no base, REQ-2135), so nothing is."""
     from urllib.parse import urlparse
 
-    from provisa.core import settings_registry
+    from provisa.gql.iri import public_address
 
-    base = settings_registry.value("server.public_url")
-    if not base:
+    base = public_address()
+    if base is None:
         return False
-    own = urlparse(str(base).rstrip("/") + OWN_ENDPOINT_PATH)
+    own = urlparse(base + OWN_ENDPOINT_PATH)
     given = urlparse(resolve_secrets(endpoint_url))
     return (
         given.scheme.lower() == own.scheme.lower()

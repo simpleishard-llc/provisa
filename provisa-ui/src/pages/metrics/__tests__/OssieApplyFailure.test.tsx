@@ -18,9 +18,10 @@ import { render } from "../../../test-utils/render";
 import type { OssieImportProposals } from "../../../api/admin";
 
 const registerTable = vi.fn();
+const createRelationships = vi.fn();
 vi.mock("../../../hooks/useAdminQueries", () => ({
   useRegisterTable: () => ({ registerTable }),
-  useUpsertRelationship: () => ({ upsertRelationship: vi.fn() }),
+  useCreateRelationships: () => ({ createRelationships }),
   useUpsertMetric: () => ({ upsertMetric: vi.fn() }),
 }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: "org_admin" }) }));
@@ -42,10 +43,11 @@ const PROPOSALS: OssieImportProposals = {
   relationships: [],
   metrics: [],
 } as unknown as OssieImportProposals;
+const importOssie = vi.fn(async () => PROPOSALS);
 
 vi.mock("../../../api/admin", async (orig) => ({
   ...(await orig<typeof import("../../../api/admin")>()),
-  importOssie: vi.fn(async () => PROPOSALS),
+  importOssie: () => importOssie(),
 }));
 
 import { OssieInterchangePanel } from "../OssieInterchangePanel";
@@ -71,5 +73,42 @@ describe("applying an imported model", () => {
     await waitFor(() =>
       expect(screen.getByTestId("ossie-apply")).not.toHaveAttribute("data-loading"),
     );
+  });
+
+  it("creates its relationships in one action, naming one refused and showing the others", async () => {
+    registerTable.mockImplementation(async () => ({ success: true, message: "ok" }));
+    const rel = (name: string, from: string, to: string) => ({
+      name,
+      from,
+      to,
+      from_columns: ["customer_id"],
+      to_columns: ["id"],
+    });
+    importOssie.mockResolvedValueOnce({
+      ...PROPOSALS,
+      relationships: [
+        rel("orders_customer", "orders", "customers"),
+        rel("bad", "orders", "nowhere"),
+      ],
+    } as unknown as OssieImportProposals);
+    createRelationships.mockResolvedValueOnce([
+      { id: "orders_customer", result: { success: true, message: "saved" } },
+      { id: "bad", result: { success: false, message: "Table 'nowhere' is not registered" } },
+    ]);
+    render(<OssieInterchangePanel />);
+    fireEvent.change(screen.getByTestId("ossie-file-input"), {
+      target: { files: [new File(["model: shop"], "shop.ossie.yaml")] },
+    });
+    fireEvent.click(await screen.findByTestId("ossie-apply"));
+
+    expect(await screen.findByTestId("ossie-result-rel:bad")).toHaveTextContent(
+      "Table 'nowhere' is not registered",
+    );
+    expect(screen.getByTestId("ossie-result-rel:orders_customer")).toBeInTheDocument();
+    expect(createRelationships).toHaveBeenCalledTimes(1);
+    expect(createRelationships.mock.calls[0][0].map((i: { id: string }) => i.id)).toEqual([
+      "orders_customer",
+      "bad",
+    ]);
   });
 });

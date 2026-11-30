@@ -148,6 +148,36 @@ def _count(server: Any, table: str) -> int:
     return query(server, f'SELECT COUNT(*) AS n FROM "store"."{table}"')[0]["n"]
 
 
+def _step(key: str) -> dict:
+    return next(
+        s for s in yaml.safe_load((_DEMO / "tour.yaml").read_text())["steps"] if s["key"] == key
+    )
+
+
+def test_the_bought_with_graph_answers_within_a_few_seconds(server):
+    """The tour's Cypher step (reviewsBoughtWith) answers well within the tour's wait: on a fresh
+    read of every table it joins, not only once its sources' answers are kept."""
+    import time
+
+    cypher = _step("reviewsBoughtWith")["cypher"]
+    timings = []
+    for _ in range(2):
+        started = time.monotonic()
+        resp = _post(server, "/data/cypher", {"query": cypher})
+        timings.append(round(time.monotonic() - started, 2))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rows"]
+    if timings[0] >= 5:
+        plan = _post(
+            server,
+            "/data/explain",
+            {"language": "cypher", "statement": cypher, "analyze": True},
+        )
+        raise AssertionError(
+            f"the step took {timings} s\n{plan.text[:6000]}\n{server.dump_stderr_debug()[-6000:]}"
+        )
+
+
 def test_each_store_s_table_holds_what_the_seeder_wrote(stack, server):
     written = stack.written()
     assert {
