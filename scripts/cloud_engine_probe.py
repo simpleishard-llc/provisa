@@ -36,6 +36,45 @@ import sys
 _ANSWER_TIMEOUT = 240
 
 
+#: Seconds a cold Trino shard may keep answering SERVER_STARTING_UP ("Trino server is still
+#: initializing") after the wake saw its coordinator pod ready. verify_engine states a cold start
+#: of ~90s; twice that bounds it. Only this error name is retried; any other error fails at once.
+_COLD_START_BOUND = 180
+_COLD_START_ERROR = "SERVER_STARTING_UP"
+_COLD_START_INTERVAL = 5
+
+
+def run_statement(
+    connect,
+    statement,
+    *,
+    bound=_COLD_START_BOUND,
+    interval=_COLD_START_INTERVAL,
+    sleep=None,
+    clock=None,
+):
+    """Execute ``statement`` on a fresh cursor from ``connect()``, returning (rows, query_id).
+    Retries only TrinoQueryError SERVER_STARTING_UP until ``bound`` seconds pass, then raises the
+    last such error."""
+    import time
+
+    from trino.exceptions import TrinoQueryError
+
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    deadline = clock() + bound
+    while True:
+        try:
+            cursor = connect().cursor()
+            cursor.execute(statement)
+            return cursor.fetchall(), cursor.query_id
+        except TrinoQueryError as exc:
+            if exc.error_name != _COLD_START_ERROR or clock() + interval > deadline:
+                raise
+            print(f"coordinator still starting ({_COLD_START_ERROR}); retrying", file=sys.stderr)
+            sleep(interval)
+
+
 async def _load_platform_fake_key() -> None:
     """The platform fake key, held by this process as the app's startup holds it (app.py: the
     platform plane from the config's control_plane section, bound for deployment settings, then
@@ -91,10 +130,7 @@ def main(argv: list[str]) -> int:
         "http_scheme": "http",
         "request_timeout": _ANSWER_TIMEOUT,
     }
-    cursor = trino.dbapi.connect(**kwargs).cursor()
-    cursor.execute("SELECT 1 AS ok")
-    rows = cursor.fetchall()
-    query_id = cursor.query_id
+    rows, query_id = run_statement(lambda: trino.dbapi.connect(**kwargs), "SELECT 1 AS ok")
     identity = coordinator_start(kwargs, _ANSWER_TIMEOUT, fresh=True)
     coordinator_id = identity.rsplit("/", 1)[1]
     if rows != [[1]]:

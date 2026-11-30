@@ -529,12 +529,17 @@ verify_engine() {
   # The probe runs in the API container as python's stdin, sent base64 so its text needs no
   # quoting through the two shells. It prints the engine, shard, coordinator and query id that
   # answered.
-  local probe answer
+  local probe answer errfile
   probe="$(base64 <"$REPO/scripts/cloud_engine_probe.py" | tr -d '\n')"
-  answer="$(ssh_node "echo $probe | base64 -d | sudo docker exec -i $API_CONTAINER python - $ENGINE_PIN" | tr -d '\r')" || {
+  errfile="$(mktemp)"
+  answer="$(ssh_node "echo $probe | base64 -d | sudo docker exec -i $API_CONTAINER python - $ENGINE_PIN" 2>"$errfile" | tr -d '\r')" || {
     echo "the engine probe in $API_CONTAINER failed${answer:+: $answer}" >&2
+    echo "probe stderr:" >&2
+    cat "$errfile" >&2
+    rm -f "$errfile"
     exit 1
   }
+  rm -f "$errfile"
   echo "   $answer"
 }
 
