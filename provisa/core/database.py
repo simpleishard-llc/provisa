@@ -2238,6 +2238,23 @@ def pg_uses_pgbouncer(engine: Engine) -> bool:
 #: a hung thread) and frees its locks. The pools reconnect after the cut.
 IDLE_TXN_TIMEOUT_MS = 60_000
 _IDLE_TXN_TIMEOUT_OPTION = f"-c idle_in_transaction_session_timeout={IDLE_TXN_TIMEOUT_MS}"
+
+
+def set_role_idle_txn_timeout(source: "Engine | str") -> None:
+    """REQ-2006: set ``idle_in_transaction_session_timeout`` as the signed-in control-plane role's
+    own default, on the server (``ALTER ROLE CURRENT_USER SET``). It binds every session that role
+    opens whatever the client path: a store behind PgBouncer, which refuses the ``options`` startup
+    parameter and multiplexes server connections, gets it on each server connection it opens. Taken
+    on the server itself (:func:`control_plane_lock_connection`), so the statement never goes through
+    PgBouncer. Idempotent; ``source`` is the store's engine or its URL."""
+    with control_plane_lock_connection(source) as conn:
+        conn.execute(
+            sa.text(
+                f"ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = {IDLE_TXN_TIMEOUT_MS}"
+            )
+        )
+
+
 _PGBOUNCER_OPTION = "provisa_use_pgbouncer"
 _DIRECT_OPTION = "provisa_direct_server"
 
