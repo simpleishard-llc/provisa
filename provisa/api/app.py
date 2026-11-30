@@ -4444,7 +4444,16 @@ def _after_answer_steps(
 
     async def warm_up() -> None:
         from provisa.api.app_loaders import warm_role_surfaces
+        from provisa.api.sandbox_tier import own_org
 
+        if own_org() is not None:
+            # REQ-2006 (amended 2026-11-30): a demo template's or visitor sandbox's own process
+            # builds a role's surface when a request first acts as it (LazySurface), as every
+            # process does before this pass reaches the role. Built for every role here, the
+            # surfaces of roles no request of its one org acts as -- every role in a template's
+            # process, which no visitor queries -- were ~100 MB of each of the sandbox VM's ~40
+            # processes; a sandbox's tour roles are built by its tour's warm-up (demo_warmup).
+            return
         await warm_role_surfaces(runtime, warm_inputs, build=build)
 
     return {

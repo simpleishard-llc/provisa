@@ -47,9 +47,13 @@ that one process.
 - **Protocols.** A child is reached over HTTP only, through the UI server: it starts no gRPC,
   Arrow Flight, pgwire, Bolt, MCP or airport listener (provisa/api/app_startup.py,
   ``_start_protocol_listeners``), so the children of one machine never contend for those ports.
-- **Memory.** Each child is a full API process: about 350-450 MB RSS idle with one org's runtime
-  built, a template's more while it lands. ``PROVISA_SANDBOX_MAX_PROCESSES`` bounds how many run at
-  once; past it a call is refused (503), as an open past ``sandbox.max_concurrent`` is.
+- **Memory.** Each child is a full API process: measured on the supervised walk (CI, Linux) at
+  860-910 MB RSS idle with one org's runtime built, a template's up to ~1020 MB while it lands;
+  most of it is the process itself (its imports, the org's built-in catalog), not the demo's data.
+  The VM's budget per child is tests/integration/sandbox_rss.py's. A child keeps two glibc malloc
+  arenas (:data:`CHILD_MALLOC_ARENAS`) and builds a role's surface only when a request acts as it
+  (app._after_answer_steps). ``PROVISA_SANDBOX_MAX_PROCESSES`` bounds how many run at once; past it
+  a call is refused (503), as an open past ``sandbox.max_concurrent`` is.
 """
 
 # Requirements: REQ-2006

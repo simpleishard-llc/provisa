@@ -166,6 +166,7 @@ async def test_a_crashed_process_is_started_again_on_its_port(tmp_path):
             "pid": restarted.pid,
             "org": SANDBOX_A,
             "telemetry": str(tmp_path / "telemetry" / SANDBOX_A),  # the same folder again
+            "malloc_arenas": str(sandbox_supervisor.CHILD_MALLOC_ARENAS),
         }
     finally:
         await supervisor.stop_all()
