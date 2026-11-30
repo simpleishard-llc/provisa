@@ -140,6 +140,10 @@ class TestAuthMiddlewareSkipPaths:
             # without the key the sandbox supervisor gave its children.
             "/internal/sandbox-process/open",
             "/internal/sandbox-process/warm",
+            # And the supervisor asks a template's process where it is with its template, and
+            # gives it its turn to prepare it (sandbox_template_order.py), with the same key.
+            "/internal/sandbox-process/template",
+            "/internal/sandbox-process/template/prepare",
         }
         assert _SKIP_PATHS == expected
 

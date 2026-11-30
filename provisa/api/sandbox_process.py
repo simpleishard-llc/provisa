@@ -40,6 +40,10 @@ from provisa.api.errors import ApiError
 OPEN_PATH = "/internal/sandbox-process/open"
 #: And starts warming its tour here, once the open is handed to its visitor.
 WARM_PATH = "/internal/sandbox-process/warm"
+#: A template's process says where it is with its template here, and its supervisor gives it its
+#: turn to prepare it here (provisa/sandbox_template_order.py).
+TEMPLATE_PATH = "/internal/sandbox-process/template"
+PREPARE_PATH = "/internal/sandbox-process/template/prepare"
 #: The header the supervisor's key travels in.
 KEY_HEADER = "x-provisa-sandbox-key"
 #: How long a template's process waits for the supervisor and then for the sandbox's own process
@@ -205,3 +209,42 @@ async def warm_here(request: Request) -> dict[str, Any]:
     require_own_process(body["org_id"])
     demo_warmup.warm_tour(request.app, body["org_id"], body["demo"], body["headers"])
     return {"warming": body["org_id"]}
+
+
+def _require_template_process() -> None:
+    """Refuse by name unless this is a demo template's own process."""
+    from provisa.api.sandbox_tier import is_template_org, own_org
+
+    own = own_org()
+    if own is None or not is_template_org(own):
+        raise ApiError(
+            421,
+            "sandbox.wrong_process",
+            f"This process is not a demo template's own; it serves {own!r}",
+            org=own,
+        )
+
+
+@router.get(TEMPLATE_PATH)
+async def template_here(request: Request) -> dict[str, Any]:
+    """Where this template's process is with its template (demo_templates.preparation_report)."""
+    from provisa.api.demo_templates import preparation_report
+
+    if not supervised():
+        raise ApiError(404, "sandbox.not_found", "Not found")
+    _require_key(request)
+    _require_template_process()
+    return preparation_report()
+
+
+@router.post(PREPARE_PATH)
+async def prepare_here(request: Request) -> dict[str, Any]:
+    """The supervisor gives this template's process its turn to prepare its template
+    (demo_templates.grant_preparation); where it is after."""
+    from provisa.api.demo_templates import grant_preparation
+
+    if not supervised():
+        raise ApiError(404, "sandbox.not_found", "Not found")
+    _require_key(request)
+    _require_template_process()
+    return grant_preparation()

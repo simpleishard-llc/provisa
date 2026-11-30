@@ -26,6 +26,9 @@ that one process.
 - **Crash.** A child that exits without being stopped is started again on its port; one that exits
   ``MAX_RESTARTS`` times in a row without becoming ready is left stopped, and the next call for it
   is refused with its exit code.
+- **Templates.** The demos' templates are prepared in the tier's order,
+  ``sandbox.template_builds_at_once`` at a time, each by its own process, which this supervisor
+  starts when its turn comes (provisa/sandbox_template_order.py).
 - **Memory.** Each child is a full API process: about 350-450 MB RSS idle with one org's runtime
   built, a template's more while it lands. ``PROVISA_SANDBOX_MAX_PROCESSES`` bounds how many run at
   once; past it a call is refused (503), as an open past ``sandbox.max_concurrent`` is.
@@ -51,7 +54,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from provisa.core.org_ids import is_sandbox_tier_org
+from provisa.core.org_ids import TEMPLATE_PREFIX, is_sandbox_tier_org, is_template_org
+from provisa.sandbox_template_order import TemplateOrder
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +137,15 @@ class Supervisor:
         self._env[OPEN_KEY_ENV] = secrets.token_urlsafe(32)
         self._children: dict[str, Child] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def key(self) -> str:
+        """The key its children prove themselves with (:data:`OPEN_KEY_ENV`)."""
+        return self._env[OPEN_KEY_ENV]
+
+    def ports(self) -> dict[str, int]:
+        """Each org with a child, ready or not, and its port."""
+        return {org: c.port for org, c in self._children.items()}
 
     def routes(self) -> dict[str, dict[str, int | None | bool]]:
         """Each org with a child, its port, pid and readiness."""
@@ -337,8 +350,45 @@ def admit_org(org: str) -> str | None:
     return None if is_minted_sandbox(org) else f"Org {org!r} is not a demo sandbox's id"
 
 
-def build_app(supervisor: Supervisor) -> Starlette:
-    """The supervisor's HTTP surface, for the UI server and the tier's own processes."""
+async def _template_call(method: str, port: int, path: str, key: str) -> dict:
+    """``method`` ``path`` of the template process on ``port``, with the children's key."""
+    from provisa.api.sandbox_process import KEY_HEADER
+
+    async with httpx.AsyncClient(verify=child_verify(), timeout=10.0) as client:
+        answer = await client.request(method, f"{child_url(port)}{path}", headers={KEY_HEADER: key})
+    answer.raise_for_status()
+    return answer.json()
+
+
+def template_order(supervisor: Supervisor, at_once: int) -> TemplateOrder:
+    """The order the published demos' templates are prepared in, each by its process of
+    ``supervisor``'s, ``at_once`` at a time."""
+    from provisa.api.demo_templates import published_demos
+    from provisa.api.sandbox_process import PREPARE_PATH, TEMPLATE_PATH
+
+    async def _start(org: str) -> int:
+        return (await supervisor.ensure(org)).port
+
+    async def _grant(port: int) -> dict:
+        return await _template_call("POST", port, PREPARE_PATH, supervisor.key)
+
+    async def _report(port: int) -> dict:
+        return await _template_call("GET", port, TEMPLATE_PATH, supervisor.key)
+
+    return TemplateOrder(
+        demos=lambda: published_demos().values(),
+        children=supervisor.ports,
+        start=_start,
+        stop=supervisor.stop,
+        grant=_grant,
+        report=_report,
+        at_once=at_once,
+    )
+
+
+def build_app(supervisor: Supervisor, order: TemplateOrder | None = None) -> Starlette:
+    """The supervisor's HTTP surface, for the UI server and the tier's own processes; with
+    ``order``, the templates' preparation in that order (run for the app's life)."""
 
     async def live(_request: Request) -> Response:
         return JSONResponse({"status": "ok"})
@@ -348,6 +398,10 @@ def build_app(supervisor: Supervisor) -> Starlette:
 
     async def ensure(request: Request) -> Response:
         org = request.path_params["org"]
+        if order is not None and is_template_org(org):
+            # A visitor's request reaches the demo's template: it is prepared next among those
+            # waiting (its process, started now, waits for its turn).
+            order.prefer(org[len(TEMPLATE_PREFIX) :])
         try:
             child = await supervisor.ensure(org)
         except SupervisorError as exc:
@@ -363,7 +417,14 @@ def build_app(supervisor: Supervisor) -> Starlette:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        preparing = None if order is None else asyncio.create_task(order.run())
+        if preparing is not None:
+            preparing.add_done_callback(_order_ended)
         yield
+        if preparing is not None:
+            preparing.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await preparing
         await supervisor.stop_all()
 
     return Starlette(
@@ -377,15 +438,23 @@ def build_app(supervisor: Supervisor) -> Starlette:
     )
 
 
+def _order_ended(task: asyncio.Task) -> None:
+    """The templates' order stops only with the supervisor: anything else is said, with why."""
+    if not task.cancelled() and task.exception() is not None:
+        log.error("the demo templates' order stopped", exc_info=task.exception())
+
+
 def deployment_app() -> Starlette:
     """The sandbox machine's supervisor, from its environment: ``uvicorn
     provisa.sandbox_supervisor:deployment_app --factory``."""
-    return build_app(
-        Supervisor(
-            uvicorn_command,
-            _ports_from_env(),
-            live_probe,
-            admit=admit_org,
-            max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
-        )
+    from provisa.core import settings_registry
+
+    supervisor = Supervisor(
+        uvicorn_command,
+        _ports_from_env(),
+        live_probe,
+        admit=admit_org,
+        max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
     )
+    at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
+    return build_app(supervisor, template_order(supervisor, at_once))

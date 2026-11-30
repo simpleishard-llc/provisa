@@ -176,6 +176,23 @@ def published_demo(name: str) -> PublishedDemo:
     return demo
 
 
+def own_demos() -> dict[str, PublishedDemo]:
+    """The published demos whose templates this process prepares, by name: every one in a process
+    serving its tier's orgs; under process-per-sandbox (REQ-2006, amended 2026-11-30) its own demo
+    only in a template's process, and none in a visitor sandbox's. The supervisor starts a
+    template's process for a published demo only (sandbox_supervisor.admit_org)."""
+    from provisa.api.sandbox_tier import own_org
+
+    demos = published_demos()
+    own = own_org()
+    if own is None:
+        return demos
+    if not is_template_org(own):
+        return {}
+    name = own[len(TEMPLATE_PREFIX) :]
+    return {name: demos[name]}
+
+
 def demo_visitor_attributes(directory: Path) -> dict[str, str]:
     """The attributes demo ``directory``'s sandbox visitor carries (REQ-2151): demo.yaml's
     ``visitor: attributes:``, each a name and its text value; none when it declares none. A
@@ -698,14 +715,16 @@ async def ensure_demo_templates(pool) -> dict[str, str]:
     template is a demo organisation (``seeded_demo``), so its model is the demo's configuration.
     A bundled demo's template built from another version than the ready one is replaced. What
     each demo's template did: ``"ready"`` (built before; its runtime is built now) or
-    ``"building"``.
+    ``"building"``. Under process-per-sandbox each template's process does this for its own demo
+    (:func:`own_demos`), and builds it when its supervisor gives it its turn
+    (:func:`held_by_supervisor`).
 
     A bundled demo whose stores the node has not brought up is not built here: the node starts
     no demo's stores at boot, and a template is built from its stores. One served as built is
     served so; any other is built ahead (:func:`build_ahead`). Every demo's stores are asked of
     the node there, at once, served as built or not."""
     outcome = {}
-    for demo in published_demos().values():
+    for demo in own_demos().values():
         if demo.stores_ready:
             outcome[demo.name] = await _queue_template(pool, demo)
         elif await _served_as_built(pool, demo):
@@ -763,7 +782,7 @@ async def build_ahead(pool) -> None:
     (sandbox.demo_stores_linger). What it finds is the log's: a demo that cannot be prepared is
     said by name, and does not keep the others."""
     ahead = []
-    for demo in published_demos().values():
+    for demo in own_demos().values():
         if (demo.name, demo.directory.name) in _tried_ahead:
             continue
         if template_builds.state_of(demo.name) in ("unknown", "ready"):
@@ -851,7 +870,7 @@ def retire_templates_without_stores() -> list[str]:
     from provisa.scheduler.jobs import unschedule_org
 
     retired = []
-    for demo in published_demos().values():
+    for demo in own_demos().values():
         org_id = demo.template_org
         if demo.stores_ready or not state.org_registry.env_keys(org_id):
             continue
@@ -874,7 +893,7 @@ async def queue_late_templates(pool) -> list[str]:
         return []
     retire_templates_without_stores()
     queued = []
-    for demo in published_demos().values():
+    for demo in own_demos().values():
         lock = _following.setdefault(demo.name, CrossLoopLock())
         async with lock:
             # Its stores not up: its first open asks for them and builds it (follow_latest).
@@ -926,10 +945,14 @@ async def _queue_template(pool, demo: PublishedDemo) -> str:
 
 def _start_builds() -> None:
     """Start the workers that build the queued templates, unless some are working: they take what
-    was queued since."""
+    was queued since. Not before the supervisor gives this template's process its turn
+    (:func:`held_by_supervisor`): it starts the templates' processes in the queue's order,
+    sandbox.template_builds_at_once preparing at a time (provisa/sandbox_template_order.py)."""
     from provisa.core import settings_registry
     from provisa.core.connection_loop import spawn_background
 
+    if held_by_supervisor():
+        return
     if not template_builds.claim():
         return
     # A few at a time (sandbox.template_builds_at_once): all at once, a small tier's machine was
@@ -941,12 +964,87 @@ def _start_builds() -> None:
     task.add_done_callback(_build_tasks.discard)
 
 
+#: Under process-per-sandbox, set while the supervisor has given this template's process its turn
+#: to prepare its template and no worker has taken it since (REQ-2006, amended 2026-11-30).
+_granted = threading.Event()
+
+
+def held_by_supervisor() -> bool:
+    """Whether this is a template's process under process-per-sandbox that has not been given its
+    turn to prepare: the supervisor may start it early -- a visitor's open or status read reaches
+    the demo's template at its own process -- and it waits for its place in the order, as a
+    template queued in one process waits for a worker."""
+    from provisa.api.sandbox_process import supervised
+    from provisa.api.sandbox_tier import own_org
+
+    own = own_org()
+    return supervised() and own is not None and is_template_org(own) and not _granted.is_set()
+
+
+def _own_demo_name() -> str:
+    from provisa.api.sandbox_tier import own_org
+
+    own = own_org()
+    if own is None or not is_template_org(own):
+        raise RuntimeError(f"this process is not a demo template's own process (it serves {own!r})")
+    return own[len(TEMPLATE_PREFIX) :]
+
+
+def grant_preparation() -> dict[str, Any]:
+    """The supervisor gives this template's process its turn: its template is built now when it
+    waits, or when it is queued later (its stores still coming up). One served as built, with
+    nothing waiting, has nothing to prepare and takes no turn. What :func:`preparation_report`
+    says after."""
+    name = _own_demo_name()
+    if template_builds.state_of(name) != "ready" or template_builds.waits(name):
+        _granted.set()
+        _start_builds()
+    return preparation_report()
+
+
+def preparation_report() -> dict[str, Any]:
+    """Where this template's process is with its template, for its supervisor: its state
+    (TemplateBuilds.state_of), whether it waits to be taken, whether it holds a turn not yet
+    taken, and whether its preparation stepped aside from the queue (:func:`step_aside`).
+
+    Its startup done and nothing building ahead (its stores were asked for and never came up,
+    _build_one_ahead), a template that was never queued failed to be prepared: said so, so its
+    supervisor queues it again (REQ-2006)."""
+    name = _own_demo_name()
+    state = template_builds.state_of(name)
+    if state == "unknown" and _startup_queued.is_set() and not building_ahead():
+        state = "failed"
+    return {
+        "demo": name,
+        "state": state,
+        "waiting": template_builds.waits(name),
+        "granted": _granted.is_set(),
+        "aside": template_builds.stepped_aside(name),
+    }
+
+
 #: A template that failed to prepare goes back on the build queue by itself this long after,
 #: at most :data:`TEMPLATE_RETRIES` times (REQ-2006, amended 2026-11-30 in 823f4da12e): on
 #: cloud-dev the streaming template failed once while the demo stores' Kafka was still starting,
 #: and nothing prepared it again until a restart.
 TEMPLATE_RETRY_DELAY_S = 120.0
 TEMPLATE_RETRIES = 5
+
+
+def template_rank(*, failed: bool, order: int | None, asked: int | None) -> tuple[int, int]:
+    """Where a template goes among those waiting to be prepared, lower first (REQ-2006, amended
+    2026-11-29): a demo whose demo.yaml gives an ``order`` (Start here) first, lowest first; then
+    each demo a visitor asked for, by its place in the order asked; then the rest, as queued (equal
+    ranks keep the order they were queued in); and last each template whose preparation failed.
+    One rule for the tier's own queue (TemplateBuilds) and for the supervisor's, which starts one
+    process per template (provisa/sandbox_template_order.py)."""
+    if failed:
+        return (3, 0)
+    if order is not None:
+        return (0, order)
+    if asked is not None:
+        return (1, asked)
+    return (2, 0)
 
 
 class TemplateBuilds:
@@ -983,6 +1081,8 @@ class TemplateBuilds:
         self._retry_at: dict[str, asyncio.TimerHandle] = {}
         self._retried: dict[str, int] = {}
         self._retry_runs: set[asyncio.Task] = set()
+        #: The templates being prepared beside the queue, their places given up (step_aside).
+        self._aside: set[str] = set()
 
     def state_of(self, name: str) -> str:
         """Where demo ``name``'s template is: ``queued``, ``building``, ``ready``, ``failed``, or
@@ -996,6 +1096,11 @@ class TemplateBuilds:
             if waiting and self._finished.get(name) != "failed":
                 return "queued"
             return self._finished.get(name, "unknown")
+
+    def stepped_aside(self, name: str) -> bool:
+        """Whether demo ``name``'s template is being prepared beside the queue (step_aside)."""
+        with self._lock:
+            return name in self._aside
 
     def at_work(self) -> bool:
         """Whether a template is waiting or being built."""
@@ -1011,13 +1116,11 @@ class TemplateBuilds:
 
     def _rank(self, demo: Any) -> tuple[int, int]:
         """Where ``demo`` goes among the waiting: lower first (the class's order). Under the lock."""
-        if self._finished.get(demo.name) == "failed":
-            return (3, 0)
-        if demo.order is not None:
-            return (0, demo.order)
-        if demo.name in self._asked:
-            return (1, self._asked[demo.name])
-        return (2, 0)
+        return template_rank(
+            failed=self._finished.get(demo.name) == "failed",
+            order=demo.order,
+            asked=self._asked.get(demo.name),
+        )
 
     def _place(self, demo: Any, build: bool) -> None:
         """Put ``demo`` behind every waiting template that goes before it or with it. Under the
@@ -1078,6 +1181,9 @@ class TemplateBuilds:
                 self._workers -= 1
                 return None
             demo, build = self._waiting.pop(0)
+            # Under process-per-sandbox a turn its supervisor gave is taken here, once: a
+            # template queued again later (an open, follow_latest) waits for the next one.
+            _granted.clear()
             self._building.add(demo.name)
             self._finished.pop(demo.name, None)
             self._asked.pop(demo.name, None)
@@ -1086,6 +1192,7 @@ class TemplateBuilds:
     def _done(self, name: str, state: str) -> None:
         with self._lock:
             self._building.discard(name)
+            self._aside.discard(name)
             self._finished[name] = state
             if state == "ready":
                 self._retried.pop(name, None)
@@ -1103,7 +1210,16 @@ class TemplateBuilds:
         2026-11-30). Logged either way, with its cause."""
         import logging
 
+        from provisa.api.sandbox_process import supervised
+
         log = logging.getLogger(__name__)
+        if supervised():
+            # Its process's supervisor queues it again, by the same rule, at its place in the
+            # order of every template's process (provisa/sandbox_template_order.py).
+            log.warning(
+                "demo template %s failed (%s); its supervisor queues it again", demo.name, cause
+            )
+            return
         with self._lock:
             tries = self._retried.get(demo.name, 0)
             if tries >= TEMPLATE_RETRIES:
@@ -1186,6 +1302,8 @@ class TemplateBuilds:
                     nonlocal aside
                     if not aside:
                         aside = True
+                        with self._lock:
+                            self._aside.add(demo.name)
                         _start_worker()
 
                 token = _queue_place.set(_step_aside)
