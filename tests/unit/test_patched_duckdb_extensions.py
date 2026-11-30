@@ -52,7 +52,7 @@ def test_postgres_scanner_is_pinned_to_the_commit_duckdb_2_0_0_builds_with_its_p
     )
     [patch] = pin.patches
     text = patch.read_text()
-    assert "src/postgres_scanner.cpp" in text and "GetConnectionLock" in text
+    assert "src/postgres_scanner.cpp" in text and "LockConnection" in text
 
 
 def test_the_pins_duckdb_is_the_one_provisa_duckdb_ext_pins():

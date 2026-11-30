@@ -1,0 +1,232 @@
+Upstream fix for duckdb/duckdb-postgres#674 ("lost synchronization with server" when two scans of
+one attached catalog run COPY on the transaction's connection at once): PR #676
+(https://github.com/duckdb/duckdb-postgres/pull/676), merged to main as
+a5b942295077e98653180b4a66e10ac0e88b531d on 2026-11-29.
+
+Backported to c0f5a3c0c4 (the commit DuckDB v2.0.0 pins; a5b94229 builds against DuckDB v2.0.1).
+postgres_transaction.hpp, postgres_transaction.cpp and the test are upstream's diff unchanged. The
+postgres_scanner.cpp hunk is upstream's, placed in c0f5a3c0c4's PostgresInitGlobalState, which
+predates upstream's connection pin-back refactor: the lock is taken in the same branch (no pinned
+connection), before the transaction's connection is fetched, and held until the function returns.
+Drop this patch when the pinned DuckDB release ships a duckdb-postgres commit that contains a5b94229.
+
+diff --git a/src/include/storage/postgres_transaction.hpp b/src/include/storage/postgres_transaction.hpp
+index aef6aac..fb42aba 100644
+--- a/src/include/storage/postgres_transaction.hpp
++++ b/src/include/storage/postgres_transaction.hpp
+@@ -51,8 +51,18 @@ public:
+ 	}
+ 	void StageStalenessSignature(PostgresCatalogSet &catalog_set, string signature);
+ 
++	//! Locks the connection of the transaction for a use that spans more than one request - e.g. a COPY, which
++	//! another scan of the same statement must not interleave with
++	unique_lock<mutex> LockConnection() {
++		return unique_lock<mutex>(connection_lock);
++	}
++
+ private:
+ 	PostgresPoolConnection connection;
++	//! Held while a scan uses the connection, see LockConnection
++	mutex connection_lock;
++	//! Makes starting the transaction on first use atomic
++	mutex transaction_state_lock;
+ 	PostgresTransactionState transaction_state;
+ 	AccessMode access_mode;
+ 	PostgresIsolationLevel isolation_level;
+diff --git a/src/postgres_scanner.cpp b/src/postgres_scanner.cpp
+index 071698a..5669464 100644
+--- a/src/postgres_scanner.cpp
++++ b/src/postgres_scanner.cpp
+@@ -325,6 +325,7 @@ static unique_ptr<GlobalTableFunctionState> PostgresInitGlobalState(ClientContex
+ 
+ 	optional_ptr<PostgresConnection> con_ptr = nullptr;
+ 	PostgresPoolConnection pinned_connection;
++	unique_lock<mutex> transaction_connection_lock;
+ 
+ 	if (bind_data.pinned_connection_id > 0) {
+ 		pinned_connection = pg_catalog->GetConnectionPool().UnpinConnection(bind_data.pinned_connection_id);
+@@ -332,6 +333,9 @@ static unique_ptr<GlobalTableFunctionState> PostgresInitGlobalState(ClientContex
+ 		con_ptr = &conn;
+ 	} else {
+ 		auto &transaction = Transaction::Get(context, *pg_catalog).Cast<PostgresTransaction>();
++		// the scans of a statement share the connection of the transaction, and DuckDB can initialize them in
++		// parallel (e.g. the scans in different recursive CTEs) - a materializing scan reads its whole COPY here
++		transaction_connection_lock = transaction.LockConnection();
+ 		if (bind_data.use_transaction) {
+ 			con_ptr = &transaction.GetConnection();
+ 		} else {
+diff --git a/src/storage/postgres_transaction.cpp b/src/storage/postgres_transaction.cpp
+index 087c549..578d99f 100644
+--- a/src/storage/postgres_transaction.cpp
++++ b/src/storage/postgres_transaction.cpp
+@@ -88,6 +88,7 @@ PostgresConnection &PostgresTransaction::GetConnectionWithoutTransaction() {
+ 
+ PostgresConnection &PostgresTransaction::GetConnection() {
+ 	auto &con = GetConnectionRaw();
++	lock_guard<mutex> guard(transaction_state_lock);
+ 	if (transaction_state == PostgresTransactionState::TRANSACTION_NOT_YET_STARTED) {
+ 		transaction_state = PostgresTransactionState::TRANSACTION_STARTED;
+ 		string query = GetBeginTransactionQuery();
+@@ -106,12 +107,14 @@ string PostgresTransaction::GetDSN() {
+ 
+ unique_ptr<PostgresResult> PostgresTransaction::Query(const string &query) {
+ 	auto &con = GetConnectionRaw();
++	unique_lock<mutex> guard(transaction_state_lock);
+ 	if (transaction_state == PostgresTransactionState::TRANSACTION_NOT_YET_STARTED) {
+ 		transaction_state = PostgresTransactionState::TRANSACTION_STARTED;
+ 		string transaction_start = GetBeginTransactionQuery();
+ 		transaction_start += ";\n";
+ 		return con.Query(GetContext(), transaction_start + query);
+ 	}
++	guard.unlock();
+ 	return con.Query(GetContext(), query);
+ }
+ 
+@@ -128,12 +131,14 @@ unique_ptr<PostgresResult> PostgresTransaction::QueryWithoutTransaction(const st
+ 
+ vector<unique_ptr<PostgresResult>> PostgresTransaction::ExecuteQueries(ClientContext &context, const string &queries) {
+ 	auto &con = GetConnectionRaw();
++	unique_lock<mutex> guard(transaction_state_lock);
+ 	if (transaction_state == PostgresTransactionState::TRANSACTION_NOT_YET_STARTED) {
+ 		transaction_state = PostgresTransactionState::TRANSACTION_STARTED;
+ 		string transaction_start = GetBeginTransactionQuery();
+ 		transaction_start += ";\n";
+ 		return con.ExecuteQueries(context, transaction_start + queries);
+ 	}
++	guard.unlock();
+ 	return con.ExecuteQueries(context, queries);
+ }
+ 
+diff --git a/test/sql/concurrent/concurrent_materialized_scans.test b/test/sql/concurrent/concurrent_materialized_scans.test
+new file mode 100644
+index 0000000..acc5382
+--- /dev/null
++++ b/test/sql/concurrent/concurrent_materialized_scans.test
+@@ -0,0 +1,127 @@
++# name: test/sql/concurrent/concurrent_materialized_scans.test
++# description: Test scans that share the connection of the transaction and are initialized in parallel - each recursive CTE re-initializes its scans on its own thread
++# group: [concurrent]
++
++require postgres_scanner
++
++require-env POSTGRES_TEST_DATABASE_AVAILABLE
++
++# keep the scans in DuckDB
++statement ok
++SET pg_enable_remote_pushdown = false
++
++statement ok
++SET threads = 8
++
++statement ok
++ATTACH 'dbname=postgresscanner' AS s (TYPE POSTGRES)
++
++statement ok
++CALL postgres_execute('s', 'DROP VIEW IF EXISTS cms_terms_view, cms_edges_view')
++
++statement ok
++CREATE OR REPLACE TABLE s.cms_terms AS SELECT i AS id, 'term ' || i AS name FROM range(1, 7) t(i)
++
++statement ok
++CREATE OR REPLACE TABLE s.cms_edges AS SELECT i AS from_id, i + 1 AS to_id, 'KIND_OF' AS rel FROM range(1, 6) t(i)
++
++statement ok
++CALL postgres_execute('s', 'CREATE OR REPLACE VIEW cms_terms_view AS SELECT * FROM cms_terms')
++
++statement ok
++CALL postgres_execute('s', 'CREATE OR REPLACE VIEW cms_edges_view AS SELECT * FROM cms_edges')
++
++# scans of a writable database are materialized when there is more than one
++# the macro parameters are compared in WHERE: in a join condition they trigger an assertion of DuckDB when the macro is
++# created (joinside.cpp, the parameter binding belongs to neither side of the join)
++statement ok
++CREATE MACRO cms_paths(rel_a, rel_b) AS TABLE
++WITH RECURSIVE p AS (
++	SELECT from_id, to_id, 1 AS hops FROM (
++		SELECT a.id AS from_id, b.id AS to_id FROM s.cms_terms a JOIN s.cms_edges e ON a.id = e.from_id JOIN s.cms_terms b ON b.id = e.to_id WHERE e.rel <> rel_a
++		UNION ALL
++		SELECT a.id AS from_id, b.id AS to_id FROM s.cms_terms a JOIN s.cms_edges e ON a.id = e.from_id JOIN s.cms_terms b ON b.id = e.to_id WHERE e.rel <> rel_b
++	)
++	UNION ALL
++	SELECT p.from_id, e.to_id, p.hops + 1 FROM p JOIN s.cms_edges e ON e.from_id = p.to_id
++	WHERE p.hops < 3 AND EXISTS (SELECT 1 FROM s.cms_terms t WHERE t.id = e.to_id)
++)
++SELECT * FROM p
++
++loop i 0 5
++
++query I
++SELECT count(*) FROM (
++	FROM cms_paths('R1', 'R2') UNION ALL FROM cms_paths('R3', 'R4') UNION ALL FROM cms_paths('R5', 'R6') UNION ALL
++	FROM cms_paths('R7', 'R8') UNION ALL FROM cms_paths('R9', 'R10') UNION ALL FROM cms_paths('R11', 'R12') UNION ALL
++	FROM cms_paths('R13', 'R14') UNION ALL FROM cms_paths('R15', 'R16') UNION ALL FROM cms_paths('R17', 'R18') UNION ALL
++	FROM cms_paths('R19', 'R20')
++)
++----
++240
++
++endloop
++
++# the same in an explicit transaction that has already written - the scans read its writes
++statement ok
++BEGIN
++
++statement ok
++INSERT INTO s.cms_edges VALUES (6, 1, 'KIND_OF')
++
++query I
++SELECT count(*) FROM (
++	FROM cms_paths('R1', 'R2') UNION ALL FROM cms_paths('R3', 'R4') UNION ALL FROM cms_paths('R5', 'R6') UNION ALL
++	FROM cms_paths('R7', 'R8') UNION ALL FROM cms_paths('R9', 'R10') UNION ALL FROM cms_paths('R11', 'R12') UNION ALL
++	FROM cms_paths('R13', 'R14') UNION ALL FROM cms_paths('R15', 'R16') UNION ALL FROM cms_paths('R17', 'R18') UNION ALL
++	FROM cms_paths('R19', 'R20')
++)
++----
++360
++
++statement ok
++ROLLBACK
++
++# scans of views are materialized in a read-only database (Postgres reports no pages for a view)
++statement ok
++ATTACH 'dbname=postgresscanner' AS ro (TYPE POSTGRES, READ_ONLY)
++
++statement ok
++CREATE MACRO cms_view_paths(rel_a, rel_b) AS TABLE
++WITH RECURSIVE p AS (
++	SELECT from_id, to_id, 1 AS hops FROM (
++		SELECT a.id AS from_id, b.id AS to_id FROM ro.cms_terms_view a JOIN ro.cms_edges_view e ON a.id = e.from_id JOIN ro.cms_terms_view b ON b.id = e.to_id WHERE e.rel <> rel_a
++		UNION ALL
++		SELECT a.id AS from_id, b.id AS to_id FROM ro.cms_terms_view a JOIN ro.cms_edges_view e ON a.id = e.from_id JOIN ro.cms_terms_view b ON b.id = e.to_id WHERE e.rel <> rel_b
++	)
++	UNION ALL
++	SELECT p.from_id, e.to_id, p.hops + 1 FROM p JOIN ro.cms_edges_view e ON e.from_id = p.to_id
++	WHERE p.hops < 3 AND EXISTS (SELECT 1 FROM ro.cms_terms_view t WHERE t.id = e.to_id)
++)
++SELECT * FROM p
++
++loop i 0 5
++
++query I
++SELECT count(*) FROM (
++	FROM cms_view_paths('R1', 'R2') UNION ALL FROM cms_view_paths('R3', 'R4') UNION ALL FROM cms_view_paths('R5', 'R6') UNION ALL
++	FROM cms_view_paths('R7', 'R8') UNION ALL FROM cms_view_paths('R9', 'R10') UNION ALL FROM cms_view_paths('R11', 'R12') UNION ALL
++	FROM cms_view_paths('R13', 'R14') UNION ALL FROM cms_view_paths('R15', 'R16') UNION ALL FROM cms_view_paths('R17', 'R18') UNION ALL
++	FROM cms_view_paths('R19', 'R20')
++)
++----
++240
++
++endloop
++
++statement ok
++DETACH ro
++
++statement ok
++CALL postgres_execute('s', 'DROP VIEW cms_terms_view, cms_edges_view')
++
++statement ok
++DROP TABLE s.cms_terms
++
++statement ok
++DROP TABLE s.cms_edges
