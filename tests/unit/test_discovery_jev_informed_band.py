@@ -44,14 +44,19 @@ OTHER = _semantic("other", 0.3)
 LOW = _semantic("low", 0.1)
 
 
-def _measure(contained: int, child: int, parent: int, unique: bool) -> Measure:
+def _measure(
+    contained: int, child: int, parent: int, unique: bool, *, serial: bool = False
+) -> Measure:
+    """A measured pair: the child's ``child`` distinct values read from four times as many rows."""
     return Measure(
-        Side(child, False, False, None),
-        Side(parent, True, unique, None),
+        Side(child, False, False, None, child * 4, False),
+        Side(parent, True, unique, None, parent, serial),
         contained,
         contained,
         10_000,
         SCORING,
+        source_beyond_target=child - contained,
+        target_beyond_source=0,
     )
 
 
@@ -215,9 +220,12 @@ def test_the_informed_evidence_carries_each_measured_pairs_overlap_and_no_values
             "child_in_parent": 0.3,
             "child_distinct": 40,
             "child_more": False,
+            "child_distinct_share": 0.25,
+            "child_beyond_parent_max": 28,
             "parent_distinct": 500,
             "parent_more": True,
             "parent_unique": True,
+            "parent_serial": False,
             "child_unmeasured": None,
             "parent_unmeasured": None,
             "unreadable": None,

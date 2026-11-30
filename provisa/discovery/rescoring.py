@@ -111,7 +111,14 @@ def _measured(index: int, p: Proposal) -> str:
         f" The pair's values were also measured: the state's measured_pairs entry with id "
         f"'{index}' holds the share of the first column's distinct values read that are found "
         "among the second's (child_in_parent), the distinct values read on each side, and "
-        "whether the second column's values read are unique (parent_unique)."
+        "whether the second column's values read are unique (parent_unique). parent_serial "
+        "says the second column is a serial key, whole numbers filling nearly all of the range "
+        "from its least to its greatest: any column of small whole numbers is found among such "
+        "a key, so a high child_in_parent is then no evidence of a relationship (a low one still "
+        "rules it out). child_beyond_parent_max counts the first column's distinct values read "
+        "that are greater than the second's greatest, and child_distinct_share is the share of "
+        "the first column's rows read that are distinct values: near 1 a key's spread, near 0 a "
+        "few codes repeated (REQ-413, amended 2026-11-30)."
     )
 
 
