@@ -50,6 +50,7 @@ from sqlalchemy import delete, func, insert, select, update
 
 from provisa.api.demo_templates import PublishedDemo, follow_latest, published_demo
 from provisa.api.errors import ApiError
+from provisa.api.sandbox_process import supervised
 from provisa.api.sandbox_tier import new_sandbox_org_id
 from provisa.core import model_change, settings_registry, step_clock
 from provisa.core.schema_admin import demo_sandboxes, orgs, user_profiles
@@ -413,7 +414,9 @@ async def _open(name: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
         # Each step inside a stage (an environment's creation, a model's history, a runtime's
         # lookup) on the stages' own line, so a slow open names what inside a stage was slow.
         with step_clock.every_step_of(f"demo sandbox {org_id} of {demo.name}"):
-            token = await _build(demo, org_id, person, kind)
+            token = await (_build_in_its_process if supervised() else _build)(
+                demo, org_id, person, kind
+            )
     except BaseException:
         log.exception("demo sandbox %s of %s could not be opened; removing it", org_id, demo.name)
         await reap(org_id)
@@ -425,19 +428,77 @@ async def _open(name: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
 
 @model_change.commits_itself  # REQ-1524: its first commit is written below, as org creation's is
 async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> str | None:
-    from provisa.api.admin.orgs_router import _admin_pool, _pool, _refresh_root_registry_view
+    """Open sandbox ``org_id`` whole in this process: one process serves every org of the tier."""
+    built = await _prepare(demo, org_id, person, environments_rows=False)
+    return await _finish(demo, org_id, person, kind, carried=built, rows_copied=False)
+
+
+@model_change.commits_itself  # REQ-1524: its first commit is written by its own process
+async def _build_in_its_process(
+    demo: PublishedDemo, org_id: str, person: str, kind: str
+) -> str | None:
+    """Open sandbox ``org_id`` under process-per-sandbox (REQ-2006, amended 2026-11-30), in its
+    template's process: the sandbox's DuckDB file is written here from the template's data and
+    closed (every copy_schema closes the files it opened), and only then is the sandbox's own
+    process started, which builds its runtime and finishes the open. A DuckDB file is never open in
+    two processes at the same time. Its visitor's token, from its own process."""
+    from provisa.api import sandbox_process
+
+    sandbox_process.require_own_process(demo.template_org)
+    built = await _prepare(demo, org_id, person, environments_rows=True)
+    try:
+        async with _stage(org_id, demo.name, "its own process"):
+            port = await sandbox_process.start(org_id)
+        async with _stage(org_id, demo.name, "its open, in its own process"):
+            answer = await sandbox_process.call(
+                port,
+                sandbox_process.OPEN_PATH,
+                {
+                    "org_id": org_id,
+                    "demo": sandbox_process.demo_body(demo),
+                    "person": person,
+                    "kind": kind,
+                    "carried": [build["mv_id"] for build in built],
+                },
+            )
+    except BaseException:
+        # Its process goes before its folder and file do (the open's reap).
+        await sandbox_process.stop(org_id)
+        raise
+    return answer["token"]
+
+
+@model_change.commits_itself  # REQ-1524: its first commit is written below
+async def finish_in_own_process(
+    demo: PublishedDemo, org_id: str, person: str, kind: str, carried: list[str]
+) -> str | None:
+    """Finish the open of sandbox ``org_id`` in its own process (sandbox_process.OPEN_PATH): its
+    DuckDB file was written by its template's process (``_build_in_its_process``), with the view
+    builds ``carried`` recorded, and closed. Its visitor's token."""
+    from provisa.api.demo_replicas import carried_view_builds
+
+    with step_clock.every_step_of(f"demo sandbox {org_id} of {demo.name}"):
+        builds = await carried_view_builds(org_id, carried)
+        return await _finish(demo, org_id, person, kind, carried=builds, rows_copied=True)
+
+
+async def _prepare(
+    demo: PublishedDemo, org_id: str, person: str, *, environments_rows: bool
+) -> list[dict]:
+    """Sandbox ``org_id``'s schema, model, files and DuckDB file, from its template: everything of
+    the open that reads the template's data. ``environments_rows``: its Test (synthetic)
+    environments' rows too, into its file, before those environments are created (process-per-
+    sandbox: the file is written here alone). The view builds carried."""
+    from provisa.api.admin.orgs_router import _admin_pool, _pool
     from provisa.api.app import _stop_org_servers, state
     from provisa.codesource import uploads
-    from provisa.auth.pat import PersonalAccessTokenStore
     from provisa.core import org_files
     from provisa.core.env_copy import clone_model
     from provisa.core.env_classes import COPIED
     from provisa.core.env_store import ensure_prod
-    from provisa.core.environments import PROD, org_schema
-    from provisa.core.org_membership import JOINED_VIA_ADMIN, grant_org_roles, record_membership
+    from provisa.core.environments import org_schema
     from provisa.core.org_provisioning import provision_org
     from provisa.core.redis_location import redis_url
-    from provisa.security.rights import DEPLOYMENT_GRANTER
 
     schema_sql = (Path(__file__).parent.parent / "core" / "schema.sql").read_text()
     async with _stage(org_id, demo.name, "its schema"):
@@ -488,11 +549,40 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     if views := built_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's built views"):
             built = await copy_built_views_to_sandbox(demo.template_org, org_id, views)
+    if environments_rows:
+        from provisa.api import demo_synthetic
+        from provisa.api.demo_templates import template_environments
+
+        if envs := demo_synthetic.synthetic_envs(await template_environments(demo.template_org)):
+            async with _stage(org_id, demo.name, "its environments' rows"):
+                await demo_synthetic.copy_stores_to_sandbox(demo.template_org, org_id, envs)
+    return built
+
+
+async def _finish(
+    demo: PublishedDemo,
+    org_id: str,
+    person: str,
+    kind: str,
+    *,
+    carried: list[dict],
+    rows_copied: bool,
+) -> str | None:
+    """Sandbox ``org_id``'s runtime, its person's membership, grants and attributes, its record,
+    environments and ready mark, and its visitor's token: everything of the open in the process
+    that opens its DuckDB file. ``carried``: the view builds carried into its file. ``rows_copied``:
+    its environments' rows are in its file already (``_prepare``)."""
+    from provisa.api.admin.orgs_router import _admin_pool, _refresh_root_registry_view
+    from provisa.api.app import state
+    from provisa.auth.pat import PersonalAccessTokenStore
+    from provisa.core.environments import PROD
+    from provisa.core.org_membership import JOINED_VIA_ADMIN, grant_org_roles, record_membership
+    from provisa.security.rights import DEPLOYMENT_GRANTER
 
     async with _stage(org_id, demo.name, "its runtime"):
         # Those carried are registered fresh by its build, read from their rows from the first.
         rt = await state.org_registry.rebuild(
-            org_id, partial(_sandbox_runtime, cloned=True, carried=built)
+            org_id, partial(_sandbox_runtime, cloned=True, carried=carried)
         )
     assert rt.model_db is not None
     async with _stage(org_id, demo.name, "its person's membership and roles"):
@@ -528,7 +618,7 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
     async with _stage(org_id, demo.name, "its record, environments and ready mark"):
         async with _stage(org_id, demo.name, "its record"):
             await _record(rt.model_db, demo, org_id, person)
-        await _environments(demo, org_id, person)
+        await _environments(demo, org_id, person, rows_copied=rows_copied)
         async with _stage(org_id, demo.name, "the registry view"):
             await _refresh_root_registry_view()
         async with _stage(org_id, demo.name, "its ready mark"), _admin_pool().acquire() as conn:
@@ -549,6 +639,23 @@ async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> st
         env_name=PROD,  # REQ-1503: a sandbox is served from its one environment
     )
     return secret
+
+
+async def warm(app: Any, opened: OpenedSandbox, headers: dict[str, str]) -> None:
+    """Start warming ``opened``'s tour, sending its person's ``headers`` (its credential), in the
+    process that serves it: this one, or under process-per-sandbox its own (REQ-2006, amended
+    2026-11-30), where the requests the warm-up makes are served."""
+    from provisa.api import demo_warmup, sandbox_process
+
+    if not supervised():
+        demo_warmup.warm_tour(app, opened.org_id, opened.demo, headers)
+        return
+    port = await sandbox_process.start(opened.org_id)
+    await sandbox_process.call(
+        port,
+        sandbox_process.WARM_PATH,
+        {"org_id": opened.org_id, "demo": opened.demo, "headers": headers},
+    )
 
 
 async def _record(model_db: Any, demo: PublishedDemo, org_id: str, person: str) -> None:
@@ -573,7 +680,9 @@ async def _record(model_db: Any, demo: PublishedDemo, org_id: str, person: str) 
         )
 
 
-async def _environments(demo: PublishedDemo, org_id: str, person: str) -> None:
+async def _environments(
+    demo: PublishedDemo, org_id: str, person: str, *, rows_copied: bool = False
+) -> None:
     """Sandbox ``org_id``'s environments: its template's, each created from its prod, given its
     rows, and its runtime built."""
     from provisa.api import demo_synthetic
@@ -617,7 +726,11 @@ async def _environments(demo: PublishedDemo, org_id: str, person: str) -> None:
         failed_in[name] = 1
         if name in synthetic:
             async with _stage(org_id, demo.name, f"its environment {name}'s rows"):
-                await demo_synthetic.copy_to_sandbox(demo.template_org, org_id, [name])
+                if rows_copied:
+                    # Into its file by its template's process (_prepare): its records here.
+                    await demo_synthetic.give_to_sandbox(demo.template_org, org_id, [name])
+                else:
+                    await demo_synthetic.copy_to_sandbox(demo.template_org, org_id, [name])
         # REQ-2006 (amended 2026-11-04): then its runtime, built once and cloned, as its prod's
         # is: its model was copied from prod a moment ago. Left to the first request, a tour step
         # waited 15-20 s on an ordinary build that seeded the whole model again.

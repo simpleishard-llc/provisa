@@ -39,7 +39,7 @@ import asyncio
 import contextlib
 import logging
 import os
-import ssl
+import secrets
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -64,6 +64,11 @@ READY_TIMEOUT_S = 240.0
 _READY_POLL_S = 0.5
 #: How long a stopped child is given to exit after SIGTERM before it is killed.
 STOP_GRACE_S = 20.0
+#: The key the children of one supervisor prove themselves to each other with: a template's
+#: process asks a sandbox's own to finish its open (provisa/api/sandbox_process.py). Minted by the
+#: supervisor at its start and given to every child it starts, so no request from outside the
+#: sandbox machine carries it.
+OPEN_KEY_ENV = "PROVISA_SANDBOX_OPEN_KEY"
 
 #: The child command for ``port``: argv, without the interpreter's environment.
 Command = Callable[[str, int], Sequence[str]]
@@ -125,6 +130,7 @@ class Supervisor:
         self._max = max_children
         self._ready_timeout = ready_timeout_s
         self._env = dict(os.environ if env is None else env)
+        self._env[OPEN_KEY_ENV] = secrets.token_urlsafe(32)
         self._children: dict[str, Child] = {}
         self._lock = asyncio.Lock()
 
@@ -295,13 +301,23 @@ def uvicorn_command(org: str, port: int) -> list[str]:
     return argv
 
 
+def child_url(port: int) -> str:
+    """The child on ``port``, as a process on the sandbox machine reaches it: on the loopback, with
+    the supervisor's TLS when it has any."""
+    return f"{'http' if _tls() is None else 'https'}://127.0.0.1:{port}"
+
+
+def child_verify() -> bool:
+    """How a child's certificate is checked on the loopback: not at all (it names the sandbox
+    host, not 127.0.0.1); plain HTTP has none."""
+    return _tls() is None
+
+
 async def live_probe(port: int) -> bool:
     """Whether the child on ``port`` answers ``/live`` (its startup has run)."""
-    scheme = "http" if _tls() is None else "https"
-    context: ssl.SSLContext | bool = False if scheme == "https" else True
     try:
-        async with httpx.AsyncClient(verify=context, timeout=3.0) as client:
-            return (await client.get(f"{scheme}://127.0.0.1:{port}/live")).status_code == 200
+        async with httpx.AsyncClient(verify=child_verify(), timeout=3.0) as client:
+            return (await client.get(f"{child_url(port)}/live")).status_code == 200
     except httpx.HTTPError:
         return False
 

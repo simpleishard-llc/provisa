@@ -1,0 +1,207 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 74e1f46a-9825-4350-b7b2-fe89a717297b
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A sandbox opened across two processes (REQ-2006, amended 2026-11-30).
+
+Under process-per-sandbox (provisa/sandbox_supervisor.py, ``PROVISA_SANDBOX_SUPERVISOR_URL`` set) a
+sandbox is opened in its template's process, which writes the sandbox's DuckDB file from the
+template's data and closes it, then asks the supervisor to start the sandbox's own process. That
+process builds the sandbox's runtime and finishes the open through ``POST`` :data:`OPEN_PATH`: its
+person's grants and attributes, its record and environments, its ready mark and its visitor's
+token, which it answers to the template's process, which answers it to the visitor. A DuckDB file is
+never open in two processes at the same time.
+
+The internal routes take no bearer (the open is before any sign-in): each is refused unless it
+carries the key the supervisor gave its children (:data:`KEY_HEADER`), and in any process but the
+sandbox's own."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import hmac
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Request
+
+from provisa.api.errors import ApiError
+
+#: The sandbox's own process finishes its open here.
+OPEN_PATH = "/internal/sandbox-process/open"
+#: And starts warming its tour here, once the open is handed to its visitor.
+WARM_PATH = "/internal/sandbox-process/warm"
+#: The header the supervisor's key travels in.
+KEY_HEADER = "x-provisa-sandbox-key"
+#: How long a template's process waits for the supervisor and then for the sandbox's own process
+#: to finish its open: under the UI server's proxy timeout's ceiling, as the open's own wait is
+#: (demo_sandbox.OPEN_WAIT_S).
+CALL_TIMEOUT_S = 300.0
+_CONNECT_TIMEOUT_S = 10.0
+
+router = APIRouter(tags=["demo sandboxes"])
+
+
+def supervised() -> bool:
+    """Whether this sandbox tier runs a process per template and per sandbox: the supervisor's
+    address is set (REQ-2006, amended 2026-11-30). Unset, one process serves every org of the tier
+    and opens each sandbox whole."""
+    return "PROVISA_SANDBOX_SUPERVISOR_URL" in os.environ
+
+
+def require_own_process(org_id: str) -> None:
+    """Refuse by name unless this is the process the supervisor started for ``org_id``."""
+    from provisa.api.sandbox_tier import own_org
+
+    own = own_org()
+    if own != org_id:
+        raise ApiError(
+            421,
+            "sandbox.wrong_process",
+            f"Org {org_id!r} is served by its own process of the sandbox tier, not {own!r}'s",
+            org=org_id,
+        )
+
+
+class SandboxProcessFailed(Exception):
+    """The supervisor or a sandbox's own process answered something other than success, in words
+    that are not an API refusal: its status and its text."""
+
+    def __init__(self, what: str, status: int, text: str) -> None:
+        self.status = status
+        super().__init__(f"{what} answered {status}: {text}")
+
+
+def _refusal(what: str, answer: httpx.Response) -> Exception:
+    """A failed answer as the refusal it carries (the API's coded shape), else by its text."""
+    try:
+        body = answer.json()
+    except ValueError:
+        return SandboxProcessFailed(what, answer.status_code, answer.text)
+    # The shape every ApiError is answered with (app._api_error_handler), the supervisor's too.
+    if isinstance(body, dict) and {"detail", "code", "params"} <= body.keys():
+        return ApiError(answer.status_code, body["code"], str(body["detail"]), **body["params"])
+    return SandboxProcessFailed(what, answer.status_code, answer.text)
+
+
+def _supervisor_client() -> httpx.AsyncClient:
+    url = os.environ["PROVISA_SANDBOX_SUPERVISOR_URL"]
+    return httpx.AsyncClient(
+        base_url=url,
+        timeout=httpx.Timeout(CALL_TIMEOUT_S, connect=_CONNECT_TIMEOUT_S),
+        # The supervisor's certificate names the sandbox host, as its children's do.
+        verify=not url.startswith("https://"),
+    )
+
+
+async def start(org_id: str) -> int:
+    """Ask the supervisor for ``org_id``'s own process, started when it has none and answered once
+    it is ready; its port."""
+    async with _supervisor_client() as client:
+        answer = await client.put(f"/children/{org_id}")
+    if answer.status_code != 200:
+        raise _refusal(f"the sandbox supervisor, starting {org_id}'s process,", answer)
+    return int(answer.json()["port"])
+
+
+async def stop(org_id: str) -> None:
+    """Ask the supervisor to stop ``org_id``'s own process, if it has one."""
+    async with _supervisor_client() as client:
+        answer = await client.delete(f"/children/{org_id}")
+    if answer.status_code != 200:
+        raise _refusal(f"the sandbox supervisor, stopping {org_id}'s process,", answer)
+
+
+async def call(port: int, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    """``POST`` ``body`` to ``path`` of the sandbox process on ``port``, with the supervisor's key;
+    its answer."""
+    from provisa.sandbox_supervisor import OPEN_KEY_ENV, child_url, child_verify
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(CALL_TIMEOUT_S, connect=_CONNECT_TIMEOUT_S), verify=child_verify()
+    ) as client:
+        answer = await client.post(
+            f"{child_url(port)}{path}",
+            json=body,
+            headers={KEY_HEADER: os.environ[OPEN_KEY_ENV]},
+        )
+    if answer.status_code != 200:
+        raise _refusal(f"the sandbox process on port {port}, at {path},", answer)
+    return answer.json()
+
+
+def _require_key(request: Request) -> None:
+    """Refuse a request that does not carry the supervisor's key, as an unknown route is."""
+    from provisa.sandbox_supervisor import OPEN_KEY_ENV
+
+    given = request.headers.get(KEY_HEADER)
+    if given is None or not hmac.compare_digest(given, os.environ[OPEN_KEY_ENV]):
+        raise ApiError(404, "sandbox.not_found", "Not found")
+
+
+def _demo_of(body: dict[str, Any]) -> Any:
+    """The published demo version the template's process opened the sandbox from."""
+    from provisa.api.demo_templates import PublishedDemo
+
+    demo = body["demo"]
+    return PublishedDemo(
+        name=demo["name"],
+        title=demo["title"],
+        directory=Path(demo["directory"]),
+        order=demo["order"],
+    )
+
+
+def demo_body(demo: Any) -> dict[str, Any]:
+    """:func:`_demo_of`'s ``demo``, from the template's process."""
+    return {
+        "name": demo.name,
+        "title": demo.title,
+        "directory": str(demo.directory),
+        "order": demo.order,
+    }
+
+
+@router.post(OPEN_PATH)
+async def open_here(request: Request) -> dict[str, Any]:
+    """Finish the open of the sandbox this process was started for: its DuckDB file was written and
+    closed by its template's process a moment ago. Its visitor's token, None for a named sandbox."""
+    from provisa.api.demo_sandbox import finish_in_own_process
+
+    if not supervised():
+        raise ApiError(404, "sandbox.not_found", "Not found")
+    _require_key(request)
+    body = await request.json()
+    require_own_process(body["org_id"])
+    token = await finish_in_own_process(
+        _demo_of(body),
+        body["org_id"],
+        body["person"],
+        body["kind"],
+        body["carried"],
+    )
+    return {"token": token}
+
+
+@router.post(WARM_PATH)
+async def warm_here(request: Request) -> dict[str, Any]:
+    """Start warming the tour of the sandbox this process was started for, with its person's
+    credential."""
+    from provisa.api import demo_warmup
+
+    if not supervised():
+        raise ApiError(404, "sandbox.not_found", "Not found")
+    _require_key(request)
+    body = await request.json()
+    require_own_process(body["org_id"])
+    demo_warmup.warm_tour(request.app, body["org_id"], body["demo"], body["headers"])
+    return {"warming": body["org_id"]}

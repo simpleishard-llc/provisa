@@ -370,6 +370,16 @@ async def copy_to_sandbox(template_org: str, org_id: str, envs: list[str]) -> No
     (REQ-2006): no runtime of the environment is built here, but once after, by the open, cloned
     and with its sources already bound. On cloud the profiling open spent 32.6 s giving
     its environment its rows, two builds of that environment's runtime among them."""
+    await copy_stores_to_sandbox(template_org, org_id, envs)
+    await give_to_sandbox(template_org, org_id, envs)
+
+
+async def copy_stores_to_sandbox(template_org: str, org_id: str, envs: list[str]) -> None:
+    """The template's prepared environments ``envs``' rows, into the sandbox ``org_id``'s DuckDB
+    file under each one's schema; one the template has not generated is refused by name. Only the
+    store: its records and bindings are :func:`give_to_sandbox`'s. Written in the template's
+    process, before the sandbox's own is started, under process-per-sandbox (REQ-2006, amended
+    2026-11-30): the file is written and closed there, and the environment created after."""
     from provisa.api.demo_replicas import _store_path
     from provisa.federation.materialize_broker import copy_schema
 
@@ -380,18 +390,24 @@ async def copy_to_sandbox(template_org: str, org_id: str, envs: list[str]) -> No
                 f"the {template_org} environment {env!r} is not generated ({row['data_status']}: "
                 f"{row['data_error']}); its sandbox cannot be given its rows"
             )
-        schema = _schema(org_id, env)
         await asyncio.to_thread(
             copy_schema,
             _store_path(template_org),
             _schema(template_org, env),
             _store_path(org_id),
-            schema,
+            _schema(org_id, env),
         )
+
+
+async def give_to_sandbox(template_org: str, org_id: str, envs: list[str]) -> None:
+    """The template's prepared environments ``envs``' records and bindings, into the sandbox
+    ``org_id``'s environments of the same names, bound to the rows :func:`copy_stores_to_sandbox`
+    copied. Through the control plane alone: no DuckDB file is opened here."""
+    for env in envs:
         await _give(
             org_id,
             env,
-            schema,
+            _schema(org_id, env),
             await _records(template_org, env),
             await _bindings(template_org, env),
         )

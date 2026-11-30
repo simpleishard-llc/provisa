@@ -64,8 +64,7 @@ async def _visitor_left(request: Request) -> bool:
 
 @router.post("/{name}")
 async def open_demo(name: str, request: Request) -> dict:
-    from provisa.api.demo_sandbox import VISITOR, mark_closing, open_sandbox
-    from provisa.api.demo_warmup import warm_tour
+    from provisa.api.demo_sandbox import VISITOR, mark_closing, open_sandbox, warm
 
     _require_tier()
     opened = await open_sandbox(name, kind=VISITOR)
@@ -81,7 +80,7 @@ async def open_demo(name: str, request: Request) -> dict:
         )
         await mark_closing(opened.org_id)
         return {"org_id": opened.org_id, "demo": opened.demo, "token": opened.token}
-    warm_tour(request.app, opened.org_id, opened.demo, {"Authorization": f"Bearer {opened.token}"})
+    await warm(request.app, opened, {"Authorization": f"Bearer {opened.token}"})
     return {"org_id": opened.org_id, "demo": opened.demo, "token": opened.token}
 
 
@@ -136,8 +135,7 @@ async def open_named(name: str, request: Request) -> dict:
     """The signed-in person's own sandbox of the published demo ``name``: the one they already
     have open, from any of their devices, or a new one. Nobody else can be admitted to it -- the
     sandbox role holds no user_management (REQ-1597)."""
-    from provisa.api.demo_sandbox import NAMED, named_sandbox_of, open_sandbox
-    from provisa.api.demo_warmup import warm_tour
+    from provisa.api.demo_sandbox import NAMED, named_sandbox_of, open_sandbox, warm
 
     _require_tier()
     identity = getattr(request.state, "identity", None)
@@ -147,9 +145,7 @@ async def open_named(name: str, request: Request) -> dict:
     if existing is not None:
         return {"org_id": existing, "demo": name}
     opened = await open_sandbox(name, kind=NAMED, user_id=identity.user_id)
-    warm_tour(
-        request.app, opened.org_id, opened.demo, {"Authorization": request.headers["authorization"]}
-    )
+    await warm(request.app, opened, {"Authorization": request.headers["authorization"]})
     return {"org_id": opened.org_id, "demo": opened.demo}
 
 

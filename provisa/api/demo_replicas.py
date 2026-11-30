@@ -483,6 +483,34 @@ async def copy_built_views_to_sandbox(
     return carried
 
 
+async def carried_view_builds(org_id: str, mv_ids: list[str]) -> list[dict]:
+    """The view builds :func:`copy_built_views_to_sandbox` carried into sandbox ``org_id``, read
+    back from its record: what its own process builds its runtime with when the copy was made in
+    its template's (REQ-2006, amended 2026-11-30). Each one named is refused by name when its
+    record does not hold it."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+
+    if not mv_ids:
+        return []
+    async with _state_db(org_id).acquire() as conn:
+        builds = {
+            r._mapping["mv_id"]: dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(mv_build_state).where(mv_build_state.c.mv_id.in_(sorted(mv_ids)))
+                )
+            ).fetchall()
+        }
+    missing = sorted(set(mv_ids) - set(builds))
+    if missing:
+        raise RuntimeError(
+            f"the {org_id} record does not hold the views carried into it: {', '.join(missing)}"
+        )
+    return [builds[mv_id] for mv_id in mv_ids]
+
+
 def seed_paths(demo_directory: Path) -> tuple[Path, Path]:
     """Where a demo's seed is: its replicas' store and their record."""
     seed = demo_directory / SEED_DIR

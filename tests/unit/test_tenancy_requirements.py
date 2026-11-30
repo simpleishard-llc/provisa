@@ -135,6 +135,11 @@ class TestAuthMiddlewareSkipPaths:
             # REQ-2006: the limits every demo sandbox runs under, the same on every node of the
             # tier. It reveals only what the hosted-sandbox page states.
             "/sandboxes/limits",
+            # REQ-2006 (amended 2026-11-30): a template's process hands a sandbox's open to the
+            # sandbox's own process before any sign-in exists; each route refuses a request
+            # without the key the sandbox supervisor gave its children.
+            "/internal/sandbox-process/open",
+            "/internal/sandbox-process/warm",
         }
         assert _SKIP_PATHS == expected
 
