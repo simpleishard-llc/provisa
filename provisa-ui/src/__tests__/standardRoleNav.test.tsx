@@ -155,13 +155,30 @@ function topNavLabels(): string[] {
 }
 
 function Landed() {
-  return <div data-testid="landed">{useLocation().pathname}</div>;
+  const { pathname, search, hash } = useLocation();
+  return <div data-testid="landed">{pathname + search + hash}</div>;
 }
 
 describe("the standard roles' navigation", () => {
   beforeEach(() => {
     // The remembered subnav item is a browser preference; each role starts without one.
     localStorage.clear();
+  });
+
+  it("keeps the query and hash of a deep link opened on the root path", async () => {
+    // REQ-2277 rule 4: /?account=open lands on the landing page with the parameter intact.
+    auth.capabilities = effective("org_admin");
+    auth.demonstrated = demonstrated("org_admin");
+    render(
+      <Routes>
+        <Route path="/" element={<HomeEntry />} />
+        <Route path="*" element={<Landed />} />
+      </Routes>,
+      { initialEntries: ["/?account=open#top"] },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("landed")).toHaveTextContent("/sources?account=open#top"),
+    );
   });
 
   it("covers every standard role", () => {
