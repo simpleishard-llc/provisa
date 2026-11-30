@@ -41862,7 +41862,7 @@
     a provider that can be asked again is asked at each use; for one that cannot (OIDC, Keycloak, SAML),
     the roles mirrored from the owner''s last sign-in hold only until that sign-in expires, after which
     the token is refused by name until the owner signs in again. A role removed at the provider therefore
-    stops applying at the next re-read or at that expiry.'
+    stops applying at the next re-read or at that expiry. (Amended 2026-11-30, maintainer accepts recommended option) On an instance with no auth provider the caller is the unsecured dev principal, which has no account. The profile dialog offers it no account actions (no personal access tokens, no Leave org, no Delete my account, no name Save) and fetches nothing for them.'
   use_case: Allows programmatic clients (Python/Node scripts, BI tools, ETL pipelines) to authenticate
     against all Provisa protocols using the same role/scope model as browser auth, eliminating the need
     for separate credential management per client type.
