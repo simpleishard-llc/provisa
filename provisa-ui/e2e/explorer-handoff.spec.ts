@@ -16,16 +16,34 @@ import type { Page } from "@playwright/test";
 // relationship paths included, and the answer carries the related rows nested. The read is the
 // shelter's "show pets and employees assigned to them, including their names".
 
-/** Hands router state to the page already open, as the app's own navigate() does. */
-async function hand(page: Page, path: string, state: Record<string, unknown>): Promise<void> {
-  await page.evaluate(
-    ([to, usr]) => {
-      const idx = ((window.history.state as { idx?: number } | null)?.idx ?? 0) + 1;
-      window.history.pushState({ usr, key: `handoff${idx}`, idx }, "", to);
-      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
-    },
-    [path, state] as const,
+/** Asks the NL page a question and has it answer `target` with `query`, then presses that
+ * branch's "Open in" button. Only the model's answer is stubbed (CI runs no model): the question
+ * is submitted, the answer streamed and the hand-off made by the NL page itself. */
+async function openFromNl(page: Page, target: "grpc" | "openapi", query: string): Promise<void> {
+  const jobId = `handoff-${target}`;
+  await page.route(
+    (url) => url.pathname === "/query/nl",
+    (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ json: { job_id: jobId } })
+        : route.fallback(),
   );
+  await page.route(
+    (url) => url.pathname === `/query/nl/${jobId}/stream`,
+    (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body:
+          `event: branch\ndata: ${JSON.stringify({ target, query, result: null, error: null })}\n\n` +
+          `event: done\ndata: ${JSON.stringify({ state: "done" })}\n\n`,
+      }),
+  );
+  await page.goto("/nl");
+  await page
+    .getByTestId("nl-question-input")
+    .fill("show pets and employees assigned to them, including their names");
+  await page.getByTestId("nl-submit-button").click();
+  await page.getByTestId(`nl-open-button-${target}`).click();
 }
 
 /** Every value reached by following `path` through objects, and through each element of a list. */
@@ -45,8 +63,16 @@ test("Open in gRPC runs NL's read_mask, nested relation paths included", async (
   const proto = page.waitForResponse((r) => r.url().includes("/data/proto/") && r.ok());
   await page.goto("/grpc");
   const protoText = await (await proto).text();
-  const method = protoText.match(/rpc (Query\w*Assignments)\(/)?.[1];
-  expect(method, "the role's proto serves the shelter's assignments").toBeTruthy();
+  // The shelter's assignments: the message with a breed and an employee. Other domains have
+  // assignment tables too (meta's tag assignments), so the name alone does not pick it.
+  const message = [...protoText.matchAll(/^message (\w+) \{\n([\s\S]*?)^\}/gm)].find(
+    ([, , fields]) => /\bbreed_name = /.test(fields) && /\w+ employee = /.test(fields),
+  )?.[1];
+  expect(message, "the role's proto serves the shelter's assignments").toBeTruthy();
+  const method = protoText.match(
+    new RegExp(`rpc (Query\\w+)\\(\\w+\\) returns \\(stream ${message}\\);`),
+  )?.[1];
+  expect(method, `the role's proto has a query returning ${message}`).toBeTruthy();
 
   const paths = [
     "id",
@@ -62,10 +88,7 @@ test("Open in gRPC runs NL's read_mask, nested relation paths included", async (
   ];
   const run = page.waitForRequest((r) => r.url().includes("/data/grpc/") && r.method() === "POST");
   const answered = page.waitForResponse((r) => r.url().includes("/data/grpc/"));
-  await hand(page, "/grpc", {
-    grpcMethod: `${method}(read_mask=[${paths.join(", ")}])`,
-    autoRun: true,
-  });
+  await openFromNl(page, "grpc", `${method}(read_mask=[${paths.join(", ")}])`);
 
   const body = (await run).postDataJSON() as { read_mask: { paths: string[] }; limit: number };
   expect(Object.keys(body).sort()).toEqual(["limit", "read_mask"]);
@@ -81,9 +104,6 @@ test("Open in gRPC runs NL's read_mask, nested relation paths included", async (
 });
 
 test("Open in OpenAPI runs NL's fields and limit, nested paths included", async ({ page }) => {
-  await page.goto("/openapi");
-  await expect(page.locator("iframe.openapi-frame")).toBeAttached({ timeout: 30000 });
-
   const fields = [
     "id",
     "breedName",
@@ -99,10 +119,12 @@ test("Open in OpenAPI runs NL's fields and limit, nested paths included", async 
   const isRead = (url: string) => new URL(url).pathname === "/data/rest/shelter/assignments";
   const run = page.waitForRequest((r) => isRead(r.url()), { timeout: 90000 });
   const answered = page.waitForResponse((r) => isRead(r.url()), { timeout: 90000 });
-  await hand(page, "/openapi", {
-    openApiUrl: `GET /data/rest/shelter/assignments?fields=${fields.join(",")}&limit=20`,
-    autoRun: true,
-  });
+  await openFromNl(
+    page,
+    "openapi",
+    `GET /data/rest/shelter/assignments?fields=${fields.join(",")}&limit=20`,
+  );
+  await expect(page.locator("iframe.openapi-frame")).toBeAttached({ timeout: 30000 });
 
   const sent = new URL((await run).url()).searchParams;
   expect([...sent.keys()].sort()).toEqual(["fields", "limit"]);

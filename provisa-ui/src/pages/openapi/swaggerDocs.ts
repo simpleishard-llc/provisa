@@ -77,8 +77,20 @@ async function typeItems(row: Element, items: string[], waitFor: WaitFor): Promi
   for (const [i, item] of items.entries()) {
     add()?.click();
     await waitFor(() => fields().length > i);
-    typeInto(fields()[i], item);
+    const field = fields()[i];
+    typeInto(field, item);
+    commit(field);
   }
+}
+
+/** Leaves a field, as the user tabbing to the next one does. A list item's field is a debounced
+ * input (350 ms): typed into, it reports its value to the list only once typing pauses, and an item
+ * added meanwhile is pushed onto the list without it, which then overwrote the item with another's
+ * value (run 46420419785: `id,breedName,role` sent as `breedName,breedName,breedName`). Leaving
+ * the field reports it at once. */
+function commit(field: HTMLElement): void {
+  const view = (field.ownerDocument.defaultView ?? window) as typeof window;
+  field.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true }));
 }
 
 /** Sets a parameter as the user would. */
