@@ -144,6 +144,9 @@ class TestAuthMiddlewareSkipPaths:
             # gives it its turn to prepare it (sandbox_template_order.py), with the same key.
             "/internal/sandbox-process/template",
             "/internal/sandbox-process/template/prepare",
+            # And has its designated process run the tier's once-only work (the reapers and the
+            # VM idle stop, sandbox_supervisor.Housekeeping), with the same key.
+            "/internal/sandbox-process/housekeep",
         }
         assert _SKIP_PATHS == expected
 

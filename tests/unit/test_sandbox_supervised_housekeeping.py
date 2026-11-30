@@ -424,6 +424,48 @@ async def test_the_housekeeping_route_is_refused_without_the_key_or_outside_a_te
     assert housekeeper == []
 
 
+class _NoBearerAccepted:
+    """A deployment's provider: no request here carries a bearer it could validate."""
+
+    auth_scheme = "bearer"
+
+    async def validate_token(self, _token: str) -> Any:
+        raise AssertionError("an internal sandbox-process route was asked for a bearer")
+
+
+async def _post_housekeep_through_auth(body: dict, headers: dict[str, str]) -> httpx.Response:
+    """The housekeeping post as the deployment serves it: behind the bearer gate every route of
+    the app sits behind (provisa/api/app.py)."""
+    from provisa.auth.middleware import AuthMiddleware
+
+    gated = AuthMiddleware(_child_app(), provider=_NoBearerAccepted())
+    transport = httpx.ASGITransport(app=gated, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:21200") as client:
+        return await client.post(sandbox_process.HOUSEKEEP_PATH, json=body, headers=headers)
+
+
+async def test_the_bearer_gate_passes_housekeeping_to_its_key_check(monkeypatch, housekeeper):
+    """The supervisor carries its children's key, never a bearer: the gate leaves the call to the
+    route's key check, which accepts the key and refuses its absence."""
+    _supervised(monkeypatch, TEMPLATE_A)
+    body = {"last_used": datetime.now(UTC).isoformat(), "busy": False}
+    keyed = await _post_housekeep_through_auth(body, {sandbox_process.KEY_HEADER: KEY})
+    assert keyed.status_code == 200, keyed.text
+    assert keyed.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
+    housekeeper.clear()
+    unkeyed = await _post_housekeep_through_auth(body, {})
+    assert unkeyed.status_code == 404, unkeyed.text
+    assert housekeeper == []
+
+
+def test_every_internal_sandbox_process_route_is_left_to_its_key_check():
+    """Each route of the children's surface takes the supervisor's key in place of a bearer."""
+    from provisa.auth.middleware import _SKIP_PATHS
+
+    routes = {route.path for route in sandbox_process.router.routes}
+    assert routes - _SKIP_PATHS == set()
+
+
 # ── 2. the demos' bundles and models, each template's process its own demo's ──
 
 

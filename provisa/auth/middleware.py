@@ -189,12 +189,14 @@ _SKIP_PATHS = {
     "/sandboxes/limits",
     # REQ-2006 (amended 2026-11-30): a template's process hands a sandbox's open to the sandbox's
     # own process before any sign-in exists, and the supervisor gives a template's process its
-    # turn to prepare (sandbox_template_order.py); each route refuses a request without the key the
-    # sandbox supervisor gave its children (provisa/api/sandbox_process.py).
+    # turn to prepare (sandbox_template_order.py) and has its designated process run the tier's
+    # once-only work (sandbox_supervisor.Housekeeping); each route refuses a request without the key
+    # the sandbox supervisor gave its children (provisa/api/sandbox_process.py).
     "/internal/sandbox-process/open",
     "/internal/sandbox-process/warm",
     "/internal/sandbox-process/template",
     "/internal/sandbox-process/template/prepare",
+    "/internal/sandbox-process/housekeep",
     # REQ-594, REQ-1355: the billing entrypoints authenticate by something other than a bearer
     # token and cannot carry one. /billing/webhook is called by Stripe, which proves itself with
     # the HMAC-SHA256 Stripe-Signature header verified in the handler (verify_webhook_signature);
