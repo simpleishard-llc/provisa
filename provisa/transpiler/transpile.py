@@ -39,6 +39,7 @@ from provisa.transpiler import (
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
+from provisa.transpiler.duckdb_json_once import json_written_once
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
 from provisa.transpiler.polyfill.regex import ENGINE_PATTERN
@@ -788,6 +789,8 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     tree = pg_functions.after_in(_postgres_semantics_for_duckdb(_lengths_for_duckdb(tree)))
     _posix_zones_for_duckdb(tree)
     tree = tree.transform(duckdb_eras, copy=False)  # REQ-2236: a literal BC
+    # REQ-2006: nested JSON objects written once, within a sandbox's memory cap.
+    tree = json_written_once(tree)
     # In place, the tree being this function's; a root a step lifted out of its parent keeps its copy.
     return tree.sql(dialect="duckdb", copy=tree.parent is not None)
 
