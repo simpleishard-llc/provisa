@@ -236,8 +236,10 @@ def test_an_error_before_the_deadline_is_not_reported_as_the_deadline():
         raise RuntimeError("engine down")
 
     server = _server(_State(cap=2, request_timeout=5.0), _execute)
-    with pytest.raises(RuntimeError, match="engine down"):
+    # An unexpected failure is answered its own message (REQ-2167), never the deadline's.
+    with pytest.raises(flight.FlightServerError, match="engine down") as raised:
         server.do_get(None, _ticket())
+    assert "request deadline" not in str(raised.value)
 
 
 def test_a_tighter_deadline_the_caller_bound_is_kept(deadline_clock):
