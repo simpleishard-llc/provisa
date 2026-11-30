@@ -318,20 +318,26 @@ export function UserProfileModal({ onClose }: Props) {
           </Text>
         </section>
 
-        <section data-testid="profile-tokens">
-          <Title
-            order={4}
-            tt="uppercase"
-            fz="0.75rem"
-            c="dimmed"
-            fw={600}
-            mb="xs"
-            style={{ letterSpacing: "0.05em" }}
-          >
-            {t("userProfileModal.patHeading")}
-          </Title>
-          <PersonalAccessTokens />
-        </section>
+        {/* REQ-1263: a personal access token is a person's credential for the protocols that
+            authenticate. With no auth provider (dev mode) the viewer is the unsecured dev
+            principal, not an account: every protocol accepts it without a credential and
+            /auth/tokens has no owner to answer for, so the section is not offered. */}
+        {!devMode && (
+          <section data-testid="profile-tokens">
+            <Title
+              order={4}
+              tt="uppercase"
+              fz="0.75rem"
+              c="dimmed"
+              fw={600}
+              mb="xs"
+              style={{ letterSpacing: "0.05em" }}
+            >
+              {t("userProfileModal.patHeading")}
+            </Title>
+            <PersonalAccessTokens />
+          </section>
+        )}
 
         <section data-testid="profile-delete-account">
           <Title
