@@ -97,6 +97,8 @@ tables:
   table: ratings_by_product
   description: Each product's star ratings, summed up by a MongoDB aggregation pipeline over the
     ratings collection
+  # Built in when the demo is built (REQ-2006): its replica holds the pipeline's rows.
+  cache_ttl: -1
   query_template: '{"inputCollection": "ratings", "pipeline": [{"$group": {"_id": "$product_id",
     "ratings": {"$sum": 1}, "avg_stars": {"$avg": "$stars"}, "one_star": {"$sum": {"$cond":
     [{"$eq": ["$stars", 1]}, 1, 0]}}}}, {"$project": {"_id": 0, "product_id": "$_id", "ratings":
