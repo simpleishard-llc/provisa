@@ -16,6 +16,9 @@ type ParamInput = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const PARAM_INPUT = "input, select, textarea";
 const ADD_ITEM = ".json-schema-form-item-add";
 const REMOVE_ITEM = ".json-schema-form-item-remove";
+// One item's field in an "Add item" list editor: a textarea for a JSON object item, an input for a
+// string item. The row holds nothing else to type in.
+const ITEM_FIELD = "textarea, input";
 const BODY_INPUT = ".opblock-section-request-body textarea, textarea.body-param__text";
 
 /** A call as the page is handed it: `METHOD /path?query`. Null when it is not one. */
@@ -53,17 +56,28 @@ export function hasParam(block: Element, name: string): boolean {
 
 type WaitFor = (predicate: () => boolean) => Promise<boolean>;
 
-/** A JSON list of objects (`filter`, `orderBy`) renders as an "Add item" editor, one field per
- * item, and no field for the list. The list is typed in item by item, as the user would. */
-async function typeItems(row: Element, items: unknown[], waitFor: WaitFor): Promise<void> {
+/** A list parameter's items as the URL spells them, each as its field takes it. Two spellings, both
+ * the OpenAPI document's: a JSON-content parameter (`filter`, `orderBy`) is a JSON array of
+ * objects, each item typed as its JSON; a form-style array (`fields`, style form, explode false) is
+ * comma-separated, each item typed as written (REQ-1929: `fields=id,breed.name`). */
+function listItems(value: string): string[] {
+  if (value.trimStart().startsWith("[")) {
+    return (JSON.parse(value) as unknown[]).map((item) => JSON.stringify(item));
+  }
+  return value.split(",");
+}
+
+/** A list parameter renders as an "Add item" editor, one field per item, and no field for the
+ * list. The list is typed in item by item, as the user would. */
+async function typeItems(row: Element, items: string[], waitFor: WaitFor): Promise<void> {
   const add = () => row.querySelector<HTMLElement>(ADD_ITEM);
-  const fields = () => row.querySelectorAll<HTMLTextAreaElement>("textarea");
+  const fields = () => row.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(ITEM_FIELD);
   for (const remove of row.querySelectorAll<HTMLElement>(REMOVE_ITEM)) remove.click();
   await waitFor(() => fields().length === 0);
   for (const [i, item] of items.entries()) {
     add()?.click();
     await waitFor(() => fields().length > i);
-    typeInto(fields()[i], JSON.stringify(item));
+    typeInto(fields()[i], item);
   }
 }
 
@@ -76,11 +90,29 @@ export async function setParam(
 ): Promise<void> {
   const row = paramRow(block, name);
   if (row?.querySelector(ADD_ITEM)) {
-    await typeItems(row, JSON.parse(value) as unknown[], waitFor);
+    await typeItems(row, listItems(value), waitFor);
     return;
   }
   const input = row?.querySelector<ParamInput>(PARAM_INPUT);
   if (input) typeInto(input, value);
+}
+
+/** Empties every parameter the hand-off does not name: Swagger UI fills a JSON list parameter
+ * (`filter`) with an example item, and sent, that example narrows the call to rows it matches. */
+export async function clearOtherParams(
+  block: Element,
+  handed: Set<string>,
+  waitFor: WaitFor,
+): Promise<void> {
+  for (const row of block.querySelectorAll("tr[data-param-name]")) {
+    if (handed.has(row.getAttribute("data-param-name") ?? "")) continue;
+    if (row.querySelector(ADD_ITEM)) {
+      await typeItems(row, [], waitFor);
+      continue;
+    }
+    const input = row.querySelector<ParamInput>(PARAM_INPUT);
+    if (input && inputValue(input) !== "") typeInto(input, "");
+  }
 }
 
 export function bodyInput(block: Element): HTMLTextAreaElement | null {
@@ -120,8 +152,13 @@ function inputValue(input: ParamInput): string {
 /** A list of items as the URL spells it, or a field's value. */
 function rowValue(row: Element): string {
   if (row.querySelector(ADD_ITEM)) {
-    const items = Array.from(row.querySelectorAll("textarea"), (t) => t.value);
-    return items.length > 0 ? `[${items.join(",")}]` : "";
+    const fields = Array.from(
+      row.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(ITEM_FIELD),
+    );
+    if (fields.length === 0) return "";
+    const items = fields.map((f) => f.value);
+    // String items (a form-style list) are comma-separated; object items are a JSON array.
+    return fields[0].tagName === "INPUT" ? items.join(",") : `[${items.join(",")}]`;
   }
   const input = row.querySelector<ParamInput>(PARAM_INPUT);
   return input ? inputValue(input) : "";
