@@ -18,6 +18,7 @@ import { useDomainFilter } from "../context/DomainFilterContext";
 import { useScreenInputsReader } from "../mcp/screenState";
 import {
   bodyInput,
+  clearOtherParams,
   findOperation,
   hasParam,
   parseCall,
@@ -188,6 +189,8 @@ export function OpenApiPage() {
         // REQ-1359: populate the try-it-out param inputs (e.g. aggregate/groupBy) from the
         // NL-forwarded querystring before executing, so the replicated call matches the NL query.
         for (const [key, value] of navParams) await setParam(block, key, value, waitFor);
+        // The call is the one handed over, no wider and no narrower: what it does not name is empty.
+        await clearOtherParams(block, new Set(paramKeys), waitFor);
 
         if (body !== undefined) {
           await waitFor(() => !!bodyInput(block));

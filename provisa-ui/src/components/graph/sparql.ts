@@ -983,28 +983,58 @@ function rowPairing(
     const name = token.replace(/^[?$]/, "");
     return token !== name && columns.includes(name) ? name : null;
   };
-  const pairs = writtenPatterns(query).flatMap((t) => {
+  const bound = boundPredicates(query, ns);
+  const pairs = writtenPatterns(query).flatMap((t): SelectPairing[] => {
     const subject = column(t.s);
     const object = column(t.o);
     const iri = writtenPredicate(t.p, ns);
     if (subject === null || object === null || iri === null || iri === RDF_TYPE) return [];
-    return [{ subject, predicate: null, object, iri }];
+    // A column the query BINDs to this pattern's predicate beside it says which rows the pattern
+    // matched (a branch per type, as the server's Cypher export writes one, REQ-2136): each row's
+    // edge is the predicate it holds, so a row of another branch is no edge of this one.
+    const holder = columns.find((c) => bound.get(c)?.has(iri));
+    return [
+      holder === undefined
+        ? { subject, predicate: null, object, iri }
+        : { subject, predicate: holder, object },
+    ];
   });
-  const once = [...new Map(pairs.map((x) => [`${x.subject} ${x.iri} ${x.object}`, x])).values()];
+  const once = [
+    ...new Map(
+      pairs.map((x) => [`${x.subject} ${x.predicate ?? ""} ${x.iri ?? ""} ${x.object}`, x]),
+    ).values(),
+  ];
   if (!once.some((x) => rows.some((r) => isResource(r[x.object])))) return null;
   const [first, ...more] = once;
   return { ...first, more };
 }
 
-/** A SELECT's rows as triples, one per row that binds both ends: the predicate bound or the one its
- * pattern names, else an unnamed edge. */
+const BIND_IRI = /\bBIND\s*\(\s*(<[^>]*>|[\w-]*:[^\s()]*)\s+AS\s+[?$](\w+)\s*\)/gi;
+
+/** Each variable ``query`` BINDs to a predicate it writes as an IRI or a prefixed name, with every
+ * predicate it is bound to. */
+function boundPredicates(query: string, ns: Record<string, string>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [, token, variable] of query.matchAll(BIND_IRI)) {
+    const iri = writtenPredicate(token, ns);
+    if (iri === null) continue;
+    if (!out.has(variable)) out.set(variable, new Set());
+    out.get(variable)!.add(iri);
+  }
+  return out;
+}
+
+/** A SELECT's rows as triples, one per row that binds both ends (and its predicate column, where
+ * the pairing reads one): the predicate bound or the one its pattern names, else an unnamed edge. */
 export function pairedTriples(pairing: SelectPairing, rows: Record<string, unknown>[]): Triple[] {
   const written: RdfCell = pairing.iri
     ? { rdfTerm: "iri", value: pairing.iri, shown: `<${pairing.iri}>` }
     : { rdfTerm: "iri", value: "", shown: "" };
   return [
     ...rows.flatMap((r) =>
-      isRdfCell(r[pairing.subject]) && isRdfCell(r[pairing.object])
+      isRdfCell(r[pairing.subject]) &&
+      isRdfCell(r[pairing.object]) &&
+      (pairing.predicate === null || isRdfCell(r[pairing.predicate]))
         ? [
             {
               s: r[pairing.subject] as RdfCell,

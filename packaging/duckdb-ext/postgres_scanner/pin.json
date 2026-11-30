@@ -7,6 +7,6 @@
   "vcpkg_commit": "cd61e1e26a038e82d6550a3ebbe0fbbfe7da78e3",
   "release_repository": "simpleishard-llc/provisa",
   "patches": [
-    "0001-serialize-transaction-connection.patch"
+    "0001-upstream-pr-676-copy-locking.patch"
   ]
 }

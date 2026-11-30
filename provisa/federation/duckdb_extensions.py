@@ -138,7 +138,9 @@ PROVISA_REPOSITORY = "provisa"
 
 #: The extensions Provisa builds patched, by every name a LOAD gives one -> its file name.
 #: postgres_scanner: two scans of one attached catalog in a statement no longer use the
-#: transaction's connection at once (packaging/duckdb-ext/postgres_scanner/patches/).
+#: transaction's connection at once. The patch is upstream's fix for duckdb/duckdb-postgres#674
+#: (PR #676, merge a5b942295077), backported to the commit DuckDB v2.0.0 pins
+#: (packaging/duckdb-ext/postgres_scanner/patches/); it goes when a DuckDB release ships it.
 PATCHED_EXTENSIONS: dict[str, str] = {
     "postgres_scanner": "postgres_scanner",
     "postgres": "postgres_scanner",

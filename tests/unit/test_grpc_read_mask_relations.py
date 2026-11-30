@@ -154,6 +154,11 @@ class TestRelationPathLowering:
         assert relation.field == "customer"
         assert relation.mask.columns == ("prefs",)
 
+    def test_path_through_two_relations_nests_twice(self):
+        # NL "Open in gRPC" hands paths like breed.pets.name: two relations deep.
+        text = _text(_model(), "Orders", ["id", "customer.orders.note"])
+        assert "customer { orders { note } }" in text
+
     def test_relation_only_mask_selects_no_root_column(self):
         mask = _mask(_model(), "Orders", ["customer.name"])
         assert mask.columns == ()
@@ -381,4 +386,28 @@ async def test_proxy_row_read_nests_the_masked_relations():
     assert json.loads(response.body) == [
         {"id": 7, "customer": {"prefs": {"theme": "dark"}}},
         {"id": 8, "customer": None},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_proxy_row_read_nests_a_path_through_two_relations():
+    from provisa.api.data import endpoint_grpc_proxy as proxy
+
+    model = _model()
+    paths = ["id", "customer.name", "customer.orders.note"]
+    nested = {"name": "Ann", "orders": [{"note": "a"}, {"note": "b"}]}
+    result = _result(model, "Orders", paths, [(7, json.dumps(nested))])
+    plan = SimpleNamespace(warnings=[])
+    with (
+        patch("provisa.api.app.state", serving_state(model)),
+        patch.object(proxy, "_govern_and_route_compiled", AsyncMock(return_value=plan)),
+        patch.object(proxy, "_execute_plan", AsyncMock(return_value=result)),
+    ):
+        response = await proxy.grpc_proxy(
+            "Orders",
+            _ProxyRequest({"read_mask": {"paths": paths}}, {"x-provisa-role": "admin"}),  # type: ignore[arg-type]
+        )
+
+    assert json.loads(response.body) == [
+        {"id": 7, "customer": {"name": "Ann", "orders": [{"note": "a"}, {"note": "b"}]}}
     ]

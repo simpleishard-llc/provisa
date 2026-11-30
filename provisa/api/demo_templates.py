@@ -394,29 +394,56 @@ def _with_directory(node: Any, directory: str) -> Any:
 def template_seed(org_id: str) -> Any:  # a ProvisaConfig
     """The configuration template org ``org_id`` is rebuilt from: its demo's config.yaml, with the
     demo's directory written in."""
-    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+    from provisa.core.demo_bundles import store_namespaces, stores_env
 
     demo = demo_of_template(org_id)
-    raw = _with_directory(
-        read_config_with_includes(demo.directory / "config.yaml"), str(demo.directory)
-    )
     if bundled_demos():
         # The demo's own stores, where the node runs them (its sources are read live there), and
         # the names of their data in the node's shared stores.
-        from provisa.core.demo_bundles import stores_env
+        return _demo_config(org_id, demo.directory, stores_env(demo.directory))
+    # Served from its directory, the demo runs its stores as its own: its data has the names its
+    # configuration gives it, with no suffix.
+    return _demo_config(org_id, demo.directory, store_namespaces(demo.directory))
 
-        raw = _with_stores(raw, stores_env(demo.directory))
-    else:
-        # Served from its directory, the demo runs its stores as its own: its data has the names
-        # its configuration gives it, with no suffix.
-        from provisa.core.demo_bundles import store_namespaces
 
-        raw = _with_stores(raw, store_namespaces(demo.directory))
+def _demo_config(org_id: str, directory: Path, stores: dict[str, str]) -> Any:
+    """The demo's configuration at ``directory`` for the template org ``org_id``, its stores'
+    ``${env:NAME}`` references taken from ``stores``."""
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_secrets import resolving
 
+    raw = _with_stores(
+        _with_directory(read_config_with_includes(directory / "config.yaml"), str(directory)),
+        stores,
+    )
     # REQ-2095: the secrets it names, from its own secrets.yaml, wherever it is parsed.
-    with resolving(demo.directory, org_id):
+    with resolving(directory, org_id):
         return parse_config_dict(raw)
+
+
+def seed_identities(org_id: str) -> dict[tuple[str, str, str], tuple[str, str, str]]:
+    """The template org ``org_id``'s tables whose identity ``(source_id, schema_name, table_name)``
+    its node's stores rename, as the bundle build named each -- the demo running its stores as its
+    own, its data with no suffix (``store_namespaces``) -- to as the node names it (its stores.env:
+    a search index's or a document database's name carries the demo version's suffix there). A
+    bundle's seed records its replicas by the build's names (REQ-2006); adopted on a node, each is
+    the replica of the node's table. Empty where the demo is served from its directory: the
+    names are the build's."""
+    from provisa.core.demo_bundles import store_namespaces, stores_env
+
+    if not bundled_demos():
+        return {}
+    directory = demo_of_template(org_id).directory
+    built = _demo_config(org_id, directory, store_namespaces(directory)).tables
+    served = _demo_config(org_id, directory, stores_env(directory)).tables
+    # The same configuration parsed twice: its tables in the same order, one for one.
+    renamed = {}
+    for b, s in zip(built, served, strict=True):
+        was = (b.source_id, b.schema_name, b.table_name)
+        now = (s.source_id, s.schema_name, s.table_name)
+        if was != now:
+            renamed[was] = now
+    return renamed
 
 
 async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -> list[str]:
@@ -642,20 +669,33 @@ def demo_roles(template_org: str) -> list[str]:
 
 
 def replicated_tables(config: Any) -> list[Any]:
-    """The tables of a demo's configuration that are always read from a replica -- replicated
-    always (``replicate: 0``), load-protected, or never expiring (``cache_ttl: -1``, REQ-2031),
-    on the table or its source (replica_routing.table_floor, unpromoted): a template is landed
-    when each of these is, its seed carries them and each sandbox is given its copy. A demo's own
-    sources are read live and land nothing; its views have no replica either."""
-    from provisa.core.models import DERIVED_SOURCE_ID
-    from provisa.federation.replica_routing import table_floor
+    """Every table of a demo's configuration that any read of it -- a table's, a view's, a tour
+    step's -- reads from a replica (REQ-2006, amended 2026-11-30): a template is landed when each
+    of these is, its seed carries them and each sandbox is given its copy, so no read in a demo
+    waits on a replica build.
 
+    Decided as the read path decides it (replica_routing.reads_replica), on the engine every
+    template and sandbox runs on (sandbox_tier.SANDBOX_ENGINE_KIND), before any table is promoted
+    for being busy (a promoted table is read live while it builds): a table the operator puts on
+    its replica -- replicated always (``replicate: 0``), load-protected, never expiring
+    (``cache_ttl: -1``, REQ-2031) -- and one the engine cannot read in place (an API table, a
+    source with no live attach), whose first read would otherwise build it in the visitor's
+    sandbox. Of those, only a whole copy is landed (replica_converge.whole_copy): a pushed, row-level
+    or parameterized table's rows are fetched as reads ask, never built ahead. A view has no replica
+    of its own: its inputs are tables here."""
+    from provisa.api.sandbox_tier import SANDBOX_ENGINE_KIND
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation.replica_converge import whole_copy
+    from provisa.federation.replica_routing import judging_engine, reads_replica
+
+    engine = judging_engine(SANDBOX_ENGINE_KIND)
     sources = {source.id: source for source in config.sources}
     return [
         table
         for table in config.tables
         if table.source_id != DERIVED_SOURCE_ID
-        and table_floor(sources[table.source_id], table, promoted=False) is not None
+        and reads_replica(sources[table.source_id], table, engine, promoted=False)
+        and whole_copy(sources[table.source_id], table, engine)
     ]
 
 
@@ -1784,8 +1824,9 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
             log.error("demo template %s: replicas failed to land: %s", demo.name, failed)
             _seeding_failures[demo.name] = f"replicas failed to land: {failed}"
             return False
-        # Every table of a demo is replicated always (template_seed): its template is ready when
-        # each one has a landed replica, whether or not convergence has asked for all yet.
+        # REQ-2006 (amended 2026-11-30): its template is ready when every table any read of the
+        # demo reads from a replica has a landed one (replicated_tables), whether or not
+        # convergence has asked for all yet.
         if landed >= declared:
             break
         if waiting != said:
@@ -1918,8 +1959,9 @@ async def _prepare(demo: PublishedDemo, build: bool) -> bool:
 
 async def _replica_progress(rt) -> tuple[int, list[str], int, str]:
     """How many of the template's replicas have landed, the tables whose last build failed, how
-    many replicated tables its demo's configuration declares (replicated_tables: not its views,
-    and not the built-in tables every org registers), and what it waits on, table by table."""
+    many tables of its demo's configuration are read from a replica (replicated_tables: not its
+    views, and not the built-in tables every org registers), and what it waits on, table by
+    table."""
     from provisa.federation import replica_state
 
     from provisa.api.demo_replicas import LANDED, landing_here

@@ -227,7 +227,10 @@ def _parse_where_variables(sql: str) -> dict[str, int | float | str]:
     return result
 
 
-_FLIGHT_ERROR_MAX_LEN = 8000
+# gRPC refuses a response whose metadata passes its soft limit, 8 KiB, with RESOURCE_EXHAUSTED in
+# place of the answer. grpc-message is percent-encoded, up to three bytes a character, so a message
+# of 2,000 characters stays under the limit with the other headers beside it.
+_FLIGHT_ERROR_MAX_LEN = 2000
 
 
 def _audited_arrow(plan: Any, batch_gen: Any) -> Any:
@@ -239,17 +242,22 @@ def _audited_arrow(plan: Any, batch_gen: Any) -> Any:
     return audit_on_drain(plan, batch_gen, rows_in=lambda batch: batch.num_rows)
 
 
+def _capped(msg: str) -> str:
+    """*msg* cut to _FLIGHT_ERROR_MAX_LEN characters, marked where it was cut."""
+    if len(msg) > _FLIGHT_ERROR_MAX_LEN:
+        return msg[:_FLIGHT_ERROR_MAX_LEN] + "...(truncated)"
+    return msg
+
+
 def _flight_error(msg: str, cause: Exception | None = None) -> flight.FlightServerError:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Wrap *msg* as a FlightServerError, capped well under gRPC's 16KB metadata-size limit.
+    """Wrap *msg* as a FlightServerError, capped well under gRPC's 8 KiB metadata soft limit.
 
     pyarrow propagates a FlightServerError's message as gRPC trailing metadata; an uncapped
-    message (e.g. a validation error embedding a large SQL statement) exceeds grpc's default
-    16KB max_metadata_size and surfaces to the client as an opaque RESOURCE_EXHAUSTED error
+    message (e.g. a validation error embedding a large SQL statement) exceeds grpc's
+    max_metadata_size and surfaces to the client as an opaque RESOURCE_EXHAUSTED error
     instead of the real message.
     """
-    if len(msg) > _FLIGHT_ERROR_MAX_LEN:
-        msg = msg[:_FLIGHT_ERROR_MAX_LEN] + "...(truncated)"
-    err = flight.FlightServerError(msg)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    err = flight.FlightServerError(_capped(msg))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if cause is not None:
         err.__cause__ = cause
     return err
@@ -265,12 +273,29 @@ class _Invalid(ValueError):
     nearest it has to ALREADY_EXISTS, which no pyarrow error answers (REQ-2175)."""
 
 
+def _answer_unexpected(exc: Exception) -> Exception:
+    """The client's answer to a failure that is not a Flight error: its message alone, capped
+    (_flight_error), under the status pyarrow gives the exception's kind -- a ValueError
+    INVALID_ARGUMENT, a KeyError NOT_FOUND, anything else UNKNOWN. pyarrow answers a raw Python
+    exception with its whole traceback, chained causes included, in both grpc-message and
+    x-arrow-status-detail-bin: a failure deep in the query pipeline sent 14 KB of metadata, which
+    gRPC refused as RESOURCE_EXHAUSTED in place of the message (demo-bundles run 46449017574,
+    provisioning). The traceback is the server log's (_logs_unexpected), not the client's."""
+    if isinstance(exc, KeyError):
+        # A KeyError's message is its key's repr: a key that is text is capped, so the message
+        # reads as before.
+        return _NotFound(*(_capped(arg) if isinstance(arg, str) else arg for arg in exc.args))
+    if isinstance(exc, ValueError):
+        return _Invalid(_capped(str(exc)))
+    return _flight_error(str(exc))
+
+
 def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
     """A Flight RPC's failure that is not a Flight error is a defect: log it with its traceback,
-    then let pyarrow answer the client as before. A Flight error is the RPC's answer (not found,
-    refused, unavailable), as is NotImplementedError (a Flight SQL request Provisa does not serve,
-    answered NOT_IMPLEMENTED), and neither is logged here. A streaming RPC (a generator) is followed to its
-    end, as its body runs while the client reads."""
+    then answer the client its message without the traceback (_answer_unexpected). A Flight error
+    is the RPC's answer (not found, refused, unavailable), as is NotImplementedError (a Flight SQL
+    request Provisa does not serve, answered NOT_IMPLEMENTED), and neither is logged here. A
+    streaming RPC (a generator) is followed to its end, as its body runs while the client reads."""
 
     def _log(exc: BaseException) -> None:
         log.error("Flight %s failed: %s", rpc.__name__, exc, exc_info=exc)
@@ -285,7 +310,7 @@ def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
                 raise
             except Exception as exc:
                 _log(exc)
-                raise
+                raise _answer_unexpected(exc) from None
 
         return _stream
 
@@ -297,7 +322,7 @@ def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
             raise
         except Exception as exc:
             _log(exc)
-            raise
+            raise _answer_unexpected(exc) from None
 
     return _call
 

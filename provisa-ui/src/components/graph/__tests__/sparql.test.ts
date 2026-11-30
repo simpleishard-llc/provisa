@@ -607,3 +607,66 @@ describe("a SELECT a dropped path widened", () => {
     expect(statement.sparqlPairing).toBeUndefined();
   });
 });
+
+describe("a SELECT that binds its relationship beside each type's triple", () => {
+  // The server's export of the ontology view's untyped term hop (provisa/sparql_query/export.py):
+  // a branch per term link type, each binding ?r to its predicate beside its triple, and the branch
+  // where none matched. Terms 1, 2 and 3; 1 is a kind of 2, and no other link joins them.
+  const NS = { rel: "https://x/vocab/rel/", ontology: "https://x/vocab/ontology/" };
+  const QUERY = `PREFIX rel: <https://x/vocab/rel/>
+PREFIX ontology: <https://x/vocab/ontology/>
+SELECT DISTINCT ?a ?r ?b WHERE {
+  {
+    ?a a ontology:_terms .
+    ?b a ontology:_terms .
+    ?a rel:KIND_OF ?b .
+    BIND(rel:KIND_OF AS ?r)
+  }
+  UNION
+  {
+    ?a a ontology:_terms .
+    OPTIONAL { ?a ontology:id ?a_id }
+    ?b a ontology:_terms .
+    ?a rel:SYNONYM_OF ?b .
+    BIND(rel:SYNONYM_OF AS ?r)
+  }
+  UNION
+  {
+    ?a a ontology:_terms .
+    FILTER NOT EXISTS { ?b a ontology:_terms . ?a rel:KIND_OF ?b . }
+    FILTER NOT EXISTS { ?b a ontology:_terms . ?a rel:SYNONYM_OF ?b . }
+  }
+}`;
+  const term = (value: string) => ({ type: "uri", value });
+  const answer = () =>
+    new Response(
+      JSON.stringify({
+        head: { vars: ["a", "r", "b"] },
+        results: {
+          bindings: [
+            {
+              a: term("https://x/id/ontology/_terms/1"),
+              r: term("https://x/vocab/rel/KIND_OF"),
+              b: term("https://x/id/ontology/_terms/2"),
+            },
+            { a: term("https://x/id/ontology/_terms/2") },
+            { a: term("https://x/id/ontology/_terms/3") },
+          ],
+        },
+      }),
+      { headers: { "content-type": "application/sparql-results+json" } },
+    );
+
+  it("draws each row's own link and type, not every type its query writes", async () => {
+    const statement = await sparqlStatement(QUERY, answer(), NS);
+    const drawn = sparqlDrawn({ id: "f", ...statement } as FrameData, false, true, NS);
+    expect(
+      [...drawn.edges.values()].map((e) => [
+        e.startNode.properties.name,
+        e.type,
+        e.endNode.properties.name,
+      ]),
+    ).toEqual([["_terms/1", "KIND_OF", "_terms/2"]]);
+    expect(drawn.nodes.size).toBe(3);
+  });
+});

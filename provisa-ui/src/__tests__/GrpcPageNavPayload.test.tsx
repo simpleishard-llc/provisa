@@ -248,3 +248,64 @@ describe("GrpcPage — a command's call handed over", () => {
     expect(calls).toEqual([]);
   });
 });
+
+// NL "Open in gRPC" hands the call syntax alone: Query{Type}(read_mask=[...]). The run sends that
+// read_mask, nested relation paths included, at NL's row limit (REQ-1929). The expected body is
+// the maintainer's, for the shelter demo's assignments read.
+describe("GrpcPage — NL's call syntax with a read_mask", () => {
+  const sent: unknown[] = [];
+  const ASSIGNMENTS_PROTO = `syntax = "proto3";
+package provisa.v1;
+service ProvisaService {
+  rpc QuerySAssignments(SAssignmentsRequest) returns (stream SAssignments);
+}
+message SAssignmentsRequest { int32 limit = 1; }
+message SAssignments { int32 id = 1; }
+`;
+
+  beforeEach(() => {
+    sent.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u.startsWith("/data/proto/")) return new Response(ASSIGNMENTS_PROTO, { status: 200 });
+        if (u.startsWith("/data/grpc/")) sent.push(JSON.parse(String(init?.body)));
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+  });
+
+  it("sends the read_mask paths of the call syntax, nested paths included, limit 20", async () => {
+    const signature =
+      "QuerySAssignments(read_mask=[id, breed_name, role, breed.name, breed.pets.id, " +
+      "breed.pets.name, breed.pets.species, employee.id, employee.first_name, employee.last_name])";
+    render(
+      <MantineProvider>
+        <MemoryRouter
+          initialEntries={[{ pathname: "/grpc", state: { grpcMethod: signature, autoRun: true } }]}
+        >
+          <GrpcPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(sent.length).toBe(1));
+    const body = sent[0] as { read_mask: { paths: string[] }; limit: number };
+    expect(Object.keys(body).sort()).toEqual(["limit", "read_mask"]);
+    expect(body.limit).toBe(20);
+    expect([...body.read_mask.paths].sort()).toEqual(
+      [
+        "id",
+        "role",
+        "breed_name",
+        "employee.id",
+        "employee.first_name",
+        "employee.last_name",
+        "breed.name",
+        "breed.pets.id",
+        "breed.pets.name",
+        "breed.pets.species",
+      ].sort(),
+    );
+  });
+});

@@ -2862,13 +2862,14 @@ async def _build_org_runtime(
             # orgs run on: the isolated-org seam (native_backend._attach_registered) lets an org
             # that owns its runtime run a native kind. This process is the only one that opens
             # the file (sandbox_tier.require_this_tier, above).
+            from provisa.api.sandbox_tier import SANDBOX_ENGINE_KIND
             from provisa.federation.engine import build_engine
             from provisa.federation.runtime import EngineRuntime
 
             from provisa.core import settings_registry
 
             rt.isolated_engine = True
-            rt.federation_engine = EngineRuntime(build_engine("duckdb"), state)
+            rt.federation_engine = EngineRuntime(build_engine(SANDBOX_ENGINE_KIND), state)
             # Its store is pinned once its model is loaded (_sandbox_store, below): the engine
             # attaches it at its first landing, which the model's load does not make.
             rt.federation_engine.engine.memory_limit = int(

@@ -10,7 +10,9 @@ name: Build DuckDB Extensions
 #
 # Family A's one compiled member: postgres_scanner, which Provisa builds itself from duckdb-postgres at
 # the commit DuckDB pins, with Provisa's patches applied (packaging/duckdb-ext/postgres_scanner/: the
-# pin and patches/; packaging/duckdb-ext/patched_extensions.py). The patched-* jobs run only under the
+# pin and patches/; packaging/duckdb-ext/patched_extensions.py). Its one patch is upstream's fix for
+# duckdb/duckdb-postgres#674 (PR #676, merge a5b942295077) backported to that commit, carried until a
+# DuckDB release ships a duckdb-postgres commit containing it. The patched-* jobs run only under the
 # patched_extensions input: they build it for the four platforms with DuckDB's extension-ci-tools
 # (the duckdb-postgres submodule's commit, the same build DuckDB's own distribution runs), sign the
 # four builds with one key made for the run, and publish them as the release the pin names. The

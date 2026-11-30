@@ -172,9 +172,11 @@ def test_with_no_sandbox_tier_everything_reaches_the_deployments_api(monkeypatch
 
 
 def test_a_demo_template_waits_only_for_what_it_serves_from_replicas(monkeypatch, tmp_path):
-    """REQ-2049: a demo's own sources are read live -- the weblogs demo lands nothing -- and its
-    views have no replica; only a table replicated always (a SaaS source's, landed once) is waited
-    for. Counting its views kept the weblogs template waiting forever (run 38588163850)."""
+    """REQ-2049: a demo's own sources the sandbox's engine reads in place are read live, and its
+    views have no replica; counting its views kept the weblogs template waiting forever (run
+    38588163850). REQ-2006 (amended 2026-11-30): what it reads from a replica is waited for -- a
+    table replicated always, and one the engine cannot read in place (the weblogs demo's two log
+    files) -- so no read in a sandbox waits on a replica build."""
     from pathlib import Path
 
     import yaml
@@ -191,18 +193,16 @@ def test_a_demo_template_waits_only_for_what_it_serves_from_replicas(monkeypatch
         monkeypatch.setenv(name, value)
     raw = read_config_with_includes(weblogs)
     assert len(parse_config_dict(raw).tables) == 12  # six tables and six views
-    assert replicated_tables(parse_config_dict(raw)) == []
+    logs = ["shop_access", "shop_db_log"]
+    assert sorted(t.table_name for t in replicated_tables(parse_config_dict(raw))) == logs
     raw = yaml.safe_load(yaml.safe_dump(raw))
     for source in raw["sources"]:
         if source["id"] == "shop-db":
             source["replicate"] = 0
             source["change_signal"] = "signal"
-    assert sorted(t.table_name for t in replicated_tables(parse_config_dict(raw))) == [
-        "customers",
-        "order_items",
-        "orders",
-        "products",
-    ]
+    assert sorted(t.table_name for t in replicated_tables(parse_config_dict(raw))) == sorted(
+        ["customers", "order_items", "orders", "products", *logs]
+    )
 
 
 def test_a_bundles_stores_are_where_the_node_says(tmp_path):

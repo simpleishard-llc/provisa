@@ -335,3 +335,170 @@ describe("OpenApiPage — what a handed call carries", () => {
     });
   });
 });
+
+// NL "Open in OpenAPI" hands a row read with ?fields= dot-paths through relationships (REQ-1929).
+// A table with relationships takes `fields` as a list of strings, which Swagger UI renders as an
+// "Add item" editor of text inputs, not a multi-select; and it fills the JSON `filter` list with an
+// example item. The call that runs is the one handed over: every field, the limit, no example filter.
+describe("OpenApiPage — NL's row read with nested fields", () => {
+  const FIELDS = [
+    "id",
+    "breedName",
+    "role",
+    "breed.name",
+    "breed.pets.id",
+    "breed.pets.name",
+    "breed.pets.species",
+    "employee.id",
+    "employee.firstName",
+    "employee.lastName",
+  ];
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    window.history.pushState({}, "", "/openapi");
+    HTMLElement.prototype.checkVisibility = () => true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html><body></body></html>", { status: 200 })),
+    );
+  });
+
+  /** Swagger UI's "Add item" editor: each press adds one item, a field and its remove button, and
+   * `list` is the value the call is built from. A plain editor reports a field's value as it is
+   * typed. A `debounced` one is Swagger UI's (JsonSchema_array over react-debounce-input): a field
+   * reports its value 350 ms after typing pauses, the report and an added field each land a render
+   * later, and a press builds the longer list from the list as last rendered, so a report still on
+   * its way when an item is added is lost. */
+  function itemEditor(
+    doc: Document,
+    row: Element,
+    field: "input" | "textarea",
+    example?: string,
+    debounced = false,
+  ) {
+    const cell = row.querySelector("td")!;
+    const add = cell.querySelector(".json-schema-form-item-add")!;
+    let list: string[] = [];
+    let queued: Array<() => void> = [];
+    const fields = () => Array.from(cell.querySelectorAll<HTMLInputElement>(field));
+    const report = (input: HTMLInputElement) => {
+      const set = () => {
+        list = list.map((v, i) => (i === fields().indexOf(input) ? input.value : v));
+      };
+      if (!debounced) {
+        set();
+        return;
+      }
+      // The report's render waits behind the press's (a press renders first), and the whole docs
+      // page renders with it: it lands well after the next press, which drops it.
+      setTimeout(() => {
+        queued.push(set);
+        setTimeout(() => {
+          for (const update of queued.splice(0)) update();
+        }, 100);
+      }, 350);
+    };
+    const addItem = (value: string) => {
+      const item = doc.createElement("div");
+      item.className = "json-schema-form-item";
+      const input = doc.createElement(field) as HTMLInputElement;
+      input.value = value;
+      // The longer list replaces the list, reports not yet landed included.
+      queued = [];
+      list = [...list, value];
+      input.addEventListener("input", () => report(input));
+      const remove = doc.createElement("button");
+      remove.className = "json-schema-form-item-remove";
+      remove.addEventListener("click", () => {
+        list = list.filter((_, i) => i !== fields().indexOf(input));
+        item.remove();
+      });
+      item.append(input, remove);
+      // Swagger UI renders the added field a render after the press.
+      if (debounced) setTimeout(() => cell.insertBefore(item, add), 0);
+      else cell.insertBefore(item, add);
+    };
+    add.addEventListener("click", () => addItem(""));
+    if (example !== undefined) addItem(example);
+    return () => list;
+  }
+
+  it.each([
+    ["an editor that keeps each field's value", false],
+    ["Swagger UI's debounced editor, whose late reports a press of Add item drops", true],
+  ])(
+    "fills every nested field and the limit, empties the example filter, and runs: %s",
+    async (_name, debounced) => {
+      const { container } = render(
+        <MantineProvider>
+          <MemoryRouter initialEntries={["/openapi"]}>
+            <Polly path={`/shelter/assignments?fields=${FIELDS.join(",")}&limit=20`} />
+            <OpenApiPage />
+          </MemoryRouter>
+        </MantineProvider>,
+      );
+      const frame = await waitFor(() => {
+        const f = container.querySelector("iframe");
+        expect(f).not.toBeNull();
+        return f as HTMLIFrameElement;
+      });
+      (
+        frame.contentWindow as unknown as { Element: typeof Element }
+      ).Element.prototype.scrollIntoView = () => undefined;
+      const doc = frame.contentDocument!;
+      doc.body.innerHTML = `<div class="opblock"><span class="opblock-summary-method">GET</span>
+      <span data-path="/shelter/assignments"></span><button class="opblock-summary-control"></button>
+      <table><tr data-param-name="limit"><td><input /></td></tr>
+      <tr data-param-name="offset"><td><input /></td></tr>
+      <tr data-param-name="fields"><td><button class="json-schema-form-item-add">Add item</button></td></tr>
+      <tr data-param-name="filter"><td><button class="json-schema-form-item-add">Add object item</button></td></tr>
+      </table><button class="btn execute opblock-control__btn"></button></div>`;
+      const fieldsList = itemEditor(
+        doc,
+        doc.querySelector('tr[data-param-name="fields"]')!,
+        "input",
+        undefined,
+        debounced,
+      );
+      itemEditor(
+        doc,
+        doc.querySelector('tr[data-param-name="filter"]')!,
+        "textarea",
+        '{"field":"id","op":"string","value":"string"}',
+      );
+      const block = doc.querySelector(".opblock")!;
+      block.querySelector(".opblock-summary-control")!.addEventListener("click", () => {
+        block.classList.add("is-open");
+      });
+      let executed = false;
+      doc.querySelector(".execute")!.addEventListener("click", () => {
+        executed = true;
+      });
+      fireEvent.load(frame);
+
+      act(() => screen.getByRole("button", { name: /shelter\/assignments/ }).click());
+      await waitFor(() => expect(executed).toBe(true), { timeout: 8000 });
+      const typed = Array.from(
+        doc.querySelectorAll<HTMLInputElement>('tr[data-param-name="fields"] input'),
+        (i) => i.value,
+      );
+      expect(typed).toEqual(FIELDS);
+      // The list the call is built from holds every field, each report landed on its own item.
+      await waitFor(() => expect(fieldsList()).toEqual(FIELDS));
+      expect(doc.querySelector<HTMLInputElement>('tr[data-param-name="limit"] input')!.value).toBe(
+        "20",
+      );
+      expect(doc.querySelectorAll('tr[data-param-name="filter"] textarea')).toHaveLength(0);
+
+      const read = await readScreen(1000);
+      if (typeof read === "string") throw new Error(read);
+      expect(read.inputs).toMatchObject({
+        operation: "GET /shelter/assignments",
+        parameters: { limit: "20", fields: FIELDS.join(",") },
+      });
+      expect(read.inputs?.parameters).not.toHaveProperty("filter");
+    },
+    15000,
+  );
+});
