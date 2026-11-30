@@ -338,6 +338,28 @@ class _AdbcConnectionPool:
             self._pool.clear()
 
 
+def _install_fuzzy_match(con: Any) -> bool:
+    """Create fuzzystrmatch, whose ``levenshtein`` scores an entity's fuzzy candidates (REQ-2281
+    MATCHING), and prove it runs; False, with the reason logged, where this Postgres cannot hold it
+    -- a capability probe a fuzzy entity's refresh is refused by (``entities.runner``), never a
+    narrowing to exact matching. The embedded Postgres bundle ships it
+    (scripts/ci/build_pg_extensions.sh); any Postgres built with contrib holds it."""
+    cur = con.cursor()
+    try:
+        cur.execute("CREATE EXTENSION IF NOT EXISTS fuzzystrmatch")
+        cur.execute("SELECT levenshtein('kitten', 'sitting')")
+        cur.fetchone()
+    except psycopg2.Error as exc:
+        _log.info(
+            "the pg engine has no fuzzystrmatch, so scores no fuzzy entity: %s",
+            str(exc).strip().splitlines()[0],
+        )
+        return False
+    finally:
+        cur.close()
+    return True
+
+
 def _install_fake_functions(con: Any) -> bool:
     """Create the fake functions (provisa.fakes.pg_functions) and prove they run; False, with the
     reason logged, where this Postgres cannot hold them -- a capability probe whose answer the
@@ -423,6 +445,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         # functions importing provisa. Where it cannot (no plpython3u, no superuser, a managed
         # Postgres), a statement reading a faked column is refused by the column's name.
         self.computes_fakes = _install_fake_functions(self._con)
+        # REQ-2281: whether this Postgres scores fuzzy entity candidates (fuzzystrmatch).
+        self.matches_fuzzy = _install_fuzzy_match(self._con)
         _install_raise_function(self._con)
 
     # -- source exposure -------------------------------------------------------

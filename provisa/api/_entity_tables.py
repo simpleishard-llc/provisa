@@ -93,6 +93,11 @@ async def register_entity_tables(
     relationships.extend(rels)
     org_id, env = _bound()
     served.publish(org_id, env, [t for t in [*hubs, *links] if t.id in built])
+    # REQ-2281 GOVERNANCE: the inputs each served link table draws on, which its row rules and
+    # masks are derived from once the build's own are resolved.
+    from provisa.entities.governance import link_inputs
+
+    state.entity_link_inputs = link_inputs(declared, [t.domain_id for t in links if t.id in built])
 
 
 async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> str | None:
@@ -159,6 +164,31 @@ async def refresh_entities(names: "set[str] | None" = None) -> bool:
         return False
     await _rebuild_schemas(cause="entity refresh built a table")
     return True
+
+
+async def _declared() -> list[dict]:
+    """Every column tagged with an entity, as the bound org environment's model holds it."""
+    from provisa.api.app import state
+    from provisa.entities import store
+
+    assert state.model_db is not None, "an org's entities are its model"
+    async with state.model_db.acquire() as conn:
+        return await store.declared_columns(conn)
+
+
+async def refresh_fed_by(key: tuple[str, str, str]) -> None:
+    """REQ-2281: the table ``key`` (source, schema, table) changed, as its change signal reported:
+    refresh each entity one of its columns feeds."""
+    from provisa.entities.schedule import entities_fed_by
+
+    names = entities_fed_by(await _declared(), key)
+    if names:
+        await refresh_entities(names)
+
+
+async def refresh_all() -> None:
+    """REQ-2281: every entity in service, on the views' cadence (``entities.schedule``)."""
+    await refresh_entities()
 
 
 async def entity_links(name: str, domains: list[str]) -> "list[Link]":

@@ -49,6 +49,7 @@ const PARTY: EntitySummary = {
   rules: ["trim", "lowercase"],
   disclosure: "count",
   survivorship: "preferred_source",
+  fuzzy_threshold: null,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [{ domain_id: "crm", table_id: 1, table_name: "customers", column_name: "email" }],
@@ -107,7 +108,41 @@ describe("EntitiesPage", () => {
       rules: [],
       disclosure: "count",
       survivorship: "preferred_source",
+      fuzzy_threshold: null,
     });
+  });
+
+  it("creates an entity with a fuzzy-matching threshold", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [] });
+    api.createEntity.mockResolvedValue({ name: "party" });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />);
+    await userEvent.click(await screen.findByTestId("entities-add"));
+    await userEvent.click(await screen.findByTestId("entity-term"));
+    await userEvent.click(await screen.findByRole("option", { name: "party", hidden: true }));
+    await userEvent.type(screen.getByTestId("entity-fuzzy-threshold"), "0.85");
+    await userEvent.click(screen.getByTestId("entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith(
+      expect.objectContaining({ term_id: 7, fuzzy_threshold: 0.85 }),
+    );
+  });
+
+  it("shows the threshold and lets a steward turn fuzzy matching off", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), fuzzy_threshold: 0.9 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    expect(within(panel).getByTestId("entity-read-party").textContent).toContain("0.9");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const field = await screen.findByTestId("entity-fuzzy-threshold");
+    expect(field).toHaveValue("0.9");
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenCalledWith(
+      "party",
+      expect.objectContaining({ fuzzy_threshold: null }),
+    );
   });
 
   it("opens the detail panel from its deep link with references grouped by domain", async () => {

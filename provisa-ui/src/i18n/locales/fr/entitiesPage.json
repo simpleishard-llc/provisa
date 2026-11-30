@@ -43,6 +43,9 @@
       "most_complete": "La valeur la plus complète",
       "most_recent": "La valeur datée en dernier"
     },
+    "fuzzyThresholdLabel": "Seuil de correspondance approximative",
+    "fuzzyThresholdHelp": "Les valeurs au moins aussi proches de la valeur d'une autre entité y sont aussi liées comme candidats notés ; elles ne fusionnent jamais. Vide : correspondance exacte uniquement.",
+    "fuzzyThresholdNone": "Aucun",
     "edit": "Modifier",
     "definitionLabel": "Définition",
     "referencesTitle": "Références",

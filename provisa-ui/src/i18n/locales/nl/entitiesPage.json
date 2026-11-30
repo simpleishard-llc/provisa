@@ -43,6 +43,9 @@
       "most_complete": "De meest volledige waarde",
       "most_recent": "De laatst gedateerde waarde"
     },
+    "fuzzyThresholdLabel": "Drempel voor vage overeenkomst",
+    "fuzzyThresholdHelp": "Waarden die minstens zo vergelijkbaar zijn met de waarde van een andere entiteit, worden er ook als gescoorde kandidaten aan gekoppeld; ze worden nooit samengevoegd. Leeg: alleen exacte overeenkomst.",
+    "fuzzyThresholdNone": "Geen",
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
     "referencesTitle": "Verwijzingen",

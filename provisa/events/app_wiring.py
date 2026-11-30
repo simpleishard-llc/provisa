@@ -949,6 +949,18 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             seed=seed,
             org_id=require_current_org(),
         )
+        # REQ-2281: the entity hubs and links are refreshed like a view, on the views' default
+        # cadence (and at once on a tagged table's change, scheduler.table_triggers).
+        from provisa.api._entity_tables import refresh_all
+        from provisa.core import settings_registry
+        from provisa.entities.schedule import register_refresh_job
+
+        register_refresh_job(
+            scheduler,
+            wiring=wired_for(),
+            seconds=settings_registry.value("materialized_views.default_ttl"),
+            refresh=refresh_all,
+        )
         # A node recorded here already has its poll job registered (or is a push node, not this
         # mechanism's job) — wire_new_poll_jobs skips anything in this set, mirroring
         # wire_push_listeners' own state.push_listener_disconnects idempotency.

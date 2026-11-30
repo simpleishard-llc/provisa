@@ -43,6 +43,9 @@
       "most_complete": "הערך השלם ביותר",
       "most_recent": "הערך שתוארך אחרון"
     },
+    "fuzzyThresholdLabel": "סף התאמה מקורבת",
+    "fuzzyThresholdHelp": "ערכים הדומים לפחות במידה זו לערך של ישות אחרת מקושרים אליה גם כמועמדים עם ציון; הם לעולם אינם מתמזגים. ריק: התאמה מדויקת בלבד.",
+    "fuzzyThresholdNone": "ללא",
     "edit": "עריכה",
     "definitionLabel": "הגדרה",
     "referencesTitle": "הפניות",

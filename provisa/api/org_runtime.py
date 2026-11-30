@@ -318,6 +318,9 @@ class OrgRuntime:
     # REQ-2278: each column (a table's, a command's output column) a tag- or classification-keyed
     # column rule reaches, with those rules: what both kinds of column are governed by.
     ruled_columns: dict[Any, Any] = field(default_factory=dict)
+    # REQ-2281 GOVERNANCE: the tagged columns each served entity link table draws on
+    # (provisa.entities.governance.LinkInput): its row rules and masks are derived from theirs.
+    entity_link_inputs: list[Any] = field(default_factory=list)
 
     # Full source-row map from the DB, published by _rebuild_schemas so NativeEngineBackend can
     # attach dynamically registered sources that are not in state.config (YAML-only). Keyed by

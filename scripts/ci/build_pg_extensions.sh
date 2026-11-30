@@ -8,7 +8,7 @@
 #                                     runtime_deps,redistribution}
 #
 # Members (the OOTB set we build; each is smoke-tested by the caller/CI, not here):
-#   core contrib : file_fdw, postgres_fdw            (no external runtime dep)
+#   core contrib : file_fdw, postgres_fdw, fuzzystrmatch (no external runtime dep)
 #   external fdw : sqlite_fdw (system libsqlite3), mysql_fdw (with MariaDB Connector/C, built here)
 #   pg_duckdb    : csv/parquet/json + httpfs + iceberg, via scripts/build_pg_duckdb.sh (vcpkg)
 #   pg_clickhouse: built from source (github.com/ClickHouse/pg_clickhouse release zip — no apt/
@@ -55,6 +55,14 @@ if [ ! -x "$PREFIX/bin/pg_config" ]; then
     make -C contrib/file_fdw install >/dev/null && make -C contrib/postgres_fdw install >/dev/null )
 fi
 PGC="$PREFIX/bin/pg_config"; PKGLIB="$("$PGC" --pkglibdir)"; EXTDIR="$("$PGC" --sharedir)/extension"
+# REQ-2281: fuzzystrmatch scores an entity's fuzzy candidates on the pg engine (levenshtein). Built
+# beside a cached PG install as well, which predates it.
+if [ ! -e "$PKGLIB/fuzzystrmatch.$SUF" ]; then
+  SRC="$CACHE/postgresql-$PG_VERSION"
+  [ -d "$SRC" ] || { curl -fsSL "https://ftp.postgresql.org/pub/source/v$PG_VERSION/postgresql-$PG_VERSION.tar.bz2" | tar xj -C "$CACHE"; }
+  [ -e "$SRC/GNUmakefile" ] || ( cd "$SRC" && ./configure --without-icu --without-readline --without-zlib --without-gssapi --prefix="$PREFIX" >/dev/null )
+  make -C "$SRC/contrib/fuzzystrmatch" install >/dev/null
+fi
 
 build_external_fdw() {  # $1 repo, $2 make-vars...
   local name="$1" repo="$2"; shift 2
@@ -173,6 +181,7 @@ relocate() {  # make a lib self-contained: @loader_path (macOS) / $ORIGIN (linux
 declare -a MEMBERS=(
   "file_fdw|file_fdw|bundled|"
   "postgres_fdw|postgres_fdw|bundled|"
+  "fuzzystrmatch|fuzzystrmatch|bundled|"
   "sqlite_fdw|sqlite_fdw|bundled|libsqlite3 (system)"
   "mysql_fdw|mysql_fdw|bundled|libmysqlclient (bundled MariaDB Connector/C)"
   "pg_duckdb|pg_duckdb|bundled|libduckdb; aws-sdk-cpp/avro-c/roaring (static)"

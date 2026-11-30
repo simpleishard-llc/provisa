@@ -56,6 +56,8 @@ export interface EntitySummary {
   rules: EntityRule[];
   disclosure: EntityDisclosure;
   survivorship: EntitySurvivorship;
+  /** REQ-2281 MATCHING: the similarity at which a value is also a scored candidate; null: none. */
+  fuzzy_threshold: number | null;
   owner: string | null;
   created_at: string | null;
   sources: EntitySource[];
@@ -120,11 +122,18 @@ export const createEntity = (body: {
   rules: EntityRule[];
   disclosure: EntityDisclosure;
   survivorship: EntitySurvivorship;
+  fuzzy_threshold: number | null;
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 
 export const updateEntity = (
   name: string,
-  body: { rules?: EntityRule[]; disclosure?: EntityDisclosure; survivorship?: EntitySurvivorship },
+  body: {
+    rules?: EntityRule[];
+    disclosure?: EntityDisclosure;
+    survivorship?: EntitySurvivorship;
+    /** null turns fuzzy matching off. */
+    fuzzy_threshold?: number | null;
+  },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
     method: "PATCH",

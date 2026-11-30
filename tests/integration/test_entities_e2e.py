@@ -18,7 +18,10 @@ An Entities steward creates entity ``party``; two domains each tag an email colu
 * a query reaches both sources through the hub with no registered relationship, by a role that
   may relate tables only along relationships;
 * a role that can read only the first domain sees one reference and a count of one more;
-* a link a steward excluded is shown to nobody after the next refresh.
+* a link a steward excluded is shown to nobody after the next refresh;
+* a domain's link table is governed by its inputs, read through SQL: a role under a row rule on
+  an input table reads none of that input's links its rule excludes, and a role whose input
+  column is masked reads the links' raw values masked.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -43,10 +46,14 @@ _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _PASSWORD = "correct horse"
 _READS = ["query_development", "full_results"]
-_ROLES = ["org_admin", "crm_reader", "joiner"]
+_ROLES = ["org_admin", "crm_reader", "joiner", "ruled", "masked"]
+_MASK = "*masked*"
 
 
 def _table(domain: str, table: str) -> dict:
+    email: dict = {"name": "email", "data_type": "varchar", "visible_to": _ROLES}
+    if table == "customers":
+        email["masks"] = [{"to": ["masked"], "mask": {"type": "constant", "value": _MASK}}]
     return {
         "source_id": "sales-pg",
         "domain_id": domain,
@@ -54,7 +61,7 @@ def _table(domain: str, table: str) -> dict:
         "table": table,
         "columns": [
             {"name": "id", "data_type": "integer", "visible_to": _ROLES, "is_primary_key": True},
-            {"name": "email", "data_type": "varchar", "visible_to": _ROLES},
+            email,
         ],
     }
 
@@ -76,6 +83,8 @@ def _model() -> dict:
                     _user("steward", ["org_admin"]),
                     _user("carla", ["crm_reader"]),
                     _user("jo", ["joiner"]),
+                    _user("rita", ["ruled"]),
+                    _user("mo", ["masked"]),
                 ]
             },
         },
@@ -97,6 +106,26 @@ def _model() -> dict:
                 "capabilities": _READS,
                 "domain_access": ["*"],
             },
+            {
+                "description": "Reads every domain; no customer with id 1.",
+                "id": "ruled",
+                "capabilities": _READS,
+                "domain_access": ["*"],
+            },
+            {
+                "description": "Reads every domain; customer emails masked.",
+                "id": "masked",
+                "capabilities": _READS,
+                "domain_access": ["*"],
+            },
+        ],
+        "rls_rules": [
+            {
+                "description": "No customer with id 1.",
+                "table_id": "customers",
+                "role_id": "ruled",
+                "filter": "id <> 1",
+            }
         ],
     }
 
@@ -242,7 +271,14 @@ def test_each_domains_link_table_maps_its_row_to_that_key_with_score_one(party):
 
 
 def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relationship(party):
-    registered = _admin_graphql(party, "{ relationships { id } }")["relationships"]
+    # The server registers its own ontology edges; the scenario's claim is about its tables.
+    registered = [
+        r
+        for r in _admin_graphql(party, "{ relationships { id sourceTableName targetTableName } }")[
+            "relationships"
+        ]
+        if {r["sourceTableName"], r["targetTableName"]} & {"customers", "accounts"}
+    ]
     assert registered == [], registered
     rows = _sql(
         party,
@@ -289,3 +325,25 @@ def test_an_excluded_link_is_shown_to_nobody_after_the_next_refresh(party):
     assert seen["hidden_count"] == 0
     seen = _call(party, "carla", "crm_reader", "GET", "/admin/entities/party/references")
     assert seen["hidden_count"] == 0
+
+
+def _links_as(boot, user: str, role: str, domain: str) -> list[tuple[str, str]]:
+    rows = _sql(
+        boot,
+        user,
+        role,
+        f"SELECT source_ref, raw_value FROM {domain}.entity_links "
+        "WHERE entity = 'party' AND score = 1 ORDER BY source_ref",
+    )
+    return [(r["source_ref"], r["raw_value"]) for r in rows]
+
+
+def test_a_row_rule_on_an_input_table_governs_its_links_read_through_sql(party):
+    # The rule excludes the one customer, so the link drawn from it; billing's input has no rule.
+    assert _links_as(party, "rita", "ruled", "crm") == []
+    assert _links_as(party, "jo", "joiner", "crm") == [("customers.email", "Bob@X.com")]
+
+
+def test_a_mask_on_an_input_column_masks_its_links_read_through_sql(party):
+    assert _links_as(party, "mo", "masked", "crm") == [("customers.email", _MASK)]
+    assert _links_as(party, "jo", "joiner", "crm") == [("customers.email", "Bob@X.com")]

@@ -43,6 +43,9 @@
       "most_complete": "El valor más completo",
       "most_recent": "El valor fechado más recientemente"
     },
+    "fuzzyThresholdLabel": "Umbral de coincidencia aproximada",
+    "fuzzyThresholdHelp": "Los valores al menos así de similares al valor de otra entidad también se vinculan a ella como candidatos puntuados; nunca se fusionan. En blanco: solo coincidencia exacta.",
+    "fuzzyThresholdNone": "Ninguno",
     "edit": "Editar",
     "definitionLabel": "Definición",
     "referencesTitle": "Referencias",

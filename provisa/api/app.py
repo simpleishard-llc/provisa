@@ -1302,6 +1302,14 @@ class AppState:
         self._active_runtime().ruled_columns = value
 
     @property
+    def entity_link_inputs(self) -> list[Any]:  # REQ-2281
+        return self._active_runtime().entity_link_inputs
+
+    @entity_link_inputs.setter
+    def entity_link_inputs(self, value: list[Any]) -> None:
+        self._active_runtime().entity_link_inputs = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -3371,6 +3379,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.masking_rules = prod_rt.masking_rules
     _rt.masked_columns = prod_rt.masked_columns
     _rt.ruled_columns = prod_rt.ruled_columns  # REQ-2278
+    _rt.entity_link_inputs = prod_rt.entity_link_inputs  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -4074,6 +4083,12 @@ async def _rebuild_schemas_impl(
             role_chains_by_id,
             await _tag_repo.list_assignments(conn),
             _domain_parents,
+        )
+        # REQ-2281 GOVERNANCE: each entity link table's read rules, derived from its inputs'.
+        from provisa.entities.governance import with_link_rules
+
+        rls_rules = with_link_rules(
+            rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
         )
 
         _build.phase(rebuild_trace.WRITE_CAPABILITY)

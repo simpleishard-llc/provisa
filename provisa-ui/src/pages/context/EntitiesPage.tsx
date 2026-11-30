@@ -17,6 +17,7 @@ import {
   Code,
   Group,
   List,
+  NumberInput,
   Stack,
   Table,
   Text,
@@ -359,6 +360,8 @@ function CreateEntityForm({
   const [rules, setRules] = useState<string[]>([]);
   const [disclosure, setDisclosure] = useState<EntityDisclosure>("count");
   const [survivorship, setSurvivorship] = useState<EntitySurvivorship>("preferred_source");
+  // The field as typed ("0." while typing); a number is the threshold, anything else none.
+  const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const required = useRequiredFields({ term: termId ?? "" });
@@ -379,6 +382,7 @@ function CreateEntityForm({
         rules: rules as EntityRule[],
         disclosure,
         survivorship,
+        fuzzy_threshold: thresholdOf(fuzzyThreshold),
       });
       await onCreated(name);
     } catch (e) {
@@ -410,6 +414,8 @@ function CreateEntityForm({
         setDisclosure={setDisclosure}
         survivorship={survivorship}
         setSurvivorship={setSurvivorship}
+        fuzzyThreshold={fuzzyThreshold}
+        setFuzzyThreshold={setFuzzyThreshold}
       />
       <FormFooter
         panel
@@ -423,6 +429,11 @@ function CreateEntityForm({
   );
 }
 
+/** REQ-2281: the threshold a fuzzy-threshold field holds; a blank field is no fuzzy matching. */
+function thresholdOf(value: number | string): number | null {
+  return typeof value === "number" ? value : null;
+}
+
 function EntitySettingsFields(props: {
   rules: string[];
   setRules: (v: string[]) => void;
@@ -430,6 +441,8 @@ function EntitySettingsFields(props: {
   setDisclosure: (v: EntityDisclosure) => void;
   survivorship: EntitySurvivorship;
   setSurvivorship: (v: EntitySurvivorship) => void;
+  fuzzyThreshold: number | string;
+  setFuzzyThreshold: (v: number | string) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -469,6 +482,20 @@ function EntitySettingsFields(props: {
           data-testid="entity-survivorship"
         />
       </FormField>
+      {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
+      <FormField help={t("entitiesPage.fuzzyThresholdHelp")} size="short">
+        <NumberInput
+          label={t("entitiesPage.fuzzyThresholdLabel")}
+          placeholder={t("entitiesPage.fuzzyThresholdNone")}
+          min={0}
+          max={1}
+          step={0.05}
+          decimalScale={2}
+          value={props.fuzzyThreshold}
+          onChange={props.setFuzzyThreshold}
+          data-testid="entity-fuzzy-threshold"
+        />
+      </FormField>
     </>
   );
 }
@@ -485,13 +512,21 @@ function EditEntityForm({
   const [rules, setRules] = useState<string[]>(entity.rules);
   const [disclosure, setDisclosure] = useState<EntityDisclosure>(entity.disclosure);
   const [survivorship, setSurvivorship] = useState<EntitySurvivorship>(entity.survivorship);
+  const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>(
+    entity.fuzzy_threshold ?? "",
+  );
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const save = async () => {
     setSaving(true);
     setProblem(null);
     try {
-      await updateEntity(entity.name, { rules: rules as EntityRule[], disclosure, survivorship });
+      await updateEntity(entity.name, {
+        rules: rules as EntityRule[],
+        disclosure,
+        survivorship,
+        fuzzy_threshold: thresholdOf(fuzzyThreshold),
+      });
       await onSaved();
     } catch (e) {
       setProblem(String(e));
@@ -508,6 +543,8 @@ function EditEntityForm({
         setDisclosure={setDisclosure}
         survivorship={survivorship}
         setSurvivorship={setSurvivorship}
+        fuzzyThreshold={fuzzyThreshold}
+        setFuzzyThreshold={setFuzzyThreshold}
       />
       <FormFooter
         panel
@@ -674,6 +711,13 @@ function EntityPanel({
           {
             label: t("entitiesPage.survivorshipLabel"),
             value: t(`entitiesPage.survivorship.${entity.survivorship}`),
+          },
+          {
+            label: t("entitiesPage.fuzzyThresholdLabel"),
+            value:
+              entity.fuzzy_threshold === null
+                ? t("entitiesPage.fuzzyThresholdNone")
+                : String(entity.fuzzy_threshold),
           },
           { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
         ]}

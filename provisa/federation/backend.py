@@ -73,6 +73,10 @@ class EngineBackend:
     #: REQ-1494: whether the engine holds Provisa's fake functions (provisa_digest and the rest).
     #: A statement reading a faked column is refused, by the column's name, on one that does not.
     computes_fakes = False
+    #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
+    #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
+    #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
+    matches_fuzzy = True
 
     def __init__(self, engine: FederationEngine) -> None:
         self.engine = engine

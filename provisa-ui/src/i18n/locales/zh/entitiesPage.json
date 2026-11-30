@@ -43,6 +43,9 @@
       "most_complete": "最完整的值",
       "most_recent": "最后标注日期的值"
     },
+    "fuzzyThresholdLabel": "模糊匹配阈值",
+    "fuzzyThresholdHelp": "与另一实体的值相似度至少达到此值的值，也会作为带评分的候选项链接到该实体；它们绝不会合并。留空：仅精确匹配。",
+    "fuzzyThresholdNone": "无",
     "edit": "编辑",
     "definitionLabel": "定义",
     "referencesTitle": "引用",

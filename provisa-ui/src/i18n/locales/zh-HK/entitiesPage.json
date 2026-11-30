@@ -43,6 +43,9 @@
       "most_complete": "最完整的值",
       "most_recent": "最後標註日期的值"
     },
+    "fuzzyThresholdLabel": "模糊配對閾值",
+    "fuzzyThresholdHelp": "與另一實體的值相似度至少達到此值的值，亦會作為附評分的候選項連結到該實體；它們永不合併。留空：只作精確配對。",
+    "fuzzyThresholdNone": "無",
     "edit": "編輯",
     "definitionLabel": "定義",
     "referencesTitle": "引用",

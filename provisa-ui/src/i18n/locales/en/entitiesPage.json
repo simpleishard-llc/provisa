@@ -43,6 +43,9 @@
       "most_complete": "The most complete value",
       "most_recent": "The value dated last"
     },
+    "fuzzyThresholdLabel": "Fuzzy-match threshold",
+    "fuzzyThresholdHelp": "Values at least this similar to another entity's value are also linked to it as scored candidates; they never merge. Blank: exact matching only.",
+    "fuzzyThresholdNone": "None",
     "edit": "Edit",
     "definitionLabel": "Definition",
     "referencesTitle": "References",

@@ -57,9 +57,22 @@ def _quote(*parts: str) -> str:
     return ".".join('"' + p.replace('"', '""') + '"' for p in parts)
 
 
+class FuzzyMatchUnavailable(RuntimeError):
+    """A fuzzy entity's refresh on an engine that computes no edit distance (REQ-2281 MATCHING):
+    refused by the entity's name, never narrowed to exact matching."""
+
+    def __init__(self, entity_name: str) -> None:
+        super().__init__(
+            f"entity {entity_name!r} declares fuzzy matching, and the engine computes no edit "
+            "distance: its Postgres needs the fuzzystrmatch extension"
+        )
+
+
 class EntityStore(Protocol):
     """Where a refresh writes the hub and the link tables."""
 
+    @property
+    def matches_fuzzy(self) -> bool: ...
     def ref(self, table: ServedTable) -> str: ...
     def stage_ref(self, entity_name: str) -> str: ...
     async def prepare(self) -> None: ...
@@ -96,6 +109,11 @@ class EngineStore(_Addressed):
 
         self._catalog = catalog
         self._auth = system_auth(f"entity refresh: {reason}")
+
+    @property
+    def matches_fuzzy(self) -> bool:
+        """Whether the engine scores fuzzy candidates (``EngineBackend.matches_fuzzy``)."""
+        return self._runtime.engine.backend.matches_fuzzy
 
     def _ref(self, address: Any) -> str:
         if self._catalog is None:
@@ -146,6 +164,9 @@ class BrokerStore(_Addressed):
 
         self._broker = broker
         self._auth = system_auth(f"entity refresh: {reason}")
+
+    #: An embedded DuckDB-file store is written by DuckDB, whose SQL holds ``levenshtein``.
+    matches_fuzzy = True
 
     @staticmethod
     def _ref(address: Any) -> str:
@@ -312,6 +333,8 @@ async def refresh_plan(
         for sql in hub_statements(entity, sorted(feeding), plan.exclusions, targets, now=now):
             await store.run(sql)
         # Fuzzy candidates are scored against the hub just refreshed, in every feeding domain.
+        if entity.fuzzy_threshold is not None and not store.matches_fuzzy:
+            raise FuzzyMatchUnavailable(name)
         for domain_id in sorted(feeding):
             for sql in candidate_statements(entity, plan.exclusions, targets, domain_id):
                 await store.run(sql)

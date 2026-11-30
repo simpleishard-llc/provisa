@@ -39,6 +39,10 @@ class MaskType(str, Enum):
     # REQ-1494: the column's declared kind of fake, computed in the engine through the faked
     # projection of its table (provisa.fakes.projection), never by substituting a reference.
     fake = "fake"
+    # REQ-2281 GOVERNANCE: a column holding values drawn from several columns (an entity link
+    # table's raw_value), each read through its own column's mask, chosen by the row's value of a
+    # sibling column (its source_ref). Derived at schema build; never declared on a column.
+    by_source = "by_source"
 
 
 # REQ-2142: the governed SQL's call for a regex mask, lowered per engine by the transpiler.
@@ -105,6 +109,10 @@ class MaskingRule:  # REQ-038, REQ-040, REQ-263
     fake_stable_version: int | None = None  # the portable definition version it is pinned to
     # what the fake computes from where it is measured (provisa.fakes.measured), bound at model build
     fake_measured: Any = None
+    # by_source fields (REQ-2281): the sibling column naming where a row's value came from, and
+    # the rule each such source's values are read through; a row from no listed source is as is.
+    source_column: str | None = None
+    by_source: tuple[tuple[str, "MaskingRule"], ...] = ()
 
 
 class MaskingValidationError(Exception):
@@ -232,6 +240,22 @@ def mask_expression(  # REQ-040, REQ-263, REQ-913
             "a fake is read through its table's faked projection, not substituted per reference"
         )
 
+    if rule.mask_type == MaskType.by_source:
+        # REQ-2281: the row's source, read beside ``column`` in the same relation.
+        assert rule.source_column is not None
+        assert rule.by_source
+        source = exp.column(rule.source_column, table=column.args.get("table"), quoted=True)
+        return exp.Case(
+            ifs=[
+                exp.If(
+                    this=exp.EQ(this=source.copy(), expression=exp.Literal.string(ref)),
+                    true=mask_expression(inner, column, data_type),
+                )
+                for ref, inner in rule.by_source
+            ],
+            default=column.copy(),
+        )
+
     raise MaskingValidationError(f"Unknown mask type: {rule.mask_type!r}")
 
 
@@ -338,6 +362,11 @@ def apply_mask_to_value(rule: MaskingRule, value, data_type: str):  # REQ-040, R
         # REQ-1494: every fake a reader receives is computed by the engine serving the read.
         raise MaskingValidationError(
             "a faked column is computed by the engine; a row outside a read cannot show its fake"
+        )
+    if rule.mask_type == MaskType.by_source:
+        # REQ-2281: which source's mask applies is the row's, which a lone value does not carry.
+        raise MaskingValidationError(
+            "a value masked by its source is masked in the read that carries its source"
         )
     raise MaskingValidationError(f"Unknown mask type: {rule.mask_type!r}")
 

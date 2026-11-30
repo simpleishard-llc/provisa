@@ -259,3 +259,49 @@ def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
             ("crm", "customers", "Bob@X.com"),
         ]
         assert {link.score for link in links} == {1.0}
+
+
+# -- REQ-2281 MATCHING: fuzzy matching needs the engine's edit distance -------------------------
+
+
+class _Backend:
+    def __init__(self, matches_fuzzy: bool) -> None:
+        self.matches_fuzzy = matches_fuzzy
+
+
+def test_a_fuzzy_entity_is_refused_by_name_on_an_engine_without_edit_distance(con):
+    from types import SimpleNamespace
+
+    from provisa.entities.runner import FuzzyMatchUnavailable
+
+    runtime = FakeRuntime(con)
+    runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=False))
+    fuzzy = EntityPlan(3, Entity(name="party", rules=("lowercase",), fuzzy_threshold=0.8),
+                       [CRM, BILLING], [])  # fmt: skip
+    book = ScanBook()
+    with pytest.raises(FuzzyMatchUnavailable, match="party.*fuzzystrmatch"):
+        _run(fuzzy, _engine_store(runtime), book, Signals())
+    assert book.status("party").state == "failed"
+    assert "fuzzystrmatch" in (book.status("party").error or "")
+
+
+def test_a_fuzzy_entity_is_scored_on_an_engine_with_edit_distance(con):
+    from types import SimpleNamespace
+
+    runtime = FakeRuntime(con)
+    runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=True))
+    fuzzy = EntityPlan(3, Entity(name="party", rules=("lowercase",), fuzzy_threshold=0.8),
+                       [CRM, BILLING], [])  # fmt: skip
+    book = ScanBook()
+    _run(fuzzy, _engine_store(runtime), book, Signals())
+    assert book.status("party").state == "built"
+
+
+def test_an_exact_entity_needs_no_edit_distance(con):
+    from types import SimpleNamespace
+
+    runtime = FakeRuntime(con)
+    runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=False))
+    book = ScanBook()
+    _run(_plan(), _engine_store(runtime), book, Signals())
+    assert book.status("party").state == "built"
