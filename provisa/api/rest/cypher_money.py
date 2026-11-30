@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: fc4381ac-d6e8-49f0-9f01-ea03bd54c17f
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Money in a Cypher over HTTP answer is its number (REQ-2171): a JSON surface writes a money
 column, and a money property of a returned node, as the number it is, typed by registered column
 metadata, never by the value."""
