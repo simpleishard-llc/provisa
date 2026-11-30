@@ -44,7 +44,10 @@ def _label_map() -> SimpleNamespace:
         table_id=7,
         physical_properties={"price": "price", "total": "total", "name": "name"},
     )
-    return SimpleNamespace(nodes={"Order": nm})
+    via = SimpleNamespace(table_name="order_items", number_attributes=frozenset({"amount"}))
+    return SimpleNamespace(
+        nodes={"Order": nm}, relationships={"PLACED": SimpleNamespace(via=via)}, aliases={}
+    )
 
 
 def _plan(shape: list[tuple[str, str]] | None) -> SimpleNamespace:
@@ -137,3 +140,19 @@ def test_flight_answers_a_money_value_as_the_string_of_its_digits(monkeypatch):
     assert table.column("price").to_pylist() == ["12.34"]
     node = json.loads(table.column("o").to_pylist()[0])
     assert node["properties"]["price"] == 12.34
+
+
+async def test_a_money_attribute_of_a_relationship_is_a_number_in_cypher_http():
+    # REQ-2171: a junction attribute declared a number is typed by its junction table, not the
+    # value (qty is not).
+    edge = {
+        "identity": "r1",
+        "type": "PLACED",
+        "junctionTable": "order_items",
+        "properties": {"amount": Decimal("9.99"), "qty": 3},
+        "startNode": {"id": "c1", "label": "Customer", "tableLabel": "Customer", "properties": {}},
+        "endNode": {"id": "1", "label": "Order", "tableLabel": "Order", "properties": {}},
+    }
+    result = QueryResult(rows=[(edge,)], column_names=["r"])
+    rows = await _http_rows(result, _plan(None), {"r": GraphVarKind.EDGE})
+    assert rows[0]["r"]["properties"] == {"amount": 9.99, "qty": 3}

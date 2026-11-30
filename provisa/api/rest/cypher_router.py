@@ -253,12 +253,18 @@ async def _execute_multi_call(
 
     combined = take_overrun(combined)
 
-    from provisa.api.rest.cypher_money import number_graph_values, number_properties
+    from provisa.api.rest.cypher_money import (
+        number_attributes,
+        number_graph_values,
+        number_properties,
+    )
 
     numbered = number_properties(label_map, ctx.number_columns)  # REQ-2171
+    numbered_edges = number_attributes(label_map)
     try:
         assembled = [
-            number_graph_values(r, numbered) for r in assemble_rows(combined, merged_graph_vars)
+            number_graph_values(r, numbered, numbered_edges)
+            for r in assemble_rows(combined, merged_graph_vars)
         ]
     except Exception as exc:
         return cypher_error(
@@ -496,14 +502,19 @@ def _serialize_rows(
     columns_of_none: list[str],
     *,
     numbered: dict[str, frozenset[str]],
+    numbered_edges: dict[str, frozenset[str]],
 ) -> tuple[list[str], list] | Response:
     """Assemble and serialize rows. Returns (columns, serializable_rows) or error Response;
     ``columns_of_none`` names the columns where there are no rows; ``numbered``, each node label's
-    number-declared properties (REQ-2171: written as numbers)."""
+    number-declared properties and ``numbered_edges`` each junction table's number-declared
+    attributes (REQ-2171: written as numbers)."""
     from provisa.api.rest.cypher_money import number_graph_values
 
     try:
-        assembled = [number_graph_values(r, numbered) for r in assemble_rows(rows, graph_vars)]
+        assembled = [
+            number_graph_values(r, numbered, numbered_edges)
+            for r in assemble_rows(rows, graph_vars)
+        ]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -1107,7 +1118,7 @@ async def _answered_rows(
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
-    from provisa.api.rest.cypher_money import money_rows, number_properties
+    from provisa.api.rest.cypher_money import money_rows, number_attributes, number_properties
 
     graph_vars, involved = planned.graph_vars, planned.involved
     label_map, temp = planned.label_map, planned.temp
@@ -1122,6 +1133,7 @@ async def _answered_rows(
         to_serializable,
         _answered_columns(_executed),
         numbered=number_properties(label_map, planned.number_columns),
+        numbered_edges=number_attributes(label_map),
     )
     if isinstance(_ser_result, Response):
         return _ser_result

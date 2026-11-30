@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """Money in a Cypher over HTTP answer is its number (REQ-2171): a JSON surface writes a money
-column, and a money property of a returned node, as the number it is, typed by registered column
+column, and a money property of a returned node or relationship, as the number it is, typed by registered column
 metadata, never by the value."""
 
 from __future__ import annotations
@@ -63,9 +63,26 @@ def number_properties(
     }
 
 
-def number_graph_values(value: Any, numbered: dict[str, frozenset[str]]) -> Any:  # REQ-2171
-    """``value`` with every Node's number-declared property written as its number, through
-    nested rows, lists, paths and an edge's end nodes."""
+def number_attributes(label_map: Any) -> dict[str, frozenset[str]]:  # REQ-2171
+    """Each junction table's relationship attributes declared a number (``JunctionMapping.
+    number_attributes``), by the table name an edge reads from (``Edge.junction_table``)."""
+    out: dict[str, frozenset[str]] = {}
+    for rms in (
+        *label_map.relationships.values(),
+        *(r for rs in label_map.aliases.values() for r in rs),
+    ):
+        if rms.via is not None:
+            out[rms.via.table_name] = (
+                out.get(rms.via.table_name, frozenset()) | rms.via.number_attributes
+            )
+    return out
+
+
+def number_graph_values(
+    value: Any, numbered: dict[str, frozenset[str]], numbered_edges: dict[str, frozenset[str]]
+) -> Any:  # REQ-2171
+    """``value`` with every Node's and Edge's number-declared property written as its number,
+    through nested rows, lists, paths and an edge's end nodes."""
     from provisa.executor.serialize import number_value
     from provisa.gql.assembler import Edge, Node, Path
 
@@ -76,15 +93,18 @@ def number_graph_values(value: Any, numbered: dict[str, frozenset[str]]) -> Any:
             value.properties[prop] = number_value(value.properties[prop], prop)
         return value
     if isinstance(value, Edge):
-        number_graph_values(value.start_node, numbered)
-        number_graph_values(value.end_node, numbered)
+        number_graph_values(value.start_node, numbered, numbered_edges)
+        number_graph_values(value.end_node, numbered, numbered_edges)
+        if value.junction_table is not None:
+            for prop in numbered_edges[value.junction_table].intersection(value.properties):
+                value.properties[prop] = number_value(value.properties[prop], prop)
         return value
     if isinstance(value, Path):
         for element in (*value.nodes, *value.edges):
-            number_graph_values(element, numbered)
+            number_graph_values(element, numbered, numbered_edges)
         return value
     if isinstance(value, dict):
-        return {k: number_graph_values(v, numbered) for k, v in value.items()}
+        return {k: number_graph_values(v, numbered, numbered_edges) for k, v in value.items()}
     if isinstance(value, list):
-        return [number_graph_values(v, numbered) for v in value]
+        return [number_graph_values(v, numbered, numbered_edges) for v in value]
     return value
