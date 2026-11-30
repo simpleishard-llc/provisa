@@ -68,7 +68,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tarfile
@@ -137,9 +136,13 @@ def _refuse_empty_replicas(demo: Path) -> None:
 
 
 def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """A port for one of the build's servers or stores, leased (tests/port_lease.py): below the
+    kernel's ephemeral range and never given twice. A port found by binding port 0 and closing it
+    is an ephemeral one, which the server's own outbound connections during its startup took
+    before it bound it (``[Errno 98] address already in use``)."""
+    from tests.port_lease import lease_ports
+
+    return lease_ports(1)[0]
 
 
 def _protocol_ports() -> dict[str, str]:

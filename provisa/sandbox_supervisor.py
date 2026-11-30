@@ -18,7 +18,9 @@ only (``PROVISA_SANDBOX_ORG``, sandbox_tier.require_this_tier), so a template's 
 never share a process (and its GIL) with a visitor's queries, and the org's DuckDB file is opened by
 that one process.
 
-- **Start.** On the first ``PUT /children/<org>``: the lowest free port of the range, the child
+- **Start.** On the first ``PUT /children/<org>``: the lowest free port of the range -- none a
+  child holds, a child being stopped included until its process has exited, and none another
+  process on the machine listens on (``sandbox.no_free_port`` when there is none) -- the child
   started there, and the call answered once the child's ``/live`` answers (its startup has run).
   Concurrent calls for one org wait on the same start: never two processes for one org.
 - **Stop.** ``DELETE /children/<org>``: on a sandbox's close or reap, before its folder and file are
@@ -62,6 +64,7 @@ import logging
 import os
 import secrets
 import shutil
+import socket
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -169,6 +172,9 @@ class Supervisor:
         #: The tier's telemetry folder: each child's own is a folder of it, named by its org.
         self._telemetry_root = telemetry_root
         self._children: dict[str, Child] = {}
+        #: The ports of children being stopped: their processes may still listen on them, so none
+        #: is given to another child until its process has exited.
+        self._releasing: set[int] = set()
         self._lock = asyncio.Lock()
         self._clock = clock
         #: When this supervisor started, the tier's start: wall-clock seconds.
@@ -210,13 +216,26 @@ class Supervisor:
                         "sandbox.at_capacity",
                         f"Every sandbox process is in use ({self._max}); try again shortly",
                     )
-                taken = {c.port for c in self._children.values()}
-                port = next(p for p in self._ports if p not in taken)
-                child = Child(org=org, port=port, used_at=self._clock())
+                child = Child(org=org, port=self._free_port(), used_at=self._clock())
                 self._children[org] = child
                 await self._spawn(child)
         await self._wait_ready(child)
         return child
+
+    def _free_port(self) -> int:
+        """The lowest port of the range no child of this supervisor holds -- a child being stopped
+        included, until its process has exited -- and nothing else on the machine listens on.
+        Caller holds the lock."""
+        taken = {c.port for c in self._children.values()} | self._releasing
+        for port in self._ports:
+            if port not in taken and _bindable(port):
+                return port
+        raise SupervisorError(
+            503,
+            "sandbox.no_free_port",
+            f"Every port of the sandbox processes' range {self._ports.start}-"
+            f"{self._ports.stop - 1} is in use; try again shortly",
+        )
 
     def note_use(self, org: str) -> None:
         """A request from outside the supervisor asked for ``org``'s child: a visitor's request
@@ -261,12 +280,17 @@ class Supervisor:
         """Stop ``org``'s child; whether it had one."""
         async with self._lock:
             child = self._children.pop(org, None)
-        if child is None:
-            return False
+            if child is None:
+                return False
+            self._releasing.add(child.port)
         child.stopping = True
-        await _terminate(child.process)
-        if child.monitor is not None:
-            await child.monitor
+        try:
+            await _terminate(child.process)
+            if child.monitor is not None:
+                await child.monitor
+        finally:
+            async with self._lock:
+                self._releasing.discard(child.port)
         log.warning("sandbox process for %s (port %d) stopped", org, child.port)
         return True
 
@@ -379,6 +403,21 @@ def _gave_up(child: Child) -> SupervisorError:
         f"The sandbox process for {child.org!r} was stopped before it was ready: its sandbox was "
         "closed or reaped meanwhile",
     )
+
+
+def _bindable(port: int) -> bool:
+    """Whether a child could bind ``port`` now: as uvicorn binds (``SO_REUSEADDR``, so a closed
+    connection's TIME_WAIT does not hold it), on every address and on the loopback. On Linux the
+    first fails for a listener on any address; on macOS a listener on the loopback is seen only
+    by the second."""
+    for host in ("", "127.0.0.1"):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((host, port))
+            except OSError:
+                return False
+    return True
 
 
 async def _terminate(process: asyncio.subprocess.Process | None) -> None:

@@ -498,10 +498,11 @@ def _read(path: Path) -> str | None:
 
 
 def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staged = path.with_name(f".{path.name}.writing")
-    staged.write_text(text + "\n")
-    staged.replace(path)
+    """A marker the node's sync reads, written by any of the tier's processes at once (REQ-2006):
+    each write is staged under its writer's own name and renamed over the marker atomically."""
+    from provisa.core.replaced_file import replace_with
+
+    replace_with(path, (text + "\n").encode())
 
 
 def pulled_version(name: str) -> str | None:

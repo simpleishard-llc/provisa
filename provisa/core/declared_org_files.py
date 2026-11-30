@@ -42,6 +42,7 @@ def adopt_declared_org_files(org_id: str, directory: Path) -> list[str]:
     """Copy each org file ``directory`` declares into ``org_id``'s folder under files/, unless the
     same bytes are there already; the paths written, relative to files/."""
     from provisa.core import org_files
+    from provisa.core.replaced_file import replace_with
 
     source_root = directory / ORG_FILES_DIRECTORY
     target_root = org_files.folder(org_id) / "files"
@@ -52,9 +53,6 @@ def adopt_declared_org_files(org_id: str, directory: Path) -> list[str]:
         data = path.read_bytes()
         if target.is_file() and target.read_bytes() == data:
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staged = target.with_name(f".{target.name}.writing")
-        staged.write_bytes(data)
-        staged.replace(target)
+        replace_with(target, data)
         written.append(rel.as_posix())
     return written
