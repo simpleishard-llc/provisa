@@ -531,6 +531,33 @@ def _guarded(expression: exp.Expr, test: exp.Expr) -> bool:
     return len(tests) == 1 and tests[0].this == test
 
 
+def _filtered(elements: exp.Expr) -> bool:
+    """Whether ``elements`` is _duckdb_joined's filter of the elements that are not NULL."""
+    if not isinstance(elements, exp.ArrayFilter):
+        return False
+    kept = elements.expression
+    return (
+        isinstance(kept, exp.Lambda)
+        and [e.name for e in kept.expressions] == ["_e"]
+        and kept.this == exp.Not(this=exp.Is(this=exp.to_identifier("_e"), expression=exp.null()))
+    )
+
+
+def _duckdb_joined(self: DuckDB.Generator, expression: exp.ArrayToString) -> str:
+    """array_to_string of the elements that are not NULL: of an array of NULLs only, the empty
+    text, as PostgreSQL joins none (REQ-2236), where DuckDB's answers NULL. With a text for NULL
+    elements, sqlglot's form."""
+    if expression.args.get("null") is not None or expression.args.get("null_is_empty"):
+        return self.arraytostring_sql(expression)
+    elements = self.sql(expression.this)
+    if _filtered(expression.this):  # this form read and written again
+        return self.func("ARRAY_TO_STRING", expression.this, expression.expression)
+    return (
+        f"ARRAY_TO_STRING(LIST_FILTER({elements}, LAMBDA _e : _e IS NOT NULL), "
+        f"{self.sql(expression.expression)})"
+    )
+
+
 def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.ArrayToString) -> str:
     """array_to_string is strict in its separator: a NULL one answers NULL (REQ-2236), where
     DuckDB's joins the elements with nothing. A constant text separator is written as it is."""
@@ -542,21 +569,52 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
         or _guarded(expression, exp.Is(this=separator.copy(), expression=exp.null()))
         or (isinstance(constant, exp.Literal) and constant.is_string)
     ):
-        return self.arraytostring_sql(expression)
+        return _duckdb_joined(self, expression)
     return (
         f"CASE WHEN {self.sql(separator)} IS NULL THEN NULL "
-        f"ELSE {self.arraytostring_sql(expression)} END"
+        f"ELSE {_duckdb_joined(self, expression)} END"
     )
 
 
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
 
 
+def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
+    """regexp_count as the length of DuckDB's REGEXP_EXTRACT_ALL, which finds an empty match as
+    PostgreSQL does: regexp_count('abc', '') is 4, where sqlglot's form answers 0 of the empty
+    pattern (REQ-2236). From a start past the text's end and the place after it, 0: PostgreSQL
+    searches no further, where DuckDB's substring there is the empty text an empty match finds.
+    A literal text of flags is read through its cast, as sqlglot embeds a literal's (i, m, s)."""
+    this = expression.this
+    start = expression.args.get("position")
+    if start is not None:
+        this = exp.Substring(this=this, start=start)
+    pattern = expression.expression
+    flags = expression.args.get("parameters")
+    literal = flags.this if isinstance(flags, exp.Cast) else flags
+    embedded = self._validate_regexp_flags(literal, supported_flags="ims")
+    if embedded:
+        pattern = exp.Concat(expressions=[exp.Literal.string(f"(?{embedded})"), pattern])
+    found = exp.ArraySize(
+        this=exp.Anonymous(this="REGEXP_EXTRACT_ALL", expressions=[this, pattern])
+    )
+    constant = start.this if isinstance(start, exp.Cast) else start
+    if start is None or (
+        isinstance(constant, exp.Literal) and constant.is_int and int(constant.this) <= 1
+    ):
+        return self.sql(found)  # a start of 1 is never past the place after the text's end
+    characters = exp.Anonymous(this="LENGTH", expressions=[expression.this.copy()])
+    past = exp.GT(
+        this=start.copy(), expression=exp.Add(this=characters, expression=exp.Literal.number(1))
+    )
+    return self.sql(exp.case().when(past, exp.Literal.number(0)).else_(found))
+
+
 def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
     """regexp_count from a start: below 1 is PostgreSQL's 22023 (regexp.c), where DuckDB's
     substring reads it as counted from the end (REQ-2236). A constant start of 1 or more is
     written as it is."""
-    written = self.regexpcount_sql(expression)
+    written = _duckdb_regexp_matches(self, expression)
     start = expression.args.get("position")
     constant = start.this if isinstance(start, exp.Cast) else start
     if (
