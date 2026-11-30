@@ -166,7 +166,9 @@ def test_an_answer_holding_a_number_json_cannot_carry_is_400_naming_it():
     from provisa.api.rest.cypher_router import _serialize_rows
 
     rows = [{"v": 1.5}, {"v": math.inf}]
-    refused = _serialize_rows(rows, {}, lambda r, _graph_vars: r, lambda r: r, ["v"], numbered={})
+    refused = _serialize_rows(
+        rows, {}, lambda r, _graph_vars: r, lambda r: r, ["v"], numbered={}, numbered_edges={}
+    )
 
     assert not isinstance(refused, tuple) and refused.status_code == 400
     assert json.loads(bytes(refused.body)) == {
@@ -410,6 +412,12 @@ def test_an_answer_of_no_rows_names_its_columns():
 
     result = QueryResult(rows=[], column_names=["empty", "__cut"])
     answered = _serialize_rows(
-        [], {}, lambda r, _graph_vars: r, lambda r: r, _answered_columns(result), numbered={}
+        [],
+        {},
+        lambda r, _graph_vars: r,
+        lambda r: r,
+        _answered_columns(result),
+        numbered={},
+        numbered_edges={},
     )
     assert answered == (["empty"], [])
