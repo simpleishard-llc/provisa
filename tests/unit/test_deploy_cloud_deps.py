@@ -340,7 +340,8 @@ def test_every_arm_that_pushes_code_installs_the_set_before_its_restart():
 def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
     body = _function("deploy_sandbox_vm")
     assert '[ -f "$STAGE/api.tgz" ] && { push_api; push_plugins; push_deps; }' in body
-    assert body.index("push_deps") < body.index("reset_sandbox_state") < body.index("restart")
+    # The restart step itself, not push_unit_restart (which runs before the pushes).
+    assert body.index("push_deps") < body.index("reset_sandbox_state") < body.index("\n  restart\n")
 
 
 def _run_push_deps(

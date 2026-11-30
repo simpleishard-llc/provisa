@@ -31,6 +31,11 @@
 #   scripts/deploy-cloud.sh reset  # accounts/orgs -> none, demo data re-seeded
 #   scripts/deploy-cloud.sh patch  # the same steps as all
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
+#   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
+#
+# Run it bare, never under an outer heavy.sh: each local build step takes the machine-wide slot
+# around its own build command and gives it back (in_slot), and the pushes, the restart and the
+# remote verification run outside it. The demo walk alone once held the slot for 80+ minutes.
 #
 # Every arm that pushes first ensures the observability and demo overlays are installed on the
 # node — the ops reports over the OTLP parquet store (traces, queries, metrics, logs) are empty
@@ -65,9 +70,19 @@ trap 'release_awake; rm -rf "$STAGE"' EXIT
 
 TARGET="${1:-}"
 case "$TARGET" in
-  ui|api|cfg|all|reset|patch|sandbox-reset) ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox-reset}" >&2; exit 2 ;;
+  ui|api|cfg|all|reset|patch|sandbox-reset|verify-demos) ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox-reset|verify-demos}" >&2; exit 2 ;;
 esac
+
+# Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
+# commit on this machine shares, and gives the slot back when the command returns. Only the build
+# steps take it: the pushes, the restart and the remote verification wait on the cloud, not on
+# this machine, and holding the slot through them blocked every other job.
+in_slot() {
+  local heavy="$HOME/.provisa-agent/heavy.sh"
+  [ -x "$heavy" ] || { echo "$heavy not found: the local build steps run in its machine-wide slot" >&2; exit 1; }
+  "$heavy" "$@"
+}
 
 build_ui() {
   local base
@@ -83,7 +98,7 @@ build_ui() {
     echo "The UI builds on Node $want (.nvmrc); node on PATH is $(node --version). nvm install ${want#v}" >&2
     exit 1
   fi
-  (cd "$REPO/provisa-ui" && VITE_ORG_BASE_DOMAIN="$base" npm run build)
+  (cd "$REPO/provisa-ui" && VITE_ORG_BASE_DOMAIN="$base" in_slot npm run build)
   # index.html carries the hashed bundle names, so it ships with the assets it references.
   # auth-relay.html is the second HTML entry (REQ-1348) and does the same for the relay bundle;
   # left behind, the control plane answers an org subdomain's token request with a stale page or
@@ -122,7 +137,7 @@ build_api() {
   local platform arch wheel
   for platform in linux/amd64 linux/arm64; do
     arch=x86_64; [ "$platform" = linux/arm64 ] && arch=aarch64
-    docker build --quiet --platform "$platform" --target provisa-wheel \
+    in_slot docker build --quiet --platform "$platform" --target provisa-wheel \
       --output "type=local,dest=$STAGE/encoders/$arch" "$REPO" >/dev/null
     wheel="$(ls "$STAGE/encoders/$arch"/provisa-*-manylinux_2_28_"$arch".whl)"
     unzip -q -o "$wheel" 'provisa/_encoders*.so' -d "$STAGE/encoders/$arch/tree"
@@ -172,7 +187,7 @@ DEMO_DATA="demo/files/pet_store.sqlite demo/files/inquiries.sqlite"
 build_cfg() {
   echo "== packaging configs"
   # shellcheck disable=SC2086  # CONFIG_FILES and DEMO_DATA are lists of paths, one argument each
-  tar czf "$STAGE/cfg.tgz" -C "$REPO/config" $CONFIG_FILES pgbouncer -C "$REPO" $DEMO_DATA
+  in_slot tar czf "$STAGE/cfg.tgz" -C "$REPO/config" $CONFIG_FILES pgbouncer -C "$REPO" $DEMO_DATA
 }
 
 push_cfg() {
@@ -223,7 +238,8 @@ DEPS_RECREATE=""
 
 build_deps() {
   echo "== staging the release's python dependency set"
-  DEPS_WANT="$(python3 "$REPO/scripts/deploy_deps.py" stage "$REPO" "$STAGE/deps")"
+  # The checkout's venv interpreter, as verify_sandbox_demos runs: heavy.sh refuses a bare python3.
+  DEPS_WANT="$(in_slot "$REPO/.venv/bin/python" "$REPO/scripts/deploy_deps.py" stage "$REPO" "$STAGE/deps")"
   tar czf "$STAGE/deps.tgz" -C "$STAGE/deps" .
 }
 
@@ -1077,10 +1093,11 @@ deploy_sandbox_vm() {
 }
 
 # Before any arm's first ssh: the coordinator always, and the sandbox VM for the arms that deploy
-# to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox-reset), woken and held until exit.
+# to it (deploy_sandbox_vm: api, cfg, all, patch, sandbox-reset) or walks its demos (verify-demos),
+# woken and held until exit.
 case "$TARGET" in
   ui | reset) wake_and_hold "$NODE" ;;
-  api | cfg | all | patch | sandbox-reset)
+  api | cfg | all | patch | sandbox-reset | verify-demos)
     if sandbox_on_own_vm; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi ;;
 esac
 
@@ -1109,5 +1126,11 @@ case "$TARGET" in
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
     { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+  verify-demos)
+    # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
+    # walks them (verify_sandbox_demos), each failed demo named.
+    verify_sandbox_demos
+    echo "== verified every published demo"
+    exit 0 ;;
 esac
 echo "== deployed $TARGET"

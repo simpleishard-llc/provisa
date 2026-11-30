@@ -43,14 +43,25 @@ def _calls(body: str) -> set[str]:
 
 
 def test_the_dispatch_has_the_arms_the_usage_names():
-    assert set(_arms()) == {"ui", "api", "cfg", "all", "sandbox-reset", "reset", "patch"}
+    assert set(_arms()) == {
+        "ui",
+        "api",
+        "cfg",
+        "all",
+        "sandbox-reset",
+        "reset",
+        "patch",
+        "verify-demos",
+    }
 
 
 def test_reset_wipes_accounts_and_orgs():
     assert "reset_state" in _calls(_arms()["reset"])
 
 
-@pytest.mark.parametrize("arm", ["ui", "api", "cfg", "all", "patch", "sandbox-reset"])
+@pytest.mark.parametrize(
+    "arm", ["ui", "api", "cfg", "all", "patch", "sandbox-reset", "verify-demos"]
+)
 def test_no_other_arm_wipes_them(arm):
     calls = _calls(_arms()[arm])
     assert "reset_state" not in calls
