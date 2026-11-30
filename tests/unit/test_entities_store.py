@@ -236,11 +236,18 @@ async def test_a_build_reads_each_entity_with_its_sources_rules_and_active_exclu
         gone = await store.exclude(conn, "party", "k2", reason="wrong", by="s")
         await store.reverse_exclusion(conn, gone, reason="right after all", by="s")
         assert kept != gone
-        [plan] = await load_plans(conn, lambda c: f"pg.{c['schema_name']}.{c['table_name']}")
+
+        async def _ref(c: dict) -> str:
+            return f"pg.{c['schema_name']}.{c['table_name']}"
+
+        [plan] = await load_plans(conn, _ref)
     assert plan.entity.name == "party"
     assert plan.entity.rules == ("lowercase",)
     assert plan.sources == [
         SourceColumn("crm", "customers", "pg.public.customers", "email", ("trim",))
+    ]
+    assert [(t.table_id, t.source_id, t.schema_name) for t in plan.tagged] == [
+        (table_id, "pg", "public")
     ]
     assert plan.exclusions == [Exclusion(hub_key="k1")]
     assert plan.domains == {"crm"}

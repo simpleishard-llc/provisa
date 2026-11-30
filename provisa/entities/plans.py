@@ -16,7 +16,7 @@ that reads its table on the serving engine), and its active exclusions."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -29,17 +29,47 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class TaggedColumn:
+    """A column tagged with an entity: its registered table (id, source and schema, what its
+    change signal and its generated relationship name) and the column as a build reads it."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    column: SourceColumn
+
+    @property
+    def domain_id(self) -> str:
+        return self.column.domain_id
+
+    @property
+    def table_name(self) -> str:
+        return self.column.table_name
+
+    @property
+    def column_name(self) -> str:
+        return self.column.column_name
+
+
+@dataclass(frozen=True)
 class EntityPlan:
+    term_id: int
     entity: Entity
-    sources: list[SourceColumn]
+    tagged: list[TaggedColumn]
     exclusions: list[Exclusion]
 
     @property
+    def sources(self) -> list[SourceColumn]:
+        return [t.column for t in self.tagged]
+
+    @property
     def domains(self) -> set[str]:
-        return {s.domain_id for s in self.sources}
+        return {t.column.domain_id for t in self.tagged}
 
 
-async def load_plans(conn: "Connection", table_ref: Callable[[dict], str]) -> list[EntityPlan]:
+async def load_plans(
+    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+) -> list[EntityPlan]:
     """Every entity in service, as a build reads it. ``table_ref(column_row)`` is the SQL
     reference that reads the row's table on the serving engine (its source, schema and table)."""
     rules = await store.column_rules(conn)
@@ -47,13 +77,18 @@ async def load_plans(conn: "Connection", table_ref: Callable[[dict], str]) -> li
     plans: list[EntityPlan] = []
     for row in await store.list_entities(conn):
         name = row["name"]
-        sources = [
-            SourceColumn(
-                domain_id=c["domain_id"],
-                table_name=c["table_name"],
-                table_ref=table_ref(c),
-                column_name=c["column_name"],
-                column_rules=tuple(rules.get((c["table_name"], c["column_name"]), [])),
+        tagged = [
+            TaggedColumn(
+                table_id=c["table_id"],
+                source_id=c["source_id"],
+                schema_name=c["schema_name"],
+                column=SourceColumn(
+                    domain_id=c["domain_id"],
+                    table_name=c["table_name"],
+                    table_ref=await table_ref(c),
+                    column_name=c["column_name"],
+                    column_rules=tuple(rules.get((c["table_name"], c["column_name"]), [])),
+                ),
             )
             for c in columns
             if c["entity"] == name
@@ -68,5 +103,7 @@ async def load_plans(conn: "Connection", table_ref: Callable[[dict], str]) -> li
             )
             for e in await store.active_exclusions(conn, name)
         ]
-        plans.append(EntityPlan(await store.entity_for_build(conn, name), sources, exclusions))
+        plans.append(
+            EntityPlan(row["term_id"], await store.entity_for_build(conn, name), tagged, exclusions)
+        )
     return plans

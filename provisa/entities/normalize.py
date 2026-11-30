@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-import sqlglot
 
 #: Formatting rules: what a column may add.
 FORMATTING_RULES: frozenset[str] = frozenset(
@@ -115,4 +114,7 @@ def normalize_sql(expr: str, rules: Iterable[str], *, dialect: str = "postgres")
     out = f"NULLIF({out}, '')"
     if dialect == "postgres":
         return out
-    return sqlglot.transpile(out, read="postgres", write=dialect)[0]
+    from provisa.transpiler.transpile import transpile
+
+    # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
+    return transpile(out, dialect, generated=False)

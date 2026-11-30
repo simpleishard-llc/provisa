@@ -226,3 +226,11 @@ def test_a_column_adds_formatting_rules(con):
     )
     _refresh(con, at="2026-11-30 10:00:00", sources=[stripped])
     assert {h[1] for h in _hub(con)} == {"bobxcom", "bobxxcom"}
+
+
+def test_every_statement_reaches_trino_through_provisas_transpiler():
+    # REQ-2281: the plan is written once in PostgreSQL form; Trino's regexp_replace takes no 'g'.
+    entity = Entity(name="party", rules=("collapse_whitespace", "lowercase"))
+    sql = refresh_statements(entity, [CRM], [], TARGETS, now="2026-11-30 10:00:00", dialect="trino")
+    assert all("'g'" not in s for s in sql)
+    assert any("REGEXP_REPLACE" in s.upper() for s in sql)

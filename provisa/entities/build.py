@@ -38,8 +38,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-import sqlglot
-
 from provisa.entities.model import Entity
 from provisa.entities.normalize import effective_rules, normalize_sql
 
@@ -268,7 +266,10 @@ def hub_statements(
 def _transpile(sql: str, dialect: str) -> str:
     if dialect == "postgres":
         return sql
-    return sqlglot.transpile(sql, read="postgres", write=dialect)[0]
+    from provisa.transpiler.transpile import transpile
+
+    # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
+    return transpile(sql, dialect, generated=False)
 
 
 def refresh_statements(

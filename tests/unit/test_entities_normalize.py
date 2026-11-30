@@ -87,3 +87,11 @@ def test_a_column_may_not_declare_a_meaning_rule():
 
 def test_every_rule_is_known():
     assert MEANING_RULES <= RULES
+
+
+def test_rules_reach_trino_through_provisas_transpiler():
+    # REQ-2281: one expression on every engine. PostgreSQL's 'g' flag is not Trino's (its
+    # regexp_replace replaces every match already); a raw sqlglot transpile leaves it in.
+    sql = normalize_sql('"v"', ("collapse_whitespace", "strip_punctuation"), dialect="trino")
+    assert "'g'" not in sql
+    assert "REGEXP_REPLACE" in sql.upper()

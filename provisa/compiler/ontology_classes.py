@@ -59,6 +59,11 @@ DEFINITION_TABLES: tuple[str, ...] = (
 Served = Callable[[int], "frozenset[str] | None"]
 
 
+#: A Class table's id lies above it (REQ-2281: an entity's hub and link tables, also of no registered
+#: table, lie at or below it).
+CLASS_TABLE_ID_FLOOR = -(1 << 40)
+
+
 def class_table_id(term_id: int) -> int:
     """A Class table's id: never a registered table's, which are positive."""
     return -term_id
@@ -73,7 +78,7 @@ def class_view_key(row: dict[str, Any]) -> str:
 
 def is_class_table_id(table_id: int) -> bool:
     """Whether ``table_id`` is a Class table's (:func:`class_table_id`)."""
-    return table_id < 0
+    return CLASS_TABLE_ID_FLOOR < table_id < 0
 
 
 def _relation(table: dict) -> str:

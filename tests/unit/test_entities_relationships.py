@@ -12,35 +12,39 @@ registered relationship already joins the same tables on the same columns."""
 
 from __future__ import annotations
 
-from provisa.core.models import Relationship
 from provisa.entities.build import LINK_COLUMNS, SourceColumn
+from provisa.entities.plans import TaggedColumn
 from provisa.entities.relationships import generated_relationships
 
-CRM = SourceColumn("crm", "customers", '"customers"', "email")
-BILLING = SourceColumn("billing", "accounts", '"accounts"', "email")
+CRM = TaggedColumn(7, "pg", "public", SourceColumn("crm", "customers", '"customers"', "email"))
+BILLING = TaggedColumn(
+    9, "pg", "public", SourceColumn("billing", "accounts", '"accounts"', "email")
+)
+HUB = -100
+LINKS = {"crm": -201, "billing": -202}
 
 
 def _gen(registered=()):
     return generated_relationships(
         "party",
         [CRM, BILLING],
-        hub_table="party",
-        link_table=lambda d: f"entity_links_{d}",
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
         registered=list(registered),
     )
 
 
 def test_each_tagged_column_generates_one_relationship_through_its_domains_links():
     rels = {r.source_table_id: r for r in _gen()}
-    assert set(rels) == {"customers", "accounts"}
-    crm = rels["customers"]
+    assert set(rels) == {7, 9}
+    crm = rels[7]
     assert crm.generated is True
-    assert (crm.target_table_id, crm.target_column) == ("party", "hub_key")
-    assert crm.via_table == "entity_links_crm"
+    assert (crm.source_column, crm.target_table_id, crm.target_column) == ("email", HUB, "hub_key")
+    assert crm.via_table_id == LINKS["crm"]
     assert (crm.via_source_column, crm.via_target_column) == ("raw_value", "hub_key")
     # The junction reads only its own column's links.
     assert (crm.via_type_column, crm.via_type_value) == ("source_ref", "customers.email")
-    assert rels["accounts"].via_table == "entity_links_billing"
+    assert rels[9].via_table_id == LINKS["billing"]
 
 
 def test_the_score_is_a_property_of_the_edge():
@@ -51,35 +55,49 @@ def test_the_score_is_a_property_of_the_edge():
 def test_a_registered_relationship_on_the_same_columns_suppresses_the_generated_one():
     registered = {
         "id": "r1",
-        "source_table_id": "party",
+        "source_table_id": HUB,
         "source_column": "hub_key",
-        "target_table_id": "customers",
+        "target_table_id": 7,
         "target_column": "email",
     }
-    assert {r.source_table_id for r in _gen([registered])} == {"accounts"}
+    assert {r.source_table_id for r in _gen([registered])} == {9}
 
 
 def test_a_registered_relationship_on_other_columns_does_not():
     registered = {
         "id": "r1",
-        "source_table_id": "customers",
+        "source_table_id": 7,
         "source_column": "id",
-        "target_table_id": "party",
+        "target_table_id": HUB,
         "target_column": "hub_key",
     }
-    assert {r.source_table_id for r in _gen([registered])} == {"customers", "accounts"}
+    assert {r.source_table_id for r in _gen([registered])} == {7, 9}
 
 
-def test_a_generated_relationship_is_an_ordinary_relationship_marked_generated():
-    rel = Relationship.model_validate(_gen()[0].as_config())
-    assert rel.generated is True
-    assert rel.via_table.startswith("entity_links_")
+def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads():
+    row = _gen()[0].as_row(
+        target_table_name="party", via_table_name="entity_links", naming_rules=[]
+    )
+    assert row["generated"] is True
+    assert row["id"] == "entity:party:customers.email"
+    assert (row["source_table_id"], row["target_table_id"], row["via_table_id"]) == (
+        7,
+        HUB,
+        LINKS["crm"],
+    )
+    assert row["cardinality"] == "many-to-one"
+    # Served under the entity's type: IS_PARTY.
+    assert row["cypher_type"] == "IS_PARTY"
+    assert row["computed_cypher_alias"] is None
+    assert row["graphql_alias"] == row["graphql_field"]
+    assert row["target_table_name"] == "party"
+    assert row["via_table_name"] == "entity_links"
 
 
 def test_an_untagged_column_generates_nothing():
     assert (
         generated_relationships(
-            "party", [], hub_table="party", link_table=lambda d: d, registered=[]
+            "party", [], hub_table_id=HUB, link_table_id=LINKS.__getitem__, registered=[]
         )
         == []
     )
