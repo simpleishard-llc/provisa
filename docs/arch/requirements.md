@@ -28429,3 +28429,15 @@ Maintainer 2026-11-29, on the Resend modal: every modal's action buttons carry k
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2370 · Entity Resolution {#REQ-2370}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-01. The entities have a graph view like the ontology graph, with the same graph component, layout in a worker, node caps, filter and Open as Cypher or SPARQL. It has two levels. The model level draws each entity as a node and each entity relationship type ([REQ-2281](#REQ-2281)) as an edge, with its direction and flags, and the domains and tables that feed each entity, each with its count of hub rows and edges. The instance level starts from one hub row (chosen from the Entities page, a reference, or a search by value through the entity's normalization) and expands its neighbors on request by relationship type and depth, and its references by domain, so a hierarchy such as an LEI ownership tree is walked a level at a time and never drawn whole. Every node and edge drawn is one the viewer can read, as the same query through any front door; a domain the viewer cannot read shows as a count. A node opens its entity or hub row panel, and an edge shows its type, score, origin and the source row that states it.
+
+**Code:** —
+
+**Tests:** —
