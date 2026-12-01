@@ -68,7 +68,7 @@ class TestREQ977LocalFirstResolution:
         i_script = content.index('"${SCRIPT_DIR}/${filename}"')
         i_downloads = content.index('"${HOME}/Downloads/${filename}"')
         i_volumes = content.index('"/Volumes/"*"/${filename}"')
-        i_github = content.index("releases/download")
+        i_github = content.index("download_release_asset simpleishard-llc/provisa", i_volumes)
         assert i_adjacent < i_script < i_downloads < i_volumes < i_github, (
             "add-on resolution must be local-first, GitHub release last"
         )
