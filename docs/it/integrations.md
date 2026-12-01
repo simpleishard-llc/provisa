@@ -14,11 +14,11 @@
 
 ---
 
-## pgwire — Driver PostgreSQL nativo {: #pgwire-native-postgresql-driver }
+## pgwire: Driver PostgreSQL nativo {: #pgwire-native-postgresql-driver }
 
 Provisa implementa il protocollo di rete di PostgreSQL (versione protocollo 3.0). Qualsiasi client che parla PostgreSQL si connette senza un driver personalizzato.
 
-Abilitalo impostando `PROVISA_PGWIRE_PORT` (ad esempio `5433`) prima di avviare Provisa. Disabilitato se non impostato o `0`.
+Abilitalo impostando `PROVISA_PGWIRE_PORT` (ad esempio `5433`) prima di avviare Provisa. È disabilitato se non impostato o `0`.
 
 ### Perché pgwire invece di JDBC? {: #why-pgwire-instead-of-jdbc }
 
@@ -63,7 +63,7 @@ La tabella completa interfaccia × metodo si trova nel [Modello di sicurezza](se
 ### Limitazioni {: #limitations }
 
 - Solo SQL. GraphQL e Cypher non sono accettati tramite pgwire.
-- Non di sola lettura. Le righe delle tabelle registrate vengono scritte con `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` e `COPY ... FROM STDIN`, ciascuna ammessa dal diritto `write` del ruolo, dalle sue concessioni di colonna e dal suo filtro di righe; vedere [Scritture di dati](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
+- Non di sola lettura. Le righe delle tabelle registrate vengono scritte con `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` e `COPY ... FROM STDIN`, ciascuna ammessa dal diritto `write` del ruolo, dalle sue restrizioni di scrittura e dal suo filtro di righe; vedere [Scritture di dati](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
 - Nessuna definizione: `CREATE`, `ALTER` e `DROP` vengono rifiutati con SQLSTATE 0A000, tranne la tabella temporanea propria di una sessione; vedere [Definizioni](pgwire.md#definitions-create-alter-drop). `COPY ... TO STDOUT` esporta in `text`, `csv` e `binary`; `COPY ... FROM STDIN` legge `text` e `csv`.
 - Le query a `information_schema` e `pg_catalog` vengono intercettate e risolte da uno shim di catalogo DuckDB, quindi gli strumenti di individuazione dello schema funzionano correttamente.
 
@@ -73,9 +73,9 @@ La tabella completa interfaccia × metodo si trova nel [Modello di sicurezza](se
 
 Il driver JDBC di Provisa usa Arrow Flight come trasporto sottostante. È il percorso consigliato per gli strumenti di BI con una procedura guidata di connessione JDBC.
 
-Le query passano per Arrow Flight ogni volta che la porta Flight risponde all'apertura della connessione, e i risultati arrivano un batch alla volta con i loro tipi di colonna. Come porta Flight si assume quella accanto alla porta HTTP (8815 accanto a 8001); impostate la proprietà `flight_port` quando non è così. Se la porta Flight non è raggiungibile alla connessione, la connessione usa l'API HTTP per le sue query e lo registra a livello INFO. Una volta che una connessione è su Flight, un errore del server — una credenziale rifiutata, un ruolo che l'utente non detiene, un'istruzione fallita — viene sollevato al chiamante con il messaggio del server; non viene ritentato via HTTP.
+Le query passano per Arrow Flight ogni volta che la porta Flight risponde all'apertura della connessione, e i risultati arrivano un batch alla volta con i loro tipi di colonna. Come porta Flight si assume quella accanto alla porta HTTP (8815 accanto a 8001); impostate la proprietà `flight_port` quando non è così. Se la porta Flight non è raggiungibile alla connessione, la connessione usa l'API HTTP per le sue query e lo registra a livello INFO. Una volta che una connessione è su Flight, un errore del server, come una credenziale rifiutata, un ruolo che l'utente non detiene o un'istruzione fallita, viene sollevato al chiamante con il messaggio del server; non viene ritentato via HTTP.
 
-La navigazione dello schema (`getTables`, `getColumns`, chiavi primarie ed esterne) viene letta dalla stessa porta Flight, con la credenziale di accesso: il driver elenca il catalogo del ruolo con cui agisce, quindi una tabella o colonna non concessa a quel ruolo non compare. Non viene elencata nemmeno una chiave che fa riferimento a una tabella o colonna non concessa al ruolo. Su una connessione la cui porta Flight non era raggiungibile alla connessione, il driver legge lo stesso catalogo via HTTP (`GET /data/catalog`): il server costruisce entrambi gli elenchi con un'unica funzione, quindi tabelle, nomi di colonna, tipi e chiavi non dipendono dalla porta che ha risposto.
+La navigazione dello schema (`getTables`, `getColumns`, chiavi primarie ed esterne) viene letta dalla stessa porta Flight, con la credenziale di accesso. Il driver elenca il catalogo del ruolo con cui agisce, quindi una tabella o colonna non concessa a quel ruolo non compare. Non viene elencata nemmeno una chiave che fa riferimento a una tabella o colonna non concessa al ruolo. Su una connessione la cui porta Flight non era raggiungibile alla connessione, il driver legge lo stesso catalogo via HTTP (`GET /data/catalog`). Il server costruisce entrambi gli elenchi con un'unica funzione, quindi tabelle, nomi di colonna, tipi e chiavi non dipendono dalla porta che ha risposto.
 
 ### Connessione {: #connection }
 
@@ -105,7 +105,7 @@ L'autenticazione usa le proprietà JDBC standard `user` / `password`. Il driver 
 3. URL: `jdbc:provisa://localhost:8815`
 4. Inserisci nome utente e password nella scheda Autenticazione
 
-**Power BI** — usa il gateway ODBC con il ponte Provisa JDBC-ODBC (incluso nel programma di installazione).
+**Power BI.** Usa il gateway ODBC con il ponte Provisa JDBC-ODBC (incluso nel programma di installazione).
 
 ---
 
@@ -208,7 +208,7 @@ spark = SparkSession.builder \
 
 ## Protobuf gRPC (porta 50051) {: #protobuf-grpc-port-50051 }
 
-Percorso da servizio a servizio. Provisa genera un `.proto` per ruolo e lo rigenera ogni volta che il modello o il ruolo cambia, e ogni ruolo vede solo le tabelle e le colonne a cui ha accesso. Il servizio ha una RPC per ogni tabella alla radice dello schema del ruolo; le tabelle correlate si raggiungono attraverso le loro relazioni, come in GraphQL.
+Questo è il percorso da servizio a servizio. Provisa genera un `.proto` per ruolo e lo rigenera ogni volta che il modello o il ruolo cambia, e ogni ruolo vede solo le tabelle e le colonne a cui ha accesso. Il servizio ha una RPC per ogni tabella alla radice dello schema del ruolo; le tabelle correlate si raggiungono attraverso le loro relazioni, come in GraphQL.
 
 Scarica il proto per il tuo ruolo:
 
@@ -222,7 +222,7 @@ Usare `grpc_server_reflection` per scoprire lo schema in modo programmatico. La 
 grpcurl -plaintext -H 'x-provisa-role: analyst' localhost:50051 list
 ```
 
-Ogni RPC deve portare una credenziale nella chiave di metadati `authorization`, cioè un token del provider o un token di accesso personale. `x-provisa-role` richiede un ruolo dall'insieme consentito dell'identità; non è una credenziale e non lo è mai stata. I certificati client sono supportati. Vedi [Modello di sicurezza](security.md#surfaces-and-credentials).
+Ogni RPC deve portare una credenziale nella chiave di metadati `authorization`, cioè un token del provider o un token di accesso personale. `x-provisa-role` richiede un ruolo dall'insieme consentito dell'identità; non è una credenziale. I certificati client sono supportati. Vedi [Modello di sicurezza](security.md#surfaces-and-credentials).
 
 Le query in streaming emettono un messaggio per riga; le mutazioni sono unarie.
 
@@ -251,7 +251,7 @@ Quando un comando dichiara un `return_schema` (JSON Schema con `type: array, ite
 | GraphQL | `kind=query` → campo Query; `kind=mutation` → campo Mutation; con prefisso di dominio quando `domain_prefix: true` | `{ ps__random_grpc_set { id region amount } }` |
 | pgwire / Arrow Flight / MCP `run_sql` | `SELECT * FROM fn(args)` o `SELECT fn(args)` | `SELECT * FROM random_grpc_set()` |
 | Cypher HTTP (`POST /data/cypher`) | `CALL fn(args) YIELD cols` | `CALL random_grpc_set() YIELD id, region, amount` |
-| Bolt (Neo4j Browser / driver) | `CALL fn(args)` — gli argomenti posizionali corrispondono ai nomi degli argomenti dichiarati | `CALL random_grpc_set()` |
+| Bolt (Neo4j Browser / driver) | `CALL fn(args)`; gli argomenti posizionali corrispondono ai nomi degli argomenti dichiarati | `CALL random_grpc_set()` |
 | Provisa gRPC (porta 50051) | Unario `CallCommand(CommandRequest{name, args_json})` → `CommandResponse{rows_json}` | `grpcurl -d '{"name":"random_grpc_set","args_json":"{}"}' ... ProvisaService/CallCommand` |
 
 Il campo `kind` controlla solo il posizionamento in GraphQL. Le superfici SQL, Cypher, Bolt e gRPC accettano allo stesso modo comandi `query` e `mutation`.
@@ -264,13 +264,16 @@ Provisa può fungere da subgraph Federation v2, esponendo il proprio schema pubb
 
 ### Configurazione {: #setup }
 
-Abilita la federazione in `config.yaml`:
+Abilita la federazione in `config.yaml`, o per organizzazione in **Admin → Domains → Settings**:
 
 ```yaml
 federation:
   enabled: true
   subgraph_name: provisa-data
+  role: partner
 ```
+
+Un supergraph non può passare l'identità del suo chiamante a un subgraph, quindi il subgraph serve come un ruolo dichiarato. `role` lo nomina ed è obbligatorio quando `enabled` è true. Il router si connette come un normale client che agisce con quel ruolo, e `_service` e `_entities` sono offerti solo sullo schema di quel ruolo. Ogni entità che il router recupera viene letta attraverso lo stesso percorso governato di qualsiasi altra query del ruolo, quindi si applicano le sue regole di riga, le maschere e la visibilità delle colonne.
 
 Provisa genera automaticamente le direttive `@key` sulle colonne di chiave primaria e `@external`/`@provides` sulle relazioni tra subgraph.
 
@@ -288,9 +291,21 @@ subgraphs:
 
 Esegui `rover supergraph compose --config supergraph.yaml` per generare lo schema del supergraph.
 
+Le richieste del router a Provisa portano le credenziali del ruolo dichiarato. Con l'autenticazione disabilitata, l'header `X-Provisa-Role` lo seleziona; nel `router.yaml` del router:
+
+```yaml
+headers:
+  subgraphs:
+    provisa-data:
+      request:
+        - insert:
+            name: x-provisa-role
+            value: partner
+```
+
 ### Entità {: #entities }
 
-Provisa risponde alle query `_entities` per i join tra subgraph. Qualsiasi tabella con una chiave primaria è automaticamente risolvibile come entità Federation.
+Provisa risponde alle query `_entities` per i join tra subgraph. Qualsiasi tabella con una chiave primaria designata, le cui colonne di chiave il ruolo dichiarato può vedere, è risolvibile come entità Federation. Una rappresentazione la cui riga il ruolo non può leggere si risolve in `null`.
 
 ---
 
@@ -308,9 +323,9 @@ Consulta [docs/sources.md](sources.md#kafka-sources) per la configurazione dei t
 
 ## Controlli di qualità dei dati {: #data-quality-checkers }
 
-Soda Core e Great Expectations si connettono a Provisa tramite pgwire, come qualsiasi altro client postgres. Questa è l'intera integrazione: il checker mantiene un unico driver postgres e analizza la vista federata, così una tabella Snowflake, una tabella Iceberg e una collection Mongo vengono tutte controllate dallo stesso dialetto di contratto senza un checker per sistema.
+Soda Core e Great Expectations si connettono a Provisa tramite pgwire, come qualsiasi altro client postgres. Questa è l'intera integrazione. Il checker mantiene un unico driver postgres e analizza la vista federata, così una tabella Snowflake, una tabella Iceberg e una collection Mongo vengono tutte controllate dallo stesso dialetto di contratto senza un checker per sistema.
 
-La scansione viene eseguita in un interprete figlio — `python -m provisa.dq.worker` — l'unico
+La scansione viene eseguita in un interprete figlio, `python -m provisa.dq.worker`, l'unico
 punto in cui vengono importati `soda_core` o `great_expectations`. Nulla viene collegato al
 processo del server, e un crash del checker abbatte un sottoprocesso anziché l'event loop.
 
@@ -376,7 +391,7 @@ L'adattatore fa corrispondere gli oggetti Provisa agli oggetti Ossie come segue:
 | `modeling_role` / `modeling_history` | `custom_extensions[].vendor_name="provisa"` | Solo andata e ritorno; altri strumenti possono ignorarlo |
 
 Una relazione su più colonne elenca ogni colonna in `from_columns` e `to_columns`. Un
-modello senza tabelle viene rifiutato con `422`: un documento Ossie ha almeno un dataset.
+modello senza tabelle viene rifiutato con `422`, perché un documento Ossie ha almeno un dataset.
 
 Governance, RLS, lineage e semantica dei grafi non vengono esportati. Possono viaggiare nello slot facoltativo
 `provisa` di custom_extensions per la fedeltà dell'andata e ritorno, ma l'interscambio non dipende mai dalla lettura che ne fanno altri
@@ -526,7 +541,7 @@ non sono state provate.
 
 ## Metriche tra protocolli {: #metrics-across-protocols }
 
-La definizione di una metrica governata — la sua espressione, descrizione e `ai_context` — viaggia
+La definizione di una metrica governata, cioè la sua espressione, descrizione e `ai_context`, viaggia
 con il valore verso ogni superficie di query attraverso un'unica espansione del compilatore. Non ci
 sono copie. Il compilatore riserva lo schema `metrics` per l'accesso SQL; ogni protocollo aggiunge
 poi il proprio canale di metadati.
@@ -568,9 +583,9 @@ automaticamente.
 
 Due strumenti espongono le metriche ai client MCP:
 
-- **`list_metrics`** — restituisce tutte le metriche governate visibili per la sessione, con `name`,
+- **`list_metrics`.** Restituisce tutte le metriche governate visibili per la sessione, con `name`,
   `description` e `ai_context`.
-- **`query_metric`** — accetta un nome di metrica più un elenco di dimensioni e richiama il percorso
+- **`query_metric`.** Accetta un nome di metrica più un elenco di dimensioni e richiama il percorso
   SQL semantico del compilatore, restituendo il risultato aggregato.
 
 Gli agenti che chiamano `list_metrics` prima di costruire una query selezionano una metrica governata
