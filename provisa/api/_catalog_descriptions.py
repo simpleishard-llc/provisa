@@ -97,6 +97,9 @@ _META: dict[str, str] = {
     "library_documents": "Every document in the reference library, with the domains it is read "
     "in. Its policyCoverage, sectionTags and citations relationships reach the objects, tags and "
     "citations connected to it",
+    # REQ-2282
+    "library_sections": "Every section of every document in the reference library: its "
+    "passages under one heading, or on one page when it has none, with the section's text",
     "tag_citations": "Every citation of a library document or section, by a tag's definition or "
     "by an assignment of a tag to an object, with whether the cited text is current, changed or "
     "gone",
@@ -309,6 +312,17 @@ _LIBRARY_DOCUMENT_COLUMNS: dict[str, str] = {
     "added_at": "When the document was added",
     "refreshed_at": "When the document's content was last refreshed",
     "domains": "The domains the document is read in, * for the whole organisation",
+    "read_document_domains": _LIBRARY_PLACE_COLUMNS["read_document_domains"],
+}
+_LIBRARY_SECTION_COLUMNS: dict[str, str] = {
+    "id": "Identity of the section: its document and its ordinal",
+    "document_id": "The library document the section is of",
+    "ordinal": "The section's place in its document, from 0",
+    "heading": "The section's heading; empty for a section named by its page",
+    "page": "The page the section is on, for a document read by its pages",
+    "body": "The section's text",
+    "content_sha256": "The section's content fingerprint: the SHA-256 of its text, its whitespace "
+    "laid out as one space",
     "read_document_domains": _LIBRARY_PLACE_COLUMNS["read_document_domains"],
 }
 _TAG_CITATION_COLUMNS: dict[str, str] = {
@@ -733,6 +747,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "tags_report": _TAG_INSTANCE_COLUMNS,
     # REQ-2208 (decision 2026-11-13)
     "library_documents": _LIBRARY_DOCUMENT_COLUMNS,
+    "library_sections": _LIBRARY_SECTION_COLUMNS,  # REQ-2282
     "tag_citations": _TAG_CITATION_COLUMNS,
     "section_tags": _SECTION_TAG_COLUMNS,
     "policy_coverage": _POLICY_COVERAGE_COLUMNS,

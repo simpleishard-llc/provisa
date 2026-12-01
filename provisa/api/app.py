@@ -876,6 +876,16 @@ class AppState:
         self._active_runtime().stored_view_reads = value
 
     @property
+    def owned_view_reads(self) -> set[str]:
+        """REQ-2282: the stored views a domain owns (its library documents and sections), read as
+        tables of the domain: no rule of what they are built from is carried to a reader."""
+        return self._active_runtime().owned_view_reads
+
+    @owned_view_reads.setter
+    def owned_view_reads(self, value: set[str]) -> None:
+        self._active_runtime().owned_view_reads = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -3360,6 +3370,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.mv_registry = prod_rt.mv_registry
     _rt.bitemporal_view_reads = prod_rt.bitemporal_view_reads
     _rt.stored_view_reads = prod_rt.stored_view_reads
+    _rt.owned_view_reads = prod_rt.owned_view_reads  # REQ-2282
     _rt.class_tables = prod_rt.class_tables
     _rt.refused_classes = prod_rt.refused_classes
     _rt.class_bodies = prod_rt.class_bodies

@@ -913,6 +913,7 @@ TAG_ROW_VIEWS: frozenset[tuple[str, str]] = frozenset(
 #: rule (compiler.stage2.library_row_predicate).
 LIBRARY_ROW_VIEWS: dict[tuple[str, str], bool] = {
     (META_DOMAIN_ID, "library_documents"): False,
+    (META_DOMAIN_ID, "library_sections"): False,  # REQ-2282
     (META_DOMAIN_ID, "tag_citations"): True,
     (META_DOMAIN_ID, "section_tags"): False,
     (META_DOMAIN_ID, "policy_coverage"): True,
