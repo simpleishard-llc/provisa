@@ -101,6 +101,8 @@ runs:
       env:
         LABEL: ${{ steps.label.outputs.label }}
         OUT: ${{ steps.dir.outputs.dir }}
+        # The patched extensions come from their release through the REST API.
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         # The DuckDB version provisa-duckdb-ext pins (build-duckdb-extensions.yml says why).

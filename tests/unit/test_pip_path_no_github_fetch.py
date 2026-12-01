@@ -125,10 +125,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     # --- Named, never fetched by Provisa. ---
     (
         "provisa/pg_extensions/catalog.py",
-        "https://github.com/kenstott/provisa/releases/download",
-    ): "provisa-pg-ext release URL, only quoted in ExtensionArtifactUnavailable's message (the "
-    "runtime stages from the provisa-pg-ext wheel). Move: provisa-pg-ext on PyPI once access "
-    "returns; then the message names the wheel instead.",
+        "https://github.com/simpleishard-llc/provisa/releases/download",
+    ): "the running version's provisa-pg-ext bundle address, only quoted in "
+    "ExtensionArtifactUnavailable's message (the runtime stages from the provisa-pg-ext wheel). "
+    "Move: provisa-pg-ext on PyPI once access returns; then the message names the wheel instead.",
     (
         "provisa/openapi/brands.py",
         "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",

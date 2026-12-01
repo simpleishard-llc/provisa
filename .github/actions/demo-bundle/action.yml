@@ -41,6 +41,8 @@ runs:
       env:
         DEMO: ${{ inputs.demo }}
         COMMIT: ${{ github.sha }}
+        # The build fetches the connector bundles from their releases through the REST API.
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         rm -rf dist/demos

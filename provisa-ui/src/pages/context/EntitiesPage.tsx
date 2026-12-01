@@ -178,17 +178,17 @@ export function EntitiesPage() {
   );
   if (error && !state)
     return (
-      <>
+      <div className="page page-sticky-head" data-testid="entities-page">
         {header}
         <Alert color="red">{error}</Alert>
-      </>
+      </div>
     );
   if (!state)
     return (
-      <>
+      <div className="page page-sticky-head" data-testid="entities-page">
         {header}
         <Text>{t("entitiesPage.loading")}</Text>
-      </>
+      </div>
     );
 
   const shown = shownBy(state.entities, narrowings);
@@ -224,113 +224,111 @@ export function EntitiesPage() {
     form === "create" ? t("entitiesPage.addTitle") : open !== null ? open.name : "";
 
   return (
-    <>
+    <div className="page page-sticky-head" data-testid="entities-page">
       {header}
-      <Stack gap="md" data-testid="entities-page">
-        <Text c="dimmed" fz="sm">
-          {t("entitiesPage.intro")}
-        </Text>
-        {error && <Alert color="red">{error}</Alert>}
-        {message && <Alert color="green">{message}</Alert>}
-        <SplitPane
-          outOfList={detail.outOfList}
-          testId="entities-split"
-          storageKey="provisa.entities.detailWidth"
-          title={panelTitle}
-          onClose={() => {
-            setForm(null);
-            detail.close();
-          }}
-          closeOnEscape={form === null}
-          labels={{
-            panel: t("entitiesPage.panelLabel"),
-            resize: t("tablesPage.resizeDetail"),
-            expand: t("tablesPage.expandDetail"),
-            restore: t("tablesPage.restoreDetail"),
-            close: t("tablesPage.closeDetail"),
-            backToList: t("tablesPage.backToList"),
-          }}
-          list={
-            <SortGroupTable
-              testPrefix="entities"
-              testId="entities-table"
-              rows={shown}
-              columns={[
-                { key: "name", label: t("entitiesPage.columnName"), sortValue: (e) => e.name },
-                {
-                  key: "description",
-                  label: t("entitiesPage.columnDescription"),
-                  sortValue: (e) => e.definition ?? "",
-                },
-                {
-                  key: "owner",
-                  label: t("entitiesPage.columnOwner"),
-                  sortValue: (e) => e.owner ?? "",
-                },
-                {
-                  key: "feeding",
-                  label: t("entitiesPage.columnFeeding"),
-                  sortValue: (e) => e.sources.length + e.hidden_sources,
-                },
-                {
-                  key: "scan",
-                  label: t("entitiesPage.columnScan"),
-                  sortValue: (e) => e.scan.refreshed_at ?? "",
-                },
-              ]}
-              headers={[
-                { col: "name" },
-                { col: "description" },
-                { col: "owner" },
-                { col: "feeding" },
-                { col: "scan" },
-              ]}
-              colSpan={5}
-              rowKey={(e) => e.name}
-              empty={
-                state.entities.length === 0 ? t("entitiesPage.empty") : t("entitiesPage.noMatch")
-              }
-              emptyTestId="entities-empty"
-              render={(e) => (
-                <ListRow
-                  key={e.name}
-                  testId={`entity-row-${e.name}`}
-                  selected={form !== "create" && e.name === detail.id}
-                  onClick={() => {
-                    setForm(null);
-                    if (detail.id === e.name) detail.close();
-                    else detail.open(e.name);
-                  }}
-                >
-                  <Table.Td>
-                    <Code>{e.name}</Code>
-                  </Table.Td>
-                  <Table.Td>{e.definition ?? ""}</Table.Td>
-                  <Table.Td>{e.owner ?? ""}</Table.Td>
-                  <Table.Td>
-                    <Text fz="sm">
-                      {feedingDomains(e.sources).join(", ")}
-                      {tableCountText(t, e)}
+      <Text size="sm" c="dimmed" mb="sm">
+        {t("entitiesPage.intro")}
+      </Text>
+      {error && <Alert color="red">{error}</Alert>}
+      {message && <Alert color="green">{message}</Alert>}
+      <SplitPane
+        outOfList={detail.outOfList}
+        testId="entities-split"
+        storageKey="provisa.entities.detailWidth"
+        title={panelTitle}
+        onClose={() => {
+          setForm(null);
+          detail.close();
+        }}
+        closeOnEscape={form === null}
+        labels={{
+          panel: t("entitiesPage.panelLabel"),
+          resize: t("tablesPage.resizeDetail"),
+          expand: t("tablesPage.expandDetail"),
+          restore: t("tablesPage.restoreDetail"),
+          close: t("tablesPage.closeDetail"),
+          backToList: t("tablesPage.backToList"),
+        }}
+        list={
+          <SortGroupTable
+            testPrefix="entities"
+            testId="entities-table"
+            rows={shown}
+            columns={[
+              { key: "name", label: t("entitiesPage.columnName"), sortValue: (e) => e.name },
+              {
+                key: "description",
+                label: t("entitiesPage.columnDescription"),
+                sortValue: (e) => e.definition ?? "",
+              },
+              {
+                key: "owner",
+                label: t("entitiesPage.columnOwner"),
+                sortValue: (e) => e.owner ?? "",
+              },
+              {
+                key: "feeding",
+                label: t("entitiesPage.columnFeeding"),
+                sortValue: (e) => e.sources.length + e.hidden_sources,
+              },
+              {
+                key: "scan",
+                label: t("entitiesPage.columnScan"),
+                sortValue: (e) => e.scan.refreshed_at ?? "",
+              },
+            ]}
+            headers={[
+              { col: "name" },
+              { col: "description" },
+              { col: "owner" },
+              { col: "feeding" },
+              { col: "scan" },
+            ]}
+            colSpan={5}
+            rowKey={(e) => e.name}
+            empty={
+              state.entities.length === 0 ? t("entitiesPage.empty") : t("entitiesPage.noMatch")
+            }
+            emptyTestId="entities-empty"
+            render={(e) => (
+              <ListRow
+                key={e.name}
+                testId={`entity-row-${e.name}`}
+                selected={form !== "create" && e.name === detail.id}
+                onClick={() => {
+                  setForm(null);
+                  if (detail.id === e.name) detail.close();
+                  else detail.open(e.name);
+                }}
+              >
+                <Table.Td>
+                  <Code>{e.name}</Code>
+                </Table.Td>
+                <Table.Td>{e.definition ?? ""}</Table.Td>
+                <Table.Td>{e.owner ?? ""}</Table.Td>
+                <Table.Td>
+                  <Text fz="sm">
+                    {feedingDomains(e.sources).join(", ")}
+                    {tableCountText(t, e)}
+                  </Text>
+                  {e.hidden_sources > 0 && (
+                    <Text fz="xs" c="dimmed">
+                      {t("entitiesPage.hiddenSources", { count: e.hidden_sources })}
                     </Text>
-                    {e.hidden_sources > 0 && (
-                      <Text fz="xs" c="dimmed">
-                        {t("entitiesPage.hiddenSources", { count: e.hidden_sources })}
-                      </Text>
-                    )}
-                  </Table.Td>
-                  <Table.Td>
-                    <ScanStatus name={e.name} scan={e.scan} />
-                  </Table.Td>
-                </ListRow>
-              )}
-            />
-          }
-        >
-          {panelBody}
-        </SplitPane>
-        <EntityGraphSection />
-      </Stack>
-    </>
+                  )}
+                </Table.Td>
+                <Table.Td>
+                  <ScanStatus name={e.name} scan={e.scan} />
+                </Table.Td>
+              </ListRow>
+            )}
+          />
+        }
+      >
+        {panelBody}
+      </SplitPane>
+      <EntityGraphSection />
+    </div>
   );
 }
 
