@@ -23,13 +23,12 @@ from __future__ import annotations
 import hashlib
 import io
 import tarfile
-from contextlib import contextmanager
 
-import httpx
 import pytest
 
 from provisa.runtime_deps import pgwire_bundles
 from provisa.runtime_deps.pgwire_bundles import BundleResolver, BundleSpec, BundleUnavailable
+from tests.unit.github_release_double import EXPIRED, GitHubDouble
 
 pytestmark = pytest.mark.unit
 
@@ -53,35 +52,19 @@ def _tarball(*, launcher: bool = True) -> bytes:
     return out.getvalue()
 
 
-class _Response:
-    def __init__(self, status: int, body: bytes) -> None:
-        self.status_code = status
-        self._body = body
-
-    def iter_bytes(self):
-        for i in range(0, len(self._body), 8192):
-            yield self._body[i : i + 8192]
-
-
-def _serve(monkeypatch, *, tarball: bytes, checksum: bytes | None) -> list[str]:
-    """Stub the release: the tarball at its URL and ``checksum`` at its ``.sha256`` URL (404 when
-    None). Returns the URLs fetched, in order."""
-    fetched: list[str] = []
-
-    @contextmanager
-    def _stream(method, url, **_kw):
-        assert method == "GET"
-        fetched.append(url)
-        if url == _SPEC.download_url:
-            yield _Response(200, tarball)
-        elif url == _SPEC.checksum_url:
-            yield _Response(404, b"Not Found") if checksum is None else _Response(200, checksum)
-        else:
-            raise AssertionError(f"unexpected URL {url}")
-
-    monkeypatch.setattr(httpx, "stream", _stream)
+def _serve(
+    monkeypatch, *, tarball: bytes, checksum: bytes | None, checksum_status: int | None = None
+) -> GitHubDouble:
+    """Stub the release: the tarball and ``checksum`` as its ``.sha256`` asset (not published when
+    None; answered with ``checksum_status`` by the asset host when given)."""
+    github = GitHubDouble()
+    github.publish(_SPEC.repo, _SPEC.version, _SPEC.asset_filename, tarball)
+    if checksum is not None:
+        github.publish(_SPEC.repo, _SPEC.version, _SPEC.checksum_filename, checksum)
+    if checksum_status is not None:
+        github.asset_status[_SPEC.checksum_filename] = checksum_status
     monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
-    return fetched
+    return github.install(monkeypatch)
 
 
 def _sum(body: bytes) -> bytes:
@@ -108,13 +91,15 @@ def test_checksum_url_is_the_tarball_asset_plus_sha256():
 
 def test_good_tarball_installs_whole(tmp_path, monkeypatch):
     body = _tarball()
-    fetched = _serve(monkeypatch, tarball=body, checksum=_sum(body))
+    github = _serve(monkeypatch, tarball=body, checksum=_sum(body))
     root = _resolver(tmp_path).resolve(_SPEC)
     assert (root / "bin" / _SPEC.artifact_name).read_bytes() == b"#!/bin/sh\n"
     assert (root / "jars" / "govdata.jar").stat().st_size == 256 * 1024
     assert (root / "model" / "model.json").is_file()
     # The checksum is read before the tarball, and only the bundle is left in the cache.
-    assert fetched == [_SPEC.checksum_url, _SPEC.download_url]
+    assert github.downloaded == [_SPEC.checksum_filename, _SPEC.asset_filename]
+    # Through the REST API, never from the github.com release address.
+    assert not [u for u in github.requests if u.startswith("https://github.com/")]
     assert _left_beside(tmp_path) == [_SPEC.artifact_name]
 
 
@@ -147,11 +132,26 @@ def test_checksum_mismatch_is_refused(tmp_path, monkeypatch):
 
 def test_missing_checksum_asset_is_refused(tmp_path, monkeypatch):
     body = _tarball()
-    fetched = _serve(monkeypatch, tarball=body, checksum=None)
+    github = _serve(monkeypatch, tarball=body, checksum=None)
     with pytest.raises(BundleUnavailable, match=r"no checksum asset .*\.tar\.gz\.sha256"):
         _resolver(tmp_path).resolve(_SPEC)
     # Nothing is downloaded that cannot be verified.
-    assert fetched == [_SPEC.checksum_url]
+    assert github.downloaded == []
+    assert _left_beside(tmp_path) == []
+
+
+def test_an_expired_signed_url_is_reported_as_itself_not_as_a_missing_checksum(
+    tmp_path, monkeypatch
+):
+    """CI run 46568043197: the asset host's 618 (jwt:expired) on a published ``.sha256`` was
+    reported as "has no checksum asset". The asset exists; the status is reported as it was."""
+    body = _tarball()
+    _serve(monkeypatch, tarball=body, checksum=_sum(body), checksum_status=EXPIRED)
+    with pytest.raises(BundleUnavailable) as refused:
+        _resolver(tmp_path).resolve(_SPEC)
+    message = str(refused.value)
+    assert "no checksum asset" not in message
+    assert "HTTP 618" in message and _SPEC.checksum_filename in message
     assert _left_beside(tmp_path) == []
 
 
