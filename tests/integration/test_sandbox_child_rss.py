@@ -57,6 +57,8 @@ def tier(tmp_path, monkeypatch) -> Iterator[object]:
     config = tmp_path / "config.yaml"
     _deployment_config(config)
     first = lease_run(_PROCESSES)
+    pgwire_count = _PROCESSES * 12  # one lease run (at most 50 ports)
+    pgwire = lease_run(pgwire_count)
     server = IsolatedServer(
         "sbxchildrss",
         engine="duckdb",
@@ -72,6 +74,8 @@ def tier(tmp_path, monkeypatch) -> Iterator[object]:
             "PROVISA_NAMED_DEMOS_DIR": str(demos),
             "PROVISA_DATA_DIR": str(tmp_path / "data"),
             "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
+            # A block of connector-server ports per child (sandbox_supervisor.py).
+            "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
             "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
             BUDGET_ENV: str(_PG_BUDGET),
             "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",

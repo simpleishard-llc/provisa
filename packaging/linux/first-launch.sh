@@ -1075,6 +1075,12 @@ services:
       # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
       PROVISA_SANDBOX_PORTS: "18200-18239"
       PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # The children's connector servers (a code source's pgwire sidecar, a connector's Calcite
+      # server): this range carved into a block of 16 ports per child port above (8 servers), each child
+      # given its own as PROVISA_PGWIRE_PORTS, so two children starting at once never pick the
+      # same port (provisa/sandbox_supervisor.py, CHILD_PGWIRE_PORTS). Inside the container on
+      # its loopback: never published.
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
       # REQ-2006: the control-plane connections the children hold together, divided over the
       # processes above (provisa/core/sandbox_pg_budget.py): 12 each, two per pool. Under the
       # control-db's max_connections (terraform/gcp-saas/main.tf) with room for the coordinator's

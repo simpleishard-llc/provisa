@@ -196,3 +196,48 @@ def test_the_sandbox_tiers_connections_fit_under_the_control_planes_limit(tmp_pa
     assert len(limits) == 1, limits
     others = _OTHER_PROCESSES * _OTHER_PROCESS_CONNECTIONS + 1 + _SUPERUSER_RESERVED
     assert budget + others <= int(limits[0]), (budget, others, limits)
+
+
+def _server_types() -> frozenset[str]:
+    """The source types a child runs a pgwire server for: a code source's sidecar, a connector's
+    Calcite server."""
+    from provisa.codesource.languages import CODE_SOURCE_TYPES
+    from provisa.federation import pgwire_replica
+
+    return (
+        frozenset(pgwire_replica._SCHEMA_FACTORY)  # noqa: SLF001
+        | pgwire_replica.BUNDLE_MODEL_TYPES
+        | CODE_SOURCE_TYPES
+    )
+
+
+def test_each_child_is_given_a_block_of_connector_server_ports_of_its_own(tmp_path):
+    """REQ-2006: the tier's connector-server range holds a block for every child port, apart from
+    the children's own ports, and a block runs every server of the largest published demo's
+    template, with room for a visitor's own beside them."""
+    import yaml
+
+    from provisa.sandbox_supervisor import (
+        CHILD_PGWIRE_PORTS,
+        CHILD_PGWIRE_SERVERS,
+        PGWIRE_RANGE_ENV,
+    )
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    first, last = (int(p) for p in env[PGWIRE_RANGE_ENV].split("-"))
+    pgwire = range(first, last + 1)
+    ports = _ports(env)
+    assert len(pgwire) // len(ports) >= CHILD_PGWIRE_PORTS
+    assert not set(pgwire) & (set(ports) | {8000})
+    # The deploy's overlay names the same range: a VM whose compose predates it is given it.
+    assert f'{PGWIRE_RANGE_ENV}: "{env[PGWIRE_RANGE_ENV]}"' in _source()
+    servers = _server_types()
+    most = 0
+    for demo in _BUNDLES.read_text().strip().split(","):
+        config = _REPO / "demo" / "named" / demo / "config.yaml"
+        if not config.exists():  # a demo whose bundle carries its config elsewhere runs no server
+            continue
+        sources = yaml.safe_load(config.read_text()).get("sources") or []
+        most = max(most, sum(1 for s in sources if s.get("type") in servers))
+    assert most >= 1  # the count found the demos' servers
+    assert 2 * most <= CHILD_PGWIRE_SERVERS

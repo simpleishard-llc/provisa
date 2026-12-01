@@ -33,6 +33,7 @@ from provisa.codesource import pgwire_sidecar
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.codesource.names import name_tables
 from provisa.codesource.worker import HostCommand, Worker
+from provisa.federation import pgwire_replica
 from provisa.federation.pgwire_replica import PortPair, ServerLifecycleError, _port_is_free
 from provisa.python.source import HOST, READER
 
@@ -323,7 +324,7 @@ def _prepared(code, *, content_hash: str = "h1", remote: dict | None = None):
 def registry(monkeypatch, code):
     monkeypatch.setattr(pgwire_sidecar, "_bounds", lambda: BOUNDS)
     monkeypatch.setattr(pgwire_sidecar, "_spill_dir", lambda _org, _source: code.root / "spill")
-    monkeypatch.setattr(pgwire_sidecar, "_PORTS", pgwire_sidecar.PortAllocator())
+    monkeypatch.setattr(pgwire_replica, "_ENDPOINT_ALLOCATOR", pgwire_replica.PortAllocator())
     monkeypatch.setattr(pgwire_sidecar, "_sidecars", {})
     yield
     pgwire_sidecar.stop_all_sidecars()

@@ -97,7 +97,10 @@ _PORT_SCAN_LIMIT = 512  # how far up from a base to probe before giving up (fail
 #: The ports a deployment gives its sources' servers (pgwire and Calcite child alike), comma
 #: separated, in place of the scan up from the default bases: the deployment's to say, as the
 #: bind host is. A test instance names ports leased for it, so it never binds one another
-#: instance on the machine uses (tests/conftest.py).
+#: instance on the machine uses (tests/conftest.py); a sandbox tier's child is given its own block
+#: by its supervisor (provisa/sandbox_supervisor.py, REQ-2006), so two children starting at once
+#: never pick the same port. Every server of the process draws from the one list
+#: (:func:`process_ports`).
 PORTS_ENV = "PROVISA_PGWIRE_PORTS"
 SERVER_STOP_SECONDS = 30  # SIGTERM grace before the group is killed
 SERVER_READY_SECONDS = (
@@ -716,21 +719,22 @@ class PortAllocator:  # REQ-955
         existing = self._assigned.get(key)
         if existing is not None:
             return existing
-        pgwire_port = self._next(self._pgwire_base)
-        calcite_port = self._next(self._calcite_base)
+        pgwire_port = self._next(self._pgwire_base, key)
+        calcite_port = self._next(self._calcite_base, key)
         pair = PortPair(pgwire_port, self._calcite_host, calcite_port)
         self._assigned[key] = pair
         return pair
 
-    def _next(self, base: int) -> int:
+    def _next(self, base: int, key: Hashable) -> int:
         if self._listed is not None:
             for port in self._listed:
                 if port not in self._used and self._is_free(port):
                     self._used.add(port)
                     return port
             raise PortAllocationError(
-                f"no free port among the {len(self._listed)} {PORTS_ENV} names for a pgwire "
-                "replica server"
+                f"no free port for the pgwire server of {key!r}: every one of the "
+                f"{len(self._listed)} ports {PORTS_ENV} gives this process "
+                f"({self._listed[0]}..{self._listed[-1]}) is in use"
             )
         port = base
         limit = base + _PORT_SCAN_LIMIT
@@ -1770,6 +1774,15 @@ class ConnectorReplica:  # REQ-954/955/956
 # One replica (one server) per source id, shared by every engine connection that attaches it; the
 # shared allocator keeps concurrent sources on distinct ports. Stopped by ``stop_all_servers``.
 _ENDPOINT_ALLOCATOR = PortAllocator()
+
+
+def process_ports() -> PortAllocator:
+    """The allocator every pgwire server of this process draws its ports from -- the connectors'
+    servers and the dev-mode code sources' sidecars (provisa/codesource/pgwire_sidecar.py) alike
+    -- so two of them never take the same port of the process's ``PROVISA_PGWIRE_PORTS``."""
+    return _ENDPOINT_ALLOCATOR
+
+
 #: By the source's org and id (REQ-1992): a source id is unique only within its org -- or, for a
 #: server the sandbox tier's orgs share, by ``server_key``.
 _ENDPOINTS: dict[tuple[str, str], ConnectorReplica] = {}
