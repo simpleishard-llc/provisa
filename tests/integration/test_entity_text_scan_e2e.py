@@ -285,7 +285,8 @@ async def test_widget_pro_in_a_sales_note_is_a_scored_link_to_its_hub_row(scanne
     [link] = await _links(srv, "sales")
     assert link == {
         "entity": "text:entity:product",
-        "hub_key": hashlib.md5(b"product|widget pro").hexdigest(),
+        # REQ-2281: the hub key is the entity and the hub row's least node, here the name node.
+        "hub_key": hashlib.md5(b"product|n||widget pro").hexdigest(),
         "source_ref": "sales_notes.body",
         "raw_value": _NOTE,
         "norm_value": "widget pro",

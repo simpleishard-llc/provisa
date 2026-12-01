@@ -161,7 +161,7 @@ def test_add_proposes_the_unmatched_mention_as_a_hub_row_linked_by_confidence():
     scanned = _analyze(ADD)
     assert scanned.proposals == (Proposal("organization", "Globex", 0.81, ADD),)
     added = added_mentions(scanned.proposals, {("organization", "Globex"): "globex"}, {}, {})
-    expected = hashlib.md5(b"organization|globex").hexdigest()
+    expected = hashlib.md5(b"organization|n||globex").hexdigest()
     assert [(m.key.key, m.key.entity, m.score, m.found_by) for m in added] == [
         (expected, "organization", 0.81, MODEL)
     ]
@@ -171,7 +171,7 @@ def test_an_added_value_stays_subject_to_negative_aliases_and_exclusions():
     proposal = Proposal("organization", "Globex", 0.81, ADD)
     normalized = {("organization", "Globex"): "globex"}
     assert added_mentions([proposal], normalized, {"organization": frozenset({"globex"})}, {}) == []
-    key = hashlib.md5(b"organization|globex").hexdigest()
+    key = hashlib.md5(b"organization|n||globex").hexdigest()
     assert added_mentions([proposal], normalized, {}, {"organization": frozenset({key})}) == []
     assert added_mentions([proposal], {("organization", "Globex"): None}, {}, {}) == []
 

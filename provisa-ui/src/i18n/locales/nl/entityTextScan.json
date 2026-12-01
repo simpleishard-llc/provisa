@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "Tekstscan",
+    "command": "Kies hoe de entiteitstypen die het statistische model in tekst vindt worden behandeld",
+    "title": "Tekstscan",
+    "loading": "Instelling voor tekstscan laden...",
+    "intro": "Kolommen met de tag natural_language worden doorzocht op entiteiten, woordenlijsttermen en tabel- en kolomnamen. Elk type dat het statistische model herkent, kan aan één entiteit worden gekoppeld: negeren, alleen koppelen aan bestaande waarden van die entiteit, nieuwe waarden ter beoordeling aanbieden of ze toevoegen. Een type zonder entiteit wordt genegeerd. Datums, bedragen en getallen worden nooit gebruikt.",
+    "typesTitle": "Entiteitstypen",
+    "runTitle": "Waar het draait",
+    "noEntity": "Geen entiteit",
+    "handlingLabel": "Behandeling",
+    "handling": {
+      "ignore": "Negeren",
+      "link_only": "Alleen koppelen",
+      "review": "Beoordelen",
+      "add": "Toevoegen"
+    },
+    "type": {
+      "PERSON": "Persoon",
+      "NORP": "Nationaliteit of groep",
+      "ORG": "Organisatie",
+      "GPE": "Land, stad of staat",
+      "LOC": "Plaats",
+      "FAC": "Gebouw of voorziening",
+      "PRODUCT": "Product",
+      "EVENT": "Gebeurtenis",
+      "WORK_OF_ART": "Kunstwerk",
+      "LAW": "Wet",
+      "LANGUAGE": "Taal"
+    },
+    "placementLabel": "Plaatsing",
+    "placementHelp": "Waar het statistische model draait.",
+    "placement": {
+      "server": "Provisa-server",
+      "remote": "Gekoppelde externe worker"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Teksten die per cyclus opnieuw worden gescand.",
+    "saved": "Instelling voor tekstscan opgeslagen",
+    "scanNow": "Nu scannen"
+  }
+}

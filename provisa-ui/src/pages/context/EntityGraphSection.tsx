@@ -30,7 +30,7 @@ import {
   fetchEdgeTypes,
   removeEdgeType,
   withdrawEdges,
-  type DeclarableTable,
+  type DeclarableRelationship,
   type EdgeDeclaration,
   type EdgeType,
 } from "../../api/entityGraph";
@@ -51,10 +51,11 @@ import { SortGroupTable } from "../../components/list/SortGroupTable";
 /**
  * REQ-2281 (amended 2026-11-30): the entity graph on the Entities page. The closed list of
  * relationship types (each a from and to entity, an inverse name, hierarchical and transitive),
- * kept in the Entities domain: + Type for its stewards. The declarations that tables state edges
- * (one type, or a kind column's values mapped to types or their inverses): + Declaration for a
- * steward of a table's domain, or a request to them. A declaration in a domain the reader cannot
- * reach is counted, never shown.
+ * kept in the Entities domain: + Type for its stewards. The declarations that registered
+ * relationships state edges (amended 2026-12-01: one type, or a kind column's values mapped to
+ * types or their inverses): + Declaration for a steward of the relationship's source table's
+ * domain, or a request to them. A declaration in a domain the reader cannot reach is counted,
+ * never shown.
  */
 export function EntityGraphSection() {
   const { t } = useTranslation();
@@ -66,7 +67,7 @@ export function EntityGraphSection() {
   const [declared, setDeclared] = useState<{
     declarations: EdgeDeclaration[];
     hidden_count: number;
-    tables: DeclarableTable[];
+    relationships: DeclarableRelationship[];
   } | null>(null);
   const [form, setForm] = useState<"type" | "declaration" | null>(null);
   const [error, setError] = useState("");
@@ -199,7 +200,7 @@ export function EntityGraphSection() {
         description={t("entityGraph.declarationsIntro")}
         data-testid="entity-graph-declarations"
       >
-        {declared.tables.length > 0 && types.types.length > 0 && (
+        {declared.relationships.length > 0 && types.types.length > 0 && (
           <Group>
             <Button
               variant={form === "declaration" ? "outline" : "light"}
@@ -215,7 +216,7 @@ export function EntityGraphSection() {
         )}
         {form === "declaration" && (
           <DeclarationForm
-            tables={declared.tables}
+            relationships={declared.relationships}
             types={types.types}
             onCancel={() => setForm(null)}
             onDone={async (requested) => {
@@ -242,7 +243,7 @@ export function EntityGraphSection() {
             {
               key: "columns",
               label: t("entityGraph.columnColumns"),
-              sortValue: (d) => `${d.from_column} ${d.to_column}`,
+              sortValue: (d) => `${d.source_column} ${d.target_table_name}.${d.target_column}`,
             },
             {
               key: "typing",
@@ -277,7 +278,7 @@ export function EntityGraphSection() {
               </Table.Td>
               <Table.Td>
                 <Text fz="sm">
-                  {d.from_column} → {d.to_column}
+                  {d.source_column} → {d.target_table_name}.{d.target_column}
                 </Text>
               </Table.Td>
               <Table.Td>
@@ -441,20 +442,18 @@ interface KindRow {
 }
 
 function DeclarationForm({
-  tables,
+  relationships,
   types,
   onCancel,
   onDone,
 }: {
-  tables: DeclarableTable[];
+  relationships: DeclarableRelationship[];
   types: EdgeType[];
   onCancel: () => void;
   onDone: (requested: number | undefined) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [tableId, setTableId] = useState<string | null>(null);
-  const [fromColumn, setFromColumn] = useState<string | null>(null);
-  const [toColumn, setToColumn] = useState<string | null>(null);
+  const [relationshipId, setRelationshipId] = useState<string | null>(null);
   const [typing, setTyping] = useState<"type" | "kind">("type");
   const [edgeType, setEdgeType] = useState<string | null>(null);
   const [kindColumn, setKindColumn] = useState<string | null>(null);
@@ -462,14 +461,12 @@ function DeclarationForm({
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const required = useRequiredFields({
-    table: tableId ?? "",
-    from: fromColumn ?? "",
-    to: toColumn ?? "",
+    relationship: relationshipId ?? "",
     typing: typing === "type" ? (edgeType ?? "") : (kindColumn ?? ""),
   });
 
-  const table = tables.find((x) => String(x.id) === tableId) ?? null;
-  const columns = (table?.columns ?? []).map((c) => ({
+  const relationship = relationships.find((x) => x.id === relationshipId) ?? null;
+  const columns = (relationship?.columns ?? []).map((c) => ({
     value: c.name,
     label: c.data_type ? `${c.name} (${c.data_type})` : c.name,
   }));
@@ -482,7 +479,7 @@ function DeclarationForm({
   ]);
 
   const save = async () => {
-    if (!required.validate() || table === null || fromColumn === null || toColumn === null) return;
+    if (!required.validate() || relationship === null) return;
     setSaving(true);
     setProblem(null);
     try {
@@ -492,9 +489,7 @@ function DeclarationForm({
           .map((k) => [k.value.trim(), k.type as string]),
       );
       const made = await declareEdges({
-        table_id: table.id,
-        from_column: fromColumn,
-        to_column: toColumn,
+        relationship_id: relationship.id,
         edge_type: typing === "type" ? edgeType : null,
         kind_column: typing === "kind" ? kindColumn : null,
         kind_map: typing === "kind" ? kindMap : null,
@@ -510,46 +505,24 @@ function DeclarationForm({
   return (
     <FormLayout data-testid="entity-graph-declaration-form">
       <FormIdentifiers>
-        <FormField hint={t("entityGraph.tableHelp")} size="long">
+        <FormField hint={t("entityGraph.relationshipHelp")} size="long">
           <Select
-            label={t("entityGraph.tableLabel")}
+            label={t("entityGraph.relationshipLabel")}
             searchable
-            data={tables.map((x) => ({
-              value: String(x.id),
-              label: `${x.domain_id}.${x.table_name}`,
+            data={relationships.map((x) => ({
+              value: x.id,
+              label: `${x.domain_id}.${x.table_name}.${x.source_column} → ${x.target_table_name}.${x.target_column}`,
             }))}
-            value={tableId}
+            value={relationshipId}
             onChange={(v) => {
-              setTableId(v);
-              setFromColumn(null);
-              setToColumn(null);
+              setRelationshipId(v);
               setKindColumn(null);
             }}
-            data-testid="entity-graph-declaration-table"
-            {...required.field("table")}
+            data-testid="entity-graph-declaration-relationship"
+            {...required.field("relationship")}
           />
         </FormField>
       </FormIdentifiers>
-      <FormField size="medium" hint={t("entityGraph.fromColumnHelp")}>
-        <Select
-          label={t("entityGraph.fromColumnLabel")}
-          data={columns}
-          value={fromColumn}
-          onChange={setFromColumn}
-          data-testid="entity-graph-declaration-from"
-          {...required.field("from")}
-        />
-      </FormField>
-      <FormField size="medium" hint={t("entityGraph.toColumnHelp")}>
-        <Select
-          label={t("entityGraph.toColumnLabel")}
-          data={columns}
-          value={toColumn}
-          onChange={setToColumn}
-          data-testid="entity-graph-declaration-to"
-          {...required.field("to")}
-        />
-      </FormField>
       <FormField size="medium" hint={t("entityGraph.typingHelp")}>
         <Select
           label={t("entityGraph.typingLabel")}

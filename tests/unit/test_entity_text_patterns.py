@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import hashlib
 
+import duckdb
+
+from provisa.entities.build import hub_key_sql, node_sql
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.matcher import PhraseMatcher
 
@@ -68,7 +71,18 @@ def test_entity_patterns_are_keyed_to_the_hub_key_and_drop_negative_aliases():
 def test_an_alias_of_a_value_with_no_hub_row_is_keyed_as_the_build_mints_it():
     entity = pl.EntityValues(name="product", aliases={"gz": "gizmo"})
     (pattern,) = pl.entity_patterns(entity)
-    assert pattern.key.key == hashlib.md5(b"product|gizmo").hexdigest()
+    assert pattern.key.key == hashlib.md5(b"product|n||gizmo").hexdigest()
+
+
+def test_the_scanner_mints_a_name_hub_key_as_the_build_does():
+    # REQ-2281: the hub key is the entity and the hub row's least node, here the name node.
+    node = node_sql("name", None, "'widget pro'")
+    [(built,)] = (
+        duckdb.connect()
+        .execute(f"SELECT {hub_key_sql('product', node, dialect='duckdb')}")
+        .fetchall()
+    )
+    assert pl.hub_key("product", "widget pro") == built
 
 
 def test_term_patterns_are_its_name_and_synonyms_keyed_to_its_id():

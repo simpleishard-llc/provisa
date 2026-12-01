@@ -120,9 +120,11 @@ def forms(words: list[str]) -> dict[str, float]:
 
 
 def hub_key(entity_name: str, normalized: str) -> str:
-    """The hub key the build mints for ``normalized`` (``build.hub_key_sql``): md5 of the
-    entity's name, a bar and the value."""
-    return hashlib.md5(f"{entity_name}|{normalized}".encode(), usedforsecurity=False).hexdigest()
+    """The hub key the build mints for the hub row whose least node is the name ``normalized``
+    (``build.hub_key_sql`` over ``build.node_sql('name', None, ...)``): md5 of the entity's name,
+    a bar and the name node ``n||<value>``."""
+    node = f"n||{normalized}"
+    return hashlib.md5(f"{entity_name}|{node}".encode(), usedforsecurity=False).hexdigest()
 
 
 @dataclass(frozen=True)
