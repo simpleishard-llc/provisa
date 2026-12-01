@@ -2,7 +2,7 @@
 
 L'ontologia è un vocabolario vivo sopra il vostro modello di dati. Ogni colonna fisica si risolve in un termine, e le colonne con lo stesso significato condividono un termine, comunque siano scritte. Ogni termine può contenere una definizione, relazioni tipizzate verso altri termini, un elenco di esperti della materia e tag come `pii` che ogni colonna con quel significato porta con sé.
 
-È un grafo di concetti, delle loro definizioni e delle relazioni tra loro. Provisa lo associa alle tabelle e alle colonne che contengono i valori, ed è questo che gli permette di rispondere a domande sui vostri dati. Un termine è una bozza finché uno steward non lo approva, e se raggiunge dati si ricava dal grafo. L'ontologia è separata dalle metriche: un termine dice che cos'è un concetto, una metrica dice come si calcola un numero.
+È un grafo di concetti, delle loro definizioni e delle relazioni tra loro. Provisa lo associa alle tabelle e alle colonne che contengono i valori, ed è questo che gli permette di rispondere a domande sui vostri dati. Un termine è una bozza finché uno steward non lo approva, e se raggiunge dati si ricava dal grafo. L'ontologia è separata dalle metriche. Un termine dice che cos'è un concetto, e una metrica dice come si calcola un numero.
 
 Quel vocabolario condiviso collega il linguaggio del business ai dati fisici. Un agente IA che sa che «customer» indica ogni colonna con un identificativo cliente non deve indovinare quale tra `cust_id`, `customerId` e `CUSTOMER_KEY` sia quella giusta. Si risolvono tutte nello stesso termine, e il termine porta la definizione.
 
@@ -95,9 +95,9 @@ Una definizione da sola non approva nulla. Approvate un termine quando la sua de
 
 ## Ancoraggio {: #grounding }
 
-L'ancoraggio dice se un termine raggiunge dati. Nessuno lo imposta: Provisa lo ricava dalle relazioni del termine ogni volta che il grafo cambia.
+L'ancoraggio dice se un termine raggiunge dati. Nessuno lo imposta. Provisa lo ricava dalle relazioni del termine ogni volta che il grafo cambia.
 
-L'ancoraggio di un termine guarda in basso lungo i suoi percorsi verso i dati. Un percorso va dal termine, attraverso le sue relazioni, fino al primo termine che contiene una colonna o una tabella: il termine all'estremo dei dati, che detiene il legame. Contano solo i termini strettamente tra i due estremi. Il termine stesso non conta mai contro il proprio ancoraggio, e nemmeno ciò che sta sopra di lui.
+L'ancoraggio di un termine guarda in basso lungo i suoi percorsi verso i dati. Un percorso va dal termine, attraverso le sue relazioni, fino al primo termine che contiene una colonna o una tabella, il termine all'estremo dei dati, che detiene il legame. Contano solo i termini strettamente tra i due estremi. Il termine stesso non conta mai contro il proprio ancoraggio, e nemmeno ciò che sta sopra di lui.
 
 | Ancoraggio | Segno | Significato |
 | --- | --- | --- |
@@ -238,7 +238,7 @@ Alla maggior parte delle coppie Correlato a manca un termine intermedio. Un nuov
 
 Seguite l'ancoraggio verso il basso in ogni riga. Nelle prime due forme, torta raggiunge i dati di candeline tramite il nuovo termine. Nelle ultime tre, il nuovo termine è l'estremo più ampio di entrambi gli archi, quindi raggiunge i dati di tutti e due. Né torta né candeline raggiunge quelli dell'altro.
 
-A volte il termine intermedio esiste già, e basta cambiare il tipo dei collegamenti. La demo del rifugio inclusa ha un concetto, `shift coverage`, definito come la fascia oraria e il luogo in cui un membro del personale è in turno. Le sue parti `shift start`, `shift end` e `schedule location` contengono una colonna ciascuna. Collegato a esse con Correlato a, shift coverage non raggiungeva dati. Con ciascuna delle tre collegata come Parte di shift coverage, è ancorato tramite tutte e tre le colonne. È un tutto comune, e il tutto c'era fin dall'inizio.
+A volte il termine intermedio esiste già, e basta cambiare il tipo dei collegamenti. La demo del rifugio inclusa ha un concetto, `shift coverage`, definito come la fascia oraria e il luogo in cui un membro del personale è in turno. Le sue parti `shift start`, `shift end` e `schedule location` contengono una colonna ciascuna. Collegato a esse con Correlato a, shift coverage non raggiungeva dati. Con ciascuna delle tre collegata come Parte di shift coverage, è ancorato tramite tutte e tre le colonne. È un tutto comune, che c'era fin dall'inizio.
 
 ### Preferite la forma più stretta {: #prefer-the-tightest-shape }
 
@@ -278,6 +278,8 @@ Il report **Ontology quality** misura il glossario a partire dal modello, per do
 
 Ogni riga rimanda al suo termine, e ogni riga di segnaposto ai collegamenti Correlato a di quel termine, da esaminare. Come ogni report, si legge attraverso la pipeline governata con il vostro ruolo, e potete esportarlo.
 
+La deriva viene mostrata sotto il report e si calcola dalla cronologia delle versioni del modello anziché leggerla da una vista, quindi non viene esportata con le righe del report. Il periodo precedente è l'ultimo mese di calendario completo: la linea di base è l'ultimo commit sul branch dell'ambiente alla data del primo del mese scorso (UTC) o prima, e viene confrontata con il modello attuale. Un termine presente alla linea di base che è passato tra ancorato, ancorato con percorso in attesa di approvazione e non ancorato compare come perso o guadagnato, e un termine che allora non esisteva compare come nuovo. I termini vengono abbinati per nome, quindi una ridenominazione compare come uno perso e uno nuovo. Se il branch non ha alcun commit così vecchio, la deriva compare come nessuna cronologia, non come zero. Vengono elencati solo i termini che potete leggere, e un termine che è stato eliminato nel frattempo viene elencato solo se il vostro accesso non ha limiti di dominio.
+
 ## Concetti {: #concepts }
 
 Un concetto non ha colonne né tabelle proprie. Usatene uno per un'idea di business che abbraccia più termini concreti, poi collegatelo ai termini che contengono dati. `revenue`, per esempio, potrebbe essere un concetto, con archi `PART_OF` da `order amount`, `adjustment amount` e `refund amount`.
@@ -301,7 +303,7 @@ Una colonna che è PII tramite il suo termine non può essere smarcata da sola. 
 
 ### Spostamenti che perdono tag {: #moves-that-lose-tags }
 
-Spostare una colonna su un altro termine può toglierle un tag: spostare `customers.email` da `customer email` (con tag `pii`) a un termine senza tag lascerebbe senza protezione la colonna dell'e-mail. Ogni spostamento fatto da una persona viene controllato prima. Ciò comprende rivendicare o spostare una colonna, ritirare un termine, e salvare o eliminare una relazione che riassegna colonne di chiave.
+Spostare una colonna su un altro termine può toglierle un tag. Spostare `customers.email` da `customer email` (con tag `pii`) a un termine senza tag lascerebbe senza protezione la colonna dell'e-mail. Ogni spostamento fatto da una persona viene controllato prima. Ciò comprende rivendicare o spostare una colonna, ritirare un termine, e salvare o eliminare una relazione che riassegna colonne di chiave.
 
 Quando una colonna smetterebbe del tutto di portare `pii`, lo spostamento viene rifiutato finché non decidete. La UI mostra un riepilogo di ciò che ogni colonna spostata perde e guadagna, prima le perdite.
 
@@ -343,7 +345,7 @@ Ciò che conta è se il business usa la parola. Un identificativo di batch ETL h
 
 ## Lavorare con l'ontologia {: #working-with-the-ontology }
 
-Aprite **Ontologia** nella barra di navigazione. Il pannello di sinistra elenca ogni termine con il suo ruolo, il suo stato se non è approvato, e il suo chip di ancoraggio. I filtri **Stato** e **Ancoraggio** restringono l'elenco per ciascuno, la casella **Deprecato** mostra o nasconde i termini deprecati, **Da rivedere** lo restringe ai termini con rilievi, e **Correlato a** lo restringe ai termini con un collegamento Correlato a. Fate clic su un termine per aprirne il pannello.
+Aprite **Context** nella barra di navigazione, poi **Ontologia**. Il pannello di sinistra elenca ogni termine con il suo ruolo, il suo stato se non è approvato, e il suo chip di ancoraggio. I filtri **Stato** e **Ancoraggio** restringono l'elenco per ciascuno, la casella **Deprecato** mostra o nasconde i termini deprecati, **Da rivedere** lo restringe ai termini con rilievi, e **Correlato a** lo restringe ai termini con un collegamento Correlato a. Fate clic su un termine per aprirne il pannello.
 
 Il pannello mostra affiancati il ruolo, lo stato e l'ancoraggio del termine, e per una proprietà la sua marcatura PII con il numero di colonne che copre. Un termine ⏚ attenuato nomina le bozze la cui approvazione lo ancorerebbe. Un termine deprecato o ritirato mostra chi ne ha cambiato lo stato e perché. Un termine con rilievi si apre con una sezione **Da rivedere**: fate clic su un rilievo per vedere che cosa è stato trovato e l'azione che lo corregge.
 
@@ -357,8 +359,8 @@ Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i d
 
 **Modifica** apre l'intero termine in un solo modulo. Salvare applica tutte le modifiche insieme.
 
-- **Rinominate** il termine per cambiarne la formulazione senza spostarne le colonne.
-- **Aggiungete una definizione** scrivendola, oppure fate clic sul pulsante della bozza IA per generare un punto di partenza dal nome del termine, dalle sue colonne e dalle sue relazioni. La bozza non viene salvata finché non salvate il modulo.
+- **Rinominate** il termine per cambiarne la formulazione senza spostarne le colonne. Il nome di un termine deve essere univoco all'interno di ciascuno dei suoi domini; creare o rinominare un termine viene rifiutato solo quando un altro termine con lo stesso nome appartiene già a uno dei suoi domini. Due termini possono portare lo stesso nome quando appartengono a domini diversi.
+- **Aggiungete una definizione** scrivendola, oppure fate clic sul pulsante della bozza IA per generare un punto di partenza. All'assistente vengono date la descrizione e il tipo di ogni colonna legata, il nome e la descrizione della sua tabella, e alcuni valori di esempio letti come voi attraverso il percorso governato, con maschere e oscuramento applicati e nessuno per una colonna sensibile. Gli vengono date anche le definizioni dei termini correlati che ne hanno una. La bozza definisce il concetto di business, non la colonna, e non viene salvata finché non salvate il modulo. Dove la tabella di una colonna legata non può essere letta per i campioni, perché la sua origine non è raggiungibile o il vostro ruolo non può leggerla, l'assistente scrive la bozza senza i campioni di quella tabella e nomina le tabelle che non ne hanno dati.
 - **Rivendicate colonne** per spostare colonne da altri termini su questo, oppure scegliete **Sposta su termine** accanto a una delle sue colonne. Ogni colonna appartiene a un termine. Le colonne di chiave seguono la loro classe e non possono essere spostate.
 - **Ancorate tabelle** su una classe, oppure rimuovetele.
 - **Marcate la PII** su una proprietà.
@@ -367,9 +369,39 @@ Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i d
 
 Accanto a Modifica, il pannello offre le azioni di stato che il termine consente: **Approva** una bozza definita, **Depreca** un termine approvato, **Ritira** qualsiasi termine in servizio, e **Ripristina** uno deprecato o ritirato.
 
-Dal menu ✨, **Definizioni** compila ogni definizione vuota in un passaggio e non sovrascrive mai il testo di una persona. **Relazioni** aggiunge archi tipizzati su tutto l'elenco dei termini; le proposte che nominano termini sconosciuti, lo stesso termine due volte o un tipo non riconosciuto vengono scartate. Ogni Correlato a che aggiunge viene elencato per l'esame, come descrive [Come sceglie l'assistente delle relazioni](#how-the-relationship-assistant-chooses).
+Dal menu ✨, **Definizioni** compila ogni definizione vuota in un passaggio e non sovrascrive mai il testo di una persona. **Relazioni** aggiunge archi tipizzati su tutto l'elenco dei termini; le proposte che nominano termini sconosciuti, lo stesso termine due volte o un tipo non riconosciuto vengono scartate. Ogni Correlato a che aggiunge viene elencato per l'esame, come descrive [Come sceglie l'assistente delle relazioni](#how-the-relationship-assistant-chooses). Entrambi gli assistenti lavorano entro i domini attualmente selezionati nel filtro dei domini: ciò che leggono, propongono e scrivono è limitato a quei domini.
 
-Il banner **Bozza** su un termine vi dice se gli serve ancora una definizione (date un alias alla colonna o aggiungetene una) o solo la vostra approvazione. Un banner a parte dice quando un termine non raggiunge dati: collegatelo a un termine che ha dati.
+Il banner **Bozza** su un termine vi dice se gli serve ancora una definizione (date un alias alla colonna o aggiungetene una) o solo la vostra approvazione. Un banner a parte dice quando un termine non raggiunge dati. Collegatelo a un termine che ha dati.
+
+### Trovare termini in documenti e tabelle {: #finding-terms-in-documents-and-tables }
+
+**Find terms**, nel menu ✨, propone nuovi termini da una fonte in cui la vostra organizzazione scrive già le proprie definizioni. Ogni proposta finisce in una coda di revisione come bozza, con i passaggi da cui proviene. Nulla entra nell'ontologia finché non lo accettate. Serve il diritto di curare il glossario.
+
+Scegliete da dove vengono i termini, poi i domini in cui lavorate. I nuovi termini vengono collocati in quei domini.
+
+| Fonte | Che cosa viene letto | Modello IA |
+| --- | --- | --- |
+| **Un documento**, dalla libreria di riferimento | Un documento già nella libreria | Sì |
+| **Un documento**, come nuovo file | PDF, Word (`.docx`), Markdown, HTML, testo semplice o XML eCFR. Entra nella libreria di riferimento come proposto | Sì |
+| **Un documento**, come URL | Una pagina o un file servito su `http` o `https`, recuperato una volta. Entra nella libreria di riferimento come proposto | Sì |
+| **Una tabella**, Termini e definizioni | Una riga per termine: una colonna del termine e una della definizione | No |
+| **Una tabella**, Testo da leggere | Un passaggio per riga: una colonna ID e una colonna di testo | Sì |
+
+**Documenti.** Il modello IA legge i passaggi del documento per i concetti che definisce e usa, come concetti di business, ruoli, policy e normative. Non propone mai una persona o un'azienda con nome. Le varianti di un concetto diventano sinonimi di un unico candidato. La definizione di un candidato è contrassegnata **Defined in the document** quando un passaggio la definisce in modo esplicito, o **Synthesized** quando è tratta da più passaggi. Una normativa pubblicata su eCFR può essere letta direttamente dalla sua API XML, citata per sezione e per ogni termine definito:
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Una tabella di termini e definizioni.** Usatela per un dizionario dei dati, un glossario di business tenuto come righe, o qualsiasi tabella registrata che già accoppia un termine con la sua definizione. Scegliete il suo dominio, la tabella, la colonna del termine e la colonna della definizione. Non viene interrogato alcun modello, quindi nessuno va impostato e nulla conta contro il budget IA del vostro ruolo. Ogni riga viene offerta come termine la cui definizione è contrassegnata **Defined in the table**. Le righe che nominano lo stesso termine diventano un unico candidato: la definizione della prima riga è la sua definizione, e le altre vengono conservate come passaggi di supporto. La scansione termina non appena la avviate.
+
+**Una tabella di testo.** Usatela per documentazione tenuta come righe, come testo di policy o articoli di una knowledge base. Scegliete il dominio, la tabella, una colonna ID e una colonna di testo. Il modello legge ogni riga come un passaggio, e ogni proposta cita le righe da cui proviene con il loro ID. Lasciate fuori il testo transazionale come i ticket di supporto. Raramente definisce un termine.
+
+In entrambi i casi una tabella viene letta come la legge il vostro ruolo, quindi si applicano le sue regole di riga e le sue maschere, e nessun testo che non potete leggere raggiunge il modello. Una scansione di tabella non aggiunge nulla alla libreria di riferimento. Se un limite di righe interrompe la lettura, la scansione viene rifiutata e nomina il limite, perché la scansione di una parte di una tabella lascerebbe fuori delle righe senza dirlo.
+
+**Il modello e il suo budget.** Una scansione che legge testo usa il modello IA che la vostra organizzazione ha scelto per **Find terms** in **Admin → AI Models**. Finché non ne viene scelto uno, la scansione viene rifiutata e il messaggio dice dove impostarlo. Una scansione di testo conta contro il budget IA del vostro ruolo, e una tabella le cui righe non entrerebbero nel budget viene rifiutata prima che la scansione inizi. Una scansione in corso mostra il suo modello e i suoi progressi, e **Cancel scan** la ferma.
+
+**Revisione.** La coda di revisione di ogni scansione elenca ogni candidato come nuovo termine, duplicato di un termine esistente, o altro nome di uno. **Accept** aggiunge un nuovo termine, **Merge** fonde un candidato nel termine con cui corrisponde, e **Reject** lo scarta. **Accept selected** ne decide molti insieme, come ciascuno propone. **Propose relationships** esegue poi l'assistente delle relazioni sull'ontologia, compresi i termini appena accettati. **Scan again** rilegge il documento o la tabella. Le decisioni precedenti restano, e la nuova scansione mostra solo ciò che l'ontologia non contiene ancora e ciò che corrisponde ai suoi termini.
 
 ## Interrogare l'ontologia {: #querying-the-ontology }
 
@@ -459,7 +491,7 @@ Un **legame di termine**, cioè un termine legato a una colonna e registrato in 
 
 Ogni termine di classe non ritirato diventa una vista nello schema `ontology` con il nome di quel termine, con gli spazi sostituiti da trattini bassi. Una classe ancorata in una tabella produce una vista; una classe ancorata in più tabelle produce l'unione di quelle tabelle.
 
-In una vista di unione compaiono le righe di ogni tabella di origine. La colonna `_source_table` indica da quale tabella viene ogni riga: contiene il nome qualificato della tabella, `domain.table`. Una colonna di proprietà che una tabella di origine non lega vale `NULL` per le sue righe. Una proprietà legata a più colonne di una stessa tabella diventa una colonna array.
+In una vista di unione compaiono le righe di ogni tabella di origine. La colonna `_source_table` indica da quale tabella viene ogni riga contenendo il nome qualificato della tabella, `domain.table`. Una colonna di proprietà che una tabella di origine non lega vale `NULL` per le sue righe. Una proprietà legata a più colonne di una stessa tabella diventa una colonna array.
 
 Ogni colonna di una vista di classe corrisponde a una proprietà legata. La vista è governata dalla stessa pipeline di qualsiasi altra lettura.
 
