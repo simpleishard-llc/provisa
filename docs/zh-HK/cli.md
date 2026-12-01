@@ -2,12 +2,37 @@
 
 `provisa` 指令是透過 pip 安裝的嵌入式層級的唯一入口。它啟動執行環境、管理授權、觸發中繼資料發佈、部署模型並控制維護橫幅。你不需要 Docker、Node 或任何外部服務。
 
-使用 `embedded` extra 安裝它，該 extra 還會引入離線 DuckDB 擴充
+Provisa 已發佈在 PyPI 上。使用 `embedded` extra 安裝它，該 extra 還會引入離線 DuckDB 擴充套件
 和內嵌 PostgreSQL 控制平面：
 
 ```bash
 pip install 'provisa[embedded]'
 ```
+
+在 Linux 上，還需加入 PyTorch 的 CPU 索引：
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+使用 uv 或 Poetry 時，像加入其他 PyPI 套件一樣加入 `provisa[embedded]`（`uv add 'provisa[embedded]'`、
+`poetry add 'provisa[embedded]'`）。在 Linux 上，從 PyTorch 的 CPU 索引取得 torch。使用 uv 時，還要將
+`torch` 加入為直接依賴，因為 uv 只對直接依賴套用來源設定：
+
+```toml
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+```
+
+該 extra 帶有預設嵌入模型所用的嵌入程式庫（基於純 CPU 版 PyTorch 的 sentence-transformers），每個安裝程式都是如此。PyPI 上的 Linux 版 PyTorch wheel 是 CUDA 建置，會引入約 2.5 GB Provisa 從不載入的 GPU 程式庫；CPU 索引可避免這一點。PyPI 上的 macOS 及 Windows wheel 本來就是純 CPU 版，所以那裡用普通指令即可。
+
+嵌入程式庫會使安裝增加約 700 MB，其中大部分是 PyTorch。預設模型本身（約 180 MB）在首次使用時從 Hugging Face hub 下載。在防火牆之後，請用 `embedding.hub_endpoint` 設定將該下載指向鏡像；參見 [Runtime Settings](admin.md#runtime-settings)。
 
 **平台要求。** `provisa run` 需要 Python 3.12 以及具有 pgserver wheel 的平台：
 linux x86_64、macOS 或 Windows x86_64。Linux aarch64 既沒有 pgserver wheel 也沒有原始碼分發包，

@@ -66,7 +66,16 @@ git tag v1.2.3 && git push origin v1.2.3
 
 ## הגדרת פרסום PyPI (חד-פעמי) {: #pypi-publishing-setup-one-time }
 
-ה-jobs‏ `publish-pypi` (‏`provisa-client`) ו-`publish-provisa-pypi` (‏`provisa`) ב-`.github/workflows/build-dmg.yml` מפרסמים באמצעות trusted publishing של PyPI: טוקן ה-OIDC של GitHub של ה-job‏ (`id-token: write`) מאמת אותו, ושום טוקן API אינו נקרא. רשמו את המאגר הזה ואת `build-dmg.yml` כ-trusted publisher לכל פרויקט ב-pypi.org (**Your projects → Manage → Publishing**). הפרסומים רצים אז אוטומטית על כל תגית.
+כל חבילת Python של גרסה עולה ל-PyPI באמצעות trusted publishing: טוקן ה-OIDC של GitHub של ה-job‏ (`id-token: write`) מאמת אותו, ושום טוקן API אינו נקרא. כל פרויקט מציין ב-pypi.org את ה-workflow שמעלה אותו כ-trusted publisher (**Your projects → Manage → Publishing**):
+
+| פרויקט | Workflow | Job | סביבה |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | כל סביבה |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, אחרי `publish-pypi` (הוא מצמיד את `provisa-notebook`) | כל סביבה |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | כל סביבה |
+
+שני ה-jobs של `build-dmg.yml` רצים בסביבת GitHub בשם `pypi`: PyPI מתירה publisher ממתין אחד לכל מאגר, workflow וסביבה, וטוקן מהסביבה הזו מספק את ה-publishers הממתינים שנרשמו עם הסביבה `pypi` או עם כל סביבה. פרויקט שעוד אינו ב-PyPI מקבל publisher ממתין עם אותו workflow. ההעלאות רצות רק בגרסה (הרצה שהתחילה על התגית שלה כש-`publish` מסומן), אחרי שכל שלב נבנה, והגרסה יוצאת ממצב טיוטה רק אחרי שהן הצליחו. PyPI דוחה טוקן trusted publisher שהונפק ל-workflow לשימוש חוזר, ולכן כל העלאה היא job של ה-workflow ברמה העליונה, לעולם לא של שלב `release-*.yml`.
 
 ## חתימה ושרשרת אספקה {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ git tag v1.2.3 && git push origin v1.2.3
 
 | Artifact | חתימה |
 | -------- | --------- |
-| `provisa` ו-`provisa-client` ב-PyPI | attestation לפי PEP 740 חתום ב-Sigstore לכל קובץ (`attestations: true`), ניתן לאימות ב-pypi.org |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` ב-PyPI | attestation לפי PEP 740 חתום ב-Sigstore לכל קובץ (`attestations: true`), ניתן לאימות ב-pypi.org |
 | `provisa-pg-ext`, ‏`provisa-duckdb-ext` ב-PyPI | attestation לפי PEP 740 חתום ב-Sigstore לכל קובץ |
 | קובץ `.jar` של דרייבר JDBC | attestation של build provenance ב-Sigstore (‏`actions/attest-build-provenance`) |
 | מתקני macOS‏ `.dmg` | חתימת קוד Developer ID ואישור notarization של Apple |
 | מתקני Windows‏ `.exe` | לא חתומים |
 | Linux‏ `.AppImage` | לא חתום |
 
-ההתקנה החתומה בכל מערכת הפעלה היא `pip install provisa`: חבילת PyPI עם attestation של Sigstore. סוקר שזקוק ל-artifact חתום ב-Linux או ב-Windows מתקין עם pip. בניית Windows חותמת ב-Authenticode כשמוגדרת תעודת חתימת קוד (`WINDOWS_CERT_PFX_BASE64`, ‏`WINDOWS_CERT_PFX_PASSWORD`, ‏`WINDOWS_CERT_TIMESTAMP_URL`, הנקראים על ידי `packaging/windows/build-sfx.ps1`); אף אחת אינה מוגדרת, ולכן היא נשלחת לא חתומה.
+התקינו את השרת עם `pip install provisa`; ב-Linux הוסיפו `--extra-index-url https://download.pytorch.org/whl/cpu` כדי לקבל torch ל-CPU בלבד. כל wheel מצורף גם לגרסת GitHub עבור המתקינים. בניית Windows חותמת ב-Authenticode כשמוגדרת תעודת חתימת קוד (`WINDOWS_CERT_PFX_BASE64`, ‏`WINDOWS_CERT_PFX_PASSWORD`, ‏`WINDOWS_CERT_TIMESTAMP_URL`, הנקראים על ידי `packaging/windows/build-sfx.ps1`); אף אחת אינה מוגדרת, ולכן היא נשלחת לא חתומה.
 
 תלויות ושערי CVE:
 
