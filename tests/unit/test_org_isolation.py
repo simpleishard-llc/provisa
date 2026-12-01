@@ -567,6 +567,20 @@ def _seeding_conn() -> AsyncMock:
     return conn
 
 
+def _registered_schemas(monkeypatch) -> list[str]:
+    """The schema each table the seed registers is registered in
+    (startup_seed._register_seeded_tables), captured instead of written."""
+    from provisa.api import startup_seed
+
+    schemas: list[str] = []
+
+    async def _register(conn, source_id, schema_name, tables, *, prune_columns):
+        schemas.extend(schema_name for _ in tables)
+
+    monkeypatch.setattr(startup_seed, "_register_seeded_tables", _register)
+    return schemas
+
+
 class TestDemoSeedOrgScoping:
     def test_seed_meta_domain_uses_org_id_schema_name(self):  # REQ-702
         import inspect
@@ -577,9 +591,10 @@ class TestDemoSeedOrgScoping:
         assert "org_{org_id}" in src or "org_" in src
 
     @pytest.mark.asyncio
-    async def test_seed_meta_domain_registers_tables_in_org_schema(self):  # REQ-702
+    async def test_seed_meta_domain_registers_tables_in_org_schema(self, monkeypatch):  # REQ-702
         from provisa.api.startup_seed import _seed_meta_domain
 
+        registered = _registered_schemas(monkeypatch)
         mock_conn = _seeding_conn()
         mock_conn.reflect_columns = AsyncMock(return_value=[])  # empty → skip column loops
         mock_conn.upsert_returning = AsyncMock(return_value=1)
@@ -590,17 +605,15 @@ class TestDemoSeedOrgScoping:
 
         await _seed_meta_domain(mock_conn, org_id="demo")
 
-        # org_<id> schema name reaches the portable reflection and the registered_tables upsert.
-        all_calls = [
-            str(c)
-            for c in mock_conn.reflect_columns.await_args_list
-            + mock_conn.reflect_columns_many.await_args_list
-            + mock_conn.upsert_returning.await_args_list
-        ]
-        assert any("org_demo" in c for c in all_calls)
+        # org_<id> schema name reaches the portable reflection and the registration.
+        reflected = [str(c) for c in mock_conn.reflect_columns_many.await_args_list]
+        assert any("org_demo" in c for c in reflected)
+        assert registered and set(registered) == {"org_demo"}
 
     @pytest.mark.asyncio
-    async def test_seed_meta_domain_registers_tables_in_the_environment_schema(self):  # REQ-1488
+    async def test_seed_meta_domain_registers_tables_in_the_environment_schema(  # REQ-1488
+        self, monkeypatch
+    ):
         """A branch's runtime seeds its OWN schema.
 
         The seed runs once per runtime, and a branch runtime is scoped to ``org_<id>_env_<name>``.
@@ -611,6 +624,7 @@ class TestDemoSeedOrgScoping:
         from provisa.api.startup_seed import _seed_meta_domain, _seed_ops_domain
 
         for seed in (_seed_meta_domain, _seed_ops_domain):
+            registered = _registered_schemas(monkeypatch)
             mock_conn = _seeding_conn()
             mock_conn.reflect_columns = AsyncMock(return_value=[])
             mock_conn.upsert_returning = AsyncMock(return_value=1)
@@ -621,13 +635,13 @@ class TestDemoSeedOrgScoping:
 
             await seed(mock_conn, org_id="demo", env="dev")
 
-            registered = [str(c) for c in mock_conn.upsert_returning.await_args_list]
             assert registered, f"{seed.__name__} registered nothing"
-            assert all("org_demo_env_dev" in c for c in registered)
-            assert not any("'org_demo'" in c for c in registered)
+            assert set(registered) == {"org_demo_env_dev"}
 
     @pytest.mark.asyncio
-    async def test_seed_retires_registrations_naming_a_sibling_environment(self):  # REQ-1488
+    async def test_seed_retires_registrations_naming_a_sibling_environment(  # REQ-1488
+        self, monkeypatch
+    ):
         """A schema seeded by the env-blind version of this code is repaired on the next boot.
 
         The rows are unreachable and fatal — two registrations of every meta table fail
@@ -636,6 +650,7 @@ class TestDemoSeedOrgScoping:
         """
         from provisa.api.startup_seed import _seed_meta_domain
 
+        _registered_schemas(monkeypatch)
         mock_conn = _seeding_conn()
         mock_conn.reflect_columns = AsyncMock(return_value=[])
         mock_conn.upsert_returning = AsyncMock(return_value=1)
