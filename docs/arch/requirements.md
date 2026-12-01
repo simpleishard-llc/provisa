@@ -28441,3 +28441,13 @@ Maintainer 2026-12-01. The entities have a graph view like the ontology graph, w
 **Code:** —
 
 **Tests:** —
+
+### REQ-2371 · Relationships {#REQ-2371}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-01. Every registered relationship has a kind, identity or association. An identity relationship says its referencing column names the same thing as the column it references (a crosswalk, an is_equal or is_synonymous mapping, or a key such as billing.customer_id naming the customer that crm.customers.id names, where the billing row itself is not that customer). An association relationship relates two different things (customers.sub to customers.id, two different customers, or an order row that is itself an entity instance to its customer). The kind is suggested from whether the referencing row is itself an instance of an entity grounded on the referenced side, and a steward confirms or changes it with the same right as the relationship. Discovered key matches default to identity. Consumers read the kind, entity resolution ([REQ-2281](#REQ-2281)) using identity relationships to resolve and offering association relationships as entity edges, the ontology and SPARQL serving identity as equivalence and association as an object property, and query planning and NL treating an identity join as one subject.
+
+**Code:** —
+
+**Tests:** —

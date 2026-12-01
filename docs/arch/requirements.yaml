@@ -100718,3 +100718,35 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then only that LEI''s direct parent and children are drawn, and a viewer who cannot read the domain sees
     the LEI with a count of hidden edges'
+
+- id: REQ-2371
+  status: proposed
+  target: 2027-Q1
+  group: 3. Source Registration & Data Modeling
+  category: Relationships
+  feature: semantic-model-relationships
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-01. Every registered relationship has a kind, identity or association. An identity
+    relationship says its referencing column names the same thing as the column it references (a crosswalk, an
+    is_equal or is_synonymous mapping, or a key such as billing.customer_id naming the customer that
+    crm.customers.id names, where the billing row itself is not that customer). An association relationship
+    relates two different things (customers.sub to customers.id, two different customers, or an order row that is
+    itself an entity instance to its customer). The kind is suggested from whether the referencing row is itself an
+    instance of an entity grounded on the referenced side, and a steward confirms or changes it with the same right
+    as the relationship. Discovered key matches default to identity. Consumers read the kind, entity resolution
+    (REQ-2281) using identity relationships to resolve and offering association relationships as entity edges, the
+    ontology and SPARQL serving identity as equivalence and association as an object property, and query planning
+    and NL treating an identity join as one subject.'
+  scenario: 'Given billing.customer_id referencing crm.customers.id, where billing rows are invoices, and
+    customers.sub referencing customers.id, where both rows are customers
+
+    When the relationships are registered
+
+    Then billing.customer_id is suggested as identity and customers.sub as association, and a steward may change
+    either
+
+    When customer is an entity
+
+    Then billing.customer_id is used to resolve invoices'' customers to hub rows, and customers.sub offers the
+    Entity edge switch'
