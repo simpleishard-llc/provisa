@@ -7,7 +7,7 @@ The repository's root is a flake. It gives you Provisa's release as a package yo
 On x86_64 Linux with Nix and flakes enabled:
 
 ```bash
-nix run github:kenstott/provisa
+nix run github:simpleishard-llc/provisa
 ```
 
 The first run downloads the Linux release and asks the same setup questions as the download from the site. Press Enter at each one for the default: DuckDB on the native tier, with no Docker. Provisa then starts in the background, with the UI on port 3000 and the API on port 8000.
@@ -15,8 +15,8 @@ The first run downloads the Linux release and asks the same setup questions as t
 Anything after `--` goes to the `provisa` command:
 
 ```bash
-nix run github:kenstott/provisa -- status
-nix run github:kenstott/provisa -- stop
+nix run github:simpleishard-llc/provisa -- status
+nix run github:simpleishard-llc/provisa -- stop
 ```
 
 The release runs inside a sandbox that puts its loader and libraries where a prebuilt Linux binary expects them. A NixOS host therefore needs no nix-ld and no other settings for it. Start Provisa through the flake each time. The `provisa` command the first run copies to `~/.local/bin` runs outside that sandbox, and on NixOS it needs nix-ld with the libraries in `packaging/nixos/preinstall.nix`.
@@ -29,7 +29,7 @@ A host flake names the repository as an input, imports its module and turns the 
 
 ```nix
 {
-  inputs.provisa.url = "github:kenstott/provisa";
+  inputs.provisa.url = "github:simpleishard-llc/provisa";
   inputs.nixpkgs.follows = "provisa/nixpkgs";
 
   outputs = { nixpkgs, provisa, ... }: {

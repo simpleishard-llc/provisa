@@ -407,7 +407,7 @@ acquire_addon() {
   if [ -z "$version" ] && command -v provisa &>/dev/null; then
     version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
   fi
-  [ -n "$version" ] && download_url="https://github.com/kenstott/provisa/releases/download/${version}/${filename}"
+  [ -n "$version" ] && download_url="https://github.com/simpleishard-llc/provisa/releases/download/${version}/${filename}"
 
   local answer=""
   if [[ -n "${PROVISA_NONINTERACTIVE:-}" ]]; then
@@ -516,7 +516,7 @@ _core_asset_download() {
   mkdir -p "$dl"
   info "Downloading ${asset}..."
   curl -fL --retry 3 --retry-delay 5 -o "${dl}/${asset}" \
-    "https://github.com/kenstott/provisa/releases/download/${version}/${asset}"
+    "https://github.com/simpleishard-llc/provisa/releases/download/${version}/${asset}"
 }
 
 # ── Acquire only the add-on image sets the chosen deployment needs ────────────

@@ -54,7 +54,7 @@ def not_demo(monkeypatch):
 def _released_spark() -> ConnectorConfig:
     return ConnectorConfig(
         name="spark",
-        git="https://github.com/kenstott/provisa.git",
+        git="https://github.com/simpleishard-llc/provisa.git",
         ref="v0.1.0",
         commit="a" * 40,
         language="python",

@@ -39,7 +39,7 @@ from provisa.codesource.bundle import BundleRefused
 from provisa.runtime_deps.code_runtimes import Fetcher, RuntimeUnavailable, fetch_https
 
 #: The repository whose releases carry the provisa wheels (release-publish.yml).
-GITHUB_REPO = "kenstott/provisa"
+GITHUB_REPO = "simpleishard-llc/provisa"
 WHEEL_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
 #: The release listing's timeout: a small JSON document (the wheel itself is fetched by
 #: fetch_https, under its own).

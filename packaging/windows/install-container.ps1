@@ -85,7 +85,7 @@ function Provision-Containerd {
 function Get-CoreAsset([string]$Name, [string]$DownloadDir) {
   $local = Join-Path $ScriptDir $Name
   if (Test-Path $local) { return $local }
-  $url = "https://github.com/kenstott/provisa/releases/download/$Version/$Name"
+  $url = "https://github.com/simpleishard-llc/provisa/releases/download/$Version/$Name"
   $out = Join-Path $DownloadDir $Name
   Write-Info "Downloading $url"
   Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
@@ -127,7 +127,7 @@ function Resolve-ImagesDir {
     $trinoName = "provisa-trino-image-amd64-$Version.tar.gz"
     $localTrino = Get-ChildItem -Path $ScriptDir -Filter 'provisa-trino-image-amd64-*.tar.gz' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $_.FullName }
     if (-not $localTrino) {
-      $trinoUrl = "https://github.com/kenstott/provisa/releases/download/$Version/$trinoName"
+      $trinoUrl = "https://github.com/simpleishard-llc/provisa/releases/download/$Version/$trinoName"
       $localTrino = Join-Path $dl $trinoName
       Write-Info "Downloading Trino engine image: $trinoUrl"
       Invoke-WebRequest -Uri $trinoUrl -OutFile $localTrino -UseBasicParsing

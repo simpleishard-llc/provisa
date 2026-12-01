@@ -100,7 +100,7 @@ class _ClickHousePgwireConnector(Connector):  # REQ-1730
                 False,
                 str(e),
                 "run Provisa on macOS arm64, Linux x86_64 or Windows x86_64, or publish a bundle "
-                "for this platform in the kenstott/calcite release",
+                "for this platform in the simpleishard-llc/calcite release",
             )
         if BundleResolver().is_cached(spec):
             return ProbeResult(True, f"{spec.artifact_name} bundle cached ({spec.version})")

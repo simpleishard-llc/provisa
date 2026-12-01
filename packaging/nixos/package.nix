@@ -21,7 +21,7 @@
   #   nix store prefetch-file <url>
   releaseVersion ? "0.1.0-alpha.511",
   releaseAppImage ? fetchurl {
-    url = "https://github.com/kenstott/provisa/releases/download/v${releaseVersion}/Provisa-v${releaseVersion}-linux-x86_64.AppImage";
+    url = "https://github.com/simpleishard-llc/provisa/releases/download/v${releaseVersion}/Provisa-v${releaseVersion}-linux-x86_64.AppImage";
     hash = "sha256-FVwwwm3Yx5KCl1f7cqWbiuIpCxjorrDZ6ahCExKfDZs=";
   },
 }:

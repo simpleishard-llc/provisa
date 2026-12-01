@@ -76,7 +76,7 @@ Tables: `information_schema.tables WHERE table_schema = ?`.
 
 ### Calcite-based connectors — Trino connector via Apache Calcite
 
-These types are in `SOURCE_TO_CONNECTOR` using the `kenstott/calcite` Trino plugin. All queries route through Trino.
+These types are in `SOURCE_TO_CONNECTOR` using the `simpleishard-llc/calcite` Trino plugin. All queries route through Trino.
 
 | Source type | Trino connector | Physical schema concept | Trino catalog schema query |
 | --- | --- | --- | --- |

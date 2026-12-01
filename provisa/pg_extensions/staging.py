@@ -14,7 +14,7 @@ The ``provisa-pg-ext`` PyPI wheel carries the pinned per-platform bundle
 (``<os>-<arch>/{manifest.json, lib/<name>.<suf>, share/extension/*}`` — the exact tree
 scripts/ci/build_pg_extensions.sh emits and scripts/ci/smoke_pg_extensions.py installs). This module
 copies the running platform's bundle out of that wheel into a pgserver's ``pginstall`` so the FDW
-modules load without the github.com/kenstott/provisa release round trip — the firewall-safe analog of
+modules load without the github.com/simpleishard-llc/provisa release round trip — the firewall-safe analog of
 ``provisa.federation.duckdb_extensions.stage_bundled_extensions`` for the DuckDB side.
 
 Consumption call site is deliberately absent: no live pgserver federation engine stages FDWs yet. When

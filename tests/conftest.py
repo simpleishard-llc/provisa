@@ -555,7 +555,7 @@ os.environ.setdefault(
 # scripts/ci/lanes/trino-stack-prepare.sh -- CI and the test harness must fetch the same build,
 # or a connector behaves differently here than in the shipped image.
 #
-# Maven Central, not the kenstott/calcite GitHub release: the engine-v0.32.0 release was
+# Maven Central, not the simpleishard-llc/calcite GitHub release: the engine-v0.32.0 release was
 # deleted mid-CI-run and every download started 404ing. Central is immutable once published,
 # and unlike GitHub Packages it serves anonymously (Packages returns 401 even for public
 # artifacts). Each published jar is a shaded fat jar carrying its own

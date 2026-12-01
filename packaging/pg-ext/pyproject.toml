@@ -2,7 +2,7 @@
 #
 # Why this package exists: the prebuilt PG extension bundles the embedded tier layers onto pgserver
 # (sqlite_fdw, parquet_fdw, parquet_s3_fdw, pg_lake, pg_duckdb, pg_analytics — REQ-898) are published
-# as GitHub release assets (github.com/kenstott/provisa/releases/download/.../pg-ext/...). Behind an
+# as GitHub release assets (github.com/simpleishard-llc/provisa/releases/download/.../pg-ext/...). Behind an
 # enterprise firewall where only PyPI/Maven/npm/NuGet are proxied (Artifactory), that host is
 # unreachable and the OOTB extension layer breaks. This package embeds the pinned, per-platform
 # binaries as ordinary wheel data so acquisition flows through PyPI instead. One universal wheel

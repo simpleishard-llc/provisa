@@ -1979,7 +1979,7 @@ async def _execute_cypher(
     # One governed plan, through the one terminal. Bolt is a buffered transport (REQ-1224): the
     # terminal inlines a result under the threshold and lands one over it. A single-source read
     # stays on its source -- the pipeline probes it there, at threshold+1 rows -- so this no longer
-    # needs a first, un-buffered pass to keep it off the engine (github.com/kenstott/provisa/
+    # needs a first, un-buffered pass to keep it off the engine (github.com/simpleishard-llc/provisa/
     # issues/123), nor a DIRECT terminal of its own with its own cache read and write.
     plan = await _govern_and_route_compiled(
         semantic_sql,

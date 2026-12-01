@@ -851,7 +851,7 @@ class TrinoDeltaLakeConnector(_TrinoConnector):
 
 
 class TrinoSharepointConnector(_TrinoConnector):
-    """REQ-1730: unlike splunk (kenstott/calcite@28db96ca1/@4a042e872), the underlying
+    """REQ-1730: unlike splunk (simpleishard-llc/calcite@28db96ca1/@4a042e872), the underlying
     trino-sharepoint plugin already had a fully working, correctly-wired `schema` catalog property
     end to end (SharePointConfig -> SharePointClientModule -> SharePointListDriver's own model
     builder) — verified by reading the source before assuming the same fix was needed, per this
@@ -1078,7 +1078,7 @@ class TrinoSplunkConnector(_TrinoConnector):
     registered under DuckDB (whose pgwire bridge exposes schema=<sql-normalized source id>,
     pgwire_replica.schema_name()) physically addressed a schema Trino's connector never had,
     verified live via SCHEMA_NOT_FOUND. Fixed upstream (calcite/splunk's SplunkDriver now honors a
-    'schema' connection property, kenstott/calcite@28db96ca1) — passing the SAME schema name here
+    'schema' connection property, simpleishard-llc/calcite@28db96ca1) — passing the SAME schema name here
     keeps DuckDB and Trino addressing the identical physical schema for a table registered once
     under either engine."""
 

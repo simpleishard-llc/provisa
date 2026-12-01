@@ -2,7 +2,7 @@
 
 The `provisa` command is the single entry point for the pip-installed embedded tier. It starts the runtime, manages licenses, triggers metadata publishing, deploys models, queries any front door and controls the maintenance banner. You need no Docker, no Node and no external services.
 
-The `provisa` wheels are attached to each [GitHub release](https://github.com/kenstott/provisa/releases),
+The `provisa` wheels are attached to each [GitHub release](https://github.com/simpleishard-llc/provisa/releases),
 not uploaded to PyPI, and a package index on GitHub Pages lists them:
 `https://pkgs.provisa.dev/simple/`. Add that index to pip, uv or Poetry. Every other
 dependency, `provisa-client` and `provisa-notebook` among them, still comes from PyPI.

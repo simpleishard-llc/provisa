@@ -33,7 +33,7 @@
 
 set -euo pipefail
 
-INSTALL_HOST_DEFAULT_REPO="kenstott/provisa"
+INSTALL_HOST_DEFAULT_REPO="simpleishard-llc/provisa"
 INSTALL_HOST_DEFAULT_PREFIX="/opt/provisa"
 INSTALL_HOST_DEFAULT_DATA_DIR="/var/lib/provisa"
 INSTALL_HOST_DEFAULT_CONFIG_DIR="/etc/provisa"
@@ -111,7 +111,7 @@ Required:
 Options:
   --ssh USER@HOST        Run the install on HOST over SSH (sudo on the remote side)
   --assets-dir DIR       Read the release assets from DIR instead of downloading them
-  --repo OWNER/NAME      GitHub repository the release belongs to (kenstott/provisa)
+  --repo OWNER/NAME      GitHub repository the release belongs to (simpleishard-llc/provisa)
   --prefix DIR           Install root for virtualenvs, uv and plugins (/opt/provisa)
   --data-dir DIR         Provisa state: control plane, Trino side files (/var/lib/provisa)
   --config-dir DIR       provisa.yaml, provisa.env, Trino config (/etc/provisa)

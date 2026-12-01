@@ -30,7 +30,7 @@ checkout() {
 
 setup() {
   set -e
-  git clone -q https://github.com/kenstott/provisa.git "$SRC"
+  git clone -q https://github.com/simpleishard-llc/provisa.git "$SRC"
   mkdir -p ~/out/setup
   curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal
   . "$HOME/.cargo/env"

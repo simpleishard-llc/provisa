@@ -5,7 +5,7 @@
   # Provisa.AppImage beside this file and runs this flake against its own checkout:
   #   nix run path:packaging/nixos/this-commit --override-input provisa "path:$PWD" --no-write-lock-file
   # A user's flake never names it: theirs runs the root flake's pinned release.
-  inputs.provisa.url = "github:kenstott/provisa";
+  inputs.provisa.url = "github:simpleishard-llc/provisa";
 
   outputs =
     { provisa, ... }:

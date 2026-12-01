@@ -50,7 +50,7 @@ _REPO_CATALOG = Path(__file__).resolve().parents[2] / "config" / "pg_extension_c
 _DEFAULT_CATALOG = _PACKAGED_CATALOG if _PACKAGED_CATALOG.exists() else _REPO_CATALOG
 # On-disk cache the build/CI path already uses (scripts/ci/build_pg_extensions.sh).
 _CACHE_ROOT = Path(os.environ.get("PROVISA_FDW_CACHE", str(Path.home() / ".cache" / "provisa-fdw")))
-_RELEASE_BASE = "https://github.com/kenstott/provisa/releases/download"
+_RELEASE_BASE = "https://github.com/simpleishard-llc/provisa/releases/download"
 
 
 class CatalogError(Exception):

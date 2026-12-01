@@ -4,7 +4,7 @@
   # What a host flake names. The NixOS workflow builds this host against its own checkout:
   #   nix build path:packaging/nixos/host#nixosConfigurations.host.config.system.build.toplevel \
   #     --override-input provisa "git+file://$PWD" --no-write-lock-file
-  inputs.provisa.url = "github:kenstott/provisa";
+  inputs.provisa.url = "github:simpleishard-llc/provisa";
   inputs.nixpkgs.follows = "provisa/nixpkgs";
 
   outputs =

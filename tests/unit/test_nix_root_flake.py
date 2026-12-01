@@ -13,7 +13,7 @@
 Its NixOS module is for users' hosts: a host flake imports inputs.provisa.nixosModules.provisa and
 sets services.provisa.enable, and a systemd service runs the flake's package as an unprivileged
 service user. It offers the Linux release as packages.<system>.default and apps.<system>.default,
-so `nix run github:kenstott/provisa` starts Provisa; and devShells.default is the toolchain for
+so `nix run github:simpleishard-llc/provisa` starts Provisa; and devShells.default is the toolchain for
 working on Provisa. The NixOS workflow evaluates and checks it, builds a host that enables the
 module and checks its service in a VM, and runs the package on stock NixOS. Nix is not on every machine the unit suite runs on, so what is checked
 here is the text: the pins, the outputs and the workflow's jobs.
@@ -118,7 +118,7 @@ def test_the_package_is_a_pinned_release_asset_run_in_an_fhs_environment():
     assert version
     assert "releaseAppImage ? fetchurl {" in _PACKAGE
     assert (
-        "https://github.com/kenstott/provisa/releases/download/v${releaseVersion}/"
+        "https://github.com/simpleishard-llc/provisa/releases/download/v${releaseVersion}/"
         "Provisa-v${releaseVersion}-linux-x86_64.AppImage"
     ) in _PACKAGE
     assert re.search(r'hash = "sha256-[A-Za-z0-9+/]{43}=";', _PACKAGE)
@@ -132,7 +132,7 @@ def test_the_package_is_a_pinned_release_asset_run_in_an_fhs_environment():
 
 
 def test_the_host_flake_imports_and_enables_the_module_from_the_root_flake():
-    assert 'inputs.provisa.url = "github:kenstott/provisa";' in _HOST
+    assert 'inputs.provisa.url = "github:simpleishard-llc/provisa";' in _HOST
     assert 'inputs.nixpkgs.follows = "provisa/nixpkgs";' in _HOST
     assert "provisa.nixosModules.provisa" in _HOST
     assert "services.provisa.enable = true;" in _HOST
@@ -167,7 +167,7 @@ def test_nix_run_runs_from_the_home_directory_not_the_checkout():
     """vm-run starts in the checkout. The release's first launch checks its install with
     `python3 -c "import provisa._encoders.pgwire"`, which from there imported the checkout's
     provisa/ source tree, with no compiled encoders, and failed (run 45680556710). A user runs
-    `nix run github:kenstott/provisa` from wherever they are; the leg runs it from home, the flake
+    `nix run github:simpleishard-llc/provisa` from wherever they are; the leg runs it from home, the flake
     named by the checkout's path."""
     script = (_NIXOS / "ci" / "flake-runs.sh").read_text()
     body = script.split("rm -rf ~/.provisa", 1)
@@ -187,7 +187,7 @@ def test_nix_run_runs_the_root_flakes_app_on_the_appimage_this_commit_builds():
     """The pinned release lacks what this commit fixes, so a leg on it tests the past, not what
     ships. The leg's flake is the root flake's package with the commit's AppImage (put beside it by
     the workflow) passed for the release, and the root flake's own app.nix on that package."""
-    assert 'inputs.provisa.url = "github:kenstott/provisa";' in _THIS_COMMIT
+    assert 'inputs.provisa.url = "github:simpleishard-llc/provisa";' in _THIS_COMMIT
     assert _OVERRIDE.replace("{indent}", " " * 8) in _THIS_COMMIT
     assert 'callPackage "${provisa}/packaging/nixos/app.nix" { provisa = package; }' in _THIS_COMMIT
     assert "apps.${system}.default = {" in _THIS_COMMIT

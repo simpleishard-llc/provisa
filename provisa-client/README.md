@@ -1,6 +1,6 @@
 # provisa-client
 
-Python client for [Provisa](https://github.com/kenstott/provisa), the config-driven data
+Python client for [Provisa](https://github.com/simpleishard-llc/provisa), the config-driven data
 virtualization platform. Query a Provisa server in SQL, GraphQL or Cypher and stream results back
 as Arrow tables over Arrow Flight, without hand-rolling HTTP calls or Arrow IPC decoding.
 

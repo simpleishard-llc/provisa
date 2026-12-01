@@ -29,7 +29,7 @@
 // under the fixed string "splunk" regardless of configuration — verified live via
 // `SCHEMA_NOT_FOUND: Schema '<source_id>' does not exist` before the fix — fixed upstream
 // (calcite/splunk's SplunkDriver now honors a `schema` connection property,
-// kenstott/calcite@28db96ca1) plus `TrinoSplunkConnector.details()` passing that same schema name
+// simpleishard-llc/calcite@28db96ca1) plus `TrinoSplunkConnector.details()` passing that same schema name
 // (trino_connectors.py). sharepoint goes through the full swap too, but needed NO calcite-repo
 // change — the trino-sharepoint plugin already had a fully working `schema` catalog property
 // end to end; only `TrinoSharepointConnector.details()` needed to start passing it (verified by

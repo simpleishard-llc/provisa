@@ -47,4 +47,4 @@ Provisa ships under Business Source License 1.1. The key terms:
 - **Commercial licence.** Organisations above those thresholds need a commercial licence for production use.
 - **Converts to GPL.** Each released version converts to GPL v2-or-later on the fourth anniversary of its public release.
 
-The licence text is in [LICENSE](https://github.com/kenstott/provisa/blob/main/LICENSE).
+The licence text is in [LICENSE](https://github.com/simpleishard-llc/provisa/blob/main/LICENSE).

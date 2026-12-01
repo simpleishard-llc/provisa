@@ -25,7 +25,7 @@ assert _spec and _spec.loader
 index = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(index)
 
-_DL = "https://github.com/kenstott/provisa/releases/download"
+_DL = "https://github.com/simpleishard-llc/provisa/releases/download"
 
 
 def _asset(tag: str, name: str, sha: str | None = "ab" * 32) -> dict:
