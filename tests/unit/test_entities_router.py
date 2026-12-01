@@ -402,6 +402,40 @@ async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(pl
     assert out["entity"] == "party"
 
 
+async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monkeypatch):
+    """REQ-2281 (amended 2026-12-01): the Ontology page's term panel shows Make an entity to a holder
+    of table registration in the Entities domain, and Open entity once the term is one."""
+    from provisa.api.admin import glossary_router
+    from provisa.api.admin.read_rights import DependentsReader
+
+    term_id, _ids = plane
+
+    async def _pool():
+        return appmod.state.model_db
+
+    reader = DependentsReader(
+        column=lambda table_id, column: True,
+        metric=lambda row: True,
+        term=lambda term_domains: True,
+        command=lambda name: True,
+    )
+    monkeypatch.setattr(glossary_router, "_pool", _pool)
+    monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_require_term_readable", _no_refusal)
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+    term = await glossary_router.get_term(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert (term["entity"], term["can_make_entity"]) == (None, True)
+    term = await glossary_router.get_term(_request("entity_reader"), term_id)  # type: ignore[arg-type]
+    assert term["can_make_entity"] is False
+    await _create(term_id)
+    term = await glossary_router.get_term(_request("entity_reader"), term_id)  # type: ignore[arg-type]
+    assert term["entity"] == "party"
+
+
+async def _no_refusal(conn, term_id, request) -> None:
+    return None
+
+
 async def test_creating_from_a_term_with_no_name_or_identifier_is_refused_by_name(plane):
     _term_id, ids = plane
     async with appmod.state.model_db.acquire() as conn:

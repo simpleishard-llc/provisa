@@ -31,6 +31,7 @@ import { PanelBody } from "../list/PanelBody";
 import { PanelDelete } from "../list/PanelDelete";
 import { PanelDuplicate } from "../list/PanelDuplicate";
 import { PanelToggle } from "../list/PanelToggle";
+import { TermEntityAction } from "./TermEntityAction";
 import { TermPiiToggle } from "./TermPiiToggle";
 
 export function TermHeadActions({
@@ -72,11 +73,13 @@ export function TermHeadActions({
   const approved = detail.status === "approved";
   const linked =
     detail.refs.length > 0 || detail.edges_out.length > 0 || detail.edges_in.length > 0;
-  const actions = !editing && (canEdit || canCurate);
+  // REQ-2281 (amended 2026-12-01): Make an entity and Open entity are shown by their own rights
+  // (TermEntityAction), whatever the caller may do to the glossary.
   return (
     <>
-      {actions && (
+      {!editing && (
         <PanelActions>
+          <TermEntityAction term={detail} />
           {canCurate && (
             <Tip text={t("glossaryTab.editTip", { name: detail.name })} named>
               <ActionIcon

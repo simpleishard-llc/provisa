@@ -9,8 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-11-30): the entity graph's reads and writes -- the closed list of
-// relationship types, and the declarations that registered relationships state edges
-// (provisa/api/admin/entity_graph_router.py).
+// relationship types, and (read only, amended 2026-12-01) the registered relationships that state
+// an entity's edges (provisa/api/admin/entity_graph_router.py).
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import type { EntityScan } from "./entities";
@@ -101,25 +101,3 @@ export const fetchEdgeDeclarations = () =>
     hidden_count: number;
     relationships: DeclarableRelationship[];
   }>("fetchEdgeDeclarations", "/admin/entity-graph/declarations");
-
-export interface EdgeDeclarationInput {
-  relationship_id: string;
-  edge_type: string | null;
-  kind_column: string | null;
-  kind_map: Record<string, string> | null;
-}
-
-/** Declared at once ({id, scan}) by a steward of the relationship's source table's domain; else a request ({requested}). */
-export const declareEdges = (body: EdgeDeclarationInput) =>
-  call<{ id?: number; scan?: EntityScan; requested?: number }>(
-    "declareEdges",
-    "/admin/entity-graph/declarations",
-    json(body),
-  );
-
-export const withdrawEdges = (id: number) =>
-  call<{ withdrawn: number; scan: EntityScan }>(
-    "withdrawEdges",
-    `/admin/entity-graph/declarations/${id}`,
-    { method: "DELETE" },
-  );

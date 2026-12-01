@@ -57,6 +57,8 @@ const term: GlossaryTermDetail = {
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 };
 
 const t = i18n.getFixedT("en");
