@@ -123,7 +123,9 @@ def test_every_postgres_service_has_shm_for_its_connections(postgres_services):
     assert not short, "\n".join(short)
 
 
-def test_the_cloud_control_db_has_its_800_connections_shm(postgres_services):
+def test_the_cloud_control_db_has_its_1700_connections_shm(postgres_services):
+    """1700: the sandbox tier's 1440 (40 processes at the pool floor, sandbox_pg_budget) and the
+    coordinator's and regions tier's processes (tests/unit/test_sandbox_supervisor_deploy.py)."""
     service = postgres_services[f"{_TFTPL}::control-db"]
-    assert "max_connections=800" in _command_text(service)
-    assert _shm_bytes(service["shm_size"]) >= _required_bytes(800)
+    assert "max_connections=1700" in _command_text(service)
+    assert _shm_bytes(service["shm_size"]) >= _required_bytes(1700)

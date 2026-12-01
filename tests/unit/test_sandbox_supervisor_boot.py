@@ -25,7 +25,7 @@ from sqlalchemy import inspect
 from provisa import sandbox_supervisor
 from provisa.core import deployment_settings
 from provisa.core.database import create_engine_from_url
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from tests.pg_control_plane import _admin
 
 _serial = itertools.count()
@@ -55,7 +55,9 @@ def tier_env(empty_plane, tmp_path, monkeypatch):
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "42100-42101")
     monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "42200-42231")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "2")
-    monkeypatch.setenv("PROVISA_SANDBOX_PG_CONNECTIONS", str(2 * child_connections(1)))
+    monkeypatch.setenv(
+        "PROVISA_SANDBOX_PG_CONNECTIONS", str(2 * child_connections(CHILD_POOL_FLOOR))
+    )
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
     monkeypatch.delenv("PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE", raising=False)
     at_once: list[int] = []
