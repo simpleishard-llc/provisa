@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 01ebf155-dd6d-4891-8d48-79293fec7c07
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2281, REQ-2277 rule 7: the Entities page's detail panel lays its body out with the standard
 // rhythm (PanelBody and its sections: scan, references, aliases, exclusions) at 1280 and 1900
 // wide, with nothing pushing the page wider than the window. The entities are the route's answer,

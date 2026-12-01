@@ -244,6 +244,33 @@ async def withdraw(conn: "Connection", declaration_id: int) -> bool:
     return (result.rowcount or 0) > 0
 
 
+async def declarable_tables(conn: "Connection", domains: frozenset[str] | None) -> list[dict]:
+    """The registered tables of ``domains`` (None: every domain), each with its columns and their
+    types: what a declaration may name."""
+    stmt = select(
+        registered_tables.c.id,
+        registered_tables.c.domain_id,
+        registered_tables.c.table_name,
+    ).order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
+    if domains is not None:
+        stmt = stmt.where(registered_tables.c.domain_id.in_(sorted(domains)))
+    out = []
+    for r in (await conn.execute_core(stmt)).fetchall():
+        columns = await _column_types(conn, r.id)
+        out.append(
+            {
+                "id": r.id,
+                "domain_id": r.domain_id,
+                "table_name": r.table_name,
+                "columns": [
+                    {"name": name, "data_type": data_type}
+                    for name, data_type in sorted(columns.items())
+                ],
+            }
+        )
+    return out
+
+
 # -- exclusions ---------------------------------------------------------------------------------
 
 

@@ -196,14 +196,23 @@ def _declaration_row(d: dict) -> dict:
 
 @router.get("/declarations")
 async def list_declarations(request: Request) -> dict:
-    """The declarations in domains the caller reaches, and how many others there are."""
+    """The declarations in domains the caller reaches, how many others there are, and the tables
+    the caller may declare edges of."""
     require_active_org_id(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         rows = await graph_store.list_declarations(cast("Connection", conn))
+        tables = await graph_store.declarable_tables(cast("Connection", conn), allowed)
     shown = [d for d in rows if allowed is None or d["domain_id"] in allowed]
     return {
+        # The tables the caller may declare (or ask to declare) edges of, with their columns.
+        "tables": [
+            t
+            for t in tables
+            if _holds(request, DECLARE_RIGHT, t["domain_id"])
+            or _holds(request, TAG_RIGHT, t["domain_id"])
+        ],
         "declarations": [
             {**_declaration_row(d), "can_withdraw": _holds(request, DECLARE_RIGHT, d["domain_id"])}
             for d in shown
