@@ -45,7 +45,13 @@ from provisa.security.rights import LIBRARY_ROW_VIEWS, META_DOMAIN_ID
 
 PERSONAL = "Personal data"
 RETENTION = "Retention"
-VIEWS = ("library_documents", "tag_citations", "section_tags", "policy_coverage")
+VIEWS = (
+    "library_documents",
+    "library_sections",  # REQ-2282
+    "tag_citations",
+    "section_tags",
+    "policy_coverage",
+)
 
 TAGS = (
     Tag(id="personal", applies_to=["column", "section"]),

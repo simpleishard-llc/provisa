@@ -1703,6 +1703,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
+    if kind == "document_domains":  # REQ-2282: an org admin approved a document's new domains
+        from provisa.api.admin.reference_library_router import carry_out_domains_request
+
+        return await carry_out_domains_request(req["payload"])
     if kind == entity_tag_gate.REQUEST_TYPE:  # REQ-2281: the column's stewards approved the tag
         return await entity_tag_gate.carry_out_request(info, req["payload"])
     if kind == "relationship":

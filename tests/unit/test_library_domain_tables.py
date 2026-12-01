@@ -408,3 +408,55 @@ def test_a_stored_view_not_owned_is_judged_on_what_it_reads():
         "SELECT body FROM library_sections__a", stored, _state(owned=False), _reader()
     )
     assert "meta.library_sections" in validated
+
+
+# -- a move across stewards: a request to the org admins ----------------------------------------
+
+
+async def test_a_move_the_steward_may_not_make_is_requested_and_an_org_admin_applies_it(
+    api, monkeypatch
+):
+    import provisa.api.app as app
+    from provisa.api.admin import creation_requests_router as requests_router
+    from provisa.api.admin import request_queue
+
+    doc = await _add(api, "policy.md", POLICY, ["a"], monkeypatch)
+    roles = {
+        "steward": {
+            "id": "steward",
+            "capabilities": ["table_registration", "glossary_rw"],
+            "domain_access": ["a"],
+        },
+        "org_admin": {
+            "id": "org_admin",
+            "capabilities": ["table_registration", "glossary_rw", "org_settings"],
+            "domain_access": ["*"],
+        },
+    }
+    monkeypatch.setattr(
+        app, "state", types.SimpleNamespace(roles=roles, model_db=api.db, org_registry={})
+    )
+
+    async def unnotified(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(request_queue, "_notify", unnotified)
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org("default")
+    try:
+        # The steward of a alone may not take the document out of a into b...
+        with pytest.raises(ApiError) as refused:
+            await router.change_document(doc, {"domains": ["b"]}, _request("steward"))
+        assert "'b'" in str(refused.value.detail)
+        # ...so asks the org admins, naming the new domain set.
+        raised = await router.request_domains(doc, {"domains": ["b"]}, _request("steward"))
+        admin = _request("org_admin")
+        admin.state.identity.user_id = "olga"
+        decided = await requests_router._approve(raised["id"], admin)
+    finally:
+        reset_current_org(token)
+    assert decided["status"] == "executed"
+    async with api.db.acquire() as conn:
+        assert await domain_tables.document_domains(conn, doc) == {"b"}
+    assert api.refreshes[-1] == (doc, {"a"})  # the same document, refreshed from {a}

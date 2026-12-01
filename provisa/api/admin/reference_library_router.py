@@ -193,6 +193,63 @@ async def _held_domains(conn: Connection, document_id: int) -> set[str]:
     return await domain_tables.document_domains(conn, document_id)
 
 
+#: REQ-2282: the request a person raises for a document's new domain set where they lack the
+#: table registration right in a domain added or removed; the org admins decide it
+#: (request_queue.DECIDING_RIGHT), and its approval applies the edit to the same document.
+DOMAINS_REQUEST = "document_domains"
+
+
+@router.post("/documents/{document_id}/domain-request")
+async def request_domains(document_id: int, body: dict, request: Request) -> dict:
+    """REQ-2282: ask the org admins to set the document's domains to ``domains``: an ordinary
+    request (request_queue), whose approval applies the edit keeping the document's id,
+    citations, tags and groundings."""
+    from provisa.api.admin.request_queue import raise_request
+    from provisa.api.app import state
+
+    _guard(request)
+    try:
+        async with _pool().acquire() as conn:
+            before = await _held_domains(conn, document_id)
+            after = await _domains(conn, body.get("domains"))
+            if set(after) == before:
+                raise library.LibraryRefused("the document already has these domains")
+            rid = await raise_request(
+                conn,
+                DOMAINS_REQUEST,
+                {"document_id": document_id, "domains": after, "before": sorted(before)},
+                _user_id(request),
+                state=state,
+            )
+    except library.LibraryRefused as exc:
+        raise _refused(exc) from None
+    return {"id": rid, "status": "pending"}
+
+
+async def carry_out_domains_request(payload: dict) -> Any:
+    """REQ-2282: apply an approved ``document_domains`` request: the document keeps its id and
+    takes the domains the request names, and its rows in its domains' tables are refreshed."""
+    from provisa.api.admin.types import MutationResult
+
+    document_id = int(payload["document_id"])
+    try:
+        async with _pool().acquire() as conn:
+            before = await _held_domains(conn, document_id)
+            async with conn.transaction():
+                await library.set_domains(
+                    conn, document_id, await _domains(conn, payload["domains"])
+                )
+    except library.LibraryRefused as exc:
+        return MutationResult(success=False, message=str(exc), code=exc.code)
+    await domain_tables.refresh_document(document_id, before)
+    return MutationResult(
+        success=True,
+        message=f"document {document_id}'s domains set",
+        code="reference_library.domains_set",
+        params={"document": str(document_id)},
+    )
+
+
 @router.get("/writable-domains")
 async def writable_domains(request: Request) -> dict:
     """REQ-2282: the domains the caller may relate a document to -- those where it holds the

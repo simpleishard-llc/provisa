@@ -93,6 +93,15 @@ def api(db, monkeypatch):
     monkeypatch.setattr(router, "_read_scope", lambda request: None)
     monkeypatch.setattr(router, "_acting_role", lambda request: "steward")
     monkeypatch.setattr(router, "_launch", jobs.append)
+    # REQ-2282: the right in each domain a change writes, and the refresh of the domains'
+    # tables, are tested in test_library_domain_tables; here every change is in reach and its
+    # refresh is held.
+    monkeypatch.setattr(router, "_require_writes", lambda request, domains: None)
+
+    async def no_refresh(document_id, before):
+        return None
+
+    monkeypatch.setattr(router.domain_tables, "refresh_document", no_refresh)
 
     async def embedder():
         return EMBEDDER
