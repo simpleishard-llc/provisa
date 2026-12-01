@@ -959,16 +959,27 @@ export function selectPairing(
   const [a, b] = columns;
   if (!bound(a, isResource)) return null;
   const ns = { ...namespaces, ...queryPrefixes(query) };
-  const written = patterns.find((t) => named(a, t.s) && named(b, t.o));
-  const iri = written && writtenPredicate(written.p, ns);
+  const iri = onePredicate(
+    query,
+    patterns.filter((t) => named(a, t.s) && named(b, t.o)).map((t) => writtenPredicate(t.p, ns)),
+  );
   if (iri && bound(b, isRdfCell)) return { subject: a, predicate: null, object: b, iri };
   return bound(b, isResource) ? { subject: a, predicate: null, object: b } : null;
+}
+
+/** The predicate ``iris`` (each a pattern's between the same two columns) name, null where none
+ * does or ``query``'s UNION branches name more than one, a row not saying which branch it matched.
+ * Without a UNION every pattern holds in every row, and the first names the edge. */
+function onePredicate(query: string, iris: (string | null)[]): string | null {
+  const named = [...new Set(iris.filter((x): x is string => x !== null))];
+  if (named.length > 1 && /\bUNION\b/i.test(query)) return null;
+  return named[0] ?? null;
 }
 
 /**
  * A SELECT a dropped path widened past what selectPairing reads (REQ-2135): each pattern of the
  * query that joins two of its columns by a named predicate. It holds an OPTIONAL, as a drop writes,
- * whose columns can be unbound, so no column need be bound in every row; and at least one such
+ * or a UNION, whose columns can be unbound, so no column need be bound in every row; and at least one such
  * pattern's object is a resource, a row of a class's literals alone being a table.
  */
 function rowPairing(
@@ -977,7 +988,7 @@ function rowPairing(
   rows: Record<string, unknown>[],
   namespaces: Record<string, string>,
 ): SelectPairing | null {
-  if (!/\bOPTIONAL\b/i.test(query)) return null;
+  if (!/\b(?:OPTIONAL|UNION)\b/i.test(query)) return null;
   const ns = { ...namespaces, ...queryPrefixes(query) };
   const column = (token: string): string | null => {
     const name = token.replace(/^[?$]/, "");
@@ -999,9 +1010,19 @@ function rowPairing(
         : { subject, predicate: holder, object },
     ];
   });
+  // Ends a query's UNION branches join by different predicates, no column naming which: one
+  // unnamed edge, the row not saying which branch it matched.
+  const named = pairs.map((x) => {
+    if (x.iri === undefined) return x;
+    const iris = pairs
+      .filter((y) => y.iri !== undefined && y.subject === x.subject && y.object === x.object)
+      .map((y) => y.iri as string);
+    const iri = onePredicate(query, iris);
+    return iri === null ? { subject: x.subject, predicate: null, object: x.object } : x;
+  });
   const once = [
     ...new Map(
-      pairs.map((x) => [`${x.subject} ${x.predicate ?? ""} ${x.iri ?? ""} ${x.object}`, x]),
+      named.map((x) => [`${x.subject} ${x.predicate ?? ""} ${x.iri ?? ""} ${x.object}`, x]),
     ).values(),
   ];
   if (!once.some((x) => rows.some((r) => isResource(r[x.object])))) return null;
