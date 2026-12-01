@@ -311,9 +311,8 @@ async def _land(
     Its runtime is built again once its sources are bound, here, and cloned: the build before
     seeded its model (or found it cloned) a moment ago. Left to whatever asked for it next, that
     build seeded the whole model again."""
-    from provisa.api.app import state
+    from provisa.api.app import rebuild_org_runtime, state
     from provisa.api.demo_replicas import _store_path
-    from provisa.api.org_runtime import runtime_key
     from provisa.core.env_store import set_data
     from provisa.federation.materialize_broker import copy_schema
     from provisa.synthetic import env_model
@@ -345,8 +344,7 @@ async def _land(
                 rows = [_restored(table, r, schema) for r in records[table.name]]
                 await conn.execute_core_many(insert(table), rows)
         await env_model.bind_generated(state, org_id, env)
-    state.org_registry.invalidate(runtime_key(org_id, env))
-    await _model_db(org_id, env, cloned=True)
+    await rebuild_org_runtime(org_id, env, model_cloned=True)
     await set_data(
         _admin(),
         org_id,
