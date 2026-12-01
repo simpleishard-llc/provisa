@@ -403,15 +403,21 @@ def ensure_installed(
         cache_root=cache_root,
         lockfile=lockfile,
         lockfiles=LOCKFILES,
+        usable=has_environment,
     )
+
+
+def has_environment(installed: Path) -> bool:
+    """Whether the install at ``installed`` has a virtual environment whose interpreter is there:
+    its link to the runtime's Python resolves."""
+    return (installed / VENV / "bin" / "python").exists()
 
 
 def environment_python(installed: Path) -> Path:
     """The interpreter a worker runs: the install's own virtual environment's, which every install
     has (its dependencies are there, and none of the base interpreter's)."""
-    venv_python = installed / VENV / "bin" / "python"
-    if not venv_python.exists():
+    if not has_environment(installed):
         raise shared.InstallFailed(
             "no_environment", f"the install at {installed} has no virtual environment"
         )
-    return venv_python
+    return installed / VENV / "bin" / "python"

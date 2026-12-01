@@ -372,9 +372,13 @@ def ensure_installed(
     cache_root: Path,
     lockfile: Lockfile | None = None,
     lockfiles: Sequence[str] = (),
+    usable: Callable[[Path], bool] | None = None,
 ) -> Installed:
     """The source's bundle, installed and cached under ``<cache_root>/code-bundles/<runtime>/
-    <content hash>/``. A complete install already cached is used as it is.
+    <content hash>/``. A complete install already cached is used as it is: one marked installed
+    and, where the runtime gives ``usable``, that it holds true of. The cache outlives what an
+    install links to (a Python environment's interpreter, in a container made again), so one
+    marked but no longer usable is installed again in its place.
 
     ``fetch(dest)`` puts the code under ``dest`` and returns the bundle's root; ``install(root)``
     installs its dependencies in place, or does nothing when it has none. ``expected_hash`` is the
@@ -400,13 +404,17 @@ def ensure_installed(
                 found=found,
             )
         target = base / found
-        if (target / INSTALLED_MARK).exists():
+
+        def complete() -> bool:
+            return (target / INSTALLED_MARK).exists() and (usable is None or usable(target))
+
+        if complete():
             return Installed(target, found)
         install(root)
         (root / INSTALLED_MARK).write_text(found)
-        if (target / INSTALLED_MARK).exists():  # another process completed it meanwhile
+        if complete():  # another process completed it meanwhile
             return Installed(target, found)
-        if target.exists():  # an incomplete install from a process that died: replaced
+        if target.exists():  # an incomplete or unusable install: replaced
             shutil.rmtree(target)
         os.replace(root, target)
         return Installed(target, found)

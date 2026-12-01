@@ -2251,6 +2251,9 @@ def pg_uses_pgbouncer(engine: Engine) -> bool:
 IDLE_TXN_TIMEOUT_MS = 60_000
 _IDLE_TXN_TIMEOUT_OPTION = f"-c idle_in_transaction_session_timeout={IDLE_TXN_TIMEOUT_MS}"
 
+#: The server advisory lock :func:`set_role_idle_txn_timeout` alters the role under ("PROVISA8").
+ROLE_SETTING_LOCK_KEY = 0x50524F5649534138
+
 
 def set_role_idle_txn_timeout(source: "Engine | str") -> None:
     """REQ-2006: set ``idle_in_transaction_session_timeout`` as the signed-in control-plane role's
@@ -2258,8 +2261,13 @@ def set_role_idle_txn_timeout(source: "Engine | str") -> None:
     opens whatever the client path: a store behind PgBouncer, which refuses the ``options`` startup
     parameter and multiplexes server connections, gets it on each server connection it opens. Taken
     on the server itself (:func:`control_plane_lock_connection`), so the statement never goes through
-    PgBouncer. Idempotent; ``source`` is the store's engine or its URL."""
+    PgBouncer. Idempotent; ``source`` is the store's engine or its URL.
+
+    One at a time across every process (:data:`ROLE_SETTING_LOCK_KEY`, released with the session
+    at the block's end): every environment's layout sets it, a sandbox's environments are laid out
+    at once, and two ALTER ROLEs of one role at once fail "tuple concurrently updated"."""
     with control_plane_lock_connection(source) as conn:
+        conn.execute(sa.text(f"SELECT pg_advisory_lock({ROLE_SETTING_LOCK_KEY})"))
         conn.execute(
             sa.text(
                 f"ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = {IDLE_TXN_TIMEOUT_MS}"
