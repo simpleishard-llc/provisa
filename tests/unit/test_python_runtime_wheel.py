@@ -1,0 +1,313 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The pinned python-build-standalone CPython comes from PyPI, as provisa-python-runtime
+(maintainer 2026-12-01: runtime assets from the registries). An image's Python is fetched with
+``pip download --require-hashes`` from the configured index, the wheel's own pinned sum and then the
+archive's are checked, and the release builds each wheel reproducibly to exactly the pinned sum.
+No network: the wheels are built here from stand-in archives and the fetchers are stand-ins."""
+
+# Requirements: REQ-2098
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import subprocess
+import sys
+import tarfile
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from provisa.runtime_deps import code_runtimes, python_runtime_wheels
+from provisa.runtime_deps.code_runtimes import (
+    LINUX_ARM64,
+    PYPI_WHEEL,
+    Asset,
+    CodeRuntimeResolver,
+    RuntimePin,
+    RuntimeUnavailable,
+)
+from provisa.runtime_deps.python_runtime_wheels import RuntimeWheel
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[2]
+_BUILDER = REPO / "packaging" / "python-runtime" / "build_wheels.py"
+
+
+def _builder():
+    spec = importlib.util.spec_from_file_location("python_runtime_build_wheels", _BUILDER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tgz(entries: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+_ARCHIVE = _tgz({"python/bin/python3.12": b"#!/bin/sh\necho python\n"})
+
+
+def _stand_in(archive: bytes = _ARCHIVE) -> tuple[RuntimeWheel, bytes]:
+    """A wheel pinned like the real one, of a stand-in archive, built by the release's builder."""
+    builder = _builder()
+    pins = builder.load_pins()
+    wheel = replace(
+        python_runtime_wheels.WHEELS[LINUX_ARM64],
+        archive_sha256=hashlib.sha256(archive).hexdigest(),
+        wheel_sha256="0" * 64,
+    )
+    data = builder.wheel_bytes(pins, wheel, archive)
+    return replace(wheel, wheel_sha256=hashlib.sha256(data).hexdigest()), data
+
+
+def _pin(monkeypatch, wheel: RuntimeWheel) -> None:
+    asset = Asset(wheel.archive, wheel.archive_sha256, "python/bin/python3.12", wheel=wheel)
+    pin = RuntimePin("python", python_runtime_wheels.VERSION, PYPI_WHEEL, {LINUX_ARM64: asset})
+    monkeypatch.setitem(code_runtimes.RUNTIMES, "python", pin)
+
+
+def _no_url(url: str) -> bytes:
+    raise AssertionError(f"fetched {url}")
+
+
+def test_the_pinned_python_is_a_pypi_wheel_for_every_platform_and_names_no_url():
+    pin = code_runtimes.RUNTIMES["python"]
+    assert pin.url_template == PYPI_WHEEL
+    assert pin.version == "3.12.14+20260924"
+    tags = {}
+    for key, asset in pin.assets.items():
+        wheel = asset.wheel
+        assert wheel is python_runtime_wheels.WHEELS[key]
+        assert asset.filename == wheel.archive and asset.digest == wheel.archive_sha256
+        assert wheel.filename == (
+            f"provisa_python_runtime-3.12.14.20260924-py3-none-{wheel.platform_tag}.whl"
+        )
+        assert wheel.requirement == (
+            f"provisa-python-runtime==3.12.14.20260924 --hash=sha256:{wheel.wheel_sha256}"
+        )
+        assert len(wheel.wheel_sha256) == 64 and int(wheel.wheel_sha256, 16) >= 0
+        assert "://" not in pin.url(asset)
+        tags[key] = wheel.platform_tag
+    assert tags == {
+        code_runtimes.DARWIN_ARM64: "macosx_11_0_arm64",
+        code_runtimes.LINUX_X64: "manylinux_2_17_x86_64",
+        LINUX_ARM64: "manylinux_2_17_aarch64",
+        code_runtimes.WINDOWS_X64: "win_amd64",
+    }
+
+
+def test_an_images_python_is_taken_out_of_its_wheel_checked_and_extracted(tmp_path, monkeypatch):
+    wheel, data = _stand_in()
+    _pin(monkeypatch, wheel)
+    asked: list[RuntimeWheel] = []
+
+    def fetch(pinned: RuntimeWheel) -> bytes:
+        asked.append(pinned)
+        return data
+
+    resolver = CodeRuntimeResolver(
+        cache_root=tmp_path, fetcher=_no_url, wheel_fetcher=fetch, host=LINUX_ARM64
+    )
+    exe = resolver.resolve("python")
+    assert exe.read_bytes() == b"#!/bin/sh\necho python\n"
+    assert asked == [wheel]
+    # The image layer is written from the archive itself, cached unextracted.
+    asset, archive = resolver.archive("python")
+    assert archive == _ARCHIVE and asset.wheel == wheel
+    assert resolver.resolve("python") == exe and len(asked) == 2  # archive() fetched once more
+    resolver.archive("python")
+    assert len(asked) == 2  # a cached archive is never fetched again
+
+
+def test_a_wheel_whose_sum_is_not_the_pinned_one_is_refused_before_anything_is_extracted(
+    tmp_path, monkeypatch
+):
+    wheel, data = _stand_in()
+    _pin(monkeypatch, replace(wheel, wheel_sha256="f" * 64))
+    resolver = CodeRuntimeResolver(
+        cache_root=tmp_path, fetcher=_no_url, wheel_fetcher=lambda _: data, host=LINUX_ARM64
+    )
+    with pytest.raises(RuntimeUnavailable, match="not the pinned " + "f" * 64):
+        resolver.resolve("python")
+    assert not list(tmp_path.rglob("python3.12"))
+
+
+def test_an_archive_in_the_wheel_whose_sum_is_not_the_pinned_one_is_refused(tmp_path, monkeypatch):
+    wheel, data = _stand_in()
+    _pin(monkeypatch, replace(wheel, archive_sha256="e" * 64))
+    resolver = CodeRuntimeResolver(
+        cache_root=tmp_path, fetcher=_no_url, wheel_fetcher=lambda _: data, host=LINUX_ARM64
+    )
+    with pytest.raises(RuntimeUnavailable, match="not the pinned " + "e" * 64):
+        resolver.resolve("python")
+    assert not list(tmp_path.rglob("python3.12"))
+
+
+def test_the_wheel_is_fetched_by_pip_hash_checked_from_the_configured_index(monkeypatch):
+    """pip download, the wheel's platform, --require-hashes with the pinned sum, and no index
+    named: pip's own configuration (pip.conf, PIP_INDEX_URL) chooses it."""
+    wheel, data = _stand_in()
+    ran: dict = {}
+
+    def run(command, check):
+        assert check is True
+        ran["command"] = command
+        requirements = Path(command[command.index("-r") + 1])
+        ran["requirements"] = requirements.read_text(encoding="utf-8")
+        dest = Path(command[command.index("--dest") + 1])
+        dest.mkdir(parents=True)
+        (dest / wheel.filename).write_bytes(data)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert code_runtimes.pip_download_wheel(wheel) == data
+    command = ran["command"]
+    assert command[:4] == [sys.executable, "-m", "pip", "download"]
+    for flag in ("--no-deps", "--only-binary=:all:", "--require-hashes"):
+        assert flag in command
+    assert command[command.index("--platform") + 1] == "manylinux_2_17_aarch64"
+    assert not any("index" in part or "find-links" in part for part in command)
+    assert ran["requirements"] == wheel.requirement + "\n"
+
+
+def test_a_pip_failure_is_refused_by_name(monkeypatch):
+    wheel, _ = _stand_in()
+
+    def run(command, check):
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeUnavailable, match="pip could not fetch provisa-python-runtime"):
+        code_runtimes.pip_download_wheel(wheel)
+
+
+# -- the release's build ------------------------------------------------------------------------
+
+
+def test_the_wheel_is_built_reproducibly_and_holds_the_archive_unchanged():
+    builder = _builder()
+    pins = builder.load_pins()
+    wheel = pins.WHEELS[("Linux", "aarch64")]
+    first = builder.wheel_bytes(pins, wheel, _ARCHIVE)
+    assert builder.wheel_bytes(pins, wheel, _ARCHIVE) == first
+    with zipfile.ZipFile(io.BytesIO(first)) as built:
+        names = built.namelist()
+        assert built.read(wheel.member) == _ARCHIVE
+        assert all(info.compress_type == zipfile.ZIP_STORED for info in built.infolist())
+        assert {info.date_time for info in built.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+        dist_info = "provisa_python_runtime-3.12.14.20260924.dist-info"
+        tag = built.read(f"{dist_info}/WHEEL").decode()
+        assert "Tag: py3-none-manylinux_2_17_aarch64\n" in tag
+        metadata = built.read(f"{dist_info}/METADATA").decode()
+        assert "Name: provisa-python-runtime\n" in metadata
+        assert "Version: 3.12.14.20260924\n" in metadata
+        record = built.read(f"{dist_info}/RECORD").decode().splitlines()
+    assert names[-1] == f"{dist_info}/RECORD"
+    assert sorted(line.split(",")[0] for line in record) == sorted(names)
+
+
+def test_the_builder_and_the_runtime_read_the_same_pins():
+    pins = _builder().load_pins()
+    assert {
+        key: (w.triple, w.platform_tag, w.archive_sha256, w.wheel_sha256)
+        for key, w in pins.WHEELS.items()
+    } == {
+        key: (w.triple, w.platform_tag, w.archive_sha256, w.wheel_sha256)
+        for key, w in python_runtime_wheels.WHEELS.items()
+    }
+
+
+def test_the_build_refuses_a_wheel_whose_sum_is_not_the_pinned_one(tmp_path, monkeypatch, capsys):
+    """Only the pinned bytes go to PyPI: the build writes no wheel whose sum differs."""
+    builder = _builder()
+    pins = builder.load_pins()
+    for wheel in pins.WHEELS.values():
+        (tmp_path / wheel.archive).write_bytes(_ARCHIVE)
+    stand_in = {
+        key: replace(w, archive_sha256=hashlib.sha256(_ARCHIVE).hexdigest())
+        for key, w in pins.WHEELS.items()
+    }
+    monkeypatch.setattr(builder, "load_pins", lambda: _with(pins, stand_in))
+    assert builder.build(tmp_path / "dist", tmp_path) == 1
+    assert not list((tmp_path / "dist").glob("*.whl"))
+    assert "not the pinned" in capsys.readouterr().err
+
+
+def test_the_build_refuses_an_archive_whose_sum_is_not_the_pinned_one(tmp_path):
+    builder = _builder()
+    for wheel in builder.load_pins().WHEELS.values():
+        (tmp_path / wheel.archive).write_bytes(_ARCHIVE)
+    with pytest.raises(SystemExit, match="not the pinned"):
+        builder.build(tmp_path / "dist", tmp_path)
+
+
+def test_extract_gives_the_installer_the_checked_archive(tmp_path, monkeypatch):
+    """build-sfx.ps1 takes the Windows archive out of the wheel the run built, both sums checked."""
+    builder = _builder()
+    pins = builder.load_pins()
+    archive_sum = hashlib.sha256(_ARCHIVE).hexdigest()
+    windows = replace(pins.WHEELS[("Windows", "AMD64")], archive_sha256=archive_sum)
+    data = builder.wheel_bytes(pins, windows, _ARCHIVE)
+    windows = replace(windows, wheel_sha256=hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(builder, "load_pins", lambda: _with(pins, {("Windows", "AMD64"): windows}))
+    (tmp_path / windows.filename).write_bytes(data)
+    assert builder.extract(tmp_path, "win_amd64", tmp_path / "out") == 0
+    assert (tmp_path / "out" / windows.archive).read_bytes() == _ARCHIVE
+    (tmp_path / windows.filename).write_bytes(data + b"x")
+    with pytest.raises(pins.WheelRefused, match="not the pinned"):
+        builder.extract(tmp_path, "win_amd64", tmp_path / "out")
+
+
+def _with(pins, wheels):
+    """The pins module with its WHEELS replaced."""
+    return SimpleNamespace(**{**vars(pins), "WHEELS": wheels})
+
+
+def test_the_windows_installer_takes_the_runs_wheel_never_a_github_release():
+    script = (REPO / "packaging" / "windows" / "build-sfx.ps1").read_text(encoding="utf-8")
+    assert "github.com" not in script and "Invoke-WebRequest" not in script
+    assert "packaging\\python-runtime\\build_wheels.py" in script
+    assert "extract" in script and "win_amd64" in script
+
+
+def test_the_release_builds_the_wheels_hands_windows_its_own_and_uploads_them_to_pypi():
+    workflows = REPO / ".github" / "workflows"
+    prebuilt = yaml.safe_load((workflows / "release-prebuilt.yml").read_text())["jobs"]
+    steps = prebuilt["package-python-runtime"]["steps"]
+    assert any(
+        "packaging/python-runtime/build_wheels.py build dist-python-runtime" in str(s.get("run"))
+        for s in steps
+    )
+    [upload] = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
+    assert upload["with"]["name"] == "provisa-python-runtime-wheels"
+    assert upload["with"]["if-no-files-found"] == "error"
+    windows = yaml.safe_load((workflows / "release-windows.yml").read_text())["jobs"]
+    steps = windows["build-windows-core"]["steps"]
+    names = [s.get("with", {}).get("name") for s in steps]
+    build = next(i for i, s in enumerate(steps) if "build-sfx.ps1" in str(s.get("run")))
+    taken = names.index("provisa-python-runtime-wheels")
+    assert taken < build
+    assert steps[taken]["with"]["path"] == "packaging/python-runtime/dist/"
+    publish = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"]["publish-pypi"]
+    assert "provisa-python-runtime-wheels" in str(publish["steps"])
