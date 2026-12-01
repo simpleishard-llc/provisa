@@ -23,6 +23,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from tests.unit.shell_release_double import CURL_STUB, serve_directory
+
 _ROOT = Path(__file__).parents[2]
 _PACKAGE = _ROOT / "scripts/ci/package_core_images.sh"
 _TAG = "v0.1.0-alpha.513"
@@ -81,22 +83,14 @@ def _function(script: Path, name: str) -> str:
     return text[start : text.index("\n}\n", start) + 3]
 
 
-_CURL_STUB = """
-curl() {
-  local out="" url=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -o) out="$2"; shift ;;
-      -*) ;;
-      *) url="$1" ;;
-    esac
-    shift
-  done
-  printf '%s\\n' "$url" >> "$FETCHED"
-  [ -f "$SERVED/${url##*/}" ] || return 22
-  cp "$SERVED/${url##*/}" "$out"
-}
-"""
+_REPO = "simpleishard-llc/provisa"
+_DOWNLOAD = ["_github_api_curl", "download_release_asset"]
+
+
+def _download_functions(script: Path, tmp_path: Path, served: Path) -> str:
+    """The script's own download functions over a stub of the release API serving ``served``."""
+    serve_directory(tmp_path / "api", _REPO, _TAG, served)
+    return "\n".join([CURL_STUB, *(_function(script, name) for name in _DOWNLOAD)])
 
 
 def _linux(tmp_path: Path, appdir_parent: Path, served: Path) -> subprocess.CompletedProcess:
@@ -105,7 +99,7 @@ def _linux(tmp_path: Path, appdir_parent: Path, served: Path) -> subprocess.Comp
         [
             'info() { printf "%s\\n" "$*"; }',
             'err() { printf "%s\\n" "$*" >&2; }',
-            _CURL_STUB,
+            _download_functions(script, tmp_path, served),
             _function(script, "_find_core_asset"),
             _function(script, "_assemble_core_images"),
             f'_assemble_core_images "{tmp_path}/staged" "{appdir_parent}"',
@@ -121,7 +115,7 @@ def _linux(tmp_path: Path, appdir_parent: Path, served: Path) -> subprocess.Comp
             "HOME": str(tmp_path / "home"),
             "PROVISA_HOME": str(tmp_path / "provisa-home"),
             "PROVISA_VERSION": _TAG,
-            "SERVED": str(served),
+            "API_DIR": str(tmp_path / "api"),
             "FETCHED": str(tmp_path / "fetched"),
         },
         capture_output=True,
@@ -145,14 +139,17 @@ def test_the_appimage_downloads_the_manifest_and_every_asset_it_lists(tmp_path):
     appdir_parent.mkdir()
     done = _linux(tmp_path, appdir_parent, served)
     assert done.returncode == 0, done.stderr
-    base = f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}"
     provisa = f"provisa-core-image-provisa-local-amd64-{_TAG}.tar.gz"
+    # Each asset is looked up in the release (the REST API), then downloaded by its API address.
+    wanted = [
+        f"provisa-core-images-amd64-{_TAG}.sha256",
+        f"{provisa}.part1",
+        f"{provisa}.part2",
+        f"{provisa}.part3",
+        f"provisa-core-image-zaychik-local-amd64-{_TAG}.tar.gz",
+    ]
     assert (tmp_path / "fetched").read_text().splitlines() == [
-        f"{base}/provisa-core-images-amd64-{_TAG}.sha256",
-        f"{base}/{provisa}.part1",
-        f"{base}/{provisa}.part2",
-        f"{base}/{provisa}.part3",
-        f"{base}/provisa-core-image-zaychik-local-amd64-{_TAG}.tar.gz",
+        line for name in wanted for line in (f"release {_REPO} {_TAG}", f"asset {name}")
     ]
     assert (tmp_path / "staged" / "provisa-local.tar.gz").read_bytes() == _PROVISA
     # The downloads are removed once assembled.
@@ -187,7 +184,7 @@ def _macos(tmp_path: Path, bundle_parent: Path, served: Path) -> subprocess.Comp
             'ok() { printf "%s\\n" "$*"; }',
             'err() { printf "%s\\n" "$*" >&2; }',
             "_lc() { printf '%s' \"$1\" | tr '[:upper:]' '[:lower:]'; }",
-            _CURL_STUB,
+            _download_functions(script, tmp_path, served),
             _function(script, "_core_asset_local"),
             _function(script, "_core_asset_download"),
             _function(script, "acquire_core_images"),
@@ -205,7 +202,7 @@ def _macos(tmp_path: Path, bundle_parent: Path, served: Path) -> subprocess.Comp
             "SCRIPT_DIR": str(tmp_path / "script-dir"),
             "PROVISA_HOME": str(tmp_path / "provisa-home"),
             "PROVISA_NONINTERACTIVE": "1",
-            "SERVED": str(served),
+            "API_DIR": str(tmp_path / "api"),
             "FETCHED": str(tmp_path / "fetched"),
         },
         capture_output=True,
@@ -228,7 +225,10 @@ def test_the_dmg_downloads_what_is_not_beside_the_installer(tmp_path):
     bundle_parent.mkdir()
     done = _macos(tmp_path, bundle_parent, served)
     assert done.returncode == 0, done.stderr
-    assert len((tmp_path / "fetched").read_text().splitlines()) == 5
+    fetched = (tmp_path / "fetched").read_text().splitlines()
+    assert fetched.count(f"release {_REPO} {_TAG}") == 5
+    assert len([line for line in fetched if line.startswith("asset ")]) == 5
+    assert not [line for line in fetched if line.startswith("unexpected ")]
     assert (tmp_path / "staged" / "provisa-local.tar.gz").read_bytes() == _PROVISA
     assert not (tmp_path / "provisa-home" / "core-images-download").exists()
 

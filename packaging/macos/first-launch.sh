@@ -363,6 +363,55 @@ resolve_deployment() {
   ok "Deployment: engine=${DEPLOY_ENGINE} obs=${OBS_MODE} demo=${INSTALL_DEMO}/${DEMO_MODE} docker=${NEEDS_DOCKER} dq=${DQ_CHECKER}"
 }
 
+# ── Download a release asset ──────────────────────────────────────────────────
+# A release asset is downloaded through the GitHub REST API, never from its github.com
+# release-download address: github.com's edge caches the 302 of that address to the asset's signed
+# URL, and release-assets.githubusercontent.com answers a stale entry with HTTP 618 (jwt:expired).
+# The asset's API url answers a 302 minted for the request. GITHUB_TOKEN authenticates the API
+# requests when it is set; the asset host never receives it (curl drops it on the redirect).
+_github_api_curl() {
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"
+  else
+    curl "$@"
+  fi
+}
+
+download_release_asset() {
+  # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  local release assets_url listing api_url="" page=1
+  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
+  assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
+    sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
+  if [ -z "$assets_url" ]; then
+    echo "release $2 of $1 names no assets_url" >&2
+    return 1
+  fi
+  while [ -z "$api_url" ]; do
+    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+      "${assets_url}?per_page=100&page=${page}")" || return 1
+    case "$listing" in
+      *'/releases/assets/'*) ;;
+      *) break ;;
+    esac
+    api_url="$(printf '%s\n' "$listing" | tr ',' '\n' | awk -v want="$3" '
+      /"url"[[:space:]]*:[[:space:]]*"[^"]*\/releases\/assets\/[0-9]+"/ {
+        u = $0; sub(/.*"url"[[:space:]]*:[[:space:]]*"/, "", u); sub(/".*/, "", u); next }
+      /"name"[[:space:]]*:/ {
+        n = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", n); sub(/".*/, "", n)
+        if (n == want && u != "" && found == "") found = u }
+      END { print found }')"
+    page=$((page + 1))
+  done
+  if [ -z "$api_url" ]; then
+    echo "release $2 of $1 has no asset $3" >&2
+    return 1
+  fi
+  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+    -o "$4" "$api_url"
+}
+
 # ── Acquire an add-on image set: local-first, download last (airgap seam) ─────
 # Discovery order — the first four are OFFLINE. An enterprise builds a fully
 # airgapped install by pre-staging the tarball beside the installer:
@@ -402,17 +451,16 @@ acquire_addon() {
   fi
 
   # Not staged locally — offer/download from GitHub only when selected.
-  local version download_url=""
+  local version=""
   version="${PROVISA_VERSION:-}"
   if [ -z "$version" ] && command -v provisa &>/dev/null; then
     version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
   fi
-  [ -n "$version" ] && download_url="https://github.com/simpleishard-llc/provisa/releases/download/${version}/${filename}"
 
   local answer=""
   if [[ -n "${PROVISA_NONINTERACTIVE:-}" ]]; then
     answer="$selected"
-  elif [ -n "$download_url" ]; then
+  elif [ -n "$version" ]; then
     printf "\n${BOLD}%s${NC}\nNot found locally. Download from GitHub? (~1–2 GB) [y/N]: " "$label"
     read -r answer
   else
@@ -420,10 +468,10 @@ acquire_addon() {
     answer="n"
   fi
 
-  if [ "$(_lc "$answer")" = "y" ] && [ -n "$download_url" ]; then
+  if [ "$(_lc "$answer")" = "y" ] && [ -n "$version" ]; then
     info "Downloading ${filename}..."
     local tmp="${PROVISA_HOME}/${filename}"
-    if curl -fL --retry 3 --retry-delay 5 -o "$tmp" "$download_url"; then
+    if download_release_asset simpleishard-llc/provisa "$version" "$filename" "$tmp"; then
       tar -xzf "$tmp" -C "$dest_dir"; rm -f "$tmp"
       ok "${label} downloaded and extracted."
     else
@@ -515,8 +563,7 @@ _core_asset_download() {
   [ "$(_lc "$CORE_IMAGES_DOWNLOAD")" = "y" ] || return 1
   mkdir -p "$dl"
   info "Downloading ${asset}..."
-  curl -fL --retry 3 --retry-delay 5 -o "${dl}/${asset}" \
-    "https://github.com/simpleishard-llc/provisa/releases/download/${version}/${asset}"
+  download_release_asset simpleishard-llc/provisa "$version" "$asset" "${dl}/${asset}"
 }
 
 # ── Acquire only the add-on image sets the chosen deployment needs ────────────
