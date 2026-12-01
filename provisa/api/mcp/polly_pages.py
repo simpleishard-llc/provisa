@@ -210,6 +210,13 @@ PAGES: dict[str, PollyPage] = {
         "glossary-domain-filter by domain, glossary-sort orders the entries, and "
         "glossary-letters jumps to a letter section; terms are edited elsewhere"
     ),
+    "/context/entities": PollyPage(
+        "entities: each one's definition, owner, feeding domains and tables and last scan; "
+        "entities-add opens the + Entity form for a holder of rights in the Entities domain, and "
+        "an entity's panel holds its rules, references by domain, aliases and exclusions, with "
+        "entity-edit-<name> and entity-refresh-<name>",
+        "query parameters: entity=<name> (its panel), search=<text>",
+    ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(
         "the tag editor: + Tag (tags-create-button) opens the form; the scope tabs "
