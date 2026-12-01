@@ -21,14 +21,19 @@ carried from the system tables (``mv.view_read``: an owned view is read from its
 alone, its definition judged for no reader).
 
 * :func:`sync` -- the registrations: a documents and a sections table for each domain a kept
-  document relates to, and none for any other; True when it changed them (a schema build then
-  serves the change).
+  document relates to; True when it added one (a schema build then serves the change). A domain
+  whose last document leaves keeps its tables, empty, with its stewards' grant, masks and row
+  rules.
+* :func:`first_builds` -- the one full build of a table, run once, when it is first created: each
+  build's after-answer pass builds every owned table not built yet, from every document of its
+  domain. Nothing rebuilds a built table whole: its build has no refresh cadence
+  (:data:`REFRESH_SIGNAL`).
 * :func:`refresh_document` -- the one refresh entry point, keyed by document id: in each domain
   of the union of the document's domains before and after a change, that document's rows are
   deleted, and in each domain it relates to after the change they are written again from the
-  system tables. No other document's rows are touched, and no table is rebuilt whole. A domain
-  that gains its first document has no tables yet: its registration and its first build (which
-  holds every document of the domain) follow the schema build :func:`sync` asks for.
+  system tables. No other document's rows are touched. A domain that gains its first document
+  has no tables yet: its registration follows the schema build :func:`sync` asks for, and its
+  first build (which holds every document of the domain) that build's pass.
 """
 
 # Requirements: REQ-2282
@@ -63,9 +68,11 @@ DOCUMENTS = "library_documents"
 SECTIONS = "library_sections"
 #: A kept document is in its domains' tables; a proposed one waits for a steward.
 _KEPT = "kept"
-#: The full build of an owned view reconciles it with the system tables once a week; every change
-#: to a document refreshes that document's rows at once (:func:`refresh_document`).
-FULL_BUILD_SECONDS = 7 * 24 * 3600
+#: An owned view is never rebuilt on a cadence: its one full build is its first, when its table
+#: is created (:func:`first_builds`), and after that every change to a document refreshes that
+#: document's rows alone (:func:`refresh_document`). Its build is registered under the data-less
+#: trigger signal (``core.change_signal.TRIGGER_SIGNALS``), which the event loop gives no poll job.
+REFRESH_SIGNAL = "signal"
 
 #: Each table's columns, with their registered types, in the order a row is written.
 DOCUMENT_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -253,16 +260,15 @@ def _table(kind: str, domain_id: str) -> Any:
         ],
         view_sql=view_sql(kind, domain_id),
         materialize=True,
-        mv_refresh_interval=FULL_BUILD_SECONDS,
     )
 
 
 async def sync(conn: "Connection") -> bool:
-    """Register a documents and a sections table for each domain a kept document relates to, and
-    remove those of every other domain. A table already registered is left as it is (its grant,
-    masks and row rules are the steward's). True when a registration was added or removed."""
+    """Register a documents and a sections table for each domain a kept document relates to. A
+    table already registered is left as it is, and stays registered when the domain's last
+    document leaves it: emptied, it keeps the grant, masks and row rules its stewards gave it.
+    True when a registration was added."""
     from provisa.core.repositories import table as table_repo
-    from provisa.core.schema_org import registered_tables as rt
 
     wanted = await domains_needing_tables(conn)
     held = await _registered(conn)
@@ -272,12 +278,6 @@ async def sync(conn: "Connection") -> bool:
             if (kind, domain_id) not in held:
                 await table_repo.upsert(conn, _table(kind, domain_id))
                 changed = True
-    gone = [table_id for (_, domain_id), table_id in held.items() if domain_id not in wanted]
-    if gone:
-        # Provisa's own rows, no longer declared: removed with what refers to them
-        # (repositories.table.remove_registrations).
-        await table_repo.remove_registrations(conn, rt.c.id.in_(gone))
-        changed = True
     return changed
 
 
@@ -376,13 +376,13 @@ class OwnedStore:
     """The stored tables of the owned views, written as the system: through the store broker for
     an embedded DuckDB-file store (REQ-1901), else as the engine's SQL."""
 
-    def __init__(self, engine: Any, document_id: int) -> None:
+    def __init__(self, engine: Any, purpose: str) -> None:
         from provisa.federation.execution_auth import system_auth
         from provisa.mv.refresh import _mv_store_broker
 
         self._engine = engine
         self._broker = _mv_store_broker(engine)
-        self._auth = system_auth(f"library document {document_id} refresh")
+        self._auth = system_auth(purpose)
 
     async def built(self, mv: "MVDefinition") -> bool:
         from provisa.mv.refresh import _target_columns
@@ -429,11 +429,47 @@ async def apply(
     return steps
 
 
+def _owned_builds(state: Any) -> list["MVDefinition"]:
+    """The builds of the owned tables the runtime serves (``state.owned_view_reads``, keyed
+    ``<schema>.<table>``), each registered with its view (``app_rebuild``)."""
+    out = []
+    for key in sorted(state.owned_view_reads):
+        _schema, table = key.split(".", 1)
+        mv = state.mv_registry.get(f"view-{table}")
+        assert mv is not None, f"owned table {key} is served with no build registered"
+        out.append(mv)
+    return out
+
+
+async def first_builds(state: Any) -> list[str]:
+    """REQ-2282: the one full build of each owned table, when it is first created: every owned
+    table the runtime serves whose stored table does not exist yet is built from every document
+    of its domain. A built table is left as it is. Returns the ids of the builds run."""
+    from provisa.mv.refresh import refresh_mv
+
+    store = OwnedStore(state.federation_engine, "library domain tables first build")
+    ran: list[str] = []
+    for mv in _owned_builds(state):
+        if await store.built(mv):
+            continue
+        # refresh_mv records a failed build on the view itself (its last error), as on the
+        # scheduler; the next build's pass tries again, as the table is still not built.
+        await refresh_mv(
+            state.federation_engine,
+            mv,
+            state.mv_registry,
+            store=state.model_db,
+            ledger=state.tenant_db,
+        )
+        ran.append(mv.id)
+    return ran
+
+
 async def refresh_document(document_id: int, before: Iterable[str]) -> None:
     """REQ-2282: the one refresh of a document's rows in its domains' tables, after an upload,
     a content refresh, an edit or a change of its domains (``before``: its domains before it).
     Registrations follow first (:func:`sync`); when they changed, the schema is built again to
-    serve them, and a new table's first build fills it."""
+    serve them, and that build's pass gives a new table its first build (:func:`first_builds`)."""
     from provisa.api.app import _rebuild_schemas, state
 
     assert state.model_db is not None, "the library is the environment's model store"
@@ -445,7 +481,7 @@ async def refresh_document(document_id: int, before: Iterable[str]) -> None:
             document_id,
             before,
             builds=lambda kind, domain: state.mv_registry.get(f"view-{table_name(kind, domain)}"),
-            store=OwnedStore(state.federation_engine, document_id),
+            store=OwnedStore(state.federation_engine, f"library document {document_id} refresh"),
         )
     if changed:
         await _rebuild_schemas(cause="library document domains changed")

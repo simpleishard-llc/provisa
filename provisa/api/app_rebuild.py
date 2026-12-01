@@ -305,6 +305,13 @@ async def _register_user_views_in_state(
                 # (event-driven, no poll gate) → keep the ttl default until CDC-apply landing exists.
                 _sig = resolve(_vr.get("change_signal"), None)
                 _fresh = to_freshness_mode(_sig) or "ttl"  # REQ-932: push → ttl until Phase 3
+                if owned_kind(_vr) is not None:
+                    # REQ-2282: a domain's library table is built whole once, when it is created
+                    # (domain_tables.first_builds), and refreshed a document at a time after:
+                    # its build has no cadence, so the event loop gives it no poll job.
+                    from provisa.reference_library.domain_tables import REFRESH_SIGNAL
+
+                    _fresh = REFRESH_SIGNAL
                 _existing = state.mv_registry.get(_mv_id)
                 if _existing is None:
                     # Target the store the ACTIVE engine materializes into (DuckDB attaches its store

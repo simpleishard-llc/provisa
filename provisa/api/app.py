@@ -3681,8 +3681,9 @@ async def _rebuild_schemas_impl(
     async with state.model_db.acquire() as conn:
         _pg = cast("Connection", conn)
         # REQ-2282: each domain a kept library document relates to owns its documents and
-        # sections tables, and no other does -- converged here, so a domain created, retired or
-        # reached by a whole-org document is served as the library now stands.
+        # sections tables -- registered here, so a domain created or reached by a whole-org
+        # document is served as the library now stands. A domain whose last document left keeps
+        # its tables, empty, with its stewards' rules.
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(_pg)
@@ -4478,6 +4479,11 @@ def _after_answer_steps(
         from provisa.mv.transform_view_rules import rebuild_for_rules
 
         await rebuild_for_rules(state)
+        # REQ-2282: a domain's library documents or sections table just created gets its one
+        # full build; a built one is refreshed a document at a time, never rebuilt whole.
+        from provisa.reference_library.domain_tables import first_builds
+
+        await first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 

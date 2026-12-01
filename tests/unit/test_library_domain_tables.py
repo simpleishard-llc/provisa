@@ -318,7 +318,7 @@ def test_a_whole_org_document_relates_to_every_data_domain():
 
 
 async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, monkeypatch):
-    doc = await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
+    await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
     async with api.db.acquire() as conn:
         assert await domain_tables.sync(conn)
         held = await domain_tables._registered(conn)
@@ -327,9 +327,6 @@ async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, mo
         }
         assert not await domain_tables.sync(conn)  # nothing to change
 
-        await library.set_domains(conn, doc, ["b"])
-        assert await domain_tables.sync(conn)
-        assert {d for _, d in await domain_tables._registered(conn)} == {"b"}
         rows = (
             await conn.execute_core(
                 select(registered_tables.c.domain_id, registered_tables.c.alias).where(
@@ -338,9 +335,61 @@ async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, mo
             )
         ).all()
     assert sorted((r.domain_id, r.alias) for r in rows) == [
+        ("a", "a_library_documents"),
+        ("a", "a_library_sections"),
         ("b", "b_library_documents"),
         ("b", "b_library_sections"),
     ]
+
+
+async def test_a_domain_whose_last_document_leaves_keeps_its_tables_and_their_rules(
+    api, monkeypatch
+):
+    """Lead decision 2026-11-30: once created, a domain's tables stay registered when its last
+    document leaves -- empty, with the masks and row rules its stewards set on them."""
+    from provisa.core.schema_org import rls_rules, roles
+
+    doc = await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
+    async with api.db.acquire() as conn:
+        assert await domain_tables.sync(conn)
+        held = await domain_tables._registered(conn)
+        sections_a = held[(domain_tables.SECTIONS, "a")]
+        await conn.execute_core(insert(roles).values(id="a_reader"))
+        await conn.execute_core(
+            insert(rls_rules).values(
+                table_id=sections_a,
+                role_id="a_reader",
+                filter_expr=b"heading = 'Payments'",
+                description="a_reader reads the payments section alone.",
+            )
+        )
+
+        await library.set_domains(conn, doc, ["b"])  # a's last document leaves it
+        assert not await domain_tables.sync(conn)  # nothing added, nothing removed
+        assert await domain_tables._registered(conn) == held
+        kept = (
+            await conn.execute_core(
+                select(rls_rules.c.filter_expr).where(rls_rules.c.table_id == sections_a)
+            )
+        ).all()
+        assert [bytes(r.filter_expr) for r in kept] == [b"heading = 'Payments'"]
+
+        # Its rows leave at the document's refresh; its tables stay, empty.
+        store = _Store()
+        builds = {
+            (k, d): store.build(k, d)
+            for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS)
+            for d in ("a", "b")
+        }
+        await library.set_domains(conn, doc, ["a", "b"])
+        await _fill(conn, store, builds, doc, {"a", "b"})
+        await library.set_domains(conn, doc, ["b"])
+        await domain_tables.apply(
+            conn, doc, {"a", "b"}, builds=lambda k, d: builds.get((k, d)), store=store
+        )
+    for kind in (domain_tables.DOCUMENTS, domain_tables.SECTIONS):
+        assert store.ids(kind, "a") == []
+        assert store.ids(kind, "b") == [doc]
 
 
 def test_a_persons_view_of_the_same_name_is_not_owned():
@@ -460,3 +509,127 @@ async def test_a_move_the_steward_may_not_make_is_requested_and_an_org_admin_app
     async with api.db.acquire() as conn:
         assert await domain_tables.document_domains(conn, doc) == {"b"}
     assert api.refreshes[-1] == (doc, {"a"})  # the same document, refreshed from {a}
+
+
+# -- the builds: one full build when a table is created, never on a cadence ---------------------
+
+
+@pytest.fixture
+def registered(api, monkeypatch):
+    """The real registration step of a schema build, over a real registry and the model store:
+    the owned tables :func:`domain_tables.sync` registered, as the runtime serves them."""
+    import provisa.api.app as appmod
+    from provisa.api import app_rebuild
+    from provisa.mv.registry import MVRegistry
+
+    monkeypatch.setattr(app_rebuild, "compile_view_sql_to_physical", lambda sql, ctx: sql)
+
+    async def _register() -> Any:
+        # The state the library calls set (``_rights``), given what a build reads and writes.
+        state = appmod.state
+        state.mv_registry = MVRegistry()
+        state.view_sql_map = {}
+        state.bitemporal_view_reads = {}
+        state.stored_view_reads = set()
+        state.owned_view_reads = set()
+        state.federation_engine = types.SimpleNamespace(
+            materialize_store_target=lambda org: ("store", "views"),
+            engine=types.SimpleNamespace(catalog_qualified=True),
+        )
+        state.view_context = object()
+        state.active_org_id = "default"
+        state.tracked_functions = {}
+        state.tables = []
+        state.model_db = api.db
+        state.tenant_db = None
+        async with api.db.acquire() as conn:
+            assert await domain_tables.sync(conn)
+            await app_rebuild._register_user_views_in_state(conn, None, [], [])
+        return state
+
+    return _register
+
+
+async def test_no_periodic_full_rebuild_is_scheduled_for_a_domain_table(
+    api, registered, monkeypatch
+):
+    """Lead decision 2026-11-30: the per-document refresh is the design; no weekly (or any)
+    full rebuild of a domain's library table is scheduled."""
+    from provisa.core.change_signal import is_poll
+    from provisa.events.boot import build_processors, register_runtime, specs_from_config
+    from provisa.federation.engine import build_duckdb_engine
+    from tests.helpers import DsnEngine
+
+    await _add(api, "policy.md", POLICY, ["a"], monkeypatch)
+    state = await registered()
+    owned = [
+        state.mv_registry.get(f"view-{domain_tables.table_name(k, 'a')}")
+        for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS)
+    ]
+    assert all(mv is not None for mv in owned)
+    assert sorted(state.owned_view_reads) == sorted(f"views.{mv.view_table}" for mv in owned)
+    for mv in owned:
+        assert mv.freshness_mode == domain_tables.REFRESH_SIGNAL
+        assert not is_poll(mv.freshness_mode)
+
+    async def _run_query():
+        return []
+
+    specs = specs_from_config(
+        sources=[],
+        tables=[],
+        mvs=owned,
+        engine=build_duckdb_engine(),
+        engine_runtime=DsnEngine("sqlite://"),
+        source_fetch=lambda s, t: None,
+        mv_columns=lambda m: [("id", "integer")],
+        mv_run_query=lambda m: _run_query,
+    )
+    assert len(specs) == 2 and all(s.probe_factory is None for s in specs)
+    procs = build_processors(
+        specs, db=object(), dependents_of=lambda n: [], on_event=lambda *_: None
+    )
+    jobs: list[str] = []
+    scheduler = types.SimpleNamespace(
+        add_job=lambda fn, trigger=None, id=None, **kw: jobs.append(id)
+    )
+    register_runtime(scheduler, db=object(), processors=procs, specs=specs, org_id="default")
+    assert not [j for j in jobs if j.startswith("poll:")], jobs
+
+
+async def test_a_table_is_built_whole_once_when_it_is_first_created(api, registered, monkeypatch):
+    import provisa.mv.refresh as refresh
+
+    await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
+    state = await registered()
+    built = {f"view-{domain_tables.table_name(domain_tables.DOCUMENTS, 'a')}"}
+    ran: list[str] = []
+
+    class _Built:
+        def __init__(self, engine: Any, purpose: str) -> None:
+            pass
+
+        async def built(self, mv: Any) -> bool:
+            return mv.id in built
+
+    async def _refresh_mv(engine, mv, registry, **kw):
+        ran.append(mv.id)
+        built.add(mv.id)
+
+    monkeypatch.setattr(domain_tables, "OwnedStore", _Built)
+    monkeypatch.setattr(refresh, "refresh_mv", _refresh_mv)
+
+    first = await domain_tables.first_builds(state)
+    # Every owned table not built yet is built whole, and the one already built is not.
+    assert (
+        sorted(first)
+        == sorted(ran)
+        == sorted(
+            f"view-{domain_tables.table_name(k, d)}"
+            for k in (domain_tables.DOCUMENTS, domain_tables.SECTIONS)
+            for d in ("a", "b")
+            if (k, d) != (domain_tables.DOCUMENTS, "a")
+        )
+    )
+    # A later build's pass rebuilds none of them.
+    assert await domain_tables.first_builds(state) == []
