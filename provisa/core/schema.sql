@@ -1364,20 +1364,26 @@ CREATE TABLE IF NOT EXISTS glossary_tag_losses (
 -- Materialized Views (Phase P)
 -- REQ-2281: an entity, created from a glossary term whose name and definition it shares (every
 -- entity is a term; not every term is an entity). Entity names are org-wide, so the name is the
--- key; the term is one entity at most. Its normalization rules (provisa.entities.normalize), the
--- disclosure of references a reader cannot read ('count': as a count, 'hidden': not even that)
--- and the survivorship rule that picks the hub's canonical value are its own, as is the similarity
--- at or above which a value is written as a scored candidate of another hub entity (NULL: no fuzzy
--- matching; a candidate never merges).
+-- key; the term is one entity at most. Its value sources are its term's groundings, each with a
+-- role (entity_groundings). Its normalization rules per role and identifier kind
+-- ({"name": [...], "identifier": {kind: [...]}}, provisa.entities.normalize), the disclosure of
+-- references a reader cannot read ('count': as a count, 'hidden': not even that), the
+-- survivorship rule that picks a hub row's display name where no canonical source links to it,
+-- and the similarity at or above which a name is written as a scored candidate of another hub row
+-- (NULL: no fuzzy matching; a candidate never merges) are its own. Its canonical sources are name
+-- and identifier groundings in order of precedence ([{table_id, column_name}]); a closed entity
+-- mints hub rows only from them.
 CREATE TABLE IF NOT EXISTS entities (
     name          TEXT PRIMARY KEY,
     term_id       INTEGER NOT NULL UNIQUE REFERENCES glossary_terms(id),
-    normalization JSONB NOT NULL DEFAULT '[]',
+    normalization JSONB NOT NULL DEFAULT '{}',
     disclosure    TEXT NOT NULL DEFAULT 'count' CHECK (disclosure IN ('count', 'hidden')),
-    survivorship  TEXT NOT NULL DEFAULT 'preferred_source'
-                  CHECK (survivorship IN ('preferred_source', 'most_complete', 'most_recent')),
+    survivorship  TEXT NOT NULL DEFAULT 'most_complete'
+                  CHECK (survivorship IN ('most_complete', 'most_recent')),
     fuzzy_threshold DOUBLE PRECISION
                   CHECK (fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)),
+    canonical     JSONB NOT NULL DEFAULT '[]',
+    closed        BOOLEAN NOT NULL DEFAULT FALSE,
     created_by    TEXT,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     retired       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1385,6 +1391,28 @@ CREATE TABLE IF NOT EXISTS entities (
     status_by     TEXT,
     status_at     TIMESTAMPTZ,
     tenant_id     UUID
+);
+
+-- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
+-- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
+-- matched (an identifier exactly within its kind, key_space); a surrogate (key_space: the column
+-- whose rows it locates, '<table>.<column>') only locates a row; an attribute (key_space: its
+-- attribute name) is carried for survivorship by its own rule. A row is read only while the
+-- column is still grounded to term_id.
+CREATE TABLE IF NOT EXISTS entity_groundings (
+    table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
+    column_name   TEXT NOT NULL,
+    term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    role          TEXT NOT NULL CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute')),
+    key_space     TEXT,
+    survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
+    confirmed_by  TEXT,
+    confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id     UUID,
+    PRIMARY KEY (table_id, column_name),
+    CONSTRAINT entity_groundings_key_space CHECK ((role = 'name') = (key_space IS NULL)),
+    CONSTRAINT entity_groundings_attribute_rule
+        CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
 );
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
@@ -1456,15 +1484,15 @@ CREATE TABLE IF NOT EXISTS entity_edge_types (
     CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
 );
 
--- REQ-2281 (amended 2026-11-30): a steward of a source domain declares that one of its tables
--- states edges: from column X to column Y, of one type (edge_type) or of the type each value of a
--- kind column maps to (kind_column, kind_map: value -> a type's name or inverse name). The columns
--- that bound each edge's validity are optional.
+-- REQ-2281 (amended 2026-12-01): a steward of a source domain declares that a registered
+-- relationship (a foreign key such as customers.sub to customers.id) states entity edges, of one
+-- type or its inverse (edge_type) or of the type each value of a kind column of its source table
+-- maps to (kind_column, kind_map: value -> a type's name or inverse name). Its source row is one
+-- end; the column it references, by that column's grounding role, is the other. The source
+-- table's columns that bound each edge's validity are optional.
 CREATE TABLE IF NOT EXISTS entity_edge_declarations (
     id                SERIAL PRIMARY KEY,
-    table_id          INTEGER NOT NULL,
-    from_column       TEXT NOT NULL,
-    to_column         TEXT NOT NULL,
+    relationship_id   TEXT NOT NULL REFERENCES relationships(id) ON DELETE CASCADE,
     edge_type         TEXT,
     kind_column       TEXT,
     kind_map          JSONB,

@@ -12,13 +12,18 @@ registered relationship already joins the same tables on the same columns."""
 
 from __future__ import annotations
 
-from provisa.entities.build import LINK_COLUMNS, SourceColumn
-from provisa.entities.plans import TaggedColumn
+from provisa.entities.build import LINK_COLUMNS, Grounding
+from provisa.entities.plans import GroundedColumn
 from provisa.entities.relationships import generated_relationships
 
-CRM = TaggedColumn(7, "pg", "public", SourceColumn("crm", "customers", '"customers"', "email"))
-BILLING = TaggedColumn(
-    9, "pg", "public", SourceColumn("billing", "accounts", '"accounts"', "email")
+CRM = GroundedColumn(
+    7, "pg", "public", Grounding("crm", "customers", '"customers"', "email", "identifier", "email")
+)
+BILLING = GroundedColumn(
+    9,
+    "pg",
+    "public",
+    Grounding("billing", "accounts", '"accounts"', "email", "identifier", "email"),
 )
 HUB = -100
 LINKS = {"crm": -201, "billing": -202}
@@ -34,7 +39,7 @@ def _gen(registered=()):
     )
 
 
-def test_each_tagged_column_generates_one_relationship_through_its_domains_links():
+def test_each_grounded_column_generates_one_relationship_through_its_domains_links():
     rels = {r.source_table_id: r for r in _gen()}
     assert set(rels) == {7, 9}
     crm = rels[7]
@@ -94,7 +99,7 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
     assert row["via_table_name"] == "entity_links"
 
 
-def test_an_untagged_column_generates_nothing():
+def test_no_grounded_column_generates_nothing():
     assert (
         generated_relationships(
             "party", [], hub_table_id=HUB, link_table_id=LINKS.__getitem__, registered=[]

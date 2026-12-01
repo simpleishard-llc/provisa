@@ -1,0 +1,329 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 3e8b51c7-6a2d-4f90-b1e4-9d07c5a2f863
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 (amended 2026-12-01), a party entity on one real server with auth enforced: its
+sources are its term's groundings, each with a role.
+
+* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (its own key space), ``name`` a
+  name, ``sub`` a foreign key to ``customers.id`` that is grounded to nothing;
+* a GLEIF-shaped table ``gleif(lei, legal_name)``: ``lei`` an identifier of kind ``lei``,
+  ``legal_name`` a name and the entity's canonical source.
+
+When the hub and edges are built:
+
+* each CRM customer and its GLEIF record are one hub row, the CRM's linked by its name at a lower
+  score than the GLEIF record's identifier;
+* the hub row's display name is the canonical source's, with that reason, and its reference
+  identifier the GLEIF LEI; no surrogate is a value of the hub;
+* the registered relationship ``customers.sub`` -> ``customers.id``, declared to state
+  ``subsidiary_of``, resolves its end through the customer row its surrogate locates;
+* Google ``subsidiary_of`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
+  through its link, along the CRM domain's edge, to Alphabet's LEI, at the product of the scores.
+
+Lands on the TEST instance only: one real server over a database the harness creates."""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+
+import bcrypt
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_PASSWORD = "correct horse"
+_ROLES = ["org_admin"]
+_ALPHABET_LEI = "5493006MHB84DD0ZWV18"
+_GOOGLE_LEI = "7ZW8QJWVPR4P1J1KQY45"
+#: A CRM link reached by an equal normalized name scores this (model.NAME_SCORE).
+_NAME_SCORE = 0.9
+
+
+def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:
+    return {
+        "source_id": "sales-pg",
+        "domain_id": domain,
+        "schema": "public",
+        "table": table,
+        "columns": [
+            {"name": name, "data_type": kind, "visible_to": _ROLES} for name, kind in columns
+        ],
+    }
+
+
+def _model() -> dict:
+    hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
+    return {
+        "naming": {"convention": "snake"},
+        "auth": {
+            "provider": "simple",
+            "allow_simple_auth": True,
+            "jwt_secret": "entity-party-scenario-test-signing-key",
+            "default_role": "org_admin",
+            "simple": {
+                "users": [{"username": "steward", "password_hash": hashed, "roles": ["org_admin"]}]
+            },
+        },
+        "domains": [
+            {"id": "crm", "description": "Customers"},
+            {"id": "ref", "description": "GLEIF reference data"},
+        ],
+        "tables": [
+            _table(
+                "crm", "customers", [("id", "integer"), ("name", "varchar"), ("sub", "integer")]
+            ),
+            _table("ref", "gleif", [("lei", "varchar"), ("legal_name", "varchar")]),
+        ],
+        "relationships": [
+            {
+                "id": "customers-sub",
+                "source_table_id": "customers",
+                "target_table_id": "customers",
+                "source_column": "sub",
+                "target_column": "id",
+                "cardinality": "many-to-one",
+            }
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def server():
+    boot = WorkerBoot(
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        extra_config=_model(),
+        env={"PROVISA_REDIRECT_ENABLED": "false"},
+    )
+    boot.create_database()
+    own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with own.connect() as conn:
+        conn.execute(sa.text("CREATE TABLE public.customers (id integer, name text, sub integer)"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO public.customers VALUES (1, 'Alphabet Inc.', NULL), "
+                "(2, 'Google LLC', 1)"
+            )
+        )
+        conn.execute(sa.text("CREATE TABLE public.gleif (lei text, legal_name text)"))
+        conn.execute(
+            sa.text(
+                f"INSERT INTO public.gleif VALUES ('{_ALPHABET_LEI}', 'ALPHABET INC'), "
+                f"('{_GOOGLE_LEI}', 'GOOGLE LLC')"
+            )
+        )
+    own.dispose()
+    try:
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+def _login(boot) -> str:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/auth/login",
+        data=json.dumps({"username": "steward", "password": _PASSWORD}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read())["access_token"]
+
+
+def _steward(boot, method: str, path: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {_login(boot)}",
+            "X-Provisa-Role": "org_admin",
+        },
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+
+
+def _sql(boot, statement: str) -> list[dict]:
+    return _steward(boot, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
+
+
+@pytest.fixture(scope="module")
+def party(server):
+    """Entity party, made from its term with its four groundings' roles confirmed and GLEIF's
+    legal name canonical; type subsidiary_of on the list; the customers' sub relationship
+    declared to state it; hubs and edges built."""
+    term = _steward(
+        server,
+        "POST",
+        "/admin/glossary/terms",
+        {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]},
+    )
+    graphql = _steward(server, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
+    tables = {t["tableName"]: t["id"] for t in graphql["data"]["tables"]}
+    sources = [
+        # A surrogate's key space is by default its own column: customers.id.
+        {"table_id": tables["customers"], "column_name": "id", "role": "surrogate"},
+        {"table_id": tables["customers"], "column_name": "name", "role": "name"},
+        {
+            "table_id": tables["gleif"],
+            "column_name": "lei",
+            "role": "identifier",
+            "key_space": "lei",
+        },
+        {"table_id": tables["gleif"], "column_name": "legal_name", "role": "name"},
+    ]
+    for source in sources:
+        moved = _steward(
+            server,
+            "POST",
+            "/admin/glossary/refs/move",
+            {
+                "table_id": source["table_id"],
+                "column_name": source["column_name"],
+                "to_term_id": term["id"],
+            },
+        )
+        assert moved["ok"] is True and "requested" not in moved, moved
+    listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
+    assert listed["entity"] is None and len(listed["groundings"]) == 4, listed
+    created = _steward(
+        server, "POST", "/admin/entities", {"term_id": term["id"], "sources": sources}
+    )
+    assert created == {"name": "party"}
+    _steward(
+        server,
+        "PATCH",
+        "/admin/entities/party",
+        {"canonical": [{"table_id": tables["gleif"], "column_name": "legal_name"}]},
+    )
+    assert _steward(server, "POST", "/admin/entities/party/refresh")["scan"]["state"] == "built"
+    assert _steward(
+        server,
+        "POST",
+        "/admin/entity-graph/types",
+        {
+            "name": "subsidiary_of",
+            "from_entity": "party",
+            "to_entity": "party",
+            "inverse_name": "parent_company_of",
+        },
+    ) == {"name": "subsidiary_of"}
+    declared = _steward(
+        server,
+        "POST",
+        "/admin/entity-graph/declarations",
+        {"relationship_id": "customers-sub", "edge_type": "subsidiary_of"},
+    )
+    assert declared["scan"]["state"] == "built", declared
+    return server
+
+
+def _hub(boot) -> dict[str, dict]:
+    rows = _sql(
+        boot,
+        "SELECT hub_key, display_name, display_source, display_reason FROM entities.party",
+    )
+    return {r["display_name"]: r for r in rows}
+
+
+def test_each_customer_and_its_gleif_record_are_one_hub_row(party):
+    hub = _hub(party)
+    assert set(hub) == {"ALPHABET INC", "GOOGLE LLC"}, hub
+    links = _sql(
+        party,
+        "SELECT source_ref, raw_value, hub_key, score, match FROM crm.entity_links "
+        "WHERE entity = 'party' ORDER BY source_ref, raw_value",
+    )
+    alphabet, google = hub["ALPHABET INC"]["hub_key"], hub["GOOGLE LLC"]["hub_key"]
+    # The CRM rows are reached by their names: a lower score than an identifier.
+    assert [
+        (r["source_ref"], r["raw_value"], r["hub_key"], r["score"], r["match"]) for r in links
+    ] == [
+        ("customers.id", "1", alphabet, _NAME_SCORE, "name"),
+        ("customers.id", "2", google, _NAME_SCORE, "name"),
+        ("customers.name", "Alphabet Inc.", alphabet, _NAME_SCORE, "name"),
+        ("customers.name", "Google LLC", google, _NAME_SCORE, "name"),
+    ]
+    gleif = _sql(
+        party,
+        "SELECT raw_value, score FROM ref.entity_links "
+        "WHERE entity = 'party' AND source_ref = 'gleif.lei' ORDER BY raw_value",
+    )
+    assert [(r["raw_value"], r["score"]) for r in gleif] == [
+        (_ALPHABET_LEI, 1.0),
+        (_GOOGLE_LEI, 1.0),
+    ]
+
+
+def test_the_display_name_and_reference_identifier_are_the_canonical_sources(party):
+    hub = _hub(party)
+    for row in hub.values():
+        assert (row["display_source"], row["display_reason"]) == ("gleif.legal_name", "canonical")
+    values = _sql(
+        party,
+        "SELECT hub_key, role, key_space, value, reference FROM entities.party__values "
+        "ORDER BY hub_key, role, key_space, value",
+    )
+    alphabet = hub["ALPHABET INC"]["hub_key"]
+    assert [
+        (v["role"], v["key_space"], v["value"], v["reference"])
+        for v in values
+        if v["hub_key"] == alphabet
+    ] == [("identifier", "lei", _ALPHABET_LEI, True), ("name", None, "alphabet", False)]
+    # A surrogate is never a value of the hub.
+    assert {v["role"] for v in values} == {"identifier", "name"}
+
+
+def test_the_sub_foreign_key_resolves_through_the_row_its_surrogate_locates(party):
+    hub = _hub(party)
+    edges = _sql(
+        party,
+        "SELECT from_key, type, to_key, score, source_ref FROM crm.entity_edges "
+        "WHERE origin = 'declared'",
+    )
+    assert [(e["from_key"], e["type"], e["to_key"]) for e in edges] == [
+        (hub["GOOGLE LLC"]["hub_key"], "subsidiary_of", hub["ALPHABET INC"]["hub_key"])
+    ]
+    # Both ends were resolved through name links: the edge scores their product.
+    assert edges[0]["score"] == pytest.approx(_NAME_SCORE * _NAME_SCORE)
+
+
+def test_google_subsidiary_of_alphabet_is_walked_from_the_gleif_side(party):
+    rows = _sql(
+        party,
+        "SELECT p.lei AS parent, p.legal_name AS parent_name, "
+        "l.score * e.score * lp.score AS confidence "
+        "FROM ref.gleif g "
+        "JOIN ref.entity_links l ON l.source_ref = 'gleif.lei' AND l.raw_value = g.lei "
+        "JOIN crm.entity_edges e ON e.from_key = l.hub_key AND e.type = 'subsidiary_of' "
+        "JOIN ref.entity_links lp ON lp.hub_key = e.to_key AND lp.source_ref = 'gleif.lei' "
+        "JOIN ref.gleif p ON p.lei = lp.raw_value "
+        f"WHERE g.lei = '{_GOOGLE_LEI}'",
+    )
+    assert [(r["parent"], r["parent_name"]) for r in rows] == [(_ALPHABET_LEI, "ALPHABET INC")]
+    assert rows[0]["confidence"] == pytest.approx(_NAME_SCORE * _NAME_SCORE)

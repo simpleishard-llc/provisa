@@ -11,8 +11,9 @@
 """REQ-2281: the relationships an entity generates, from each source table to the entity's hub
 through its domain's link table as a junction.
 
-The tag is the approval: tagging a column ``entity:<name>`` declares its table a source and
-generates its relationship; taking the tag off retires it (the next build generates none). Each is
+The grounding is the approval (amended 2026-12-01): grounding the entity's term to a column, with
+its role confirmed, declares its table a source and generates its relationship; removing the
+grounding retires it (the next build generates none). Each is
 an ordinary governed relationship marked generated. The junction's discriminator is the link's
 ``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from its own column,
 and the link's other columns -- the score among them -- are the edge's properties. None is
@@ -31,7 +32,7 @@ from provisa.compiler.naming import entity_relationship_type
 
 
 class Tagged(Protocol):
-    """A column tagged with an entity, as a generated relationship names it."""
+    """A column grounded to an entity's term, as a generated relationship names it."""
 
     @property
     def table_id(self) -> int: ...
@@ -147,7 +148,7 @@ def generated_relationships(
     link_table_id: Callable[[str], int],
     registered: Iterable[dict],
 ) -> list[GeneratedRelationship]:
-    """The relationships ``entity_name``'s tagged columns generate, one per column, except where a
+    """The relationships ``entity_name``'s grounded columns generate, one per column, except where a
     ``registered`` relationship already joins that table and the hub on the same columns."""
     held = list(registered)
     out: list[GeneratedRelationship] = []

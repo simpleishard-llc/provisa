@@ -21,6 +21,7 @@ from provisa.entities.served import (
     hub_table,
     is_entity_table_id,
     link_table,
+    values_table,
 )
 
 DECLARED = [
@@ -32,6 +33,9 @@ DECLARED = [
         "schema_name": "public",
         "domain_id": "crm",
         "column_name": "email",
+        "data_type": "varchar",
+        "role": "identifier",
+        "key_space": "email_address",
     },
     {
         "entity": "party",
@@ -41,6 +45,9 @@ DECLARED = [
         "schema_name": "public",
         "domain_id": "billing",
         "column_name": "email",
+        "data_type": "varchar",
+        "role": "identifier",
+        "key_space": "email_address",
     },
 ]
 ENTITIES = [{"name": "party", "term_id": 3}]
@@ -60,7 +67,15 @@ def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
     assert cols["hub_key"]["is_primary_key"] is True
     assert cols["hub_key"]["data_type"] == "varchar"
     assert cols["first_seen"]["data_type"] == "timestamp"
-    assert set(cols) >= {"canonical_value", "display_value", "last_seen", "retired", "excluded"}
+    assert set(cols) >= {
+        "display_name",
+        "display_source",
+        "display_reason",
+        "norm_name",
+        "last_seen",
+        "retired",
+        "excluded",
+    }
     # Granted to every role: who reads it is who reaches its domain (rights.column_served).
     assert all(c["visible_to"] == ["analyst", "steward"] for c in row["columns"])
     assert all(c["scope"] == "domain" for c in row["columns"])
@@ -71,15 +86,19 @@ def test_each_domains_link_table_is_its_own_domains_table():
     assert (crm.domain_id, crm.schema_name, crm.table_name) == ("crm", "crm", LINK_TABLE)
     cols = {c["column_name"]: c["data_type"] for c in crm.row([])["columns"]}
     assert cols["score"] == "double"
-    assert cols["preferred"] == "boolean"
+    assert cols["match"] == "varchar"
+    assert cols["role"] == "varchar"
     assert link_table("billing").id != crm.id
 
 
 def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
     hub = hub_table("party", 3)
+    values = values_table("party", 3)
     assert hub.id == hub_table("party", 3).id < 0
+    assert values.id == values_table("party", 3).id < 0
+    assert len({hub.id, values.id, link_table("crm").id}) == 3
     assert link_table("crm").id == link_table("crm").id < 0
-    for t in (hub, link_table("crm")):
+    for t in (hub, values, link_table("crm")):
         assert is_entity_table_id(t.id)
         assert not is_class_table_id(t.id)
     assert is_class_table_id(class_table_id(3))
@@ -92,7 +111,12 @@ def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
         ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
     )
     by_name = {(t["domain_id"], t["table_name"]): t for t in tables}
-    assert set(by_name) == {("entities", "party"), ("crm", LINK_TABLE), ("billing", LINK_TABLE)}
+    assert set(by_name) == {
+        ("entities", "party"),
+        ("entities", "party__values"),
+        ("crm", LINK_TABLE),
+        ("billing", LINK_TABLE),
+    }
     hub_id = by_name[("entities", "party")]["id"]
     assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
         (7, hub_id, by_name[("crm", LINK_TABLE)]["id"]),
@@ -108,7 +132,7 @@ def test_an_entity_not_built_yet_serves_nothing():
     tables, rels = build_rows(
         ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=hub_only_unbuilt
     )
-    assert [t["table_name"] for t in tables if t["domain_id"] == "entities"] == []
+    assert "party" not in [t["table_name"] for t in tables if t["domain_id"] == "entities"]
     assert rels == []
 
 
@@ -131,3 +155,36 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     )
     links = [t for t in tables if t["table_name"] == LINK_TABLE]
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
+
+
+def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to_the_hub():
+    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; a surrogate of another
+    # type than text locates its rows by row key and joins no text raw value.
+    declared = [
+        *DECLARED,
+        {**DECLARED[0], "column_name": "tier", "role": "attribute", "key_space": "tier"},
+        {**DECLARED[0], "column_name": "id", "role": "surrogate", "data_type": "integer"},
+        {**DECLARED[0], "column_name": "code", "role": "surrogate", "data_type": "varchar"},
+    ]
+    _, rels = build_rows(
+        ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
+    assert sorted(r["source_column"] for r in rels if r["source_table_id"] == 7) == [
+        "code",
+        "email",
+    ]
+
+
+def test_the_values_table_is_a_table_of_the_entities_domain():
+    values = values_table("party", 3)
+    assert (values.domain_id, values.table_name) == ("entities", "party__values")
+    cols = {c["column_name"]: c["data_type"] for c in values.row([])["columns"]}
+    assert cols == {
+        "hub_key": "varchar",
+        "role": "varchar",
+        "key_space": "varchar",
+        "value": "varchar",
+        "source_ref": "varchar",
+        "reference": "boolean",
+        "reason": "varchar",
+    }

@@ -8,12 +8,18 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 Entities admin surface: the Context > Entities page's data.
+"""REQ-2281 Entities admin surface: the Context > Entities page's data, and an entity's creation
+from its term.
 
 Who may see or act in the Entities domain is ordinary rights. Reading the page is reaching the
-Entities domain; creating an entity, and editing its rules, aliases, exclusions and disclosure, is
-the right that registers its hub there (``table_registration`` in the Entities domain): a steward
-of the entity. A feeding table in a domain the caller cannot reach is counted, never named.
+Entities domain; creating an entity, and editing its rules, canonical sources, aliases, exclusions
+and disclosure, is the right that registers its hub there (``table_registration`` in the Entities
+domain): a steward of the entity. A feeding table in a domain the caller cannot reach is counted,
+never named.
+
+An entity's value sources are its term's groundings (amended 2026-12-01). Confirming a grounding's
+role is the right to create relationships in the column's own domain; a caller without it raises
+an ordinary ``entity_grounding`` request to that domain's stewards.
 """
 
 # Requirements: REQ-2281
@@ -32,7 +38,7 @@ from provisa.api.admin.capabilities import (
     right_domain_refusal,
 )
 from provisa.api.errors import ApiError
-from provisa.entities import store
+from provisa.entities import groundings, store
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
 from provisa.security.rights import Capability
@@ -48,7 +54,9 @@ router = APIRouter(prefix="/admin/entities", tags=["admin", "entities"])
 _STATUS = {
     "entity.not_found": 404,
     "entity.term_not_found": 404,
+    "entity.not_grounded": 404,
     "entity.name_taken": 409,
+    "entity.last_grounding": 409,
 }
 
 
@@ -86,7 +94,7 @@ def _is_steward(request: Request) -> bool:
 
 
 def _feeding(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, Any]:
-    """The tagged columns the caller may name, by domain, and how many others there are."""
+    """The groundings feeding the entity the caller may name, and how many others there are."""
     named = [c for c in columns if allowed is None or c["domain_id"] in allowed]
     return {
         "sources": [
@@ -95,6 +103,10 @@ def _feeding(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, A
                 "table_id": c["table_id"],
                 "table_name": c["table_name"],
                 "column_name": c["column_name"],
+                "term_id": c["term_id"],
+                "role": c["role"],
+                "key_space": c["key_space"],
+                "survivorship": c["survivorship"],
             }
             for c in named
         ],
@@ -124,7 +136,7 @@ async def list_entities(request: Request) -> dict:
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
         entities = await store.list_entities(c)
-        columns = await store.declared_columns(c)
+        columns = await groundings.entity_sources(c)
     by_entity: dict[str, list[dict]] = {}
     for col in columns:
         by_entity.setdefault(col["entity"], []).append(col)
@@ -154,7 +166,9 @@ def _public(entity: dict) -> dict:
         "name": entity["name"],
         "term_id": entity["term_id"],
         "definition": entity["definition"],
-        "rules": entity["rules"],
+        "normalization": entity["normalization"],
+        "canonical": entity["canonical"],
+        "closed": entity["closed"],
         "disclosure": entity["disclosure"],
         "survivorship": entity["survivorship"],
         "fuzzy_threshold": entity["fuzzy_threshold"],
@@ -165,19 +179,243 @@ def _public(entity: dict) -> dict:
 
 
 @router.get("/columns")
-async def tagged_columns(request: Request) -> dict:
-    """The entity each tagged column the caller reaches feeds, by table id and column: what the
-    tables page shows beside a column."""
+async def grounded_columns(request: Request) -> dict:
+    """The entities each grounded column the caller reaches feeds, by table id and column: what
+    the tables page shows beside a column."""
     require_active_org_id(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        columns = await store.declared_columns(cast("Connection", conn))
-    out: dict[str, dict[str, str]] = {}
+        columns = await groundings.entity_sources(cast("Connection", conn))
+    out: dict[str, dict[str, list[str]]] = {}
     for c in columns:
         if allowed is None or c["domain_id"] in allowed:
-            out.setdefault(str(c["table_id"]), {})[c["column_name"]] = c["entity"]
+            out.setdefault(str(c["table_id"]), {}).setdefault(c["column_name"], []).append(
+                c["entity"]
+            )
     return out
+
+
+def _grounding_row(g: dict, entity: str | None) -> dict:
+    """A grounding as the entity panel and the Make an entity action list it: its role when
+    confirmed, its suggestion, and why it is not a source when it is not one."""
+    return {
+        "term_id": g["term_id"],
+        "term_name": g["term_name"],
+        "domain_id": g["domain_id"],
+        "table_id": g["table_id"],
+        "table_name": g["table_name"],
+        "column_name": g["column_name"],
+        "data_type": g["data_type"],
+        "role": g["role"],
+        "key_space": g["key_space"],
+        "survivorship": g["survivorship"],
+        "suggested": g["suggested"],
+        "source": entity is not None and g["role"] is not None,
+        "not_a_source": None if g["role"] is not None else "role_unconfirmed",
+    }
+
+
+async def _term_listing(
+    conn: "Connection", term_id: int, allowed: frozenset[str] | None
+) -> dict[str, Any]:
+    entity = await groundings.entity_of_term(conn, term_id)
+    rows = await groundings.with_suggestions(
+        conn,
+        await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
+    )
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {
+        "term_id": term_id,
+        "entity": entity,
+        "groundings": [_grounding_row(r, entity) for r in shown],
+        "hidden_groundings": len(rows) - len(shown),
+    }
+
+
+@router.get("/terms/{term_id}/groundings")
+async def term_groundings(request: Request, term_id: int) -> dict:
+    """REQ-2281 (amended 2026-12-01): a term's groundings (and those of every term that is a kind
+    of it) with their confirmed or suggested roles: what Make an entity shows to confirm, and
+    whether the term is an entity already (Open entity)."""
+    _require_reader(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        listing = await _term_listing(cast("Connection", conn), term_id, allowed)
+    return {**listing, "can_create": _is_steward(request)}
+
+
+def _holds_grounding_right(request: Request, domain_id: str) -> bool:
+    from provisa.api.app import state
+
+    identity = getattr(request.state, "identity", None)
+    return right_domain_refusal(identity, state, groundings.GROUNDING_RIGHT, {domain_id}) is None
+
+
+def _role_payload(body: dict) -> dict:
+    return {
+        "role": str(body["role"]),
+        "key_space": body.get("key_space"),
+        "survivorship": body.get("survivorship"),
+    }
+
+
+async def _confirm(
+    conn: "Connection", table_id: int, column_name: str, payload: dict, by: str | None
+) -> list[str]:
+    """Confirm a grounding's role; the entities it feeds, refreshed after."""
+    term_id = await groundings.confirm_role(
+        conn,
+        table_id,
+        column_name,
+        role=payload["role"],
+        key_space=payload["key_space"],
+        survivorship=payload["survivorship"],
+        by=by,
+    )
+    return await groundings.entities_fed_by_term(conn, term_id)
+
+
+@router.put("/groundings/{table_id}/{column_name}")
+async def confirm_grounding(request: Request, table_id: int, column_name: str) -> dict:
+    """Confirm the role of a column's grounding: as a steward of the column's domain, or as a
+    request to them."""
+    from provisa.api import _entity_tables
+    from provisa.api.admin.domain_guard import table_domain
+    from provisa.api.admin.request_queue import raise_request
+    from provisa.api.app import state
+
+    require_active_org_id(request)
+    payload = _role_payload(await request.json())
+    by = getattr(getattr(request.state, "identity", None), "user_id", None)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        domain = await table_domain(c, table_id)
+        try:
+            groundings.check_role(payload["role"], payload["key_space"], payload["survivorship"])
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+        if not _holds_grounding_right(request, domain):
+            require_domain_request(request, domain)
+            rid = await raise_request(
+                c,
+                groundings.REQUEST_TYPE,
+                {"table_id": table_id, "column_name": column_name, **payload},
+                by,
+                state=state,
+            )
+            return {"requested": rid}
+        try:
+            async with c.transaction():
+                fed = await _confirm(c, table_id, column_name, payload, by)
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+    await _entity_tables.after_grounding_change(set(fed))
+    return {"table_id": table_id, "column_name": column_name, "entities": fed}
+
+
+@router.delete("/groundings/{table_id}/{column_name}")
+async def withdraw_grounding_role(request: Request, table_id: int, column_name: str) -> dict:
+    """Withdraw a grounding's role: the column stays grounded and feeds nothing. Refused, naming
+    the entity, for the last name or identifier grounding of an entity's term."""
+    from provisa.api import _entity_tables
+    from provisa.api.admin.domain_guard import table_domain
+
+    require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        require_right_in_domains_request(
+            request, groundings.GROUNDING_RIGHT, {await table_domain(c, table_id)}
+        )
+        term_id = await groundings._grounded_term(c, table_id, column_name)
+        fed = [] if term_id is None else await groundings.entities_fed_by_term(c, term_id)
+        try:
+            removed = await groundings.remove_role(c, table_id, column_name)
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+    if not removed:
+        raise ApiError(
+            404,
+            "entity.grounding_role_not_found",
+            f"Column {column_name!r} of table {table_id} has no confirmed role",
+            tableId=table_id,
+            column=column_name,
+        )
+    await _entity_tables.after_grounding_change(set(fed))
+    return {"table_id": table_id, "column_name": column_name, "entities": fed}
+
+
+async def carry_out_request(info: Any, payload: dict) -> Any:
+    """Carry out what an approved ``entity_grounding`` request asks for: the column grounded to the
+    term it names (``to_term_id``), and its role confirmed (``role``). The decider holds the right
+    in the column's domain, or nothing is done."""
+    from provisa.api import _entity_tables
+    from provisa.api.admin.capabilities import _identity_from_info, holds_right_in_domains
+    from provisa.api.admin.domain_guard import table_domain
+    from provisa.api.admin.types import MutationResult
+
+    table_id, column_name = int(payload["table_id"]), str(payload["column_name"])
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        domain = await table_domain(c, table_id)
+        if not holds_right_in_domains(info, groundings.GROUNDING_RIGHT, {domain}):
+            return MutationResult(
+                success=False,
+                message=(
+                    f"Grounding a column to an entity's term needs "
+                    f"{groundings.GROUNDING_RIGHT!r} in domain {domain!r}"
+                ),
+                code="auth.domain_denied",
+                params={"domain": domain, "right": groundings.GROUNDING_RIGHT},
+            )
+        by = getattr(_identity_from_info(info), "user_id", None)
+        fed: set[str] = set()
+        try:
+            async with c.transaction():
+                if payload.get("to_term_id") is not None:
+                    fed |= set(
+                        await move_grounding(c, table_id, column_name, int(payload["to_term_id"]))
+                    )
+                if payload.get("role") is not None:
+                    fed |= set(await _confirm(c, table_id, column_name, _role_payload(payload), by))
+        except EntityRefused as exc:
+            return MutationResult(
+                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+            )
+    await _entity_tables.after_grounding_change(fed)
+    return MutationResult(
+        success=True,
+        message=f"Grounded column {column_name!r} of table {table_id}",
+        code="entity.grounded",
+        params={"tableId": table_id, "column": column_name},
+    )
+
+
+async def move_grounding(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> list[str]:
+    """Move the column's grounding to term ``to_term_id``, refusing the last name or identifier
+    grounding of an entity; the entities the move touches."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    await groundings.refuse_last_grounding(conn, table_id, column_name)
+    before = await groundings._grounded_term(conn, table_id, column_name)
+    moved = await glossary_repo.move_ref(conn, table_id, column_name, to_term_id)
+    if moved is None:
+        raise EntityRefused(
+            f"Column {column_name!r} of table {table_id} is grounded to no term",
+            "entity.not_grounded",
+            tableId=table_id,
+            column=column_name,
+        )
+    touched = set(await groundings.entities_fed_by_term(conn, to_term_id))
+    if before is not None:
+        touched |= set(await groundings.entities_fed_by_term(conn, before))
+    return sorted(touched)
 
 
 @router.get("/{name}")
@@ -192,10 +430,13 @@ async def get_entity(request: Request, name: str) -> dict:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
         aliases = await store.aliases(c, name)
         exclusions = await store.exclusions(c, name)
-        columns = await store.declared_columns(c, name)
+        columns = await groundings.entity_sources(c, name)
+        listing = await _term_listing(c, entity["term_id"], allowed)
     return {
         **_public(entity),
         **_feeding(columns, allowed),
+        "groundings": listing["groundings"],
+        "hidden_groundings": listing["hidden_groundings"],
         "can_edit": _is_steward(request),
         "aliases": [
             {
@@ -262,7 +503,7 @@ async def entity_references(request: Request, name: str) -> dict:
         entity = await store.get_entity(c, name)
         if entity is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
-        columns = await store.declared_columns(c, name)
+        columns = await groundings.entity_sources(c, name)
     # Read as the system only to count the links in domains the caller cannot read; a readable
     # domain's links are read as the caller, through its link table's governance.
     links = await _entity_tables.entity_links(name, sorted({col["domain_id"] for col in columns}))
@@ -294,23 +535,50 @@ async def entity_references(request: Request, name: str) -> dict:
 
 @router.post("")
 async def create_entity(request: Request) -> dict:
+    """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
+    groundings the body lists (``sources``: table id, column, role, key space, attribute rule) in
+    the same step. Confirming a role is the right in each column's domain. Refused by name when
+    the term then has no name or identifier grounding."""
+    from provisa.api import _entity_tables
+    from provisa.api.admin.domain_guard import table_domain
+
     _require_steward(request)
     body = await request.json()
     by = getattr(getattr(request.state, "identity", None), "user_id", None)
+    listed = list(body.get("sources") or [])
     pool = await _pool()
     async with pool.acquire() as conn:
-        try:
-            name = await store.create_entity(
-                cast("Connection", conn),
-                int(body["term_id"]),
-                rules=list(body.get("rules") or []),
-                disclosure=str(body.get("disclosure", "count")),
-                survivorship=str(body.get("survivorship", "preferred_source")),
-                fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
-                by=by,
+        c = cast("Connection", conn)
+        for source in listed:
+            require_right_in_domains_request(
+                request,
+                groundings.GROUNDING_RIGHT,
+                {await table_domain(c, int(source["table_id"]))},
             )
+        try:
+            async with c.transaction():
+                for source in listed:
+                    await groundings.confirm_role(
+                        c,
+                        int(source["table_id"]),
+                        str(source["column_name"]),
+                        role=str(source["role"]),
+                        key_space=source.get("key_space"),
+                        survivorship=source.get("survivorship"),
+                        by=by,
+                    )
+                name = await store.create_entity(
+                    c,
+                    int(body["term_id"]),
+                    normalization=body.get("normalization"),
+                    disclosure=str(body.get("disclosure", "count")),
+                    survivorship=str(body.get("survivorship", "most_complete")),
+                    fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
+                    by=by,
+                )
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
+    await _entity_tables.after_grounding_change({name})
     return {"name": name}
 
 
@@ -324,15 +592,37 @@ async def update_entity(request: Request, name: str) -> dict:
             await store.update_entity(
                 cast("Connection", conn),
                 name,
-                rules=body.get("rules"),
+                normalization=body.get("normalization"),
                 disclosure=body.get("disclosure"),
                 survivorship=body.get("survivorship"),
                 fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
                 no_fuzzy="fuzzy_threshold" in body and body["fuzzy_threshold"] is None,
+                canonical=body.get("canonical"),
+                closed=body.get("closed"),
             )
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
     return {"name": name}
+
+
+@router.get("/{name}/unmatched")
+async def unmatched_rows(request: Request, name: str) -> dict:
+    """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub row,
+    each value with its best candidate and score, in the domains the caller reaches; the others
+    are counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        if await store.get_entity(c, name) is None:
+            raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
+        domains = sorted({s["domain_id"] for s in await groundings.entity_sources(c, name)})
+    rows = await _entity_tables.unmatched(name, domains)
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"unmatched": shown, "hidden_count": len(rows) - len(shown)}
 
 
 @router.post("/{name}/aliases")

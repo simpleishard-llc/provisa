@@ -111,6 +111,7 @@ TENANT_TABLES: dict[str, str] = {
     "entities": MODEL,
     "entity_aliases": MODEL,
     "entity_column_rules": MODEL,
+    "entity_groundings": MODEL,
     "entity_exclusions": MODEL,
     "entity_edge_types": MODEL,
     "entity_edge_declarations": MODEL,

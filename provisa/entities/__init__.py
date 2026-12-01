@@ -9,5 +9,5 @@
 # permission from the copyright holder.
 
 """REQ-2281 Entities: a shared map of which records refer to the same thing, across sources,
-built from ``entity:<name>`` column tags. Not master data management: the hubs and links are
-ordinary governed tables."""
+built from the groundings of each entity's term, each with a role. Not master data management:
+the hubs and links are ordinary governed tables."""
