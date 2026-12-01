@@ -23,12 +23,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Through the REST API (gh), never the github.com download URL: github.com's edge caches that
+      # URL's redirect, whose signed URL can arrive expired (HTTP 618 jwt:expired; see
+      # provisa/runtime_deps/github_release.py).
       - name: Download nerdctl-full (linux-amd64)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           archive="nerdctl-full-${NERDCTL_VERSION}-linux-amd64.tar.gz"
-          url="https://github.com/containerd/nerdctl/releases/download/v${NERDCTL_VERSION}/${archive}"
-          curl -fsSL --retry 5 -o "/tmp/${archive}" "$url"
+          gh release download "v${NERDCTL_VERSION}" --repo containerd/nerdctl \
+            --pattern "$archive" --output "/tmp/${archive}" --clobber
           echo "ARCHIVE=/tmp/${archive}" >> "$GITHUB_ENV"
 
       - name: Provision containerd + nerdctl

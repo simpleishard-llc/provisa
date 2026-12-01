@@ -652,11 +652,16 @@ jobs:
           uv run python -c \
             "import os; from tests.integration.snowflake_warehouse import set_auto_suspend as a; print('the Snowflake warehouse suspends after', a(os.environ['SNOWFLAKE_WAREHOUSE'], 60), 'idle seconds')"
 
+      # Through the REST API (gh), never the github.com download URL: github.com's edge caches that
+      # URL's redirect, whose signed URL can arrive expired (HTTP 618 jwt:expired; see
+      # provisa/runtime_deps/github_release.py).
       - name: GovData engine jar (engine-v0.131.1)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p lib
-          curl -fsSL -o lib/calcite-govdata-all.jar \
-            https://github.com/simpleishard-llc/calcite/releases/download/engine-v0.131.1/sih-govdata.jar
+          gh release download engine-v0.131.1 --repo simpleishard-llc/calcite \
+            --pattern sih-govdata.jar --output lib/calcite-govdata-all.jar --clobber
           echo "969343ced98ea1e368672165929b545173dbfa77d0b991910caf3bfa62f97279  lib/calcite-govdata-all.jar" \
             | sha256sum -c -
 

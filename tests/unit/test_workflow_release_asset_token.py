@@ -170,3 +170,67 @@ def test_the_nixos_guest_receives_the_token():
     guest = (REPO / "packaging" / "nixos" / "vm-guest.nix").read_text()
     accept = re.search(r"AcceptEnv ([^\"]+)", guest)
     assert accept and "GITHUB_TOKEN" in accept.group(1).split()
+
+
+# A command that fetches a URL itself, rather than through the REST API (gh release download or
+# provisa/runtime_deps/github_release.py).
+_FETCHERS = re.compile(r"\b(curl|wget|Invoke-WebRequest|iwr|urlopen)\b")
+_RELEASE_URL = re.compile(r"github\.com/[^/\s\"']+/[^/\s\"']+/releases/download/")
+CI_SCRIPTS = sorted(
+    p for p in (REPO / "scripts" / "ci").rglob("*") if p.suffix in {".sh", ".ps1", ".py"}
+)
+
+
+def _commands(script: str) -> list[str]:
+    """``script``'s commands, comments dropped and backslash/backtick continuations joined."""
+    joined = re.sub(r"[\\`]\n", " ", _code(script))
+    return [line for line in joined.splitlines() if line.strip()]
+
+
+def _release_url_fetches(where: str, script: str) -> list[str]:
+    return [
+        f"{where}: {command.strip()[:120]}"
+        for command in _commands(script)
+        if _FETCHERS.search(command) and _RELEASE_URL.search(command)
+    ]
+
+
+def test_no_ci_step_fetches_a_release_asset_from_its_github_com_url():
+    """github.com's edge caches a /releases/download redirect, so its signed URL can arrive expired
+    (HTTP 618 jwt:expired; runs 46512707649, 46524079040). Every CI fetch of a release asset asks
+    the REST API, which mints the signed URL for the request."""
+    found: list[str] = []
+    for path in WORKFLOWS:
+        for job, jbody in (_load(path).get("jobs") or {}).items():
+            for step in jbody.get("steps") or []:
+                found += _release_url_fetches(f"{path.name}:{job}", str(step.get("run") or ""))
+    for path in ACTIONS:
+        for step in _load(path)["runs"].get("steps") or []:
+            found += _release_url_fetches(path.parent.name, str(step.get("run") or ""))
+    for path in CI_SCRIPTS:
+        found += _release_url_fetches(str(path.relative_to(REPO)), path.read_text())
+    assert found == []
+
+
+def test_the_release_url_guard_sees_a_continued_curl():
+    script = "curl -fsSL -o x.jar \\\n  https://github.com/o/r/releases/download/t/x.jar\n"
+    assert len(_release_url_fetches("w", script)) == 1
+    assert _release_url_fetches("w", "gh release download t --repo o/r --pattern x.jar\n") == []
+
+
+def test_every_step_running_gh_release_download_has_a_token():
+    """gh reads GH_TOKEN (or GITHUB_TOKEN) from the step: without one it refuses to run in CI."""
+    gh_tokens = {"GH_TOKEN", "GITHUB_TOKEN"}
+    missing = []
+    for path in WORKFLOWS:
+        body = _load(path)
+        for job, jbody in (body.get("jobs") or {}).items():
+            for step in jbody.get("steps") or []:
+                run = _code(str(step.get("run") or ""))
+                calls_gh = "gh release download" in run or "build_pg_extensions.sh" in run
+                if not calls_gh:
+                    continue
+                envs = (body.get("env"), jbody.get("env"), step.get("env"))
+                if not any((env or {}).get(k) in TOKENS for env in envs for k in gh_tokens):
+                    missing.append(f"{path.name}:{job}:{step.get('name')}")
+    assert missing == []
