@@ -83,14 +83,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     "Central.",
     (
         "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
-    ): "Bun for JavaScript code sources. Move: npm, Oven's own per-platform packages "
-    "(@oven/bun-darwin-aarch64, @oven/bun-linux-x64, @oven/bun-windows-x64, ...).",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/denoland/deno/releases/download/v{version}/{filename}",
     ): "Deno for JavaScript code sources. Move: npm, the deno package's per-platform packages "
-    "(@deno/<platform>).",
+    "(@deno/<platform>), once the pinned version is published there (npm has 2.9.6, the pin is "
+    "2.9.7).",
     (
         "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/{filename}",

@@ -17,7 +17,8 @@ by uv, which comes from PyPI as a dependency of Provisa (:func:`uv_executable`):
 Provisa fetches nothing for Python from GitHub (maintainer 2026-11-22, docs/arch/fetch-sources.md).
 The other runtimes do not ship with Provisa. Each is
 fetched on first use from its project's own release, at the version pinned here, checked against
-the SHA-256 recorded here (the project's published sum) BEFORE anything is extracted, and cached
+the digest recorded here (the project's published sum, or for an npm package the registry's
+published sha512 integrity) BEFORE anything is extracted, and cached
 under the runtime-deps cache root beside the pgwire bundles, version-namespaced. A cache hit never
 downloads.
 
@@ -29,6 +30,7 @@ executable raises ``RuntimeUnavailable``. There is no unpinned or unchecked fall
 # Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -66,10 +68,22 @@ class Asset:
     """One platform's archive of a pinned runtime release."""
 
     filename: str
-    #: The project's published SHA-256 of ``filename``.
-    sha256: str
+    #: The project's published digest of ``filename``, hex, in ``algorithm``.
+    digest: str
     #: The runtime's executable, relative to the extracted archive's root.
     executable: str
+    #: The hashlib name of ``digest``'s algorithm: sha256, or sha512 for an npm package (the
+    #: registry publishes no other sum of a tarball).
+    algorithm: str = "sha256"
+
+    def check(self, url: str, data: bytes) -> None:
+        """Refuse ``data`` unless it has the pinned digest; run before anything is extracted."""
+        found = hashlib.new(self.algorithm, data).hexdigest()
+        if found != self.digest:
+            raise RuntimeUnavailable(
+                f"{self.filename} from {url} has {self.algorithm.upper().replace('SHA', 'SHA-')} "
+                f"{found}, not the pinned {self.digest}"
+            )
 
 
 @dataclass(frozen=True)
@@ -90,12 +104,49 @@ class RuntimePin:
         return found
 
     def url(self, asset: Asset) -> str:
+        if self.url_template.startswith("{npm_registry}"):
+            return self.url_template.format(npm_registry=npm_registry(), filename=asset.filename)
         return self.url_template.format(version=self.version, filename=asset.filename)
 
 
+#: npm's own default registry. Maintainer 2026-12-01: runtime assets come from the registries
+#: enterprise mirrors allow; a configured registry (an Artifactory mirror) replaces this one.
+NPM_PUBLIC = "https://registry.npmjs.org/"
+#: The environment variables npm reads its registry from, in npm's order.
+NPM_REGISTRY_ENV = ("npm_config_registry", "NPM_CONFIG_REGISTRY")
+#: An npm package's tarball: ``{filename}`` is ``<package>/-/<basename>-<version>.tgz``, the path
+#: every npm registry (and Artifactory's npm repositories) serves it under.
+NPM_TARBALL = "{npm_registry}{filename}"
+
+
+def npm_registry() -> str:
+    """The npm registry runtime tarballs are fetched from: the one npm itself is configured with
+    (``npm_config_registry``), else npm's default, the public registry."""
+    for name in NPM_REGISTRY_ENV:
+        configured = os.environ.get(name)
+        if configured:
+            return configured if configured.endswith("/") else configured + "/"
+    return NPM_PUBLIC
+
+
+def npm_asset(package: str, version: str, integrity: str, executable: str) -> Asset:
+    """The tarball of npm ``package`` at ``version``, pinned by the registry's published
+    ``dist.integrity`` (``npm view <package>@<version> dist.integrity``), verbatim."""
+    algorithm, _, digest = integrity.partition("-")
+    if algorithm != "sha512" or not digest:
+        raise ValueError(f"{package}@{version}: integrity {integrity!r} is not a sha512 integrity")
+    basename = package.rsplit("/", 1)[-1]
+    return Asset(
+        f"{package}/-/{basename}-{version}.tgz",
+        base64.b64decode(digest, validate=True).hex(),
+        executable,
+        algorithm="sha512",
+    )
+
+
 # The pinned releases. A bump changes the version and every sum together; each sum is the one the
-# project publishes (Node: SHASUMS256.txt; Bun: the release's SHASUMS256.txt; Deno: the asset's
-# .sha256sum).
+# project publishes (Node: SHASUMS256.txt; Bun: npm's dist.integrity of each @oven/bun-<platform>
+# package; Deno: the asset's .sha256sum).
 RUNTIMES: dict[str, RuntimePin] = {
     "node": RuntimePin(
         "node",
@@ -124,30 +175,35 @@ RUNTIMES: dict[str, RuntimePin] = {
             ),
         },
     ),
+    # Oven's per-platform npm packages; each tarball holds package/bin/bun.
     "bun": RuntimePin(
         "bun",
         "1.4.2",
-        "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
+        NPM_TARBALL,
         {
-            DARWIN_ARM64: Asset(
-                "bun-darwin-aarch64.zip",
-                "90987a3a16d7db556d886ac3d551e7b6d3edf0a1cf43acaed622e8676be1d12f",
-                "bun-darwin-aarch64/bun",
+            DARWIN_ARM64: npm_asset(
+                "@oven/bun-darwin-aarch64",
+                "1.4.2",
+                "sha512-MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag==",
+                "package/bin/bun",
             ),
-            LINUX_X64: Asset(
-                "bun-linux-x64.zip",
-                "36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913",
-                "bun-linux-x64/bun",
+            LINUX_X64: npm_asset(
+                "@oven/bun-linux-x64",
+                "1.4.2",
+                "sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==",
+                "package/bin/bun",
             ),
-            LINUX_ARM64: Asset(
-                "bun-linux-aarch64.zip",
-                "54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7",
-                "bun-linux-aarch64/bun",
+            LINUX_ARM64: npm_asset(
+                "@oven/bun-linux-aarch64",
+                "1.4.2",
+                "sha512-3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ==",
+                "package/bin/bun",
             ),
-            WINDOWS_X64: Asset(
-                "bun-windows-x64.zip",
-                "ce4c17497b2f29712a99d3d53f028de28cd42e3bacb8589599e7f000e49b6405",
-                "bun-windows-x64/bun.exe",
+            WINDOWS_X64: npm_asset(
+                "@oven/bun-windows-x64",
+                "1.4.2",
+                "sha512-+bN6OuVld/9diT/RLSXSW7JE6CvNE3gL9XsAEjULi1nUsXd6DNO6GuA9jNdNb3r8PdJFnYHr5aypNV1Oj3Rd9g==",
+                "package/bin/bun.exe",
             ),
         },
     ),
@@ -578,16 +634,12 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         never from files extracted here, which another platform's file names may not suit)."""
         pin = self.pin(name)
         asset = pin.asset(self._host)
-        cached = self._root / "code" / "archives" / asset.sha256
+        cached = self._root / "code" / "archives" / asset.digest
         if cached.is_file():
             return asset, cached.read_bytes()
         url = pin.url(asset)
         data = self._fetch(url)
-        found = hashlib.sha256(data).hexdigest()
-        if found != asset.sha256:
-            raise RuntimeUnavailable(
-                f"{asset.filename} from {url} has SHA-256 {found}, not the pinned {asset.sha256}"
-            )
+        asset.check(url, data)
         cached.parent.mkdir(parents=True, exist_ok=True)
         # Staged under a name of its own: two threads of one process fetch at once.
         fd, staged = tempfile.mkstemp(dir=cached.parent, prefix=f".{cached.name}.")
@@ -605,11 +657,7 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
             return executable
         url = pin.url(asset)
         data = self._fetch(url)
-        found = hashlib.sha256(data).hexdigest()
-        if found != asset.sha256:
-            raise RuntimeUnavailable(
-                f"{asset.filename} from {url} has SHA-256 {found}, not the pinned {asset.sha256}"
-            )
+        asset.check(url, data)
         home = self.home(name)
         home.parent.mkdir(parents=True, exist_ok=True)
         # A staging directory of this resolution's own: two threads of one process (two code
