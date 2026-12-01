@@ -1,8 +1,9 @@
 # provisa-pg-ext — the embedded-Postgres extension/FDW binaries, delivered via PyPI.
 #
 # Why this package exists: the prebuilt PG extension bundles the embedded tier layers onto pgserver
-# (sqlite_fdw, parquet_fdw, parquet_s3_fdw, pg_lake, pg_duckdb, pg_analytics — REQ-898) are published
-# as GitHub release assets (github.com/simpleishard-llc/provisa/releases/download/.../pg-ext/...). Behind an
+# (PostgreSQL 16; file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb,
+# pg_clickhouse, plpython3 — REQ-898) are published as GitHub release assets
+# (github.com/simpleishard-llc/provisa/releases/download/v<version>/provisa-pg-ext-<os>-<arch>.tar.gz). Behind an
 # enterprise firewall where only PyPI/Maven/npm/NuGet are proxied (Artifactory), that host is
 # unreachable and the OOTB extension layer breaks. This package embeds the pinned, per-platform
 # binaries as ordinary wheel data so acquisition flows through PyPI instead. One universal wheel

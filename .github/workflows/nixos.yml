@@ -54,6 +54,8 @@ jobs:
       # REQ-294: the service and the unit tests load DuckDB extensions, which a checkout stages.
       - name: Install dependencies
         id: deps
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           packaging/nixos/vm-run '
             uv sync --frozen --extra dev --extra embedded --extra docs
@@ -128,6 +130,8 @@ jobs:
       # not the login's ~/.cache/provisa/runtime_deps (run 45720472876: no log found there).
       - name: AskAmerica bundle fetched before the spec
         if: ${{ !cancelled() && steps.service.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           packaging/nixos/vm-run '
             export PROVISA_RUNTIME_DEPS_CACHE=/var/lib/provisa/runtime-deps
@@ -242,6 +246,8 @@ jobs:
       - uses: ./.github/actions/nixos-vm
 
       - name: Install dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           packaging/nixos/vm-run '
             uv sync --frozen --extra dev --extra embedded --extra docs
@@ -416,7 +422,7 @@ jobs:
 
   # The repository's root flake, as a Nix user meets it. Its outputs evaluate and its checks
   # pass, and a host flake that imports inputs.provisa.nixosModules.provisa builds, against this
-  # checkout in place of github:kenstott/provisa.
+  # checkout in place of github:simpleishard-llc/provisa.
   flake:
     name: root flake (check + module import)
     runs-on: ubuntu-latest
@@ -617,6 +623,8 @@ jobs:
       # extension or fetches a connector bundle, so unstaged, a test's source is refused with
       # ExtensionNotStaged or BundleNotStaged (run 45680556710, every core shard).
       - name: Stage DuckDB extensions and connector bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           packaging/nixos/vm-run '
             uv run --no-sync python scripts/stage_duckdb_extensions.py

@@ -85,7 +85,7 @@ already on PyPI, npm or Maven Central.
 
 | Reference | Why it stays |
 |---|---|
-| `github.com/simpleishard-llc/provisa/releases/download/pg-ext/...` in `provisa/pg_extensions/catalog.py` | quoted in an error message only; goes when `provisa-pg-ext` is on PyPI |
+| `github.com/simpleishard-llc/provisa/releases/download/v<version>/provisa-pg-ext-<os>-<arch>.tar.gz` in `provisa/pg_extensions/catalog.py`: the running version's bundle (`darwin-arm64` or `linux-x64`) | quoted in an error message only; goes when `provisa-pg-ext` is on PyPI |
 | Stripe spec on `raw.githubusercontent.com` | read by the build-time bake script; the wheel ships the baked spec |
 | OpenLineage producer `github.com/provisa-dev/provisa` | an identifier in emitted events |
 | `api.github.com` in `provisa/core/env_remote.py` and the GitHub GraphQL brand | services you choose to connect |

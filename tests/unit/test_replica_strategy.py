@@ -439,37 +439,20 @@ def test_download_unnests_the_tarball(tmp_path, monkeypatch):  # REQ-1690
 
     import hashlib
 
-    class _Resp:
-        status_code = 200
+    from tests.unit.github_release_double import GitHubDouble
 
-        def __init__(self, payload: bytes) -> None:
-            self._payload = payload
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def iter_bytes(self):
-            yield self._payload[:100]
-            yield self._payload[100:]
-
-    import httpx
-
-    def _fake_stream(method, url, **kwargs):
-        assert method == "GET"
-        assert kwargs.get("follow_redirects") is True
-        if url == spec.checksum_url:
-            return _Resp(hashlib.sha256(body).hexdigest().encode())
-        assert url == spec.download_url
-        return _Resp(body)
-
-    monkeypatch.setattr(httpx, "stream", _fake_stream)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    github = GitHubDouble()
+    github.publish(spec.repo, spec.version, spec.asset_filename, body)
+    github.publish(
+        spec.repo, spec.version, spec.checksum_filename, hashlib.sha256(body).hexdigest().encode()
+    )
+    github.install(monkeypatch)
     dest = tmp_path / "engine-v0.82.1" / "pgwire-file"
     rd.download_release_asset(spec, dest)
     assert (dest / "bin" / "pgwire-file").read_bytes() == payload
     assert not (dest / spec.asset_stem).exists()
+    assert github.downloaded == [spec.checksum_filename, spec.asset_filename]
 
 
 def test_bundle_spec_maps_each_type():

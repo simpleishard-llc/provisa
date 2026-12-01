@@ -472,6 +472,14 @@ You see a row exactly when the tag admin would show you that assignment. A tag o
 
 Group by `base_tag_id` to see each tag's quality, or by `domain_id` or `object_key` to see what needs attention there.
 
+### Readers of a library document
+
+A document's readers are the domains it is read in. Roles that read one of those domains read the document and draw on it. Whole organization stands alone in the list.
+
+On the document's detail page, the Readers picker offers only the domains where you hold the right to register tables. Change the set there and save, and the edit applies at once.
+
+Need a domain outside that set? Choose **Request a change of readers** and pick the full set the document should have. The request goes to the org admins and appears on the Requests page. When an admin approves it, the new set applies to the same document, which keeps its id.
+
 ### Tags, library sections and objects
 
 Query these four views to trace which policy sections govern which objects, and to find which citations need attention after a document is revised.
