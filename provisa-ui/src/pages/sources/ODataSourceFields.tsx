@@ -20,6 +20,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Code,
   List,
   NumberInput,
   PasswordInput,
@@ -232,7 +233,8 @@ export function ODataSourceFields({
         ];
         return (
           <FormEntry key={table} data-testid={`odata-source-table-${table}`}>
-            <Text fw={600}>{table}</Text>
+            {/* The service's entity set, by its name there: no registered table to link yet. */}
+            <Code fw={600}>{table}</Code>
             <FieldGroup row>
               <FormField size="long">
                 <MultiSelect

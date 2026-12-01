@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   Alert,
   Badge,
@@ -46,6 +47,7 @@ import {
 } from "../../api/entities";
 import { listGlossaryTerms, type GlossaryTermSummary } from "../../api/glossary";
 import { MultiSelect } from "../../components/MultiSelect";
+import { EntityLink } from "../../components/EntityLink";
 import { Select } from "../../components/Select";
 import { PageTitle } from "../../components/PageTitle";
 import { PageActions } from "../../components/PageActions";
@@ -72,6 +74,28 @@ function feedingDomains(sources: EntitySource[]): string[] {
   return [...new Set(sources.map((s) => s.domain_id))].sort();
 }
 
+/** What an entity's feeding cell says of its tables: how many it reads, where it reads any. */
+function tableCountText(t: TFunction, e: EntitySummary): string {
+  if (e.sources.length === 0) return "";
+  return ` (${t("entitiesPage.tableCount", { count: new Set(e.sources.map((s) => s.table_id)).size })})`;
+}
+
+/** Every text an entity's row shows: what the page's filter finds the row by. */
+function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
+  return [
+    e.name,
+    e.definition,
+    e.owner,
+    feedingDomains(e.sources).join(", "),
+    ...e.sources.map((s) => s.table_name),
+    tableCountText(t, e),
+    e.hidden_sources > 0 ? t("entitiesPage.hiddenSources", { count: e.hidden_sources }) : null,
+    t(`entitiesPage.scan.${e.scan.state}`),
+    e.scan.refreshed_at,
+    e.scan.error,
+  ];
+}
+
 /**
  * REQ-2281: Context > Entities, a standard object management page. One line per entity (name,
  * description, owner, feeding domains and tables); + Entity for people with rights in the Entities
@@ -93,13 +117,7 @@ export function EntitiesPage() {
       t,
       search,
       () => setSearch(""),
-      (e) => [
-        e.name,
-        e.definition,
-        e.owner,
-        ...feedingDomains(e.sources),
-        ...e.sources.map((s) => s.table_name),
-      ],
+      (e) => rowTexts(t, e),
     ),
   ];
   const detail = useRememberedDetail(
@@ -291,8 +309,7 @@ export function EntitiesPage() {
                   <Table.Td>
                     <Text fz="sm">
                       {feedingDomains(e.sources).join(", ")}
-                      {e.sources.length > 0 &&
-                        ` (${t("entitiesPage.tableCount", { count: new Set(e.sources.map((s) => s.table_id)).size })})`}
+                      {tableCountText(t, e)}
                     </Text>
                     {e.hidden_sources > 0 && (
                       <Text fz="xs" c="dimmed">
@@ -484,7 +501,11 @@ function EntitySettingsFields(props: {
         />
       </FormField>
       {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
-      <FormField help={t("entitiesPage.fuzzyThresholdHelp")} size="short">
+      <FormField
+        help={t("entitiesPage.fuzzyThresholdHelp")}
+        docs="ontology/#the-same-entity-in-several-tables"
+        size="short"
+      >
         <NumberInput
           label={t("entitiesPage.fuzzyThresholdLabel")}
           placeholder={t("entitiesPage.fuzzyThresholdNone")}
@@ -686,7 +707,6 @@ function EntityPanel({
                 {t("entitiesPage.edit")}
               </Button>
               <Button
-                variant="default"
                 data-testid={`entity-refresh-${entity.name}`}
                 onClick={() => void act(() => refreshEntity(entity.name))}
               >
@@ -734,7 +754,11 @@ function EntityPanel({
         )}
         {[...byDomain.entries()].map(([domain, sources]) => (
           <div key={domain} data-testid={`entity-references-${domain}`}>
-            <Badge variant="light">{domain}</Badge>
+            <Badge variant="light">
+              <EntityLink kind="domain" id={domain}>
+                {domain}
+              </EntityLink>
+            </Badge>
             <List size="sm">
               {sources.map((s) => (
                 <List.Item key={`${s.table_id}.${s.column_name}`}>
