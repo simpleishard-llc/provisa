@@ -96,7 +96,7 @@ async def accept(
     """Accept a candidate: mark it accepted and register its relationship through the existing
     derivation (:func:`provisa.core.repositories.relationship.upsert`), which marks the referring
     column a foreign key. No column is marked a primary or alternate key (REQ-413)."""
-    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.models import Cardinality, RelationKind, Relationship
     from provisa.core import relationship_naming
     from provisa.core.repositories import relationship as relationship_repo
 
@@ -186,6 +186,8 @@ async def accept(
                 cardinality=Cardinality(row["cardinality"]),
                 alias=named.alias,
                 graphql_alias=named.graphql_alias,
+                # REQ-2371: a discovered key match defaults to identity, for a steward to confirm.
+                relation_kind=RelationKind.identity,
             ),
             derive_target_key=False,
         )

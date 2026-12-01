@@ -11839,5 +11839,11 @@
   "pt/entityTextScan.json::entityTextScan.budgetLabel": "Budget",
   "pt/entityTextScan.json::entityTextScan.budgetHelp": "Texts scanned afresh per cycle.",
   "pt/entityTextScan.json::entityTextScan.saved": "Text scanning setting saved",
-  "pt/entityTextScan.json::entityTextScan.scanNow": "Scan now"
+  "pt/entityTextScan.json::entityTextScan.scanNow": "Scan now",
+  "pt/relationshipRow.json::relationshipRow.relationKind": "Kind",
+  "pt/relationshipRow.json::relationshipRow.relationKindIdentity": "Identity",
+  "pt/relationshipRow.json::relationshipRow.relationKindAssociation": "Association",
+  "pt/relationshipRow.json::relationshipRow.relationKindSuggested": "Suggested: {{kind}}",
+  "pt/relationshipRow.json::relationshipRow.relationKindHint": "Identity: the source column names the same thing the target column names. Association: it relates two different things. Picking one confirms it.",
+  "pt/serverErrors.json::serverErrors.schema.invalid_relation_kind": "Invalid relationship kind: '{{kind}}'"
 }

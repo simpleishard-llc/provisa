@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "AskAmerica API Key לא תקין: {{error}}",
       "invalid_calendar": "לוח שנה לא תקין: {{error}}",
       "invalid_cardinality": "קרדינליות לא תקינה: '{{cardinality}}'",
+      "invalid_relation_kind": "סוג קשר לא חוקי: '{{kind}}'",
       "invalid_off_peak_window": "חלון שפל לא תקין: {{error}}",
       "load_protection_gate_required": "{{who}}: הגנת עומס דורשת לפחות שער רענון אחד. יש להגדיר חלון שעות שפל, קצב cache_ttl או change_signal מתשאל (probe/ttl_probe)",
       "metric_deleted": "המדד '{{metric}}' נמחק",

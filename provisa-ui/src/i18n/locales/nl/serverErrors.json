@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Ongeldige AskAmerica API-sleutel: {{error}}",
       "invalid_calendar": "ongeldige kalender: {{error}}",
       "invalid_cardinality": "Ongeldige kardinaliteit: '{{cardinality}}'",
+      "invalid_relation_kind": "Ongeldige relatiesoort: '{{kind}}'",
       "invalid_off_peak_window": "ongeldig dalurenvenster: {{error}}",
       "load_protection_gate_required": "{{who}}: belastingbescherming vereist minstens één verversingsvoorwaarde. Stel een daluurvenster, een cache_ttl-cadans of een pollend change_signal (probe/ttl_probe) in",
       "metric_deleted": "Metric '{{metric}}' verwijderd",

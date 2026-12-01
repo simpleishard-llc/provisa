@@ -788,6 +788,8 @@ query RelationshipsQuery {
     autoSuggested
     disableCypher
     sameEntity
+    relationKind
+    relationKindConfirmed
     viaTableId
     viaTableName
     viaSourceColumn
@@ -858,6 +860,8 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     autoSuggested
     disableCypher
     sameEntity
+    relationKind
+    relationKindConfirmed
     viaTableId
     viaTableName
     viaSourceColumn

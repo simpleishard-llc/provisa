@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Ungültiger AskAmerica-API-Schlüssel: {{error}}",
       "invalid_calendar": "ungültiger Kalender: {{error}}",
       "invalid_cardinality": "Ungültige Kardinalität: '{{cardinality}}'",
+      "invalid_relation_kind": "Ungültige Beziehungsart: '{{kind}}'",
       "invalid_off_peak_window": "ungültiges Nebenzeiten-Fenster: {{error}}",
       "load_protection_gate_required": "{{who}}: Lastschutz erfordert mindestens ein Aktualisierungs-Gate. Legen Sie ein Nebenzeitfenster, eine cache_ttl-Kadenz oder ein prüfendes change_signal (probe/ttl_probe) fest",
       "metric_deleted": "Metrik '{{metric}}' gelöscht",

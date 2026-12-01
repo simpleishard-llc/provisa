@@ -1359,6 +1359,23 @@ def _cardinality_problem(input: RelationshipInput) -> "MutationResult | None":
     return None
 
 
+def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":  # REQ-2371
+    from provisa.core.models import RelationKind
+
+    if input.relation_kind is None:
+        return None
+    try:
+        RelationKind(input.relation_kind)
+    except ValueError:
+        return MutationResult(
+            success=False,
+            message=f"Invalid relationship kind: {input.relation_kind!r}",
+            code="schema.invalid_relation_kind",
+            params={"kind": input.relation_kind},
+        )
+    return None
+
+
 @dataclass
 class _HeldBuild:  # REQ-1914
     """The relationship saves of one batch: how many were stored, the batch's end building once
@@ -1421,7 +1438,7 @@ async def save_relationship(
     exists, changed. ``set_by``: who the owner rows its Owner field writes are recorded as set
     by (REQ-2219); ``changer`` who changes it (``entitlements.owners.Changer``): only an org admin
     or a current owner changes it (REQ-2219, amended 2026-11-23)."""
-    from provisa.core.models import Relationship as RelModel, Cardinality
+    from provisa.core.models import Relationship as RelModel, Cardinality, RelationKind
     from provisa.core.repositories import relationship as rel_repo
     from provisa.entitlements.owners import (
         OwnerChangeRefused,
@@ -1436,7 +1453,7 @@ async def save_relationship(
         tag_changes_of_moves,
     )
 
-    _invalid = _cardinality_problem(input)
+    _invalid = _cardinality_problem(input) or _relation_kind_problem(input)
     if _invalid is not None:
         return _invalid
     pool = await _get_pool()
@@ -1474,6 +1491,9 @@ async def save_relationship(
         graphql_alias=getattr(input, "graphql_alias", None) or None,
         disable_cypher=getattr(input, "disable_cypher", False),
         same_entity=input.same_entity,  # REQ-2141
+        # REQ-2371: a kind the steward states confirms it; none stated keeps the stored one.
+        relation_kind=None if input.relation_kind is None else RelationKind(input.relation_kind),
+        relation_kind_confirmed=input.relation_kind is not None,
         # REQ-1586: the junction declaration travels with the edge on save.
         via_table=input.via_table,
         via_source_column=input.via_source_column,

@@ -24,6 +24,7 @@ from provisa.core.repositories import retirement
 from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
 from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
+from provisa.core.repositories.relationship_kind import suggested_kind
 from provisa.core.schema_org import registered_tables, relationships, table_columns
 
 if TYPE_CHECKING:
@@ -94,6 +95,8 @@ _SAVED_COLUMNS = (
     "disable_cypher",
     "hide_target_meta",
     "same_entity",
+    "relation_kind",
+    "relation_kind_confirmed",
     "via_table_id",
     "via_source_column",
     "via_target_column",
@@ -166,6 +169,16 @@ async def upsert(
     if await _provided_elsewhere(conn, rel, source_tbl["id"], target_tbl_id):
         return
 
+    # REQ-2371: a kind stated is stored as stated; none stated keeps the stored relationship's,
+    # and a new relationship is given the suggested one, unconfirmed.
+    if rel.relation_kind is not None:
+        relation_kind, kind_confirmed = rel.relation_kind.value, rel.relation_kind_confirmed
+    elif held is not None:
+        relation_kind, kind_confirmed = held["relation_kind"], held["relation_kind_confirmed"]
+    else:
+        relation_kind = (await suggested_kind(conn, source_tbl["id"], target_tbl_id)).value
+        kind_confirmed = False
+
     vals = {
         "id": rel.id,
         "source_table_id": source_tbl["id"],
@@ -182,6 +195,8 @@ async def upsert(
         "disable_cypher": rel.disable_cypher,
         "hide_target_meta": rel.hide_target_meta,
         "same_entity": rel.same_entity,
+        "relation_kind": relation_kind,
+        "relation_kind_confirmed": kind_confirmed,
         "via_table_id": via_tbl_id,
         "via_source_column": rel.via_source_column or None,
         "via_target_column": rel.via_target_column or None,
@@ -614,8 +629,15 @@ async def seed(  # REQ-1919
     conn: "Connection", row: dict[str, Any], update_columns: list[str]
 ) -> None:
     """Write a built-in relationship the startup seed declares: created when absent, and
-    ``update_columns`` brought to ``row``'s values when present."""
-    await conn.upsert(relationships, row, index_elements=["id"], update_columns=update_columns)
+    ``update_columns`` brought to ``row``'s values when present. REQ-2371: created with the
+    suggested kind, unconfirmed."""
+    kind = await suggested_kind(conn, row["source_table_id"], row["target_table_id"])
+    await conn.upsert(
+        relationships,
+        {**row, "relation_kind": kind.value, "relation_kind_confirmed": False},
+        index_elements=["id"],
+        update_columns=update_columns,
+    )
 
 
 async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
@@ -630,13 +652,14 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
     graphql_alias: str | None,
 ) -> bool:
     """Insert a relationship a foreign key was found for; True when it is new, False when a
-    relationship with its id was already there (which is left as it is)."""
+    relationship with its id was already there (which is left as it is). REQ-2371: a discovered
+    key match defaults to identity, unconfirmed."""
     result = await conn.execute(
         """
         INSERT INTO relationships
             (id, source_table_id, target_table_id, source_column, target_column, cardinality,
-             alias, graphql_alias)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             alias, graphql_alias, relation_kind, relation_kind_confirmed)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'identity', FALSE)
         ON CONFLICT DO NOTHING
         """,
         rel_id,
