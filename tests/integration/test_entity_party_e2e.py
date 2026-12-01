@@ -25,7 +25,8 @@ When the hub and edges are built:
 * the registered relationship ``customers.sub`` -> ``customers.id``, declared to state
   ``subsidiary_of``, resolves its end through the customer row its surrogate locates;
 * Google ``subsidiary_of`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
-  through its link, along the CRM domain's edge, to Alphabet's LEI, at the product of the scores.
+  through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
+  its link to Alphabet's LEI, at the product of the scores.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -320,8 +321,12 @@ def test_google_subsidiary_of_alphabet_is_walked_from_the_gleif_side(party):
         "l.score * e.score * lp.score AS confidence "
         "FROM ref.gleif g "
         "JOIN ref.ref_entity_links l ON l.source_ref = 'gleif.lei' AND l.raw_value = g.lei "
-        "JOIN crm.crm_entity_edges e ON e.from_key = l.hub_key AND e.type = 'subsidiary_of' "
-        "JOIN ref.ref_entity_links lp ON lp.hub_key = e.to_key AND lp.source_ref = 'gleif.lei' "
+        # A walk crosses domains through the hub (REQ-2281): the link reaches a hub row, the
+        # CRM domain's edge joins two hub rows, and the parent's hub row reaches its GLEIF link.
+        "JOIN entities.party h ON h.hub_key = l.hub_key "
+        "JOIN crm.crm_entity_edges e ON e.from_key = h.hub_key AND e.type = 'subsidiary_of' "
+        "JOIN entities.party hp ON hp.hub_key = e.to_key "
+        "JOIN ref.ref_entity_links lp ON lp.hub_key = hp.hub_key AND lp.source_ref = 'gleif.lei' "
         "JOIN ref.gleif p ON p.lei = lp.raw_value "
         f"WHERE g.lei = '{_GOOGLE_LEI}'",
     )

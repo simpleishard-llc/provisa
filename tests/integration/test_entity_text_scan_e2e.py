@@ -11,9 +11,9 @@
 """REQ-2282's scenario, on one real server (DuckDB engine, a SQLite source, a control plane of its
 own, a DuckDB-file entities store).
 
-A product entity has the value Widget Pro (a catalog column tagged ``entity:product``). The body
-column of a sales_notes table is tagged ``natural_language:product``; its note reads "Ordered two
-Widget Pro units on 2026-01-05". A policy document related to the policy domain says customer
+A product entity has the value Widget Pro (a catalog column grounded to the product term with the
+name role). The body column of a sales_notes table is tagged ``natural_language:product``; its note
+reads "Ordered two Widget Pro units on 2026-01-05". A policy document related to the policy domain says customer
 email must be encrypted; the domain's sections table carries ``natural_language`` on its body,
 applied by the system. When the scanner runs:
 
@@ -229,11 +229,28 @@ async def scanned(tmp_path_factory):
             "/admin/glossary/terms",
             {"name": "product", "definition": "Something we sell", "domains": ["entities"]},
         )
-        await _send(
-            srv, "POST", "/admin/entities", {"term_id": term["id"], "rules": ["trim", "lowercase"]}
-        )
         ids = await _table_ids(srv)
-        await _tag(srv, "entity:product", ids["products"], "name")
+        # REQ-2281 (amended 2026-12-01): an entity is made from a term with a name or identifier
+        # grounding, so the catalog's name column is grounded to the term first, and its name
+        # role confirmed as the entity is made.
+        moved = await _send(
+            srv,
+            "POST",
+            "/admin/glossary/refs/move",
+            {"table_id": ids["products"], "column_name": "name", "to_term_id": term["id"]},
+        )
+        assert moved["ok"] is True and "requested" not in moved, moved
+        created = await _send(
+            srv,
+            "POST",
+            "/admin/entities",
+            {
+                "term_id": term["id"],
+                "sources": [{"table_id": ids["products"], "column_name": "name", "role": "name"}],
+                "normalization": {"name": ["trim", "lowercase"]},
+            },
+        )
+        assert created == {"name": "product"}, created
         refreshed = await _send(srv, "POST", "/admin/entities/product/refresh")
         assert refreshed["scan"]["state"] == "built", refreshed
         document = await _add_policy(srv)
