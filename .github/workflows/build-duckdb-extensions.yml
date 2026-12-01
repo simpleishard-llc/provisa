@@ -283,6 +283,8 @@ jobs:
           merge-multiple: true
 
       - name: Sign, package and prove each loads
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for name in $(python packaging/duckdb-ext/patched_extensions.py names); do
@@ -330,6 +332,7 @@ jobs:
       - name: Name the release the pin names
         id: pin
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           EXTENSION: ${{ matrix.extension }}
         run: echo "tag=$(python packaging/duckdb-ext/patched_extensions.py tag "$EXTENSION")" >> "$GITHUB_OUTPUT"
 
@@ -381,6 +384,8 @@ jobs:
       # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
       # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.
       - name: Mirror + prove-load DuckDB extensions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python scripts/ci/mirror_duckdb_extensions.py dist/duckdb-ext/${{ matrix.label }}
 
       - name: Package

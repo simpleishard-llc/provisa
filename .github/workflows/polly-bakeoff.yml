@@ -66,6 +66,8 @@ jobs:
           fi
 
       - name: Stack slots on this runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/lanes/suite-prepare.sh
 
       - name: Run the bake-off

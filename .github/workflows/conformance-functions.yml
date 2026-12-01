@@ -243,6 +243,8 @@ jobs:
       - name: Start the Trino stack
         id: trino
         if: matrix.engine == 'trino'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           bash scripts/ci/test-store-env.sh | tee -a "$GITHUB_ENV" > "$RUNNER_TEMP/store-env"
           set -a; . "$RUNNER_TEMP/store-env"; set +a
