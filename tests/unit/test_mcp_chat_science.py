@@ -38,10 +38,15 @@ def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
         "Use the tab the user names; only when they name neither, use the Python tab." in described
     )
     assert "Never call the Python tab a notebook." in described
-    assert "starts with `import provisa_client` and `provisa_client.sign_in()`" in described
     assert (
-        "a cell using %%sql, %%graphql or %%cypher needs `%load_ext provisa_client` run first"
+        "for the Python tab starts with `import provisa_client` and `provisa_client.sign_in()`"
         in described
+    )
+    assert "%load_ext" not in described
+    assert "so notebook cells carry no setup cell" in described
+    assert (
+        "Cells added without autoRun are not run: say they were added, not run, and offer to "
+        "run them." in described
     )
     assert "read the result before you answer" in described
     state = _flat(tool["input_schema"]["properties"]["state"]["description"])
@@ -53,3 +58,4 @@ def test_the_system_prompt_names_both_tabs_and_how_to_choose():
     s = _flat(chat_mod._SYSTEM)
     assert "the Python tab /python (state.code into the active script tab; state.newTab=true" in s
     assert "never call the Python tab a notebook" in s
+    assert "give notebook cells no setup cell" in s
