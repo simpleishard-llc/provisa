@@ -1,6 +1,6 @@
 {
   "admin-graphql.md": "a581c273d808ac1968e6c2a3d9ce464900723df796237c237cc97bae8b9ac83d",
-  "admin.md": "907be712515d768847b4c1b70d1861b99a61de0c10f721d4199607bd5f9f7f04",
+  "admin.md": "6077e7f1406b613d51d7c1311109526e7ffa8860a701c0bdd429ddc4487ca6f5",
   "api-reference.md": "f24fc11a924981424ed4eba5c0999022745ee80ebc7d1ed7226cfcd4f0f848bd",
   "architecture.md": "cf3c92c5566d01dc9e4c297778b78f03d619c65da55ac8775bda8964de4e2530",
   "bitemporal-views.md": "c6c239b4a2bffc7015ba218e2605bc296671a58de83b2429bf8ee067df561430",
@@ -26,7 +26,7 @@
   "pgwire.md": "d1c5f53070898dd3c273faeb80a70ee7ddac6fd683636ae727ea95ad447a44f2",
   "python-client.md": "c5189275f1e14e52e9b517670c7b3a31fbced36abf1d053a96cb94226e0950a7",
   "quickstart.md": "d3a9c23fb8f6c9b0bc5a200d1263865c125f7f1d209472d396c6a7cb3507122a",
-  "regions.md": "378978498deaf0a9444bbd5110f0f9717e3535df114599c97e2fa89f6dc4caf3",
+  "regions.md": "f54ccae0394b626a87fffe6d3dca5d4ae563015456db952bc48a3b3e7809813d",
   "releasing.md": "528cedd2fc7e2c0f13e618adb2a9d3d1b7e18e790ef4f8e19dcc6bb7bc44a69f",
   "remote-schemas.md": "01b205ebaf41a285e66afd99eafecb18b94d04c64e7e37db021697d356fc7a91",
   "replicas.md": "6eb8f406ee483b7fb30ad013227aceec5aa1011049de86d9ab6a2c8665622199",
