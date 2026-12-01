@@ -67,9 +67,9 @@ Opciones de autenticación: `none`, `bearer` (encabezado Authorization), `basic`
 
 Cuando una columna de tipo OBJECT en una tabla gobernada apunta a otro tipo gobernado, esa columna queda sujeta a tres reglas simultáneamente:
 
-1. **Excluida de la obtención GQL** — el campo no se solicita al obtener las filas de la tabla padre.
-2. **Excluida de la SDL** — el campo no aparece en el tipo padre dentro del esquema generado.
-3. **Accesible solo mediante una relación declarada** — un steward debe registrar un JOIN entre las dos tablas gobernadas materializadas. Sin esa relación, el campo simplemente está ausente; no hay un blob de reserva.
+1. **Excluida de la obtención GQL.** El campo no se solicita al obtener las filas de la tabla padre.
+2. **Excluida de la SDL.** El campo no aparece en el tipo padre dentro del esquema generado.
+3. **Accesible solo mediante una relación declarada.** Un steward debe registrar un JOIN entre las dos tablas gobernadas materializadas. Sin esa relación, el campo está ausente; no hay un blob de reserva.
 
 Los tipos OBJECT que NO son alcanzables como campos raíz de Query (tipos inline como `ContactInfo` o `Address`) siguen reglas distintas: se obtienen como columnas blob `jsonb` y aparecen en la SDL como campos de objeto anidado. Los subcampos son accesibles mediante extracción `->>` en SQL.
 
@@ -81,7 +81,7 @@ Los tipos OBJECT que NO son alcanzables como campos raíz de Query (tipos inline
 
 **Mutaciones.** Un campo de mutación se registra, uno por uno, como un comando de tipo `source_operation`. Sus argumentos son cada uno de tipo `json` y se pasan al servicio remoto como variables tipadas; la respuesta es el JSON que devuelve el servicio remoto, sin `return_schema`. Véase [Operación de escritura de un origen remoto](commands.md#a-remote-sources-write-operation).
 
-**Actualización (refresh).** Enviar un POST a `/admin/sources/graphql-remote/{id}/refresh`. Vuelve a introspeccionar el esquema remoto y pone al día las tablas ya registradas con él. No añade ninguna tabla ni columna: una tabla o columna que el esquema haya ganado sigue ofrecida, y una columna que el esquema haya perdido se elimina. Las reglas de gobierno existentes (RLS, enmascaramiento) se preservan.
+**Actualización (refresh).** Enviar un POST a `/admin/sources/graphql-remote/{id}/refresh`. Esto vuelve a introspeccionar el esquema remoto y pone al día las tablas ya registradas con él. No añade ninguna tabla ni columna. Una tabla o columna que el esquema haya ganado sigue ofrecida, y una columna que el esquema haya perdido se elimina. Las reglas de gobierno existentes (RLS, enmascaramiento) se preservan.
 
 **Limitaciones.**
 
@@ -108,8 +108,9 @@ Dos respuestas hacen que el ejecutor reintente:
 
 - **Página demasiado pesada.** Cuando el remoto responde 502 o 504, se pide de nuevo la misma página a la mitad de tamaño, hasta una fila.
 - **Límite de tasa con tiempo de espera.** Cuando el remoto responde 403 o 429 con un `Retry-After` de 120 segundos o menos, el ejecutor espera ese tiempo y vuelve a enviar la solicitud, hasta tres intentos. Un rechazo sin `Retry-After`, o que pide una espera más larga, se lanza como error. Esto se aplica a toda lectura, sea de conexión o no.
+- **Limitada por coste de consulta.** Un tipo de origen puede declarar los códigos de error que devuelve su remoto cuando a su límite de tasa le queda muy poco para una consulta (el `THROTTLED` de Shopify, véase abajo). El ejecutor espera entonces hasta que el límite haya recuperado lo que cuesta la consulta, tal como lo indica el `extensions.cost` de la respuesta: el coste solicitado menos lo disponible, dividido por la tasa de recuperación. Se aplican los mismos límites de 120 segundos y tres intentos; una respuesta que no indica coste, o que sigue limitada tras el último intento, hace fallar la lectura indicando su nombre.
 
-Cualquier otro error en la respuesta hace fallar la lectura, salvo que el tipo de origen indique lo contrario (véase GitHub más abajo). Una conexión cuyo padre llegó nulo no tiene filas.
+Un código de error se lee de su `type` (GitHub) o de `extensions.code`, donde lo sitúa la especificación de GraphQL (Shopify). Cualquier otro error en la respuesta hace fallar la lectura, salvo que el tipo de origen indique lo contrario (véase GitHub más abajo). Una conexión cuyo padre llegó nulo no tiene filas.
 
 ---
 
@@ -158,6 +159,30 @@ GitLab es un tipo de origen ordinario y se añade y registra igual que GitHub: a
 
 ---
 
+### Shopify
+
+Shopify es un tipo de origen ordinario sobre la Admin GraphQL API de una tienda, que se añade y se registra igual que GitHub: añada un origen de tipo **Shopify** y luego registre las tablas que desee del esquema `graphql`. El prefijo de nombre de tabla por defecto es `shopify`.
+
+**Añadir el origen.**
+
+1. Abra Sources y añada un origen de tipo **Shopify**.
+2. Introduzca el nombre de la tienda: la parte de la dirección de administración de la tienda anterior a `.myshopify.com`, como `my-store`. Solo se aceptan letras minúsculas, dígitos y guiones; cualquier otra cosa se rechaza antes de que Provisa envíe nada.
+3. Conserve la versión de la API, o introduzca otra con el formato `YYYY-MM`. Viene rellenada con `2026-10`, la versión estable más reciente cuando se tomó la copia del esquema de Provisa. Las tablas ofrecidas son las de esa copia, sea cual sea la versión que introduzca.
+4. Introduzca un token de acceso de la Admin API para la tienda (el token de una app personalizada, `shpat_…`). Se envía tal cual en la cabecera `X-Shopify-Access-Token`, no como token bearer.
+5. Guarde. Provisa envía una consulta con el nombre de la tienda a `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Un token que la tienda rechaza hace fallar la adición con el mensaje de Shopify.
+
+Añadir el origen no registra ninguna tabla. Sus tablas son conexiones Relay como `shopify__products` y `shopify__orders`, que se leen por cursor, una página cada vez.
+
+**Coste de las consultas.** Shopify da un precio a cada consulta y rechaza una que supere los 1.000 puntos. Cuando registra una tabla, Provisa envía a la tienda una sola vez su consulta con las columnas que eligió, con el tamaño de página que usan las lecturas (`graphql_remote.max_list_items`, 100 por defecto). Si Shopify la valora por encima del límite, la tabla no se registra y el resultado lleva las cifras de Shopify: `Table 'shopify__orders' was not registered with the columns selected: Query cost is 1850, which exceeds the single query max cost limit (1000). Choose fewer columns.` Las columnas de objetos anidados son las que más cuestan. Una página que Shopify aún valora por encima del límite durante una lectura se pide de nuevo a la mitad de tamaño.
+
+**Ámbitos de acceso.** Un campo fuera de los ámbitos de acceso de la app (`ACCESS_DENIED`, como el cliente de un pedido sin `read_customers`) se deja fuera de la tabla al registrarla, y el resultado lo nombra.
+
+**Limitación (throttling).** Cada tienda tiene un cubo de puntos de consulta que se rellena a un ritmo fijo. Cuando al cubo le queda muy poco, Shopify responde `THROTTLED` con lo que cuesta la consulta y a qué velocidad se rellena el cubo; Provisa espera ese tiempo y vuelve a preguntar, como se describe arriba en los reintentos del ejecutor. Un registro que la tienda sigue limitando se rechaza con `schema.remote_throttled`; inténtelo de nuevo más tarde.
+
+**Cómo funciona (operadores).** El esquema se distribuye con Provisa. Se toma, sin tienda ni token, de la copia pública de la Admin API en shopify.dev para la versión fijada, con `scripts/bake_graphql_brand_schema.py shopify`; pasar a una versión más reciente es un nuevo bake y un cambio de `SHOPIFY_API_VERSION` en `provisa/graphql_remote/brands.py`.
+
+---
+
 ### Esquema remoto gRPC {: #grpc-remote-schema }
 
 **Cómo añadir el origen.** Enviar un POST a `/admin/grpc-remote/register` con la dirección del servidor, una ruta o URL a un archivo `.proto` y configuración TLS opcional. Añadir el origen no registra ninguna tabla.
@@ -185,9 +210,9 @@ Los archivos proto también pueden ser rutas locales. Las rutas de importación 
 
 **Qué ofrece el origen.** Cada método `rpc` del proto se clasifica como query o mutation mediante tres señales, en orden de prioridad:
 
-1. **`method_overrides`** en el payload de registro — `{"MethodName": "query"}` o `{"MethodName": "mutation"}` tiene prioridad sobre todo lo demás.
-2. **`server_streaming: true`** — el servidor envía un stream de mensajes; siempre se convierte en tabla virtual (a menos que la salida sea un escalar).
-3. **El mensaje de salida tiene un campo repetido de tipo mensaje** — p. ej. `ListOrdersResponse { repeated Order items; }` se trata como un envoltorio de lista (list-wrapper) y se convierte en tabla virtual. Los campos escalares repetidos (p. ej. `repeated string tags`) no activan esta regla, porque son propiedades de array de una sola entidad, no orígenes de filas.
+1. **`method_overrides`** en el payload de registro. `{"MethodName": "query"}` o `{"MethodName": "mutation"}` tiene prioridad sobre todo lo demás.
+2. **`server_streaming: true`.** El servidor envía un stream de mensajes; siempre se convierte en tabla virtual (a menos que la salida sea un escalar).
+3. **El mensaje de salida tiene un campo repetido de tipo mensaje.** P. ej. `ListOrdersResponse { repeated Order items; }` se trata como un envoltorio de lista (list-wrapper) y se convierte en tabla virtual. Los campos escalares repetidos (p. ej. `repeated string tags`) no activan esta regla, porque son propiedades de array de una sola entidad, no orígenes de filas.
 
 Los métodos que no coinciden con ninguna de estas señales (RPC unario que devuelve un único mensaje de entidad, o cualquier salida escalar) se convierten en funciones rastreadas.
 
@@ -211,7 +236,7 @@ Los métodos de mutación son comandos ofrecidos, contados en `available_mutatio
 | Mensaje anidado | `jsonb` |
 | Enum | `text` |
 
-**Relaciones al registrar.** `relationships` funciona igual que en el adaptador GQL: declara caminos de join FK/PK, que se guardan como relaciones declaradas a mano (sin el indicador `remote_managed`). Una actualización las deja como están.
+**Relaciones al registrar.** `relationships` funciona igual que en el adaptador GQL. Declara caminos de join FK/PK, que se guardan como relaciones declaradas a mano (sin el indicador `remote_managed`). Una actualización las deja como están.
 
 **Métodos de query.** Los campos del mensaje de salida se convierten en columnas de la tabla. Los campos del mensaje de entrada se convierten a la vez en argumentos GraphQL pasados a la llamada remota *y* se registran como columnas con prefijo `_nf_` y `native_filter_type: "grpc_input"`, el mismo mecanismo que usan GQL y OpenAPI para la inyección de filtros nativos.
 
@@ -223,7 +248,7 @@ Los métodos de server-streaming recopilan todos los mensajes transmitidos en un
 
 **Gestión de canales.** Se almacena un `grpc.aio.Channel` por origen registrado en el estado de la aplicación y se reutiliza entre solicitudes. El canal antiguo se cierra antes de que se abra uno nuevo en la actualización (refresh).
 
-**Actualización (refresh).** Enviar un POST a `/admin/grpc-remote/refresh/{source_id}`. Vuelve a cargar el proto desde la ruta almacenada, recompila los stubs y pone al día las tablas ya registradas con el proto, con las columnas con las que se registró cada una. No registra ninguna tabla nueva; un método de query añadido al proto sigue ofrecido. Como alternativa, enviar un PUT a `/admin/grpc-remote/{source_id}/proto` con un nuevo `proto_text` para actualizar el proto en línea.
+**Actualización (refresh).** Enviar un POST a `/admin/grpc-remote/refresh/{source_id}`. Esto vuelve a cargar el proto desde la ruta almacenada, recompila los stubs y pone al día las tablas ya registradas con el proto, con las columnas con las que se registró cada una. No registra ninguna tabla nueva; un método de query añadido al proto sigue ofrecido. Como alternativa, enviar un PUT a `/admin/grpc-remote/{source_id}/proto` con un nuevo `proto_text` para actualizar el proto en línea.
 
 **Limitaciones.**
 
@@ -253,7 +278,7 @@ Los métodos de server-streaming recopilan todos los mensajes transmitidos en un
 
 Prioridad de clasificación: `operation_overrides` (payload) tiene prioridad sobre `x-provisa-kind` (extensión de la especificación), que a su vez tiene prioridad sobre la heurística de GET. `operation_overrides` es la ruta de override recomendada; `x-provisa-kind` es para cuando la propia especificación debe llevar la clasificación.
 
-**Relaciones al registrar.** `relationships` funciona igual que en los demás adaptadores: se guardan como relaciones declaradas a mano y se conservan al actualizar.
+**Relaciones al registrar.** `relationships` funciona igual que en los demás adaptadores, y se guardan como relaciones declaradas a mano y se conservan al actualizar.
 
 **Nomenclatura de tablas.** Las tablas usan el `operationId` de la operación. Si no hay `operationId` definido, Provisa convierte a slug `{method}_{path}`. Se deriva un alias eliminando el segmento verbal inicial y singularizando el sustantivo (`findPetsByStatus` → `pet_by_status`).
 
@@ -276,7 +301,7 @@ Prioridad de clasificación: `operation_overrides` (payload) tiene prioridad sob
 
 **Caché de respuestas.** Los resultados de las operaciones GET se almacenan en caché en PostgreSQL mediante `pg_cache.py`. Cada combinación de parámetros de solicitud obtiene su propio grupo `_params_hash`. Las filas de un hash determinado se reemplazan cuando expira el TTL. Los endpoints con parámetro de ruta (`/pets/{id}`) omiten la obtención masiva inicial. La tabla de caché se crea vacía para la introspección de esquema, y luego se puebla por clave primaria a medida que llegan las solicitudes.
 
-**Actualización.** Enviar un POST a `/admin/openapi/refresh/{source_id}`. Vuelve a analizar la especificación mediante `_load_and_register`, que no registra nada: no añade ninguna tabla ni columna. Las reglas de gobierno existentes se preservan. Una tabla registrada conserva sus columnas; se lee mediante la operación de la spec actualizada.
+**Actualización.** Enviar un POST a `/admin/openapi/refresh/{source_id}`. Esto vuelve a analizar la especificación mediante `_load_and_register`, que no registra nada y no añade ninguna tabla ni columna. Las reglas de gobierno existentes se preservan. Una tabla registrada conserva sus columnas; se lee mediante la operación de la spec actualizada.
 
 **Limitaciones.**
 
@@ -294,11 +319,11 @@ Una tabla registrada desde cualquier origen de esquema remoto es una tabla de Pr
 
 **Modelo de seguridad.** Se aplican las cinco capas de gobierno:
 
-1. Control de acceso por dominio — el `domain_id` de la tabla determina qué roles pueden verla.
-2. Seguridad de nivel de fila (RLS) — los filtros de fila configurados en la tabla se inyectan en cada consulta, sin importar la interfaz.
-3. Visibilidad de columnas — la lista `visible_to` de cada columna controla la exposición de campos por rol.
-4. Enmascaramiento de columnas — las reglas de enmascaramiento se aplican en la Etapa 2 del pipeline de gobierno.
-5. Guardia de predicados — las columnas enmascaradas se rechazan en las cláusulas WHERE y HAVING.
+1. Control de acceso por dominio: el `domain_id` de la tabla determina qué roles pueden verla.
+2. Seguridad de nivel de fila (RLS): los filtros de fila configurados en la tabla se inyectan en cada consulta, sin importar la interfaz.
+3. Visibilidad de columnas: la lista `visible_to` de cada columna controla la exposición de campos por rol.
+4. Enmascaramiento de columnas: las reglas de enmascaramiento se aplican en la Etapa 2 del pipeline de gobierno.
+5. Guardia de predicados: las columnas enmascaradas se rechazan en las cláusulas WHERE y HAVING.
 
 Las consultas ad hoc sobre tablas remotas se permiten solo con los derechos del usuario. El acceso sigue en todas partes el mismo modelo basado en derechos (derechos de tabla y de columna más relaciones aprobadas), sin un modo de gobernanza por tabla.
 

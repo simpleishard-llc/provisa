@@ -1,8 +1,8 @@
 # Secretos {: #secrets }
 
-**Los nombres entran. Los valores nunca vuelven a salir.**
+**Los nombres de los secretos entran, y los valores nunca vuelven a salir.**
 
-Ningún endpoint de la API devuelve el valor de un secreto guardado, y ninguna UI ofrece un botón "mostrar". Quien ha perdido un valor lo reemplaza, con la misma llamada y el mismo formulario con que se creó. No es una decisión de política: la vía de lectura simplemente no existe en el código.
+Ningún endpoint de la API devuelve el valor de un secreto guardado, y ninguna UI ofrece un botón "mostrar". Quien ha perdido un valor lo reemplaza, con la misma llamada y el mismo formulario con que se creó. No es una decisión de política. La vía de lectura no existe en el código.
 
 ---
 
@@ -52,7 +52,7 @@ Se incluyen cinco backends:
 | `gcp_secret_manager` | Google Secret Manager | `google-cloud-secret-manager` |
 | `azure_key_vault` | Azure Key Vault (secretos) | `azure-keyvault-secrets` |
 
-La selección falla de forma segura: un backend desconocido o no disponible detiene el arranque con un error, y Provisa nunca recurre a otro sin avisar.
+La selección falla de forma segura. Un backend desconocido o no disponible detiene el arranque con un error, y Provisa nunca recurre a otro sin avisar.
 
 ### La credencial del propio backend {: #the-backends-own-credential }
 
@@ -94,13 +94,13 @@ Una referencia se rechaza, por su nombre, cuando:
 - su nombre es demasiado largo para el servicio una vez prefijado (GCP 255 caracteres, Azure 127); esto se rechaza al guardar la referencia, indicando el límite;
 - ninguna organización está vinculada a la operación que la lee.
 
-Un despliegue de una sola organización lee la referencia exactamente como está escrita, sin prefijo: el servicio al que está conectado es el de esa organización y no hay que mover nada.
+Un despliegue de una sola organización lee la referencia exactamente como está escrita, sin prefijo, porque el servicio al que está conectado es el de esa organización y no hay que mover nada.
 
 **Pasar al prefijo.** En un despliegue de muchas organizaciones, cada secreto al que hace referencia una organización tiene que estar bajo el prefijo de esa organización. Copie cada uno allí con las herramientas propias del servicio y luego acorte la referencia al nombre dentro del prefijo (`${secret:teams/data/db}`, guardado en `orgs/acme/db`, pasa a ser `${secret:db}`). Una referencia cuyo secreto no se ha movido falla como no encontrada; no se lee desde donde estaba.
 
 ## El almacén integrado de Provisa {: #provisas-built-in-store }
 
-Es el valor por defecto cuando no hay un servicio central configurado. Cada fila de `secrets_store` contiene un blob de sobre cifrado. La columna `value` es binaria, y la clave de descifrado vive en el entorno del proceso, fuera de la base de datos. Una copia del plano de control sin la clave maestra del despliegue contiene texto cifrado y nada más.
+Es el valor por defecto cuando no hay un servicio central configurado. Cada fila de `secrets_store` contiene un blob de sobre cifrado. La columna `value` es binaria, y la clave de descifrado vive en el entorno del proceso, fuera de la base de datos. Una copia del almacén del modelo sin la clave maestra del despliegue contiene texto cifrado y nada más.
 
 El cifrado nunca es opcional. Si no hay una clave de cifrado configurada para todo el proceso, el almacén usa un llavero local. Si el host no tiene un llavero que guarde una clave, el almacén se niega a escribir, y el valor nunca se guarda en claro.
 
@@ -173,6 +173,80 @@ La referencia se guarda cifrada en `org_secrets`. En el momento de la consulta, 
 
 ---
 
+## De dónde viene una clave de IA {: #where-an-ai-key-comes-from }
+
+La clave que usa una llamada de IA depende de cuántas organizaciones aloja su servidor.
+
+### En un servidor de muchas organizaciones {: #on-a-server-of-many-organizations }
+
+Con `multitenancy: true`, la IA de una organización se ejecuta solo con las claves que esa organización guardó en **Admin → AI Models**. Esto vale para la clave de cada proveedor de modelos y para la clave de Jev. Vale para todo uso, desde la lista del selector de modelos hasta el descubrimiento de relationships, el asistente de chat, la búsqueda de tablas y las herramientas MCP. Provisa nunca lee una clave de IA del entorno del servidor para una organización de este servidor.
+
+Una organización sin clave guardada para un proveedor no obtiene IA de ese proveedor. La página AI Models muestra el proveedor como sin clave. Una llamada se rechaza con HTTP 409 antes de enviar nada:
+
+```json
+{
+  "detail": "anthropic has no API key. Add one under Admin, AI Models.",
+  "code": "ai.key_required",
+  "params": {"vendor": "anthropic"}
+}
+```
+
+La búsqueda de tablas devuelve el mismo rechazo.
+
+Las direcciones y los servidores de modelos locales siguen la misma regla. Cada rechazo de abajo es un 409 que nombra el endpoint o el modelo e indica dónde corregirlo.
+
+| Lo que configuró la organización | Respuesta | Corrección |
+|---|---|---|
+| Un endpoint de IA cuya clave es un nombre de variable simple o `${env:NAME}` | `ai.endpoint_key_from_server` | Dé al endpoint una clave `${secret:NAME}` de la bóveda de su organización |
+| Un endpoint de IA cuya dirección es `${env:NAME}` | `ai.endpoint_address_from_server` | Escriba la dirección propia del endpoint |
+| Un modelo de embeddings cuya clave es un nombre de variable simple o `${env:NAME}` | `ai.vector_model_key_from_server` | Dé al modelo una clave `${secret:NAME}` |
+| Un modelo de embeddings cuya dirección es `${env:NAME}` | `ai.vector_model_address_from_server` | Escriba el `base_url` propio del modelo |
+| Un modelo de embeddings de Ollama sin `base_url` | `ai.vector_model_local_server` | Dé al modelo la dirección de su propio Ollama |
+| Ollama o LM Studio como proveedor | `ai.local_server_from_environment` | Declare un endpoint de IA con la dirección de su propio servidor de modelos |
+| Un proveedor al que se llega con las credenciales de nube propias del servidor, como Vertex AI o Bedrock | `ai.vendor_uses_server_credentials` | Elija un proveedor que acepte una clave, o un endpoint de IA |
+
+El endpoint del nivel sandbox es la única excepción. Lo asigna el operador, y su clave es un secreto en la bóveda de la organización del despliegue, nombrado por el ajuste `sandbox.ai_api_key`; consulte [IA en el sandbox](hosted-sandbox.md#ai-in-the-sandbox). Cualquier otro endpoint cuya clave sea una variable de entorno se rechaza con `ai.endpoint_key_from_server`. Eso incluye un endpoint declarado en la configuración del despliegue.
+
+Dos SDK de proveedores leen ajustes del entorno cuando no se les dan: el de Anthropic y el de OpenAI. Provisa construye cada cliente sobre esos SDK dando cada valor. Eso cubre Anthropic, OpenAI y los proveedores compatibles con OpenAI DeepSeek, Nebius, SambaNova e Inception. Cada cliente recibe la clave, la dirección propia del proveedor y, para un cliente de OpenAI, ninguna cabecera de organización ni de proyecto. Sus SDK no leen nada de esto del entorno del servidor. Un modelo local de Hugging Face se descarga sin el `HF_TOKEN` del servidor.
+
+**Para el operador.** Deje sin definir `ANTHROPIC_CUSTOM_HEADERS` y `OPENAI_CUSTOM_HEADERS` en un servidor de muchas organizaciones. El SDK del proveedor envía esas cabeceras sea cual sea lo que se le dé, así que mientras una de ellas esté definida toda llamada a través de ese SDK se rechaza con `ai.server_environment_sets`.
+
+### En una instalación de una organización {: #on-an-install-of-one-organization }
+
+El valor por defecto es `multitenancy: false`. Una clave que la organización guardó sigue teniendo prioridad. Cuando no guardó ninguna, Provisa lee la variable de entorno del despliegue para ese proveedor:
+
+| Proveedor | Variable |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Cohere | `CO_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Together | `TOGETHER_API_KEY` |
+| Fireworks | `FIREWORKS_API_KEY` |
+| Nebius | `NEBIUS_API_KEY` |
+| SambaNova | `SAMBANOVA_API_KEY` |
+| Inception | `INCEPTION_API_KEY` |
+| Jev | `TYPESAFEAI_API_KEY` |
+
+Ponga la variable en el `.env` del despliegue, y cada llamada a Anthropic la usa hasta que un administrador guarde una clave:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Sin clave guardada ni variable, la llamada recibe el mismo rechazo `ai.key_required`.
+
+Ollama y LM Studio no usan clave. Provisa los alcanza en la dirección de `OLLAMA_API_URL` o `LMSTUDIO_API_URL`, o en el localhost del propio servidor.
+
+El `api_key_env` de un endpoint de IA se lee tal como está escrito. Un nombre simple o `${env:NAME}` viene del entorno del servidor; `${secret:NAME}` viene de la bóveda de su organización.
+
+En cualquiera de los dos modos, un endpoint o modelo de embeddings cuya clave no se resuelve en nada se rechaza con un `409`: `ai.endpoint_key_unset` para un endpoint, `ai.vector_model_key_unset` para un modelo de embeddings. El mensaje nombra el campo que no está definido.
+
+---
+
 ## Las credenciales propias de los almacenes del despliegue {: #the-deployments-own-store-credentials }
 
 Las contraseñas de los almacenes que ejecuta Provisa (PostgreSQL, Redis, MinIO, la cuenta de administración de Grafana y el secreto compartido del clúster Trino) no son secretos de ninguna de las dos bóvedas. Se generan por despliegue y las conserva el propio despliegue: en `~/.provisa/store-credentials.env` (modo 600), en el estado de Terraform o en el Secret de Kubernetes que nombra `credentials.existingSecret` del chart de Helm. Véase [Refuerzo del despliegue](security.md#deployment-hardening).
@@ -187,5 +261,5 @@ Un administrador de plataforma que opera el plano de control no puede leer los v
 
 ## Véase también {: #see-also }
 
-- [Modelo de seguridad](security.md) — control de acceso por capas, autenticación y registro de auditoría
-- [Referencia de configuración](configuration.md) — sintaxis `${env:VAR}` para credenciales a nivel de proceso
+- [Modelo de seguridad](security.md): control de acceso por capas, autenticación y registro de auditoría
+- [Referencia de configuración](configuration.md): sintaxis `${env:VAR}` para credenciales a nivel de proceso

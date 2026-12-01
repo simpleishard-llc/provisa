@@ -1,6 +1,6 @@
 # Entornos {: #environments }
 
-Un entorno es una copia con nombre del modelo gobernado de una organización. Físicamente, la copia es un esquema de PostgreSQL aparte: un esquema real, sin columna discriminadora ni prefijo. Por eso toda consulta de repositorio existente es correcta dentro de un entorno sin reescribirla, y un predicado olvidado no puede hacer que las filas de un entorno se lean desde otro.
+Un entorno es una copia con nombre del modelo gobernado de una organización. Físicamente, la copia es un esquema de PostgreSQL aparte, un esquema real sin columna discriminadora ni prefijo. Por eso toda consulta de repositorio existente es correcta dentro de un entorno sin reescribirla, y un predicado olvidado no puede hacer que las filas de un entorno se lean desde otro.
 
 Toda organización empieza con un entorno llamado `prod`. No se puede eliminar ni renombrar. Una
 solicitud que no nombra ningún entorno la atiende `prod`; una solicitud que nombra un entorno
@@ -9,6 +9,24 @@ inexistente se rechaza.
 Los entornos están disponibles para las organizaciones con un plan de pago.
 
 Para llenar un entorno que no es de producción con datos seguros de usar, consulte [Crear entornos de prueba](test-data.md).
+
+## Etapas {: #stages }
+
+Todo entorno declara una de cuatro etapas: producción, preproducción, prueba y desarrollo. `prod` empieza como producción, y un entorno nuevo empieza como desarrollo. Cualquier número de entornos puede compartir una etapa, así que puede ejecutar varios entornos de producción, por ejemplo uno por región.
+
+Use preproducción para un entorno que refleja la producción. Tiene el mismo modelo, y sus orígenes suelen estar vinculados a réplicas de producción. Depure allí los incidentes de producción.
+
+La etapa es una etiqueta para informes y visualización. Nunca cambia lo que alguien puede hacer. Eso viene solo de los roles asignados en el entorno. Verá la etapa junto al nombre de cada entorno en el selector de entornos. Los informes de uso, salud de consultas, denegaciones de políticas y costes se pueden filtrar y agrupar por ella. El registro de auditoría y las exportaciones del catálogo y del linaje también la llevan, para que un catálogo posterior distinga los activos de producción de los demás.
+
+Cambie la etapa en la columna Etapa de la página Entornos, o mediante la API:
+
+```bash
+curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
+  -H 'Content-Type: application/json' \
+  -d '{"stage": "production"}'
+```
+
+El creador de un entorno puede cambiar su etapa, y también un administrador de la organización. Cada cambio se registra en el registro de auditoría con la etapa que reemplazó.
 
 ## Nombres de entorno {: #environment-names }
 
@@ -27,19 +45,14 @@ Cada tabla del esquema de la organización pertenece exactamente a una clase. La
 | NEVER_SENSITIVE | org_secrets, user_directory | Nunca se copian |
 | NEVER_RUNTIME | mv_refresh_log, relationship_candidates, admin_audit_log y otras | Nunca se copian |
 
-`SEEDED_AT_CREATION` existe para resolver un problema concreto. Un entorno nuevo necesita roles y
-asignaciones o abre sin que nadie pueda actuar. Pero un merge posterior que llevara la fila
-`developer` de `prod` sobrescribiría la versión restringida que podría necesitar una rama
-restringida, convirtiendo la ruta de revisión en la vía de escalada. Así que los roles y las
-asignaciones viajan una sola vez, al crear el entorno, y después son la respuesta propia de cada
-entorno.
+`SEEDED_AT_CREATION` existe porque un entorno nuevo necesita roles y asignaciones, o abre sin que nadie pueda actuar. Así que los roles y las asignaciones viajan una sola vez, al crear el entorno, y después cada entorno conserva los suyos. Un merge posterior nunca lleva las asignaciones de `prod` a una rama, ni las de una rama a `prod`. Quién tiene qué rol en un entorno sigue siendo decisión de ese entorno.
 
 ## Vinculaciones {: #bindings }
 
 Los enlaces son las columnas que dicen adónde apunta de verdad un origen: `host`, `port`, `database`, `username` y las demás. Nunca viajan en una copia. Un entorno que aún no se ha enlazado se marca como `unbound` en lugar de dejarse en blanco, porque un host vacío no es lo mismo que ningún host, y el constructor de conexiones lo leería como `localhost:5432`.
 
 Un entorno creado de cualquier forma salvo Unbound copia la conexión de cada origen desde su padre,
-exactamente como el padre la escribió: una referencia `${secret:...}` o `${env:...}` se copia como esa
+exactamente como el padre la escribió. Una referencia `${secret:...}` o `${env:...}` se copia como esa
 referencia, nunca resuelta. Tras la creación, la copia es la fila propia del entorno, editable en la
 página Orígenes, y nada se resuelve a través del padre cuando se construye el runtime del entorno.
 El campo `binding` de cada origen dice de dónde vino su conexión: `copied`, `own` (dada en este
@@ -49,7 +62,7 @@ Una fusión o un despliegue no llevan conexiones, así que un origen que introdu
 
 ## La proyección git {: #the-git-projection }
 
-Cada escritura en el modelo confirma el resultado en la rama git del entorno. Desplegar un árbol requiere una llamada explícita: una pull request fusionada en el host de git no se despliega sola.
+Cada escritura en el modelo confirma el resultado en la rama git del entorno. Desplegar un árbol requiere una llamada explícita. Una pull request fusionada en el host de git no se despliega sola.
 
 Cada entidad recibe un archivo. La ruta es la dirección `provisa://` de la entidad sin el esquema ni la organización: `provisa://acme/sales/tables/Order` pasa a `sales/tables/Order.yaml`. Los orígenes van a `sources/`, los commands a `commands/` y las métricas a `metrics/`. Las filas hijas que dependen de un padre (columnas, relaciones, reglas RLS) se escriben dentro del archivo del padre, sin archivos propios.
 
@@ -98,33 +111,35 @@ Un pull se rechaza cuando las dos líneas han **divergido**, es decir, cada una 
 
 ## Historial {: #history }
 
-Cada despliegue avanza el cursor del entorno por su propia línea de commits. Deshacer retrocede un commit, y rehacer vuelve a avanzar hacia donde empezó el deshacer. Ninguno elimina un commit: retroceder añade una posición y deja el historial como está.
+Cada despliegue avanza el cursor del entorno por su propia línea de commits. Deshacer retrocede un commit, y rehacer vuelve a avanzar hacia donde empezó el deshacer. Ninguno elimina un commit. Retroceder añade una posición y deja el historial como está.
 
 Una rama se siembra en la punta del entorno del que se creó, así que un deshacer se detiene en ese
 punto de siembra y no camina sobre los commits del entorno padre.
 
-Los indicadores `can_undo` y `can_redo` llegan con la respuesta de la lista de entornos. Ambos valen `false` cuando la proyección no tiene el commit que nombra el plano de control, un estado que el diseño admite y llama **desviado**. Un nodo cuyo almacén de repositorio nunca recibió un commit concreto sigue listando sus entornos; solo cambian las respuestas del historial.
+Los indicadores `can_undo` y `can_redo` llegan con la respuesta de la lista de entornos. Ambos valen `false` cuando la proyección no tiene el commit que nombra el almacén del modelo, un estado que el diseño admite y llama **desviado**. Un nodo cuyo almacén de repositorio nunca recibió un commit concreto sigue listando sus entornos; solo cambian las respuestas del historial.
 
 ## Autorización {: #authorization }
 
-Los entornos se rigen por dos derechos. Ninguno de los dos es de un analista por defecto.
+Lo que puede hacer en un entorno viene solo de los roles que se le asignan allí. Los roles y sus asignaciones viven en el esquema propio de cada entorno, así que asignar a alguien Developer en `dev` no le da nada en `prod`. Ningún entorno añade, quita ni anula un derecho. Los roles estándar significan lo mismo en todas partes.
 
-| Derecho | Quién lo tiene (sembrado) | Qué rige |
+Dé forma a `prod` por asignación. Un miembro que no debe escribir datos ni cambiar el modelo en producción tiene Analyst allí y Developer en sus propios entornos. Un pipeline que escribe en producción tiene Data writer solo en `prod`. En `prod`, los miembros, las asignaciones de roles y de derechos, las conexiones, las credenciales y los metadatos de negocio los cambia directamente quien tenga el derecho. La estructura del modelo y la política de acceso suelen llegar por merge o despliegue, pero quien tenga el derecho también puede cambiarlas en `prod`.
+
+Cuatro derechos rigen los entornos en sí.
+
+| Derecho | Quién lo tiene (roles estándar) | Qué rige |
 | --- | --- | --- |
-| `environment_management` | org_admin, developer | Crear y eliminar entornos |
-| `environment_switch` | org_admin, developer | Ser atendido por cualquier entorno distinto de prod |
+| `environment_switch` | Viewer, y por tanto todo rol estándar construido sobre él | Ser atendido por un entorno distinto de `prod` |
+| `environment_owned_management` | Developer | Crear un entorno, y eliminar o cambiar la etapa de uno que creó |
+| `environment_management` | Org admin | Crear, eliminar y proteger cualquier entorno |
+| `environment_data` | Org admin | Las decisiones de datos de un entorno, como su modo de datos y los vínculos de sus orígenes |
 
-`prod` no necesita ningún derecho. Es el que atiende una petición que no nombra entorno, y negarlo sería negar todas las peticiones.
+`prod` no necesita ningún derecho. Atiende toda petición que no nombra entorno, y negarlo sería negar todas las peticiones.
 
-La comprobación ocurre donde se elige el entorno, antes de llegar a ninguna ruta. A un miembro sin `environment_switch` se le rechaza en todas las superficies a la vez (HTTP, GraphQL, SQL y los protocolos de red), porque el entorno se fija en el middleware y no en cada handler.
-
-Un analista que no tiene ningún derecho sobre entornos puede consultar `prod` y no ve el selector de
-entornos. A un contratista al que se le concede el rol de analista no le aparece ninguna superficie
-de entornos y no puede crear ninguno ni cambiar a ninguno distinto de producción.
+La comprobación ocurre donde se elige el entorno, antes de llegar a ninguna ruta. Como el entorno se fija en el middleware, una sola comprobación cubre HTTP, GraphQL, SQL y los protocolos de red a la vez. Un inicio de sesión que no tiene ningún rol en el entorno que nombra se rechaza allí, así que los entornos a los que puede cambiar son aquellos en los que tiene asignación.
 
 ### Autoridad del propietario del entorno {: #environment-owner-authority }
 
-Crear un entorno es la única forma en que un miembro de solo lectura obtiene derechos para editar el modelo. Dentro de un entorno que creó, el creador tiene las capacidades del rol `developer`, menos los derechos sobre los datos (`write`, `full_results`, `usage`): derechos para construir el modelo, sin derechos sobre los datos.
+Dentro de un entorno que creó, usted tiene las capacidades del rol Developer sean cuales sean los roles que se le asignen allí, menos `usage`. Eso le permite construir el modelo en su propia rama. Consultar, escribir y los resultados completos vienen solo de los roles que se le asignan en ese entorno.
 
 La concesión se deriva de `environments.created_by` en el momento de autorizar, nunca se escribe en
 una tabla de concesiones. Eliminar el entorno la retira en el mismo acto.
@@ -142,7 +157,7 @@ cuando se solicita; se propone, y alguien distinto de quien lo solicita debe apr
 Una solicitud de fusión es una fila guardada, y ningún diálogo de confirmación la sustituye. Quien aprueba es por definición alguien distinto del solicitante y no está presente en el momento de la solicitud. Una confirmación efímera obligaría a aprobar dentro de la sesión del solicitante, que es justo lo que la regla prohíbe.
 
 La fila de la solicitud lleva el informe del merge junto al mensaje de quien la solicita. La
-caducidad se deriva en el momento de la lectura, nunca se almacena: replanificar en el momento de la
+caducidad se deriva en el momento de la lectura, nunca se almacena, porque replanificar en el momento de la
 lectura y comparar con el informe almacenado es la única versión que no puede equivocarse. Una
 solicitud caducada debe volver a solicitarse. Quien solicita no puede aprobar su propia solicitud.
 
@@ -188,7 +203,7 @@ provisa env deploy --org acme --env prod --ref "origin/main" \
 
 ## Véase también {: #see-also }
 
-- [Despliegue](deployment.md) — cómo levantar el plano de control con el que se conectan los entornos
-- [Comandos](commands.md) — funciones y webhooks rastreados que aparecen en el árbol de cada entorno
-- [Crear entornos de prueba](test-data.md) — perfilar producción, declarar datos falsos y generar datos sintéticos para un entorno que no es de producción
-- [Métodos de datos falsos](fake-methods.md) — cada tipo de dato falso y cada método que una columna puede declarar
+- [Despliegue](deployment.md): cómo levantar el plano de control con el que se conectan los entornos
+- [Comandos](commands.md): funciones y webhooks rastreados que aparecen en el árbol de cada entorno
+- [Crear entornos de prueba](test-data.md): perfilar producción, declarar datos falsos y generar datos sintéticos para un entorno que no es de producción
+- [Métodos de datos falsos](fake-methods.md): cada tipo de dato falso y cada método que una columna puede declarar
