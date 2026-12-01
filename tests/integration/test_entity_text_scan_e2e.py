@@ -256,7 +256,8 @@ async def scanned(tmp_path_factory):
 async def _links(srv, domain: str, role: str = _ADMIN) -> list[dict]:
     return await _sql(
         srv,
-        f"SELECT entity, hub_key, source_ref, raw_value, norm_value, score FROM {domain}.entity_links "
+        "SELECT entity, hub_key, source_ref, raw_value, norm_value, score "
+        f"FROM {domain}.{domain}_entity_links "
         "WHERE entity LIKE 'text:%' ORDER BY entity, hub_key",
         role,
     )

@@ -82,11 +82,11 @@ def link_read_sql(entity_name: str, domain_id: str) -> str:
     """The governed statement reading entity ``entity_name``'s links in ``domain_id``'s link
     table, one :data:`_READ` row per link, as a reader's query names that table."""
     from provisa.compiler.naming import domain_to_sql_name
-    from provisa.entities.served import LINK_TABLE
+    from provisa.entities.served import link_table
 
     return (
         exp.select(*(exp.column(c) for c in _READ))
-        .from_(exp.table_(LINK_TABLE, db=domain_to_sql_name(domain_id)))
+        .from_(exp.table_(link_table(domain_id).alias, db=domain_to_sql_name(domain_id)))
         .where(exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(entity_name)))
         .order_by(exp.column("source_table"), exp.column("raw_value"))
         .sql(dialect="postgres")
