@@ -29,6 +29,7 @@ never narrowed to fewer patterns.
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -178,13 +179,17 @@ class SpacyDetector:
 
     def __init__(self, model_name: str) -> None:
         spacy = spacy_module()
+        # The model is loaded through its importable package, not spacy.load(name): spacy.load
+        # finds a package by its distribution name, and the staged distribution is the upstream
+        # wheel renamed for PyPI (stage_model.DISTRIBUTION), importable under the model's name.
         try:
-            self._nlp = spacy.load(model_name)
-        except OSError as exc:
+            model = importlib.import_module(model_name)
+        except ModuleNotFoundError as exc:
             raise TextScanUnavailable(
                 f"The spaCy model {model_name!r} is not staged: run "
                 "python -m provisa.entities.text.stage_model"
             ) from exc
+        self._nlp = model.load()
         self._ner = self._nlp.get_pipe("ner")
         meta = self._nlp.meta
         self._fingerprint = f"spacy {spacy.__version__} {meta['name']} {meta['version']}"
