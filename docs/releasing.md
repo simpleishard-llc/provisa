@@ -82,10 +82,11 @@ Every Python package of a release goes to PyPI with trusted publishing: the job'
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | any |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, after `publish-pypi` (it pins `provisa-notebook`) | any |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | any |
 
-Both `build-dmg.yml` jobs run in the GitHub environment `pypi`: PyPI allows one pending publisher per repository, workflow and environment, and a token from that environment satisfies the pending publishers registered with environment `pypi` or with any environment. A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
+The `publish-pypi` and `publish-provisa-pypi` jobs run in the GitHub environment `pypi`, and `publish-python-runtime-pypi` in `pypi-python-runtime`: PyPI allows one pending publisher per repository, workflow and environment, and a token from that environment satisfies the pending publishers registered with environment `pypi` or with any environment. A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
 
 ## Signing and Supply Chain
 
