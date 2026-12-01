@@ -24,13 +24,12 @@ import hashlib
 import io
 import tarfile
 import threading
-import time
-from contextlib import contextmanager
 
 import pytest
 
 from provisa.runtime_deps import pgwire_bundles
 from provisa.runtime_deps.pgwire_bundles import BundleResolver, BundleSpec
+from tests.unit.github_release_double import GitHubDouble
 
 pytestmark = pytest.mark.unit
 
@@ -53,36 +52,19 @@ def _tarball() -> bytes:
     return out.getvalue()
 
 
-class _Response:
-    def __init__(self, body: bytes) -> None:
-        self.status_code = 200
-        self._body = body
-
-    def iter_bytes(self):
-        for i in range(0, len(self._body), 8192):
-            time.sleep(0.001)  # a network that is not instant: fetches overlap
-            yield self._body[i : i + 8192]
-
-
 def test_concurrent_fetches_of_one_bundle_download_it_once_and_each_finds_it_whole(
     tmp_path, monkeypatch
 ):
     body = _tarball()
-    downloads: list[int] = []
-
-    checksum = hashlib.sha256(body).hexdigest().encode()
-
-    @contextmanager
-    def _stream(method, url, **_kw):
-        if url == _SPEC.checksum_url:
-            yield _Response(checksum)
-            return
-        downloads.append(1)
-        yield _Response(body)
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "stream", _stream)
+    github = GitHubDouble(chunk_delay=0.001)  # a network that is not instant: fetches overlap
+    github.publish(_SPEC.repo, _SPEC.version, _SPEC.asset_filename, body)
+    github.publish(
+        _SPEC.repo,
+        _SPEC.version,
+        _SPEC.checksum_filename,
+        hashlib.sha256(body).hexdigest().encode(),
+    )
+    github.install(monkeypatch)
     monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
     results: list[object] = []
 
@@ -107,7 +89,7 @@ def test_concurrent_fetches_of_one_bundle_download_it_once_and_each_finds_it_who
     failures = [r for r in results if isinstance(r, BaseException)]
     assert failures == []
     assert len(results) == 6
-    assert len(downloads) == 1
+    assert github.downloaded.count(_SPEC.asset_filename) == 1
     # Nothing is left beside the bundle but its lock.
     beside = sorted(p.name for p in (tmp_path / _SPEC.version).iterdir())
     assert beside == sorted([_SPEC.artifact_name, f".{_SPEC.artifact_name}.lock"])
