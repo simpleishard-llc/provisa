@@ -280,3 +280,35 @@ async def test_a_template_that_keeps_failing_is_retried_at_most_the_bound(monkey
     retried = [r for r in caplog.records if "queued again by itself (" in r.getMessage()]
     assert len(retried) == demo_templates.TEMPLATE_RETRIES
     assert any("not queued again" in r.getMessage() for r in caplog.records)
+
+
+def test_a_failed_templates_retry_runs_when_the_loop_it_failed_on_has_stopped(monkeypatch):
+    """The queue runs on a connection loop (spawn_background), which runs only while its work
+    does: a retry timed on that loop fired only when the next piece of work ran there, and that
+    work's end cancelled the retry it started as a task left behind. On cloud-dev (2026-11-30)
+    retail's template was left taken and never prepared, and every open waited on it
+    (sandbox.demo_not_ready). The retry runs as background work of its own."""
+    import time
+
+    from provisa.api import demo_templates
+
+    monkeypatch.setattr(demo_templates, "TEMPLATE_RETRY_DELAY_S", 0.05)
+    queue = TemplateBuilds()
+    queue.add(_demo("retail"), build=True)
+    attempts: list[str] = []
+
+    async def _prepare(demo, _build):
+        attempts.append(demo.name)
+        return len(attempts) > 1
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(queue.run(1, _prepare))
+    finally:
+        loop.close()
+    assert queue.state_of("retail") == "failed"
+    deadline = time.monotonic() + 5
+    while queue.state_of("retail") != "ready":
+        assert time.monotonic() < deadline, f"not prepared again: {queue.state_of('retail')}"
+        time.sleep(0.01)
+    assert attempts == ["retail", "retail"]

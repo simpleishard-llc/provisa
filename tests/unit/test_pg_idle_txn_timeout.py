@@ -69,7 +69,10 @@ def test_create_engine_from_url_applies_it():
     assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
 
 
-def test_set_role_idle_txn_timeout_alters_the_role_on_the_server(monkeypatch):
+def test_set_role_idle_txn_timeout_alters_the_role_on_the_server_one_at_a_time(monkeypatch):
+    # Every environment's layout sets it (init_schema), and a sandbox's environments are laid out
+    # at once: two ALTER ROLEs of one role at once fail "tuple concurrently updated" (testdata's
+    # open on cloud-dev, 2026-11-30, answered 500). A server advisory lock serializes them.
     from contextlib import contextmanager
 
     from provisa.core import database
@@ -89,5 +92,6 @@ def test_set_role_idle_txn_timeout_alters_the_role_on_the_server(monkeypatch):
     database.set_role_idle_txn_timeout(URL)
     assert seen == [
         ("direct", URL),
+        f"SELECT pg_advisory_lock({database.ROLE_SETTING_LOCK_KEY})",
         "ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = 60000",
     ]

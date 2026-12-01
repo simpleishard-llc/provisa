@@ -1140,11 +1140,11 @@ class TemplateBuilds:
         #: The workers taking templates now, and whether ones claimed (``claim``) are starting.
         self._workers = 0
         self._starting = False
-        #: Each failed template's pending retry, and how many times it has been queued again by
+        #: Each failed template's pending retry (the one due is the one recorded: an earlier one
+        #: finds another here and does nothing), and how many times it has been queued again by
         #: itself since it was last ready.
-        self._retry_at: dict[str, asyncio.TimerHandle] = {}
+        self._retry_at: dict[str, object] = {}
         self._retried: dict[str, int] = {}
-        self._retry_runs: set[asyncio.Task] = set()
         #: The templates being prepared beside the queue, their places given up (step_aside).
         self._aside: set[str] = set()
 
@@ -1295,12 +1295,18 @@ class TemplateBuilds:
                     tries,
                 )
                 return
-            pending = self._retry_at.pop(demo.name, None)
-            if pending is not None:
-                pending.cancel()
-            self._retry_at[demo.name] = asyncio.get_running_loop().call_later(
-                TEMPLATE_RETRY_DELAY_S, self._retry, demo, build, at_once, prepare
-            )
+            due = object()
+            self._retry_at[demo.name] = due
+        # Background work of its own, timed off any loop: the queue runs on a connection loop,
+        # which runs only while its work does, and a timer or task left on it was cancelled by
+        # the next request to end there (retail's template on cloud-dev, 2026-11-30).
+        from provisa.core.connection_loop import spawn_after
+
+        spawn_after(
+            TEMPLATE_RETRY_DELAY_S,
+            self._retry(demo, build, at_once, prepare, due),
+            name=f"demo-template-retry-{demo.name}",
+        )
         log.warning(
             "demo template %s failed (%s); queued again in %.0f seconds (%d of %d)",
             demo.name,
@@ -1310,19 +1316,23 @@ class TemplateBuilds:
             TEMPLATE_RETRIES,
         )
 
-    def _retry(
+    async def _retry(
         self,
         demo: Any,
         build: bool,
         at_once: int,
         prepare: Callable[[Any, bool], Awaitable[bool]],
+        due: object,
     ) -> None:
-        """A failed template's retry is due: queue it again, at the back, and start workers when
-        none is working. Nothing to do when it was queued again since (an open) or prepared."""
+        """A failed template's retry is due: queue it again, at the back, and build the waiting
+        templates when none is working. Nothing to do when a later retry replaced it, or it was
+        queued again since (an open) or prepared."""
         import logging
 
         with self._lock:
-            self._retry_at.pop(demo.name, None)
+            if self._retry_at.get(demo.name) is not due:
+                return
+            del self._retry_at[demo.name]
             if (
                 self._finished.get(demo.name) != "failed"
                 or demo.name in self._building
@@ -1336,9 +1346,7 @@ class TemplateBuilds:
             "demo template %s queued again by itself (%d of %d)", demo.name, tries, TEMPLATE_RETRIES
         )
         if self.claim():
-            task = asyncio.ensure_future(self.run(at_once, prepare))
-            self._retry_runs.add(task)
-            task.add_done_callback(self._retry_runs.discard)
+            await self.run(at_once, prepare)
 
     async def run(self, at_once: int, prepare: Callable[[Any, bool], Awaitable[bool]]) -> None:
         """Build every waiting template, ``at_once`` at a time."""

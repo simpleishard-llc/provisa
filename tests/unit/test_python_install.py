@@ -24,6 +24,7 @@ import base64
 import hashlib
 import io
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -345,3 +346,49 @@ def test_a_wheels_dependencies_with_no_lockfile_beside_it_are_refused_saying_to_
         )
     assert refused.value.code == "codesource.no_lockfile"
     assert "add one beside the code on the source's form" in str(refused.value)
+
+
+class _VenvRunner(_Runner):
+    """Records uv's commands, and makes the environment ``uv venv`` names, its interpreter a link
+    to the given Python as uv makes it."""
+
+    def __init__(self, python: Path):
+        super().__init__()
+        self.python = python
+
+    def __call__(self, argv, cwd, env):
+        super().__call__(argv, cwd, env)
+        if argv[1] == "venv":
+            bin_dir = Path(argv[-1]) / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "python").symlink_to(self.python)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["interpreter_gone", "no_environment"],
+)
+def test_a_cached_install_whose_environment_is_unusable_is_installed_again(tmp_path, broken):
+    """An install cached on a kept volume outlives the interpreter its environment links to: a
+    tier's container is made again with the runtime's Python elsewhere, or the install predates
+    every install having an environment. Marked complete, it was used as it was and its worker
+    refused (InstallFailed no_environment): churnprod, cloudpolicy and worldcup's templates on
+    cloud-dev, 2026-11-30. It is installed again in its place."""
+    python = tmp_path / "rt" / "python3.12"
+    python.parent.mkdir()
+    python.write_text("")
+    code = _project({"rates.py": ""})
+    first = _ensure(tmp_path, code, _VenvRunner(python))
+    venv = first.path / ".venv"
+    if broken == "interpreter_gone":
+        python.unlink()
+    else:
+        shutil.rmtree(venv)
+    moved = tmp_path / "rt2" / "python3.12"
+    moved.parent.mkdir()
+    moved.write_text("")
+    runner = _VenvRunner(moved)
+    again = _ensure(tmp_path, code, runner)
+    assert again == first
+    assert [argv[1] for argv, _cwd, _env in runner.ran] == ["venv"]
+    assert install.environment_python(again.path).resolve() == moved.resolve()

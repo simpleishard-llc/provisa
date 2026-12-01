@@ -148,6 +148,15 @@ async def lay_out_state(org_id: str, store: RegionStore) -> None:
 # -- moving tables -----------------------------------------------------------------------------
 
 
+def _connect() -> Any:
+    """A DuckDB connection a store is attached on (:func:`_attach`): opened with the staged
+    extension directory and its named repositories' trust anchors, which DuckDB reads only when the
+    connection is opened -- the postgres extension loads FROM the 'provisa' repository."""
+    from provisa.federation.duckdb_extensions import connect
+
+    return connect()
+
+
 def _attach(con: Any, alias: str, dsn: str, *, read_only: bool) -> None:
     from sqlalchemy import make_url
 
@@ -170,9 +179,7 @@ def copy_tables(
     -- into ``dst_schema`` of the store ``dst``, rows and all, each replacing a table of its name
     there; the tables copied. Either store is a DuckDB file (a seed) or a PostgreSQL store (a
     region's); one store may be both, a schema copied within it."""
-    from provisa.core import engine_memory
-
-    con = engine_memory.connect()
+    con = _connect()
     try:
         same = src == dst
         _attach(con, "copy_src", src, read_only=not same)
@@ -203,9 +210,7 @@ def copy_tables(
 def held_rows(dsn: str, schema: str, tables: list[str]) -> dict[str, int]:
     """The rows each of ``tables`` holds in ``schema`` of the store ``dsn``; one not there is left
     out."""
-    from provisa.core import engine_memory
-
-    con = engine_memory.connect()
+    con = _connect()
     try:
         _attach(con, "held", dsn, read_only=True)
         present = {
@@ -335,10 +340,9 @@ def append_logs(dsn: str, schema: str) -> list[str]:
     """The bitemporal views' append logs ``schema`` holds in the store ``dsn``: its tables carrying
     the managed recorded-time column every append log has (mv.bitemporal BitemporalSpec
     .system_column), declared or inherited alike."""
-    from provisa.core import engine_memory
     from provisa.mv.bitemporal import BitemporalSpec
 
-    con = engine_memory.connect()
+    con = _connect()
     try:
         _attach(con, "logs_src", dsn, read_only=True)
         return [

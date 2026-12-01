@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import sqlalchemy as sa
@@ -91,3 +92,14 @@ def test_pgbouncer_flagged_store_session_reports_one_minute(docker_postgres):
             )
     finally:
         engine.dispose()
+
+
+def test_concurrent_role_settings_all_succeed(docker_postgres):
+    # A sandbox's environments are laid out at once, each setting the role's default: unserialized,
+    # two ALTER ROLEs of one role fail "tuple concurrently updated" (testdata on cloud-dev,
+    # 2026-11-30).
+    url = _url(docker_postgres)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for done in [pool.submit(set_role_idle_txn_timeout, url) for _ in range(32)]:
+            done.result()
+    assert _plain_session_setting(docker_postgres) == "1min"

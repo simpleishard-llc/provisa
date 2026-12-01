@@ -221,3 +221,37 @@ def test_a_sandbox_store_is_pinned_once_its_model_is_loaded():
     # The seed is landed by _converge_after_seed (REQ-2006: before its replica convergence).
     assert build.index("_sandbox_store(") < build.index("_converge_after_seed(")
     assert "land_from_seed(" in inspect.getsource(app._converge_after_seed)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda dsn: held_rows(dsn, "s", ["t"]),
+        lambda dsn: copy_tables(dsn, "s", dsn, "d"),
+        lambda dsn: demo_region_seed.append_logs(dsn, "s"),
+    ],
+    ids=["held_rows", "copy_tables", "append_logs"],
+)
+def test_a_store_is_attached_on_a_connection_that_knows_the_staged_repositories(
+    tmp_path, monkeypatch, call
+):
+    # A region's store is PostgreSQL, attached with the patched postgres extension, which loads
+    # FROM the 'provisa' repository: DuckDB knows that repository only from the trust anchor in
+    # the extension_repository_directory the connection is opened with. A bare engine_memory
+    # connection named none, and retail's template failed ExtensionNotStaged on cloud-dev
+    # (2026-11-30), its anchor staged beside it.
+    from provisa.federation.duckdb_extensions import extension_config
+
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path / "ext"))
+    seen: list[str] = []
+
+    def attach(con, alias, dsn, *, read_only):
+        seen.append(
+            con.execute("SELECT current_setting('extension_repository_directory')").fetchone()[0]
+        )
+        raise RuntimeError("attached")
+
+    monkeypatch.setattr(demo_region_seed, "_attach", attach)
+    with pytest.raises(RuntimeError, match="attached"):
+        call("postgresql://u@h/db")
+    assert seen == [extension_config()["extension_repository_directory"]]
