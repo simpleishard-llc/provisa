@@ -10,10 +10,14 @@
 
 // REQ-2185: what the Library page's list, its panel and its add form share.
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { LibraryDocument } from "../../api/referenceLibrary";
+import {
+  fetchWritableDomains,
+  type LibraryDocument,
+  type WritableDomains,
+} from "../../api/referenceLibrary";
 import { WHOLE_ORG } from "../../components/admin/referenceScope";
 import { useDomains } from "../../hooks/useAdminQueries";
 import { assignableDomainIds } from "../../lib/internalDomains";
@@ -35,17 +39,47 @@ export function addedOrRefreshed(d: LibraryDocument): string {
   return times.length ? times.sort().at(-1)! : d.added_at;
 }
 
-/** The choices for who reads a document: the whole organization, or the org's own domains. */
-export function useReaderOptions() {
+const NONE_HELD: readonly string[] = [];
+
+/** The choices for who reads a document: the whole organization, or the org's own domains --
+ * REQ-2282: only those where the person holds the table registration right, since relating a
+ * document to a domain writes that domain's tables. A domain the document already has that the
+ * person may not write stays shown, disabled: it is changed through a request to its stewards.
+ * `error`: why the writable domains could not be read. */
+export function useReaderOptions(held: readonly string[] = NONE_HELD) {
   const { t } = useTranslation();
   const { domains } = useDomains();
-  return useMemo(
-    () => [
-      { value: WHOLE_ORG, label: t("referenceLibrary.wholeOrg") },
-      ...assignableDomainIds(domains.map((d) => d.id)).map((id) => ({ value: id, label: id })),
-    ],
-    [domains, t],
-  );
+  const [writable, setWritable] = useState<WritableDomains | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    fetchWritableDomains().then(
+      (w) => live && setWritable(w),
+      (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const options = useMemo(() => {
+    const may = new Set(writable?.domains ?? []);
+    const ids = assignableDomainIds(domains.map((d) => d.id));
+    const offered = ids.filter((id) => may.has(id) || held.includes(id));
+    const whole = writable?.whole_org === true || held.includes(WHOLE_ORG);
+    return [
+      ...(whole
+        ? [
+            {
+              value: WHOLE_ORG,
+              label: t("referenceLibrary.wholeOrg"),
+              disabled: writable?.whole_org !== true,
+            },
+          ]
+        : []),
+      ...offered.map((id) => ({ value: id, label: id, disabled: !may.has(id) })),
+    ];
+  }, [domains, held, t, writable]);
+  return { options, error };
 }
 
 /** What a document's index badge says. */

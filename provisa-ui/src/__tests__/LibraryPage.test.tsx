@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   uploadLibraryVersion: vi.fn(),
   removeLibraryDocument: vi.fn(),
   fetchReviewsDue: vi.fn(),
+  fetchWritableDomains: vi.fn(),
 }));
 vi.mock("../api/referenceLibrary", () => api);
 vi.mock("../hooks/useAdminQueries", () => ({
@@ -87,6 +88,7 @@ const PROPOSED = {
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
   rights.canEdit = true;
+  api.fetchWritableDomains.mockResolvedValue({ domains: ["sales", "finance"], whole_org: true });
   api.fetchCitedBy.mockResolvedValue({ terms: [], drifted: 0, tags: [], tag_assignments: [] });
   api.fetchLibrary.mockResolvedValue([URL_DOC, PROPOSED]);
   api.fetchLibraryDocument.mockImplementation(async (id: number) => ({
@@ -395,7 +397,8 @@ describe("LibraryPage", () => {
     fireEvent.click(field);
     const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
     if (!listbox) throw new Error("Readers opened no list");
-    fireEvent.click(within(listbox).getByRole("option", { name: "sales", hidden: true }));
+    // REQ-2282: the options arrive with the domains the person may write.
+    fireEvent.click(await within(listbox).findByRole("option", { name: "sales", hidden: true }));
     fireEvent.click(screen.getByTestId("reflib-add-save"));
     await waitFor(() =>
       expect(api.addLibraryDocument).toHaveBeenCalledWith({
@@ -507,6 +510,8 @@ describe("LibraryPage", () => {
     fireEvent.click(field);
     const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
     if (!listbox) throw new Error("Domains opened no list");
+    // REQ-2282: the options arrive with the domains the person may write.
+    await within(listbox).findByRole("option", { name: "sales", hidden: true });
     const labels = within(listbox)
       .queryAllByRole("option", { hidden: true })
       .map((o) => o.textContent ?? "");
@@ -514,6 +519,42 @@ describe("LibraryPage", () => {
     expect(labels).toContain("finance");
     expect(labels.some((l) => /whole/i.test(l))).toBe(true);
     expect(labels.filter((l) => ["meta", "ontology", "ops"].includes(l))).toEqual([]);
+  });
+
+  it("offers only the domains where the person may register tables (REQ-2282)", async () => {
+    api.fetchWritableDomains.mockResolvedValue({ domains: ["finance"], whole_org: false });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-add"));
+    const field = screen.getByTestId("reflib-add-domains");
+    await waitFor(() => expect(api.fetchWritableDomains).toHaveBeenCalled());
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Domains opened no list");
+    await waitFor(() =>
+      expect(
+        within(listbox)
+          .queryAllByRole("option", { hidden: true })
+          .map((o) => o.textContent ?? ""),
+      ).toEqual(["finance"]),
+    );
+  });
+
+  it("keeps a held domain the person may not write, disabled (REQ-2282)", async () => {
+    api.fetchWritableDomains.mockResolvedValue({ domains: ["finance"], whole_org: false });
+    api.fetchLibraryDocument.mockResolvedValue({ ...URL_DOC, passage_list: [] });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    fireEvent.click(await screen.findByTestId("reflib-tab-readers"));
+    const field = await screen.findByTestId("reflib-domains");
+    await waitFor(() => expect(api.fetchWritableDomains).toHaveBeenCalled());
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Domains opened no list");
+    await waitFor(() => {
+      const options = within(listbox).queryAllByRole("option", { hidden: true });
+      expect(options.map((o) => o.textContent ?? "")).toEqual(["sales", "finance"]);
+      expect(options[0]).toHaveAttribute("data-combobox-disabled", "true");
+    });
   });
 
   it("adds a document by its URL with its domains", async () => {

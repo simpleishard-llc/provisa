@@ -314,7 +314,7 @@ function ReadersTab({
   onChanged: (d: LibraryDocument) => void;
 }) {
   const { t } = useTranslation();
-  const options = useReaderOptions();
+  const { options, error: optionsError } = useReaderOptions(doc.domains);
   const [readers, setReaders] = useState<string[]>(doc.domains);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
@@ -358,6 +358,7 @@ function ReadersTab({
           label={t("referenceLibrary.fieldReaders")}
           data-testid="reflib-domains"
           data={options}
+          error={optionsError || undefined}
           value={readers}
           onChange={(v) => setReaders(scopeChange(readers, v))}
           searchable

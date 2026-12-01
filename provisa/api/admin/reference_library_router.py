@@ -43,12 +43,14 @@ from fastapi import APIRouter, Request
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     acting_role_of_request,
+    allowed_domains_for_capability_request,
     allowed_domains_request,
     require_capability_request,
+    require_right_in_domains_request,
 )
 from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
-from provisa.reference_library import citations, library, store, terms
+from provisa.reference_library import citations, domain_tables, library, store, terms
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -169,6 +171,45 @@ async def _domains(conn: Connection, raw: Any) -> list[str]:
 
     known = {d["id"] for d in await domain_repo.list_all(conn)}
     return library.check_domains(raw, known)
+
+
+#: REQ-2282: a document's change writes the documents and sections tables of each domain it
+#: relates to, so it needs the table registration right there.
+_WRITE_RIGHT = Capability.TABLE_REGISTRATION.value
+
+
+def _require_writes(request: Request, domains: Collection[str]) -> None:
+    """REQ-2282: refuse a change to a document unless the caller holds the table registration
+    right in each domain it writes, naming the first domain it does not (a whole-org document
+    writes every domain). A person without it relates a document there by a request to that
+    domain's stewards."""
+    require_right_in_domains_request(request, _WRITE_RIGHT, domains)
+
+
+async def _held_domains(conn: Connection, document_id: int) -> set[str]:
+    """The document's domains now; refused naming it when there is no such document."""
+    if await store.document(conn, document_id) is None:
+        raise library.DocumentNotFound(document_id)
+    return await domain_tables.document_domains(conn, document_id)
+
+
+@router.get("/writable-domains")
+async def writable_domains(request: Request) -> dict:
+    """REQ-2282: the domains the caller may relate a document to -- those where it holds the
+    table registration right -- which the library's domain picker offers; ``whole_org`` when the
+    right reaches every domain, so a whole-org document is offered too."""
+    from provisa.api.admin.capabilities import has_capability_request
+    from provisa.core.repositories import domain as domain_repo
+
+    _guard(request)
+    if not has_capability_request(request, _WRITE_RIGHT):
+        return {"domains": [], "whole_org": False}
+    async with _pool().acquire() as conn:
+        known = sorted(d["id"] for d in await domain_repo.list_all(conn))
+    allowed = allowed_domains_for_capability_request(request, _WRITE_RIGHT)
+    if allowed is None:
+        return {"domains": known, "whole_org": True}
+    return {"domains": [d for d in known if d in allowed], "whole_org": False}
 
 
 def _file(body: dict) -> library.Content:
@@ -500,6 +541,10 @@ async def run_index(
 
     document = await library.index_pending(pool, document_id, _job_embedder, org_id)
     if document is not None:
+        # REQ-2282: its sections are read now, so its domains' tables take its rows.
+        async with pool.acquire() as conn:
+            held = await domain_tables.document_domains(conn, document_id)
+        await domain_tables.refresh_document(document_id, held)
         await finding.find_terms_in(pool, document, role, started_by)
 
 
@@ -520,6 +565,7 @@ async def add_document(body: dict, request: Request) -> dict:
             raise library.LibraryRefused("a document is added by a URL or a file, not both")
         async with pool.acquire() as conn:
             domains = await _domains(conn, body.get("domains"))
+            _require_writes(request, domains)
             if body.get("url") is not None:
                 kind, source, content = store.URL, library.check_url(body["url"]), None
             else:
@@ -551,6 +597,7 @@ async def retry_document(document_id: int, request: Request) -> dict:
     pool = _pool()
     try:
         async with pool.acquire() as conn:
+            _require_writes(request, await _held_domains(conn, document_id))
             await library.retry(conn, document_id, _launch_id())
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
@@ -573,6 +620,16 @@ async def change_document(document_id: int, body: dict, request: Request) -> dic
                 "a proposed document is kept here; discarding it removes it"
             )
         async with _pool().acquire() as conn:
+            before = await _held_domains(conn, document_id)
+            after = set(await _domains(conn, body["domains"])) if "domains" in body else before
+            # REQ-2282: moving a document or widening its domains is this edit of its domain
+            # set, and needs the right in each domain added or removed, not in one it stays in;
+            # changing the document itself (its title, keeping it) needs it in each of its
+            # domains.
+            changed = before ^ after
+            if "title" in body or "status" in body:
+                changed |= before
+            _require_writes(request, changed)
             async with conn.transaction():
                 if "title" in body:
                     await library.rename(conn, document_id, body["title"])
@@ -587,6 +644,7 @@ async def change_document(document_id: int, body: dict, request: Request) -> dic
                 raise library.DocumentNotFound(document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
+    await domain_tables.refresh_document(document_id, before)  # REQ-2282
     return _document(found, await _current_model())
 
 
@@ -596,11 +654,14 @@ async def refresh_document(document_id: int, request: Request) -> dict:
     org_id = _guard(request)
     try:
         async with _pool().acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
             await library.refresh(conn, document_id, await _embedder(), org_id)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
     return _document(found, await _current_model())
 
 
@@ -643,11 +704,14 @@ async def upload_version(document_id: int, body: dict, request: Request) -> dict
     try:
         content = _file(body)
         async with _pool().acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
             await library.new_version(conn, document_id, content, await _embedder())
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
     return _document(found, await _current_model())
 
 
@@ -657,9 +721,12 @@ async def remove_document(document_id: int, request: Request) -> dict:
     _guard(request)
     try:
         async with _pool().acquire() as conn:
+            held = await _held_domains(conn, document_id)
+            _require_writes(request, held)
             await library.remove(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
+    await domain_tables.refresh_document(document_id, held)  # REQ-2282
     return {"removed": document_id}
 
 
