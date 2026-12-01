@@ -652,16 +652,10 @@ jobs:
           uv run python -c \
             "import os; from tests.integration.snowflake_warehouse import set_auto_suspend as a; print('the Snowflake warehouse suspends after', a(os.environ['SNOWFLAKE_WAREHOUSE'], 60), 'idle seconds')"
 
-      # From Maven Central (io.simpleishard:govdata, the same bytes as the release's sih-govdata.jar;
-      # maintainer 2026-12-01: runtime assets come from registries). Central publishes no .sha256 for
-      # a jar, so the pinned SHA-256 below is the check.
-      - name: GovData engine jar (io.simpleishard:govdata:0.131.1)
-        run: |
-          mkdir -p lib
-          curl -fsSL --retry 3 -o lib/calcite-govdata-all.jar \
-            https://repo1.maven.org/maven2/io/simpleishard/govdata/0.131.1/govdata-0.131.1.jar
-          echo "969343ced98ea1e368672165929b545173dbfa77d0b991910caf3bfa62f97279  lib/calcite-govdata-all.jar" \
-            | sha256sum -c -
+      # Maven Central's location is the pin in tests/trino_plugins.py; the script adds the jar's
+      # version and SHA-256 (maintainer 2026-12-01: runtime assets come from registries).
+      - name: GovData engine jar (io.simpleishard:govdata)
+        run: uv run python scripts/ci/fetch_govdata_jar.py lib/calcite-govdata-all.jar
 
       - name: Azure CLI login (Synapse provisioning)
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
