@@ -21,7 +21,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from tests.port_lease import os_ephemeral_range
+from provisa.core.port_lease import os_ephemeral_range
 
 _REPO = Path(__file__).resolve().parents[2]
 

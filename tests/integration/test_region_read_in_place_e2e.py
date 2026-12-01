@@ -137,7 +137,7 @@ class _Stack(_SourceAndEngine):
     """The engine Postgres (the shared model store and each region's stores) and a Redis."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         super().__init__()
         (self.redis_port,) = lease_ports(1)

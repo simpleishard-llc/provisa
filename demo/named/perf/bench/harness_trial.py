@@ -563,7 +563,7 @@ def main() -> int:
     out = Path(args.output_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     fronts = dict(zip(chaos_check.LISTENERS, lease_ports(len(chaos_check.LISTENERS))))
     names = (

@@ -34,7 +34,7 @@ import sqlalchemy
 from sqlalchemy.exc import OperationalError
 
 from provisa.federation.land_guard import LandGuard
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 pytestmark = pytest.mark.asyncio
 

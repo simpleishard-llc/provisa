@@ -43,7 +43,7 @@ PROJECT = os.environ.setdefault("PROVISA_UNITPG_PROJECT", f"{PREFIX}-pid{os.getp
 
 # The earlier scheme named a project for its port, "provisa-unitpg-<port>", and nothing took it
 # down. No run creates one any more, so every project so named is a leftover; the ports were
-# leased from this range (tests/port_lease.py LEASE_FIRST..LEASE_LAST).
+# leased from this range (provisa/core/port_lease.py LEASE_FIRST..LEASE_LAST).
 _OLD_PORTS = range(21100, 25600)
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]

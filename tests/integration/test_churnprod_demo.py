@@ -48,7 +48,7 @@ class ChurnStack:
     """The demo's database, on a leased port."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self.project = f"churnprod-demo-{os.getpid()}"

@@ -30,7 +30,7 @@ import pyarrow.flight as fl
 import pytest
 
 from provisa.api.flight.relay import FlightRelay, serve_in_background
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 
 class _Echo(fl.FlightServerBase):

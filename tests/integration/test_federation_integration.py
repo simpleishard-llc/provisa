@@ -67,7 +67,7 @@ _HOST_FROM_CONTAINER = "127.0.0.1" if _HOST_NETWORK else "host.docker.internal"
 
 class _Postgres:
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self._name = f"provisa-itest-apollo-pg-{os.getpid()}"
@@ -304,7 +304,7 @@ def _reviews_app(type_name: str, id_type: str):
 def reviews(order_type):
     import uvicorn
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     server = uvicorn.Server(
@@ -367,7 +367,7 @@ def _compose(workdir: Path, subgraphs: list[dict]) -> None:
 
 @pytest.fixture(scope="module")
 def router(provisa, provisa_sdl, order_type, reviews, tmp_path_factory):
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     workdir = tmp_path_factory.mktemp("supergraph")
     _compose(

@@ -48,7 +48,7 @@ def endpoint():
     """The app on a real HTTP listener, as a deployment serves it."""
     import uvicorn
 
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     saved = {k: os.environ.get(k) for k in ("PROVISA_CONFIG", "PROVISA_PUBLIC_URL")}
     os.environ.setdefault("PG_PASSWORD", "provisa")

@@ -133,7 +133,7 @@ _LAKEHOUSE = textwrap.dedent(
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     return port
@@ -373,7 +373,7 @@ def provisa_server(tmp_path_factory, spark_host, project_manifest, cluster):
     connector's block and image labels stood in for (tests/integration/spark_connector_app.py)."""
     from tests.integration.isolated_server import IsolatedServer
     from tests.integration.test_code_sources_e2e import _config
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     lan, _ = cluster
     work = tmp_path_factory.mktemp("spark-session-server")

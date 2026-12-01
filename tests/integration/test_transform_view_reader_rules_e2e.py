@@ -44,7 +44,7 @@ import yaml
 
 from tests.integration.test_code_source_llm import _MODEL, _Endpoint
 from tests.integration.test_code_sources_e2e import _archive
-from tests.port_lease import lease_ports, lease_run
+from provisa.core.port_lease import lease_ports, lease_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("view")]
 

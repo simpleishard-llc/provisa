@@ -62,7 +62,7 @@ SANDBOX_A, SANDBOX_B = "sbx0123456789ab", "sbxba9876543210"
 
 
 def _ports(count: int) -> range:
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     first = lease_run(count)
     return range(first, first + count)

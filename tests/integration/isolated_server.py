@@ -82,7 +82,7 @@ def free_port() -> int:
     long after they are leased (five are leased before the process even starts), and a transient
     lease is reissued while still unbound once the block's cursor wraps — which handed one server's
     pgwire port to its own HTTP listener (REQ-1910 span-count e2e, two servers in one module)."""
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     return lease_ports(1)[0]
 

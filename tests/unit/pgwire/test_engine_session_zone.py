@@ -41,7 +41,7 @@ from provisa.pgwire import _pipeline
 from provisa.pgwire.server import ProvisaConnection, ProvisaServer
 from provisa.pgwire.session_zone import SessionZone
 from provisa.transpiler.transpile import transpile_to_duckdb
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 from tests.unit.pgwire.session_zone_answers import CASES, INSTANTS, statement
 from tests.unit.pgwire.test_timestamptz_session_zone import (
     _Admits,
