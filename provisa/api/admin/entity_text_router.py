@@ -38,6 +38,7 @@ from provisa.api.admin.entities_router import (
 from provisa.api.errors import ApiError
 from provisa.entities.text import found
 from provisa.entities.text.matcher import ENTITY_TYPES, TextScanUnavailable
+from provisa.entities.text.scanner import TextScanFailed
 from provisa.entities.text.ner import (
     DEFAULT_BUDGET,
     HANDLINGS,
@@ -152,6 +153,8 @@ async def scan(request: Request) -> dict:
         line = await _entity_text.scan_now(body.get("table_id"), body.get("column_name"))
     except TextScanUnavailable as exc:
         raise ApiError(409, "entity_text.unavailable", str(exc)) from exc
+    except TextScanFailed as exc:
+        raise ApiError(500, "entity_text.scan_failed", str(exc)) from exc
     return {**await _entity_text.status(), "line": line, "can_scan": True}
 
 
