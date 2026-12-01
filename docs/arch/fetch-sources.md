@@ -5,7 +5,7 @@ run time, from PyPI, Maven Central and npm only. Enterprise Artifactory proxies 
 usually refuse GitHub release assets and GitHub Pages. The installers (DMG, AppImage, Windows,
 install-host under `packaging/`) may use GitHub; they assume no firewall.
 
-Our own packages install from PyPI only (REQ-294, amended 2026-12-01); no index on GitHub Pages remains.
+Our own packages install from PyPI only (rule amended 2026-12-01); no index on GitHub Pages remains.
 
 `tests/unit/test_pip_path_no_github_fetch.py` fails when code on the pip path names a github.com,
 github.io or githubusercontent.com host outside its explicit list. Each listed entry names the
