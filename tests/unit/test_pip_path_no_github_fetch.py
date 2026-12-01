@@ -110,6 +110,18 @@ ALLOWED: dict[tuple[str, str], str] = {
     "wheel then downloads from the asset URL that listing names. A machine that cannot reach "
     "GitHub falls through to the local source build. Move: the provisa wheel on PyPI once access "
     "returns; then the release source reads PyPI instead.",
+    (
+        "provisa/runtime_deps/github_release.py",
+        "https://api.github.com",
+    ): "the REST API through which every GitHub release asset listed above downloads (release by "
+    "tag, then the asset's API url), in place of the asset's github.com redirect, whose cached "
+    "signed URL expires (HTTP 618). Move: none of its own; it goes when the last release-asset "
+    "fetch above moves to a registry.",
+    (
+        "provisa/runtime_deps/github_release.py",
+        "github.com",
+    ): "host of the release-asset address the module recognises and quotes in messages; the "
+    "download itself goes through the REST API. Move: with the API entry above.",
     # --- Named, never fetched by Provisa. ---
     (
         "provisa/pg_extensions/catalog.py",
