@@ -195,6 +195,7 @@
   "tests/integration/test_engine_runtime_binding.py": 0.1,
   "tests/integration/test_engine_session_zone.py": 555.7,
   "tests/integration/test_entities_e2e.py": 150.0,
+  "tests/integration/test_entity_graph_e2e.py": 150.0,
   "tests/integration/test_enum_forms_on_engines.py": 24.4,
   "tests/integration/test_env_approvals.py": 42.5,
   "tests/integration/test_env_ci.py": 0.7,
