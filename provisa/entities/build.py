@@ -34,6 +34,20 @@ is the same on every refresh and every engine while that value stands. A closed 
 are the components of its canonical sources' rows alone; every other row links to the hub row it
 shares a node with, or is listed as unmatched with its best candidate and score.
 
+IDENTIFIER VETO (REQ-2373). An identifier is stable only within the domain that holds it: two rows
+of one domain that hold values of one identifier kind and share none of them conflict, and never
+resolve to one hub row, whatever else they share. Resolution runs in two passes. The first finds
+the components as above; every pair of rows of one component and one domain holding one identifier
+kind is scored, and a conflicting pair's score is forced to 0 by a CASE. Each row of a vetoed pair
+is then pinned to its own values of the kinds it conflicts in, and the second pass propagates with
+pinned rows never taking a label: a row without a conflict takes the least label it reaches, a pin
+before any node, so it joins a pinned row's hub row by its own score and is never vetoed itself.
+Two pinned rows share a label only when they hold the same values of those kinds, which two
+conflicting rows never do. Rows of different domains are never vetoed. A closed entity's other rows
+never link to a canonical hub row holding a row they conflict with, and a fuzzy candidate is never
+proposed between conflicting rows. Each vetoed pair, with both rows and both identifiers, is
+written to its domain's veto table, read by Context Health.
+
 LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
 a score and how it matched: ``exact`` (score 1: an identifier, a surrogate shared with another
 row, or a row alone in its hub row), ``name`` (:data:`~provisa.entities.model.NAME_SCORE`: reached
@@ -51,7 +65,7 @@ after the canonical sources, and the broader entities' hub rows a narrower entit
 to. A surrogate is never one of them.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2373
 
 from __future__ import annotations
 
@@ -111,6 +125,7 @@ class BuildTargets:
     stage_ref: Callable[[str], str]
     obs_ref: Callable[[str], str]
     values_ref: Callable[[str], str]
+    veto_ref: Callable[[str], str]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -164,6 +179,20 @@ VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_ref", "TEXT"),
     ("reference", "BOOLEAN"),
     ("reason", "TEXT"),
+)
+#: REQ-2373: a vetoed pair of rows of one domain, one row per pair of conflicting identifier values
+#: of a kind: each row's hub key, table, identifier column and value, its name, and its row key.
+#: ``joined_by`` is the node the first pass's hub row would have been keyed by.
+VETO_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("key_space", "TEXT"),
+    ("joined_by", "TEXT"),
+    ("score", "DOUBLE PRECISION"),
+    *(
+        (f"{side}_{col}", "TEXT")
+        for side in ("a", "b")
+        for col in ("hub_key", "source_table", "source_column", "raw_value", "name", "row_key")
+    ),
 )
 
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
@@ -408,7 +437,8 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
 class Resolution:
     """The store statements resolving ``entity``'s observations in the observation tables of
     ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
-    :meth:`changed_sql` counts a moved label, then :meth:`finish`."""
+    :meth:`changed_sql` counts a moved label, then :meth:`next_pass` and the rounds again until it
+    returns None, then :meth:`finish`."""
 
     def __init__(
         self,
@@ -429,15 +459,22 @@ class Resolution:
         self.now = now
         self.found = sorted(set(found))
         self._attributes = attribute_rules(groundings, entity.name)
+        # REQ-2373: the first pass finds the components, the second resolves them with the
+        # vetoed rows pinned (:meth:`next_pass`).
+        self._pass = 1
 
     def _st(self, part: str) -> str:
         return self.targets.stage_ref(f"{self.entity.name}__{part}")
 
     def stages(self) -> list[str]:
-        return [self._st(p) for p in ("obs", "rn", "lab", "lab2", "nl", "row", "link", "hub")]
+        return [
+            self._st(p)
+            for p in ("obs", "ids", "rn", "pin", "lab", "lab2", "nl", "pair", "row", "link", "hub")
+        ]
 
     def setup(self) -> list[str]:
         name = _lit(self.entity.name)
+        self._pass = 1
         out = [f"DROP TABLE IF EXISTS {ref}" for ref in self.stages()]
         selects = [
             f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
@@ -457,26 +494,42 @@ class Resolution:
             f"CREATE TABLE {self._st('obs')} AS SELECT o.*, "
             f"{_canon_rank(self.entity, 'o.source_table')} AS canon_rank FROM ({obs}) o"
         )
+        # REQ-2373: each row's identifier values, by domain and kind: what a veto compares.
+        out.append(
+            f"CREATE TABLE {self._st('ids')} AS SELECT DISTINCT row_key, domain_id, key_space, "
+            f"norm_value FROM {self._st('obs')} WHERE role = 'identifier' "
+            "AND domain_id IS NOT NULL"
+        )
         minting = " AND canon_rank IS NOT NULL" if self.entity.closed else ""
         out.append(
             f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT row_key, {_node_case()} AS node "
             f"FROM {self._st('obs')} WHERE role <> 'attribute'{minting}"
         )
+        # No row is pinned in the first pass.
         out.append(
-            f"CREATE TABLE {self._st('lab')} AS SELECT row_key, MIN(node) AS label "
+            f"CREATE TABLE {self._st('pin')} AS SELECT CAST(NULL AS TEXT) AS row_key, "
+            "CAST(NULL AS TEXT) AS label WHERE 1 = 0"
+        )
+        # A label is "1" and a node, or (second pass) "0" and a pinned row's values: a pin sorts
+        # before every node. A hub key hashes the label without that first character.
+        out.append(
+            f"CREATE TABLE {self._st('lab')} AS SELECT row_key, '1' || MIN(node) AS label "
             f"FROM {self._st('rn')} GROUP BY row_key"
         )
         return out
 
     def step(self) -> list[str]:
         rn, lab, lab2, nl = self._st("rn"), self._st("lab"), self._st("lab2"), self._st("nl")
+        pin = self._st("pin")
         return [
             f"DROP TABLE IF EXISTS {nl}",
             f"CREATE TABLE {nl} AS SELECT rn.node, MIN(l.label) AS label FROM {rn} rn "
             f"JOIN {lab} l ON l.row_key = rn.row_key GROUP BY rn.node",
             f"DROP TABLE IF EXISTS {lab2}",
-            f"CREATE TABLE {lab2} AS SELECT rn.row_key, MIN(nl.label) AS label FROM {rn} rn "
-            f"JOIN {nl} nl ON nl.node = rn.node GROUP BY rn.row_key",
+            # A pinned row keeps its pin; every other row takes the least label it reaches.
+            f"CREATE TABLE {lab2} AS SELECT rn.row_key, COALESCE(MIN(p.label), MIN(nl.label)) "
+            f"AS label FROM {rn} rn JOIN {nl} nl ON nl.node = rn.node "
+            f"LEFT JOIN {pin} p ON p.row_key = rn.row_key GROUP BY rn.row_key",
         ]
 
     def changed_sql(self) -> str:
@@ -493,6 +546,48 @@ class Resolution:
             f"DROP TABLE {lab2}",
         ]
 
+    def next_pass(self) -> list[str] | None:
+        """REQ-2373: after the first pass's labels settle, the statements scoring every pair of
+        rows of one component and one domain that hold one identifier kind (a conflicting pair's
+        score forced to 0), pinning each row of a vetoed pair and starting the second pass from
+        the rows' own labels; None after the second pass."""
+        if self._pass != 1:
+            return None
+        self._pass = 2
+        ids, rn, lab = self._st("ids"), self._st("rn"), self._st("lab")
+        pair, pin = self._st("pair"), self._st("pin")
+        kinds = f"SELECT DISTINCT row_key, domain_id, key_space FROM {ids}"
+        shared = (
+            f"EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y ON y.key_space = x.key_space "
+            "AND y.norm_value = x.norm_value WHERE x.row_key = a.row_key "
+            "AND y.row_key = b.row_key AND x.key_space = a.key_space)"
+        )
+        conflicting = (
+            f"SELECT DISTINCT a.row_key, a.key_space FROM {pair} p JOIN ({kinds}) a "
+            "ON a.row_key IN (p.a_key, p.b_key) AND a.key_space = p.key_space WHERE p.score = 0"
+        )
+        signature = (
+            f"SELECT c.row_key, '0' || STRING_AGG('i|' || i.key_space || '|' || i.norm_value, "
+            "'␟' ORDER BY i.key_space, i.norm_value) AS label "
+            f"FROM ({conflicting}) c JOIN {ids} i ON i.row_key = c.row_key "
+            "AND i.key_space = c.key_space GROUP BY c.row_key"
+        )
+        return [
+            f"CREATE TABLE {pair} AS SELECT a.row_key AS a_key, b.row_key AS b_key, a.key_space, "
+            "SUBSTRING(la.label, 2) AS joined_by, "
+            f"CAST(CASE WHEN {shared} THEN 1.0 ELSE 0.0 END AS DOUBLE PRECISION) AS score "
+            f"FROM ({kinds}) a JOIN ({kinds}) b ON b.domain_id = a.domain_id "
+            "AND b.key_space = a.key_space AND a.row_key < b.row_key "
+            f"JOIN {lab} la ON la.row_key = a.row_key "
+            f"JOIN {lab} lb ON lb.row_key = b.row_key AND lb.label = la.label",
+            f"DROP TABLE {pin}",
+            f"CREATE TABLE {pin} AS {signature}",
+            f"DROP TABLE {lab}",
+            f"CREATE TABLE {lab} AS SELECT r.row_key, COALESCE(p.label, '1' || MIN(r.node)) "
+            f"AS label FROM {rn} r LEFT JOIN {pin} p ON p.row_key = r.row_key "
+            "GROUP BY r.row_key, p.label",
+        ]
+
     def not_converged(self) -> EntityRefused:
         return EntityRefused(
             f"Entity {self.entity.name!r} did not resolve within {MAX_ROUNDS} rounds",
@@ -502,10 +597,22 @@ class Resolution:
 
     # -- after the labels settle -----------------------------------------------------------------
 
+    def _conflicts(self, a: str, b: str) -> str:
+        """REQ-2373: whether rows ``a`` and ``b`` (SQL row keys) conflict: of one domain, holding
+        values of one identifier kind and sharing none of them."""
+        ids = self._st("ids")
+        return (
+            f"EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y ON y.domain_id = x.domain_id "
+            f"AND y.key_space = x.key_space WHERE x.row_key = {a} AND y.row_key = {b} "
+            f"AND NOT EXISTS (SELECT 1 FROM {ids} x2 JOIN {ids} y2 ON y2.key_space = x2.key_space "
+            f"AND y2.norm_value = x2.norm_value WHERE x2.row_key = {a} AND y2.row_key = {b} "
+            "AND x2.key_space = x.key_space))"
+        )
+
     def _rows(self) -> str:
         """Each resolved row's hub key, score and match."""
         e = self.entity
-        rn, lab, nl = self._st("rn"), self._st("lab"), self._st("nl")
+        rn, lab = self._st("rn"), self._st("lab")
         strength = (
             f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
             f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong "
@@ -516,32 +623,40 @@ class Resolution:
         score = f"CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE {NAME_SCORE!r} END"
         match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
         minted = (
-            f"SELECT l.row_key, {_key(e.name, 'l.label')} AS hub_key, "
+            f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
             f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match "
             f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
-            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE 's|%'"
+            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE '1s|%'"
         )
         if not e.closed:
             return minted
         # A closed entity's other rows link to the canonical hub row they share a node with,
-        # an identifier or surrogate before a name.
+        # an identifier or surrogate before a name, never to one holding a row they conflict
+        # with (REQ-2373).
         obs = self._st("obs")
+        nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
+        candidates = (
+            f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
+            f"AS strong FROM {obs} o JOIN ({nl}) nl ON nl.node = {_node_case('o.')} "
+            f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
+            "AND nl.label NOT LIKE '1s|%'"
+        )
+        allowed = (
+            f"SELECT c.* FROM ({candidates}) c WHERE NOT EXISTS (SELECT 1 FROM {lab} m "
+            f"WHERE m.label = c.label AND {self._conflicts('c.row_key', 'm.row_key')})"
+        )
         linked = (
-            f"SELECT row_key, {_key(e.name, 'label')} AS hub_key, "
+            f"SELECT row_key, {_key(e.name, 'SUBSTRING(label, 2)')} AS hub_key, "
             f"CAST(CASE WHEN strong = 1 THEN 1.0 ELSE {NAME_SCORE!r} END AS DOUBLE PRECISION) "
             "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match FROM ("
             "SELECT row_key, label, strong, ROW_NUMBER() OVER (PARTITION BY row_key "
-            "ORDER BY strong DESC, label) AS rn FROM ("
-            f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
-            f"AS strong FROM {obs} o JOIN {nl} nl ON nl.node = {_node_case('o.')} "
-            f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
-            "AND nl.label NOT LIKE 's|%') c) b WHERE rn = 1"
+            f"ORDER BY strong DESC, label) AS rn FROM ({allowed}) c) b WHERE rn = 1"
         )
         return f"{minted} UNION ALL {linked}"
 
     def finish(self) -> list[str]:
-        """Every statement after the labels settle: links, hub, values, then (for a closed entity)
-        the unmatched rows and (with a threshold) the fuzzy candidates."""
+        """Every statement after the labels settle: links, hub, values, the vetoed pairs, then
+        (for a closed entity) the unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         obs, row, link = self._st("obs"), self._st("row"), self._st("link")
         out = [f"CREATE TABLE {row} AS {self._rows()}"]
@@ -565,11 +680,87 @@ class Resolution:
             )
         out.extend(self._hub())
         out.extend(self._values())
+        out.extend(self._vetoes())
         if e.closed:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
             out.extend(self._fuzzy())
         out.extend(f"DROP TABLE IF EXISTS {ref}" for ref in self.stages())
+        return out
+
+    def _vetoed_pairs(self) -> str:
+        """REQ-2373: every vetoed pair (row keys, kind, the node it would have joined by, score
+        0): the first pass's, and for a closed entity each other row's conflict with a row of the
+        canonical hub row it shares a node with."""
+        pairs = f"SELECT a_key, b_key, key_space, joined_by, score FROM {self._st('pair')} "
+        pairs += "WHERE score = 0"
+        if not self.entity.closed:
+            return pairs
+        obs, rn, lab, ids = self._st("obs"), self._st("rn"), self._st("lab"), self._st("ids")
+        shared = (
+            f"SELECT DISTINCT o.row_key AS a_key, m.row_key AS b_key, SUBSTRING(l.label, 2) "
+            f"AS joined_by FROM {obs} o JOIN {rn} r ON r.node = {_node_case('o.')} "
+            f"JOIN {lab} l ON l.row_key = r.row_key JOIN {lab} m ON m.label = l.label "
+            "WHERE o.role <> 'attribute' AND o.canon_rank IS NULL"
+        )
+        kinds = (
+            f"SELECT DISTINCT s.a_key, s.b_key, x.key_space, s.joined_by FROM ({shared}) s "
+            f"JOIN {ids} x ON x.row_key = s.a_key JOIN {ids} y ON y.row_key = s.b_key "
+            "AND y.domain_id = x.domain_id AND y.key_space = x.key_space"
+        )
+        disjoint = (
+            f"SELECT a_key, b_key, key_space, joined_by, CAST(0.0 AS DOUBLE PRECISION) AS score "
+            f"FROM ({kinds}) k WHERE NOT EXISTS (SELECT 1 FROM {ids} x JOIN {ids} y "
+            "ON y.key_space = x.key_space AND y.norm_value = x.norm_value "
+            "WHERE x.row_key = k.a_key AND y.row_key = k.b_key AND x.key_space = k.key_space)"
+        )
+        return f"{pairs} UNION ALL {disjoint}"
+
+    def _vetoes(self) -> list[str]:
+        """REQ-2373: each domain's vetoed pairs of ``entity``, with both rows' hub keys, tables,
+        identifier columns and values, names and row keys, replacing the entity's last ones."""
+        e = self.entity
+        obs, row = self._st("obs"), self._st("row")
+        name = (
+            "SELECT row_key, raw_value AS name FROM (SELECT row_key, raw_value, ROW_NUMBER() "
+            f"OVER (PARTITION BY row_key ORDER BY raw_value) AS rn FROM {obs} "
+            "WHERE role = 'name') n WHERE rn = 1"
+        )
+        pairs = self._vetoed_pairs()
+        both = (
+            f"SELECT a_key, b_key, key_space, joined_by, score FROM ({pairs}) p UNION ALL "
+            f"SELECT b_key, a_key, key_space, joined_by, score FROM ({pairs}) q"
+        )
+        sides = []
+        for side, key in (("a", "v.a_key"), ("b", "v.b_key")):
+            sides.append(
+                f"LEFT JOIN {row} {side}r ON {side}r.row_key = {key} "
+                f"JOIN {obs} {side}o ON {side}o.row_key = {key} AND {side}o.role = 'identifier' "
+                f"AND {side}o.key_space = v.key_space "
+                f"LEFT JOIN ({name}) {side}n ON {side}n.row_key = {key}"
+            )
+        listed = (
+            f"SELECT DISTINCT {_lit(e.name)} AS entity, v.key_space, v.joined_by, v.score, "
+            + ", ".join(
+                f"{s}r.hub_key AS {s}_hub_key, {s}o.source_table AS {s}_source_table, "
+                f"{s}o.source_column AS {s}_source_column, {s}o.raw_value AS {s}_raw_value, "
+                f"{s}n.name AS {s}_name, {s}o.row_key AS {s}_row_key"
+                for s in ("a", "b")
+            )
+            + f", ao.domain_id FROM ({both}) v "
+            + " ".join(sides)
+            # Each pair of values once, the lesser first.
+            + " WHERE ao.norm_value < bo.norm_value"
+        )
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.veto_ref(d)
+            out.append(_create(ref, VETO_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            out.append(
+                f"INSERT INTO {ref} ({_cols(VETO_COLUMNS)}) SELECT {_cols(VETO_COLUMNS)} "
+                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
+            )
         return out
 
     def _hub(self) -> list[str]:
@@ -699,7 +890,7 @@ class Resolution:
         """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
         every other in-service hub row whose name is similar enough (``fuzzy_threshold``), scored
         by that similarity times :data:`NAME_SCORE`. A candidate never merges; an excluded link is
-        never written as one."""
+        never written as one, nor one between rows that conflict (REQ-2373)."""
         e = self.entity
         assert e.fuzzy_threshold is not None
         link, hub = self._st("link"), self.targets.hub_ref(e.name)
@@ -713,7 +904,10 @@ class Resolution:
             "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key <> l.hub_key "
             "WHERE l.role = 'name'"
         )
-        where = f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1"
+        where = (
+            f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1 AND NOT EXISTS (SELECT 1 FROM {link} "
+            f"m WHERE m.hub_key = c.hub_key AND {self._conflicts('c.row_key', 'm.row_key')})"
+        )
         withheld = _withheld(self.exclusions)
         if withheld:
             where += f" AND NOT ({withheld})"

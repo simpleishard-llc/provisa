@@ -11839,5 +11839,8 @@
   "he/entityTextScan.json::entityTextScan.budgetLabel": "Budget",
   "he/entityTextScan.json::entityTextScan.budgetHelp": "Texts scanned afresh per cycle.",
   "he/entityTextScan.json::entityTextScan.saved": "Text scanning setting saved",
-  "he/entityTextScan.json::entityTextScan.scanNow": "Scan now"
+  "he/entityTextScan.json::entityTextScan.scanNow": "Scan now",
+  "he/contextHealth.json::contextHealth.vetoesTitle": "Identifier conflicts",
+  "he/contextHealth.json::contextHealth.vetoesCount": "Row pairs kept apart",
+  "he/contextHealth.json::contextHealth.vetoesPair": "{{entity}} in {{domain}}: different {{kind}}"
 }

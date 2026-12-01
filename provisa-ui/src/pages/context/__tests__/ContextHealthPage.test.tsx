@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   fetchReviewsDue: vi.fn(),
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
+  fetchEntityVetoes: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -41,6 +42,10 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/contextViews")>()),
   fetchClassificationAwaiting: api.fetchClassificationAwaiting,
   fetchTagsLost: api.fetchTagsLost,
+}));
+vi.mock("../../../api/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/entities")>()),
+  fetchEntityVetoes: api.fetchEntityVetoes,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/referenceLibrary")>()),
@@ -159,6 +164,34 @@ beforeEach(() => {
       entry("purview", { last_run: null }),
       entry("owl", { type: "ontology", direction: "import", role: null }),
     ],
+  });
+  api.fetchEntityVetoes.mockResolvedValue({
+    vetoes: [
+      {
+        entity: "party",
+        domain_id: "registry",
+        key_space: "lei",
+        joined_by: "n||acme corp",
+        score: 0,
+        rows: [
+          {
+            hub_key: "k1",
+            source_table: "gleif",
+            source_column: "lei",
+            raw_value: "LEI-1",
+            name: "Acme Corp",
+          },
+          {
+            hub_key: "k2",
+            source_table: "gleif",
+            source_column: "lei",
+            raw_value: "LEI-2",
+            name: null,
+          },
+        ],
+      },
+    ],
+    hidden_count: 2,
   });
   api.fetchReview.mockImplementation(async (id: string) => {
     if (id === "purview") throw new Error("reading 'purview' failed: timed out");
@@ -459,5 +492,26 @@ describe("Context Sync per catalog, for a holder of its right", () => {
   it("offers the bulk approval to a curator", async () => {
     render(<ContextHealthPage />);
     expect(await screen.findByTestId("glossary-bulk-approve-btn")).toBeInTheDocument();
+  });
+});
+
+describe("Context Health's identifier conflicts (REQ-2373)", () => {
+  it("lists each vetoed pair with both rows and identifiers to an entity steward", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-vetoes-total")).toHaveTextContent("3");
+    const pair = screen.getByTestId("health-vetoes-pair-0");
+    expect(pair).toHaveTextContent("party in registry: different lei");
+    expect(pair).toHaveTextContent("Acme Corp (gleif.lei = LEI-1)");
+    expect(pair).toHaveTextContent("gleif.lei = LEI-2");
+    expect(screen.getByTestId("health-vetoes-hidden")).toHaveTextContent("2 more you cannot read");
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchEntityVetoes.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-vetoes")).not.toBeInTheDocument();
+    expect(api.fetchEntityVetoes).not.toHaveBeenCalled();
   });
 });

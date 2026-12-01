@@ -29,6 +29,9 @@
     "syncRunOk_one": "Ultima sincronizzazione: {{count}} elemento pubblicato",
     "syncRunOk_other": "Ultima sincronizzazione: {{count}} elementi pubblicati",
     "syncRunFailed_one": "Ultima sincronizzazione: {{count}} errore",
-    "syncRunFailed_other": "Ultima sincronizzazione: {{count}} errori"
+    "syncRunFailed_other": "Ultima sincronizzazione: {{count}} errori",
+    "vetoesTitle": "Conflitti di identificatori",
+    "vetoesCount": "Coppie di righe tenute separate",
+    "vetoesPair": "{{entity}} in {{domain}}: {{kind}} diversi"
   }
 }

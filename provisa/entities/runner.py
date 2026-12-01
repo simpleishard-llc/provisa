@@ -61,6 +61,7 @@ from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.served import (
     EDGE_OBS_TABLE,
     OBS_TABLE,
+    VETO_TABLE,
     ServedTable,
     edge_table,
     hub_table,
@@ -77,6 +78,11 @@ Signals = Callable[[str, "list[GroundedColumn] | list[DeclaredEdges]"], Awaitabl
 def obs_table(domain_id: str) -> ServedTable:
     """Domain ``domain_id``'s observation table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, OBS_TABLE, (), None, "", None)
+
+
+def veto_table(domain_id: str) -> ServedTable:
+    """REQ-2373: domain ``domain_id``'s veto table: a store table, never served."""
+    return ServedTable(0, domain_id, domain_id, VETO_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -330,22 +336,26 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         stage_ref=store.stage_ref,
         obs_ref=lambda d: store.ref(obs_table(d)),
         values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
+        veto_ref=lambda d: store.ref(veto_table(d)),
     )
 
 
 async def _resolve(resolution: Resolution, store: EntityStore) -> None:
-    for sql in resolution.setup():
-        await store.run(sql)
-    for _ in range(MAX_ROUNDS):
-        for sql in resolution.step():
+    statements: list[str] | None = resolution.setup()
+    while statements is not None:
+        for sql in statements:
             await store.run(sql)
-        [(moved,)] = await store.read(resolution.changed_sql())
-        for sql in resolution.advance():
-            await store.run(sql)
-        if int(moved) == 0:
-            break
-    else:
-        raise resolution.not_converged()
+        for _ in range(MAX_ROUNDS):
+            for sql in resolution.step():
+                await store.run(sql)
+            [(moved,)] = await store.read(resolution.changed_sql())
+            for sql in resolution.advance():
+                await store.run(sql)
+            if int(moved) == 0:
+                break
+        else:
+            raise resolution.not_converged()
+        statements = resolution.next_pass()
     for sql in resolution.finish():
         await store.run(sql)
 
@@ -391,9 +401,9 @@ async def refresh_plan(
             if await store.exists(obs):
                 for sql in observation_store_statements(entity, store.ref(obs), None):
                     await store.run(sql)
-            links = link_table(domain_id)
-            if await store.exists(links):
-                await store.run(f"DELETE FROM {store.ref(links)} WHERE entity = {_lit(name)}")
+            for gone in (link_table(domain_id), veto_table(domain_id)):
+                if await store.exists(gone):
+                    await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
             book.tokens.pop((name, domain_id), None)
         book.fed[name] = set(feeding)
         resolution = Resolution(
@@ -582,4 +592,35 @@ async def read_unmatched(store: EntityStore, entity_name: str, domains: list[str
             }
             for t, c, raw, role, key, score in rows
         )
+    return out
+
+
+async def read_vetoes(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
+    """REQ-2373: ``entity_name``'s vetoed pairs in the veto tables of ``domains`` that stand in the
+    store, each with both rows (hub key, table, identifier column and value, name) and the kind
+    they conflict in. Read as the system; the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    sides = ("hub_key", "source_table", "source_column", "raw_value", "name")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = veto_table(domain_id)
+        if not await store.exists(table):
+            continue
+        cols = ", ".join(f"{s}_{c}" for s in ("a", "b") for c in sides)
+        rows = await store.read(
+            f"SELECT key_space, joined_by, score, {cols} FROM {store.ref(table)} "
+            f"WHERE entity = '{name}' ORDER BY key_space, a_raw_value, b_raw_value"
+        )
+        for key_space, joined_by, score, *rest in rows:
+            a, b = rest[: len(sides)], rest[len(sides) :]
+            out.append(
+                {
+                    "entity": entity_name,
+                    "domain_id": domain_id,
+                    "key_space": key_space,
+                    "joined_by": joined_by,
+                    "score": float(score),
+                    "rows": [dict(zip(sides, a, strict=True)), dict(zip(sides, b, strict=True))],
+                }
+            )
     return out

@@ -29,6 +29,9 @@
     "syncRunOk_one": "סנכרון אחרון: פריט {{count}} פורסם",
     "syncRunOk_other": "סנכרון אחרון: {{count}} פריטים פורסמו",
     "syncRunFailed_one": "סנכרון אחרון: כשל {{count}}",
-    "syncRunFailed_other": "סנכרון אחרון: {{count}} כשלים"
+    "syncRunFailed_other": "סנכרון אחרון: {{count}} כשלים",
+    "vetoesTitle": "התנגשויות מזהים",
+    "vetoesCount": "זוגות שורות שהופרדו",
+    "vetoesPair": "{{entity}} ב-{{domain}}: {{kind}} שונים"
   }
 }

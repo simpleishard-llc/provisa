@@ -171,3 +171,32 @@ export const reverseEntityExclusion = (id: number, reason: string) =>
     `/admin/entities/exclusions/${id}/reverse`,
     json({ reason }),
   );
+
+/** REQ-2373: one row of a vetoed pair: its hub row, its table, its identifier column and value,
+ * and its name (null when it has none). */
+export interface VetoedRow {
+  hub_key: string | null;
+  source_table: string;
+  source_column: string;
+  raw_value: string;
+  name: string | null;
+}
+
+/** REQ-2373: two rows of one domain holding different values of one identifier kind, which no
+ * refresh merges; ``joined_by`` is the node that would have joined them. */
+export interface VetoedPair {
+  entity: string;
+  domain_id: string;
+  key_space: string;
+  joined_by: string;
+  score: number;
+  rows: [VetoedRow, VetoedRow];
+}
+
+/** REQ-2373 (Context Health): every entity's vetoed pairs in the domains the caller reaches; the
+ * others are counted in ``hidden_count``. */
+export const fetchEntityVetoes = () =>
+  call<{ vetoes: VetoedPair[]; hidden_count: number }>(
+    "fetchEntityVetoes",
+    "/admin/entities/vetoes",
+  );
