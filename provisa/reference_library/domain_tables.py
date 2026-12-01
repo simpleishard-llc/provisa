@@ -1,0 +1,487 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 6f0f3c1e-5b2d-4c8e-9a47-2d1e8b7c4a90
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282: each domain's library documents and sections, as tables that domain owns.
+
+The library's system tables are ``meta.library_documents`` and ``meta.library_sections`` (a
+section is a document's passages under one heading, or on one page when it has none, as a
+citation names one). Each data domain a kept document relates to -- a domain its document domains
+name, every data domain for a whole-org (``*``) document -- has a documents table and a sections
+table of its own: materialized views of the derived source registered in that domain, defined
+over the system tables and filled by Provisa's materialized view machinery. A reader reads them as
+ordinary tables of the domain: only the domain's rights, masks and row rules apply, and nothing is
+carried from the system tables (``mv.view_read``: an owned view is read from its stored table
+alone, its definition judged for no reader).
+
+* :func:`sync` -- the registrations: a documents and a sections table for each domain a kept
+  document relates to; True when it added one (a schema build then serves the change). A domain
+  whose last document leaves keeps its tables, empty, with its stewards' grant, masks and row
+  rules.
+* :func:`first_builds` -- the one full build of a table, run once, when it is first created: each
+  build's after-answer pass builds every owned table not built yet, from every document of its
+  domain. Nothing rebuilds a built table whole: its build has no refresh cadence
+  (:data:`REFRESH_SIGNAL`).
+* :func:`refresh_document` -- the one refresh entry point, keyed by document id: in each domain
+  of the union of the document's domains before and after a change, that document's rows are
+  deleted, and in each domain it relates to after the change they are written again from the
+  system tables. No other document's rows are touched. A domain that gains its first document
+  has no tables yet: its registration follows the schema build :func:`sync` asks for, and its
+  first build (which holds every document of the domain) that build's pass.
+"""
+
+# Requirements: REQ-2282
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select
+
+from provisa.compiler.naming import library_table_alias
+from provisa.compiler.sql_literals import sql_literal
+from provisa.core.models import DERIVED_SOURCE_ID
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+    from provisa.mv.models import MVDefinition
+
+log = logging.getLogger(__name__)
+
+#: A whole-org document's domain (``library.check_domains``).
+WHOLE_ORG = "*"
+#: The schema a view of the derived source is registered under (``config_loader``).
+VIEW_SCHEMA = "views"
+#: The kinds of table each related domain owns; its model name is ``naming.library_table_alias``.
+DOCUMENTS = "library_documents"
+SECTIONS = "library_sections"
+#: A kept document is in its domains' tables; a proposed one waits for a steward.
+_KEPT = "kept"
+#: An owned view is never rebuilt on a cadence: its one full build is its first, when its table
+#: is created (:func:`first_builds`), and after that every change to a document refreshes that
+#: document's rows alone (:func:`refresh_document`). Its build is registered under the data-less
+#: trigger signal (``core.change_signal.TRIGGER_SIGNALS``), which the event loop gives no poll job.
+REFRESH_SIGNAL = "signal"
+
+#: Each table's columns, with their registered types, in the order a row is written.
+DOCUMENT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("id", "integer"),
+    ("title", "varchar"),
+    ("source", "varchar"),
+    ("source_kind", "varchar"),
+    ("added_by", "varchar"),
+    ("added_at", "timestamp"),
+    ("refreshed_at", "timestamp"),
+)
+SECTION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("id", "varchar"),
+    ("document_id", "integer"),
+    ("ordinal", "integer"),
+    ("heading", "varchar"),
+    ("page", "integer"),
+    ("body", "varchar"),
+    # Work on a section's text (its embedding, its entity scan) is keyed by this and done once
+    # per content, however many domains hold a copy.
+    ("content_sha256", "varchar"),
+)
+_DESCRIPTIONS = {
+    DOCUMENTS: "The reference library's kept documents related to this domain (REQ-2282)",
+    SECTIONS: "The sections of the reference library's documents related to this domain: each "
+    "document's text under one heading, or on one page when it has none (REQ-2282)",
+}
+
+
+def _slug(domain_id: str) -> str:
+    """``domain_id`` as part of a table name: its letters, digits and underscores, with a digest
+    of the whole id, so two domains never share a table."""
+    plain = re.sub(
+        r"[^a-z0-9_]", "_", domain_id.lower()
+    )  # naming-ok: stored name; the alias is the client name
+    return f"{plain}_{hashlib.sha256(domain_id.encode()).hexdigest()[:8]}"
+
+
+def table_name(kind: str, domain_id: str) -> str:
+    """The stored name of domain ``domain_id``'s ``kind`` table (:data:`DOCUMENTS` or
+    :data:`SECTIONS`): unique in the environment, as a view's build is named for it."""
+    return f"{kind}__{_slug(domain_id)}"  # naming-ok: stored name; the alias is the client name
+
+
+def _in_domain(alias: str, domain_id: str) -> str:
+    """Whether the document ``alias`` relates to ``domain_id``: its domains name it, or the
+    whole org."""
+    named = sql_literal(f"|{domain_id}|", "postgres")
+    whole = sql_literal(f"|{WHOLE_ORG}|", "postgres")
+    return (
+        f"(POSITION({named} IN {alias}.read_document_domains) > 0 "
+        f"OR POSITION({whole} IN {alias}.read_document_domains) > 0)"
+    )
+
+
+def view_sql(kind: str, domain_id: str) -> str:
+    """The definition of domain ``domain_id``'s ``kind`` table, over the system tables."""
+    kept = sql_literal(_KEPT, "postgres")
+    if kind == DOCUMENTS:
+        columns = ", ".join(f"d.{c}" for c, _ in DOCUMENT_COLUMNS)
+        return (
+            f"SELECT {columns} FROM meta.library_documents d "
+            f"WHERE d.status = {kept} AND {_in_domain('d', domain_id)}"
+        )
+    if kind == SECTIONS:
+        columns = ", ".join(f"s.{c}" for c, _ in SECTION_COLUMNS)
+        return (
+            f"SELECT {columns} FROM meta.library_sections s "
+            "JOIN meta.library_documents d ON d.id = s.document_id "
+            f"WHERE d.status = {kept} AND {_in_domain('d', domain_id)}"
+        )
+    raise ValueError(f"no library table {kind!r}")
+
+
+def owned_kind(row: dict) -> str | None:
+    """The kind of library table ``row`` (a registered table) is, when it is one a domain owns:
+    of the derived source, in its domain, under its name, with its definition. None for every
+    other table, a person's view of the same name among them."""
+    if row.get("source_id") != DERIVED_SOURCE_ID or row.get("schema_name") != VIEW_SCHEMA:
+        return None
+    domain_id: str = row["domain_id"]  # registered_tables.domain_id is NOT NULL
+    held = (row.get("view_sql") or "").rstrip().rstrip(";")
+    for kind in (DOCUMENTS, SECTIONS):
+        if row.get("table_name") == table_name(kind, domain_id) and held == view_sql(
+            kind, domain_id
+        ):
+            return kind
+    return None
+
+
+def reached(domains: Iterable[str], data_domains: Collection[str]) -> set[str]:
+    """The data domains a document of ``domains`` relates to: those it names, or every one for a
+    whole-org document."""
+    named = set(domains)
+    if WHOLE_ORG in named:
+        return set(data_domains)
+    return named & set(data_domains)
+
+
+# -- the registrations --------------------------------------------------------------------------
+
+
+async def _data_domains(conn: "Connection") -> set[str]:
+    from provisa.core.schema_org import domains
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    rows = (await conn.execute_core(select(domains.c.id).where(domains.c.retired.is_(False)))).all()
+    return {r.id for r in rows} - set(SYSTEM_DOMAINS)
+
+
+async def _kept_document_domains(conn: "Connection") -> list[set[str]]:
+    """Each kept document's domains."""
+    from provisa.core.schema_org import reference_document_domains as dd
+    from provisa.core.schema_org import reference_documents as docs
+
+    rows = (
+        await conn.execute_core(
+            select(dd.c.document_id, dd.c.domain_id)
+            .join(docs, docs.c.id == dd.c.document_id)
+            .where(docs.c.status == _KEPT)
+        )
+    ).all()
+    by_document: dict[int, set[str]] = {}
+    for r in rows:
+        by_document.setdefault(r.document_id, set()).add(r.domain_id)
+    return list(by_document.values())
+
+
+async def domains_needing_tables(conn: "Connection") -> set[str]:
+    """Every data domain a kept document relates to."""
+    data = await _data_domains(conn)
+    out: set[str] = set()
+    for named in await _kept_document_domains(conn):
+        out |= reached(named, data)
+    return out
+
+
+async def _registered(conn: "Connection") -> dict[tuple[str, str], int]:
+    """The owned library tables registered now: (kind, domain) to table id."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(
+                rt.c.id,
+                rt.c.source_id,
+                rt.c.schema_name,
+                rt.c.table_name,
+                rt.c.domain_id,
+                rt.c.view_sql,
+            ).where(rt.c.source_id == DERIVED_SOURCE_ID, rt.c.schema_name == VIEW_SCHEMA)
+        )
+    ).all()
+    out: dict[tuple[str, str], int] = {}
+    for r in rows:
+        kind = owned_kind(dict(r._mapping))
+        if kind is not None:
+            out[(kind, r.domain_id)] = r.id
+    return out
+
+
+def _table(kind: str, domain_id: str) -> Any:
+    """The registration of domain ``domain_id``'s ``kind`` table. Its columns are granted to the
+    org's default read roles, as any registration's are (REQ-2365); a steward changes the grant,
+    masks and row rules as on any table of the domain."""
+    from provisa.core.models import Column, Table
+    from provisa.security.default_grant import default_read_roles
+
+    columns = DOCUMENT_COLUMNS if kind == DOCUMENTS else SECTION_COLUMNS
+    return Table(
+        source_id=DERIVED_SOURCE_ID,
+        domain_id=domain_id,
+        schema_name=VIEW_SCHEMA,
+        table_name=table_name(kind, domain_id),
+        alias=library_table_alias(kind, domain_id),
+        description=_DESCRIPTIONS[kind],
+        columns=[
+            Column(
+                name=name,
+                data_type=data_type,
+                visible_to=default_read_roles(),
+                is_primary_key=name == "id",
+            )
+            for name, data_type in columns
+        ],
+        view_sql=view_sql(kind, domain_id),
+        materialize=True,
+    )
+
+
+async def sync(conn: "Connection") -> bool:
+    """Register a documents and a sections table for each domain a kept document relates to. A
+    table already registered is left as it is, and stays registered when the domain's last
+    document leaves it: emptied, it keeps the grant, masks and row rules its stewards gave it.
+    True when a registration was added."""
+    from provisa.core.repositories import table as table_repo
+
+    wanted = await domains_needing_tables(conn)
+    held = await _registered(conn)
+    changed = False
+    for domain_id in sorted(wanted):
+        for kind in (DOCUMENTS, SECTIONS):
+            if (kind, domain_id) not in held:
+                await table_repo.upsert(conn, _table(kind, domain_id))
+                changed = True
+    return changed
+
+
+# -- the refresh of one document -----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DocumentRows:
+    """What one document's rows in a domain's tables are, read from the system tables."""
+
+    document: tuple[Any, ...] | None  # None: not kept, or removed
+    sections: tuple[tuple[Any, ...], ...]
+
+
+@dataclass(frozen=True)
+class Step:
+    """One domain's part of a document's refresh: its rows deleted, and written again when the
+    document relates to the domain after the change."""
+
+    domain_id: str
+    write: bool
+
+
+def plan(
+    before: Iterable[str], after: Iterable[str], kept: bool, data_domains: Collection[str]
+) -> list[Step]:
+    """The steps of a document's refresh: each data domain of the union of its domains
+    ``before`` and ``after`` the change, written again where it relates to it after (a kept
+    document only)."""
+    now = reached(after, data_domains) if kept else set()
+    touched = reached([*before, *after], data_domains)
+    return [Step(d, d in now) for d in sorted(touched)]
+
+
+def statements(target: str, kind: str, document_id: int, rows: DocumentRows) -> list[str]:
+    """The statements refreshing document ``document_id``'s rows in the stored table ``target``
+    of a ``kind`` table: its rows deleted, then written."""
+    key = "id" if kind == DOCUMENTS else "document_id"
+    out = [f"DELETE FROM {target} WHERE {key} = {int(document_id)}"]
+    if kind == DOCUMENTS:
+        columns, written = DOCUMENT_COLUMNS, [rows.document] if rows.document is not None else []
+    else:
+        columns, written = SECTION_COLUMNS, list(rows.sections) if rows.document is not None else []
+    if written:
+        names = ", ".join(c for c, _ in columns)
+        values = ", ".join(
+            "(" + ", ".join(sql_literal(v, "postgres") for v in row) + ")" for row in written
+        )
+        out.append(f"INSERT INTO {target} ({names}) VALUES {values}")
+    return out
+
+
+async def _document_domains(conn: "Connection", document_id: int) -> set[str]:
+    from provisa.core.schema_org import reference_document_domains as dd
+
+    rows = (
+        await conn.execute_core(select(dd.c.domain_id).where(dd.c.document_id == document_id))
+    ).all()
+    return {r.domain_id for r in rows}
+
+
+async def document_domains(conn: "Connection", document_id: int) -> set[str]:
+    """Document ``document_id``'s domains now: what a caller holds as its domains before a
+    change, for :func:`refresh_document`."""
+    return await _document_domains(conn, document_id)
+
+
+async def _rows(conn: "Connection", document_id: int) -> DocumentRows:
+    """The document's rows, as the system tables hold them (the views its tables' definitions
+    read): none when it is not kept or is gone."""
+    from sqlalchemy import text
+
+    document_columns = ", ".join(c for c, _ in DOCUMENT_COLUMNS)
+    found = (
+        await conn.execute_core(
+            text(
+                f"SELECT {document_columns}, status FROM library_documents WHERE id = :id"
+            ).bindparams(id=document_id)
+        )
+    ).first()
+    if found is None or found.status != _KEPT:
+        return DocumentRows(None, ())
+    section_columns = ", ".join(c for c, _ in SECTION_COLUMNS)
+    sections = (
+        await conn.execute_core(
+            text(
+                f"SELECT {section_columns} FROM library_sections WHERE document_id = :id "
+                "ORDER BY ordinal"
+            ).bindparams(id=document_id)
+        )
+    ).all()
+    return DocumentRows(tuple(found)[: len(DOCUMENT_COLUMNS)], tuple(tuple(s) for s in sections))
+
+
+class OwnedStore:
+    """The stored tables of the owned views, written as the system: through the store broker for
+    an embedded DuckDB-file store (REQ-1901), else as the engine's SQL."""
+
+    def __init__(self, engine: Any, purpose: str) -> None:
+        from provisa.federation.execution_auth import system_auth
+        from provisa.mv.refresh import _mv_store_broker
+
+        self._engine = engine
+        self._broker = _mv_store_broker(engine)
+        self._auth = system_auth(purpose)
+
+    async def built(self, mv: "MVDefinition") -> bool:
+        from provisa.mv.refresh import _target_columns
+
+        return await _target_columns(self._engine, mv, mv.stored_ref(), self._auth) is not None
+
+    async def run(self, pg_sql: str) -> None:
+        if self._broker is not None:
+            import asyncio
+
+            from provisa.transpiler.transpile import transpile
+
+            duck = transpile(pg_sql, "duckdb", generated=False)
+            await asyncio.to_thread(self._broker.execute, duck)
+            return
+        await self._engine.execute_engine(
+            self._engine.engine_physical(pg_sql), authorization=self._auth
+        )
+
+
+async def apply(
+    conn: "Connection",
+    document_id: int,
+    before: Iterable[str],
+    *,
+    builds: Any,
+    store: Any,
+) -> list[Step]:
+    """Refresh document ``document_id``'s rows in its domains' tables, from its domains
+    ``before`` the change and as they are now. ``builds(kind, domain)`` gives the build of a
+    domain's table, None while it is not registered; ``store`` writes the stored tables. A
+    table not built yet is left to its first build, which reads every document of its domain."""
+    after = await _document_domains(conn, document_id)
+    rows = await _rows(conn, document_id)
+    steps = plan(before, after, rows.document is not None, await _data_domains(conn))
+    for step in steps:
+        for kind in (DOCUMENTS, SECTIONS):
+            mv = builds(kind, step.domain_id)
+            if mv is None or not await store.built(mv):
+                continue
+            written = rows if step.write else DocumentRows(None, ())
+            for sql in statements(mv.stored_ref(), kind, document_id, written):
+                await store.run(sql)
+    return steps
+
+
+def _owned_builds(state: Any) -> list["MVDefinition"]:
+    """The builds of the owned tables the runtime serves (``state.owned_view_reads``, keyed
+    ``<schema>.<table>``), each registered with its view (``app_rebuild``)."""
+    out = []
+    for key in sorted(state.owned_view_reads):
+        _schema, table = key.split(".", 1)
+        mv = state.mv_registry.get(f"view-{table}")
+        assert mv is not None, f"owned table {key} is served with no build registered"
+        out.append(mv)
+    return out
+
+
+async def first_builds(state: Any) -> list[str]:
+    """REQ-2282: the one full build of each owned table, when it is first created: every owned
+    table the runtime serves whose stored table does not exist yet is built from every document
+    of its domain. A built table is left as it is. Returns the ids of the builds run."""
+    from provisa.mv.refresh import refresh_mv
+
+    store = OwnedStore(state.federation_engine, "library domain tables first build")
+    ran: list[str] = []
+    for mv in _owned_builds(state):
+        if await store.built(mv):
+            continue
+        # refresh_mv records a failed build on the view itself (its last error), as on the
+        # scheduler; the next build's pass tries again, as the table is still not built.
+        await refresh_mv(
+            state.federation_engine,
+            mv,
+            state.mv_registry,
+            store=state.model_db,
+            ledger=state.tenant_db,
+        )
+        ran.append(mv.id)
+    return ran
+
+
+async def refresh_document(document_id: int, before: Iterable[str]) -> None:
+    """REQ-2282: the one refresh of a document's rows in its domains' tables, after an upload,
+    a content refresh, an edit or a change of its domains (``before``: its domains before it).
+    Registrations follow first (:func:`sync`); when they changed, the schema is built again to
+    serve them, and that build's pass gives a new table its first build (:func:`first_builds`)."""
+    from provisa.api.app import _rebuild_schemas, state
+
+    assert state.model_db is not None, "the library is the environment's model store"
+    async with state.model_db.acquire() as conn:
+        async with conn.transaction():
+            changed = await sync(conn)
+        await apply(
+            conn,
+            document_id,
+            before,
+            builds=lambda kind, domain: state.mv_registry.get(f"view-{table_name(kind, domain)}"),
+            store=OwnedStore(state.federation_engine, f"library document {document_id} refresh"),
+        )
+    if changed:
+        await _rebuild_schemas(cause="library document domains changed")

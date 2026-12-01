@@ -11754,5 +11754,9 @@
   "it/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "it/yourData.json::yourData.rest": "REST",
   "it/yourData.json::yourData.sql": "SQL",
-  "it/yourData.json::yourData.title": "Your data"
+  "it/yourData.json::yourData.title": "Your data",
+  "it/referenceLibrary.json::referenceLibrary.requestReaders": "Request a change of readers",
+  "it/referenceLibrary.json::referenceLibrary.requestReadersHelp": "You lack the right to relate documents in some of these domains, so the org admins decide this change.",
+  "it/referenceLibrary.json::referenceLibrary.requestReadersSent": "Request {{id}} sent to the org admins.",
+  "it/referenceLibrary.json::referenceLibrary.requestReadersView": "View request"
 }

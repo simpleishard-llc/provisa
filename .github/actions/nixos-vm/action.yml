@@ -55,7 +55,7 @@ runs:
           UserKnownHostsFile /dev/null
           LogLevel ERROR
           ServerAliveInterval 30
-          SendEnv SPLUNKBASE_USERNAME SPLUNKBASE_PASSWORD FREE_ASKAMERICA_KEY
+          SendEnv SPLUNKBASE_USERNAME SPLUNKBASE_PASSWORD FREE_ASKAMERICA_KEY GITHUB_TOKEN
         EOF
         echo "PROVISA_VM_SSH_CONFIG=$RUNNER_TEMP/vm_ssh_config" >> "$GITHUB_ENV"
 

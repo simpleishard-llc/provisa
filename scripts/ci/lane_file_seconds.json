@@ -616,6 +616,7 @@
   "tests/integration/test_table_delete_and_view_loop.py": 100.3,
   "tests/integration/test_tag_column_rule_every_transport.py": 45.0,
   "tests/integration/test_tag_policy_views_e2e.py": 46.3,
+  "tests/integration/test_library_domain_tables_e2e.py": 60.0,
   "tests/integration/test_tag_row_filter_every_transport.py": 43.1,
   "tests/integration/test_tags_report_e2e.py": 46.3,
   "tests/integration/test_tds_inplace_duckdb_e2e.py": 0.0,

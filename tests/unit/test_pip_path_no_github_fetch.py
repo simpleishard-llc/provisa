@@ -110,13 +110,25 @@ ALLOWED: dict[tuple[str, str], str] = {
     "wheel then downloads from the asset URL that listing names. A machine that cannot reach "
     "GitHub falls through to the local source build. Move: the provisa wheel on PyPI once access "
     "returns; then the release source reads PyPI instead.",
+    (
+        "provisa/runtime_deps/github_release.py",
+        "https://api.github.com",
+    ): "the REST API through which every GitHub release asset listed above downloads (release by "
+    "tag, then the asset's API url), in place of the asset's github.com redirect, whose cached "
+    "signed URL expires (HTTP 618). Move: none of its own; it goes when the last release-asset "
+    "fetch above moves to a registry.",
+    (
+        "provisa/runtime_deps/github_release.py",
+        "github.com",
+    ): "host of the release-asset address the module recognises and quotes in messages; the "
+    "download itself goes through the REST API. Move: with the API entry above.",
     # --- Named, never fetched by Provisa. ---
     (
         "provisa/pg_extensions/catalog.py",
-        "https://github.com/kenstott/provisa/releases/download",
-    ): "provisa-pg-ext release URL, only quoted in ExtensionArtifactUnavailable's message (the "
-    "runtime stages from the provisa-pg-ext wheel). Move: provisa-pg-ext on PyPI once access "
-    "returns; then the message names the wheel instead.",
+        "https://github.com/simpleishard-llc/provisa/releases/download",
+    ): "the running version's provisa-pg-ext bundle address, only quoted in "
+    "ExtensionArtifactUnavailable's message (the runtime stages from the provisa-pg-ext wheel). "
+    "Move: provisa-pg-ext on PyPI once access returns; then the message names the wheel instead.",
     (
         "provisa/openapi/brands.py",
         "https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json",
@@ -306,6 +318,9 @@ HOSTS: dict[str, str] = {
     "query.wikidata.org": _USER_SERVICE,
     "quickbooks.api.intuit.com": _USER_SERVICE,
     "sandbox-quickbooks.api.intuit.com": _USER_SERVICE,
+    "sandbox.api.sap.com": "SAP Business Accelerator Hub sandbox, the example system URL of the SAP "
+    "source form (SapSourceFields.tsx, sapSourceFields catalogs); a system the user may point a "
+    "source at, not a dependency. No move.",
     "sheets.googleapis.com": _USER_SERVICE,
     "storage.googleapis.com": _USER_SERVICE,
     "tasks.googleapis.com": _USER_SERVICE,
@@ -337,6 +352,7 @@ HOSTS: dict[str, str] = {
     "specs.apollo.dev": _NAMESPACE,
     "wikiba.se": _NAMESPACE,
     "www.apache.org": _NAMESPACE,
+    "www.sap.com": _NAMESPACE,
     "www.w3.org": _NAMESPACE,
     "www.wikidata.org": _NAMESPACE,
     # --- Links the UI shows, and vendored-bundle provenance. ---
@@ -379,6 +395,7 @@ HOSTS: dict[str, str] = {
     "provisa.example.com": _PLACEHOLDER,
     "pypi.example.com": _PLACEHOLDER,
     "s3": _PLACEHOLDER,
+    "services.example.com": _PLACEHOLDER,
     "svc.internal": _PLACEHOLDER,
     "vault.internal": _PLACEHOLDER,
     "x.example": _PLACEHOLDER,

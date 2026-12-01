@@ -95,6 +95,20 @@ async function upload(file: File): Promise<{ file_name: string; content_b64: str
   return { file_name: file.name, content_b64: await base64Of(file) };
 }
 
+/** REQ-2282: the domains the caller may relate a document to (where it holds the table
+ * registration right); `whole_org` when that right reaches every domain. */
+export interface WritableDomains {
+  domains: string[];
+  whole_org: boolean;
+}
+
+export async function fetchWritableDomains(): Promise<WritableDomains> {
+  return ok(
+    await fetch(`${API_BASE}/admin/reference-library/writable-domains`),
+    "Writable domains",
+  );
+}
+
 export async function fetchLibrary(): Promise<LibraryDocument[]> {
   const body = await ok<{ documents: LibraryDocument[] }>(await fetch(BASE), "Reference library");
   return body.documents;
@@ -161,6 +175,18 @@ export async function retryLibraryDocument(id: number): Promise<LibraryDocument>
 
 export async function setLibraryDomains(id: number, domains: string[]): Promise<LibraryDocument> {
   return ok(await fetch(`${BASE}/${id}`, send("PATCH", { domains })), "Change domains");
+}
+
+/** REQ-2282: ask the org admins to set a document's domains to `domains` -- the ordinary request a
+ * person raises where they lack the table registration right in a domain added or removed. */
+export async function requestLibraryDomains(
+  id: number,
+  domains: string[],
+): Promise<{ id: number; status: string }> {
+  return ok(
+    await fetch(`${BASE}/${id}/domain-request`, send("POST", { domains })),
+    "Request domains",
+  );
 }
 
 export async function keepLibraryDocument(id: number): Promise<LibraryDocument> {

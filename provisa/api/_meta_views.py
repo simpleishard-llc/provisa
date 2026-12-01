@@ -474,6 +474,41 @@ def _library_documents_sql() -> str:
     """
 
 
+def _library_sections_sql() -> str:
+    """REQ-2282: one row per section of a library document -- its passages under one heading, or
+    on one page when it has none, as a citation names a section (reference_library.citations) --
+    in the order its first passage comes, with the section's text; read where the document is
+    (``read_document_domains``), as a library document is."""
+    return f"""
+        CREATE OR REPLACE VIEW library_sections AS
+        WITH document_domains AS ({_DOCUMENT_DOMAINS_SQL}
+        ),
+        grouped AS (
+            SELECT p.document_id, p.section AS heading, p.page, MIN(p.ordinal) AS first_passage,
+                   STRING_AGG(p.text, CHR(10) || CHR(10) ORDER BY p.ordinal) AS body,
+                   -- REQ-2282: the section's content fingerprint, as a citation hashes a
+                   -- section's text (reference_library.citations.text_hash): work on a section
+                   -- is keyed by it and done once, whichever domains hold a copy.
+                   ENCODE(SHA256(CONVERT_TO(BTRIM(REGEXP_REPLACE(
+                       STRING_AGG(p.text, ' ' ORDER BY p.ordinal), '\\s+', ' ', 'g')), 'UTF8')),
+                       'hex') AS content_sha256
+            FROM reference_passages p
+            GROUP BY p.document_id, p.section, p.page
+        ),
+        ordered AS (
+            SELECT g.*, CAST(ROW_NUMBER() OVER (PARTITION BY g.document_id
+                                                ORDER BY g.first_passage) - 1 AS INTEGER)
+                       AS ordinal
+            FROM grouped g
+        )
+        SELECT CAST(o.document_id AS TEXT) || ':' || CAST(o.ordinal AS TEXT) AS id,
+               o.document_id, o.ordinal, o.heading, o.page, o.body, o.content_sha256,
+               dd.domains AS read_document_domains
+        FROM ordered o
+        LEFT JOIN document_domains dd ON dd.document_id = o.document_id
+    """
+
+
 def _tag_citations_sql() -> str:
     """REQ-2208 (decision 2026-11-13): one row per citation of the library, a tag's definition's or
     an assignment's, with its state as the one statement reads it (citation_states). An
@@ -1347,6 +1382,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # to an object. Read as the tags report is and where the document is (LIBRARY_ROW_VIEWS).
     # After tag_instances, which they read.
     "library_documents": _library_documents_sql(),
+    # REQ-2282: each library document's sections, the rows its domains' section tables hold.
+    "library_sections": _library_sections_sql(),
     "tag_citations": _tag_citations_sql(),
     "section_tags": _section_tags_sql(),
     "policy_coverage": _policy_coverage_sql(),

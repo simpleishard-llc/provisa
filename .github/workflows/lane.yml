@@ -403,6 +403,9 @@ jobs:
         # The lane's own commands -- its prepare script, its command and its after script -- and
         # no other step see what the caller passed. An absent secret is an empty value.
         env: &lane-env
+          # The prepare scripts stage connector bundles from their releases through the REST API
+          # (provisa/runtime_deps/github_release.py), limited to 60 requests an hour anonymous.
+          GITHUB_TOKEN: ${{ github.token }}
           # Where a test's launched servers leave their logs (tests/integration/
           # worker_boot_harness.py): under results/, so they are uploaded with the lane's report.
           PROVISA_TEST_SERVER_LOG_DIR: ${{ github.workspace }}/results/${{ steps.key.outputs.lane }}/server-logs

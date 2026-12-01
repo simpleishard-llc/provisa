@@ -379,6 +379,10 @@ def test_the_demos_connector_bundles_are_located_outside_any_request(monkeypatch
         raise AssertionError("a runtime reached for the network")
 
     monkeypatch.setattr(httpx, "stream", _refuse)
+    # Release assets are fetched through github_release's own client, not httpx.stream.
+    from provisa.runtime_deps import github_release
+
+    monkeypatch.setattr(github_release, "client", _refuse)
     # files reads through the file connector, vulnerabilities and agriculture through govdata,
     # hasuramigration's CRM source through salesforce (its bundle build lands the copy), and
     # cloudpolicy's inventory and incidents through cloudops and servicenow.
