@@ -281,3 +281,80 @@ def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stag
     message = str(refused.value)
     assert "'provisa' repository" in message and PATCHED_STAGE_FIX in message
     assert PATCHED_STAGE_FIX == "python scripts/stage_duckdb_extensions.py --patched"
+
+
+class _Body:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self, size: int = -1) -> bytes:
+        data, self._data = self._data, b""
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        return None
+
+
+def _github_answers(patched, monkeypatch, answers):
+    """Make urlopen answer each request with the next of ``answers``: bytes for the asset, an int
+    for the HTTP error the asset host returns. Return the URLs requested."""
+    import urllib.error
+
+    requested: list[str] = []
+    pending = list(answers)
+
+    def urlopen(url, timeout):
+        requested.append(url)
+        answer = pending.pop(0)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "jwt:expired", {}, None)  # type: ignore[arg-type]
+        return _Body(answer)
+
+    monkeypatch.setattr(patched.urllib.request, "urlopen", urlopen)
+    return requested
+
+
+def test_a_stale_signed_redirect_from_githubs_edge_is_asked_for_again(tmp_path, monkeypatch):
+    """github.com's edge serves a cached 302 for a release asset; a small asset's signed URL lives
+    300 s, so a redirect cached longer is expired on arrival (618 jwt:expired). The next request
+    gets a fresh redirect."""
+    patched = _patched()
+    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
+    requested = _github_answers(patched, monkeypatch, [618, b"abc  a.tar.gz\n"])
+    dest = tmp_path / "a.sha256"
+    patched._download(url, dest)
+    assert dest.read_bytes() == b"abc  a.tar.gz\n"
+    assert requested == [url, url]
+
+
+def test_a_signed_redirect_that_stays_expired_stops_the_download(tmp_path, monkeypatch):
+    import urllib.error
+
+    patched = _patched()
+    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
+    requested = _github_answers(patched, monkeypatch, [618] * patched.EXPIRED_REDIRECT_ATTEMPTS)
+    try:
+        patched._download(url, tmp_path / "a.sha256")
+    except urllib.error.HTTPError as error:
+        assert error.code == 618
+    else:
+        raise AssertionError("an expired redirect on every attempt must stop the download")
+    assert len(requested) == patched.EXPIRED_REDIRECT_ATTEMPTS
+
+
+def test_any_other_http_error_stops_the_download_at_once(tmp_path, monkeypatch):
+    import urllib.error
+
+    patched = _patched()
+    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
+    requested = _github_answers(patched, monkeypatch, [404, b"unused"])
+    try:
+        patched._download(url, tmp_path / "a.sha256")
+    except urllib.error.HTTPError as error:
+        assert error.code == 404
+    else:
+        raise AssertionError("a 404 must stop the download")
+    assert requested == [url]
