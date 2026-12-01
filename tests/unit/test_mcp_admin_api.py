@@ -240,10 +240,11 @@ def test_an_explore_question_reaches_the_nl_python_and_notebook_surfaces():
         'df = provisa_client.query(\'SELECT "id" FROM "sales"."orders"\')\n'
         "df"
     )
-    assert surfaces["notebook"]["cells"] == [
-        "import provisa_client\nprovisa_client.sign_in()\n%load_ext provisa_client",
-        '%%sql\nSELECT "id" FROM "sales"."orders"',
-    ]
+    # REQ-2071 (amended 2026-12-01): the kernel already has the cell magics; no setup cell.
+    assert surfaces["notebook"] == {
+        "cells": ['%%sql\nSELECT "id" FROM "sales"."orders"'],
+        "error": None,
+    }
 
 
 def test_a_question_with_no_sql_says_why_on_its_python_and_notebook_surfaces():
