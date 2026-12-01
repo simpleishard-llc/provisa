@@ -88,6 +88,8 @@ on:
         required: false
       ASKAMERICA_API_KEY:
         required: false
+      PROVISA_SAP_SANDBOX_API_KEY:
+        required: false
       ATHENA_AWS_ACCESS_KEY_ID:
         required: false
       ATHENA_AWS_SECRET_ACCESS_KEY:
@@ -529,6 +531,8 @@ jobs:
       MOTHERDUCK_API_TOKEN: ${{ secrets.MOTHERDUCK_API_TOKEN }}
       # GovData's engine fetches its R2 read credentials with this key.
       ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      # The SAP Business Accelerator Hub sandbox, read only (REQ-2192; test_sap_sandbox_e2e.py).
+      PROVISA_SAP_SANDBOX_API_KEY: ${{ secrets.PROVISA_SAP_SANDBOX_API_KEY }}
       SINGLESTORE_HOST: ${{ secrets.SINGLESTORE_HOST }}
       SINGLESTORE_PORT: ${{ secrets.SINGLESTORE_PORT }}
       SINGLESTORE_USERNAME: ${{ secrets.SINGLESTORE_USERNAME }}
@@ -615,7 +619,8 @@ jobs:
                    CLOUDOPS_AZURE_TENANT_ID CLOUDOPS_AZURE_CLIENT_ID CLOUDOPS_AZURE_CLIENT_SECRET \
                    CLOUDOPS_AZURE_SUBSCRIPTION_IDS CLOUDOPS_AWS_ACCESS_KEY_ID \
                    CLOUDOPS_AWS_SECRET_ACCESS_KEY CLOUDOPS_AWS_ACCOUNT_IDS CLOUDOPS_AWS_REGION \
-                   CLOUDOPS_GCP_PROJECT_IDS CLOUDOPS_GCP_CREDENTIALS_JSON_BASE64; do
+                   CLOUDOPS_GCP_PROJECT_IDS CLOUDOPS_GCP_CREDENTIALS_JSON_BASE64 \
+                   PROVISA_SAP_SANDBOX_API_KEY; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
           if [ -n "$missing" ]; then

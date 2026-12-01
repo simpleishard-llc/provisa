@@ -25,7 +25,9 @@ What V2 states differently, and how it is read:
   end of each of its navigation properties' associations.
 - Capabilities come from SAP's annotations (``sap:`` attributes): a property with
   ``sap:filterable="false"`` is not filterable, and an entity set with ``sap:pageable="false"``
-  takes neither ``$top`` nor ``$skip``. Where they are silent the defaults hold, as in V4.
+  takes neither ``$top`` nor ``$skip``. Where they are silent the defaults hold, as in V4. An
+  entity set's ``sap:creatable``, ``sap:updatable`` and ``sap:deletable`` are read as stated, None
+  where silent; what a silent one means is the source's (provisa/odata_source/code_source.py).
 - The entity sets are those of the container marked ``m:IsDefaultEntityContainer``, or of the
   one container when there is one; a document with several and none marked is refused by name.
 """
@@ -222,6 +224,12 @@ def _container(schemas: list[tuple[str, Any]], edm: str) -> tuple[str, Any]:
     return default[0]
 
 
+def _sap_flag(node: Any, name: str) -> bool | None:
+    """An entity set's ``sap:<name>`` attribute: True or False as it states, None when silent."""
+    stated = node.get(_q(SAP, name))
+    return None if stated is None else stated == "true"
+
+
 def parse_v2(root: Any) -> Metadata:
     """The catalog of a V2 $metadata document whose root element is ``root`` (see the module's
     docstring)."""
@@ -292,6 +300,9 @@ def parse_v2(root: Any) -> Metadata:
             non_filterable=own_non_filterable or None,
             top_supported=None if pageable else False,
             skip_supported=None if pageable else False,
+            insertable=_sap_flag(node, "creatable"),
+            updatable=_sap_flag(node, "updatable"),
+            deletable=_sap_flag(node, "deletable"),
         )
         entity_sets[name] = EntitySet(name, type_name, bindings, capabilities)
     return Metadata(version, container, entity_types, entity_sets, aliases)

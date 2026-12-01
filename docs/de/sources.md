@@ -26,7 +26,7 @@ Jede Abfrage läuft am Ende über die Federation-Engine, und genau das lässt je
 
 ## Alle Quellen {: #all-sources }
 
-Provisa registriert **83** Quelltypen, die das Sources-Formular anbietet. Die folgenden Tabellen decken alle 83 ab; der Index ist die Zählung.
+Provisa registriert **85** Quelltypen, die das Sources-Formular anbietet. Die folgenden Tabellen decken alle 85 ab; der Index ist die Zählung.
 
 | # | Gruppe | Quelltypen |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa registriert **83** Quelltypen, die das Sources-Formular anbietet. Die fo
 | 52–56 | [Dateibasiert](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability & Sonstiges](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [Enterprise-SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
-| 68–77 | [API-Quellen](#api-sources) | `openapi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub |
-| 78 | [GovData](#govdata) | `govdata` |
-| 79–80 | [Data-Quality-Checker](#data-quality-checkers) | `soda`, `great_expectations` |
-| 81 | [Data-Profiler](#data-profiler) | `data_profiler` |
-| 82 | [Kaggle-Datasets](#kaggle-datasets) | Kaggle (über das Sources-Formular bereitgestellt; registriert als `files`-Quelle — siehe [Kaggle-Datasets](#kaggle-datasets)) |
-| 83 | [Wikipedia](#wikipedia) | Wikipedia (registriert als `files`-Quelle, die die benannten Seiten crawlt — siehe [Wikipedia](#wikipedia)) |
+| 68–79 | [API-Quellen](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
+| 80 | [GovData](#govdata) | `govdata` |
+| 81–82 | [Data-Quality-Checker](#data-quality-checkers) | `soda`, `great_expectations` |
+| 83 | [Data-Profiler](#data-profiler) | `data_profiler` |
+| 84 | [Kaggle-Datasets](#kaggle-datasets) | Kaggle (über das Sources-Formular bereitgestellt; registriert als `files`-Quelle — siehe [Kaggle-Datasets](#kaggle-datasets)) |
+| 85 | [Wikipedia](#wikipedia) | Wikipedia (registriert als `files`-Quelle, die die benannten Seiten crawlt — siehe [Wikipedia](#wikipedia)) |
 
 Referenz für jeden Quelltyp, den Provisa unterstützt. „Direkter Treiber" bedeutet, dass Einzelquellen-Abfragen nativ gegen die Quelle ausgeführt werden (unter 100 ms). „Connector-Name" ist der föderierte Connector, der verwendet wird, wenn die Quelle an Mehrquellen-JOINs teilnimmt.
 

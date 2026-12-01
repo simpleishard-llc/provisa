@@ -207,26 +207,34 @@ async def _graphql_config(path: str, mapping: dict, limits: Any) -> dict:
 
 async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     """REQ-2192: an OData source's configuration: its URI interpreted against its service's
-    $metadata (read with the credential the reference names, read now), its capability settings
-    seeded where the mapping keeps none for a table, its page bound, and its auth."""
+    $metadata (read with the credential the reference names, read now, and its brand's query
+    parameters), its capability and write settings seeded where the mapping keeps none for a
+    table, its page bound, its auth, and what its brand declares (provisa/odata_source/brands.py)."""
     from provisa.core.secrets_store import resolved_credential
-    from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
+    from provisa.odata_source.auth import AUTH_CREDENTIAL, checked
+    from provisa.odata_source.brands import MAPPING_CLIENT, brand_of, check_client
     from provisa.odata_source.code_source import configuration, declared_secrets, interpret
 
-    auth = mapping.get("auth")
+    auth = checked(mapping.get("auth"))
     declared_secrets(source_id, auth)  # a literal refused before any call
+    brand = brand_of(mapping)
+    client = None if brand is None else check_client(brand, mapping.get(MAPPING_CLIENT))
+    params = () if brand is None else brand.params(client)
     called = auth
-    field = None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
+    field = None if not auth else AUTH_CREDENTIAL.get(auth["type"])
     if auth and field is not None:
         called = {**auth, field: await resolved_credential(auth[field])}
-    interpreted = await interpret(await resolved_credential(path), called)
-    # A source saved for the first time keeps no capability settings yet: each is seeded.
+    interpreted = await interpret(await resolved_credential(path), called, params)
+    # A source saved for the first time keeps no capability or write settings yet: each is seeded.
     return configuration(
         source_id,
         interpreted,
         auth,
         mapping.get("capabilities") or {},
         mapping.get("max_pages"),  # None: a source saved without one starts at the default
+        mapping.get("writes") or {},
+        brand,
+        client,
     )
 
 
@@ -262,6 +270,7 @@ async def write(
             # REQ-2192: the capability settings are kept in the model, a steward's prevailing.
             mapping["capabilities"] = config["capabilities"]
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
+            mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
         else:
             config = await _graphql_config(path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)

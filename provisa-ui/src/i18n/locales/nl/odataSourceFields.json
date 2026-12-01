@@ -30,6 +30,11 @@
       "nextlink": "Link naar volgende pagina"
     },
     "checkPassed": "{{check}}: geslaagd",
-    "checkFailed": "{{check}}: mislukt ({{reason}})"
+    "checkFailed": "{{check}}: mislukt ({{reason}})",
+    "writeName": {
+      "insert": "Invoegen",
+      "update": "Bijwerken",
+      "delete": "Verwijderen"
+    }
   }
 }

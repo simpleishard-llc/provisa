@@ -156,6 +156,12 @@ class AuthProvider(ABC):  # REQ-120
         return {self.auth_scheme: self.validate_credential}
 
 
+#: Credential presentation (a ``token_validators`` key, lower case) -> its spelling in the IANA
+#: HTTP Authentication Scheme Registry, which a WWW-Authenticate challenge names (RFC 9110 §11.6.1).
+#: A provider offering a scheme missing here is a defect: the KeyError names it.
+REGISTERED_SCHEME: dict[str, str] = {"basic": "Basic", "bearer": "Bearer"}
+
+
 def validator_for_scheme(provider: AuthProvider, scheme: str):
     """The provider's validator for one credential presentation, or None if it accepts no such.
 

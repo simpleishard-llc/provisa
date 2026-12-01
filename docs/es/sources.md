@@ -26,7 +26,7 @@ Los orígenes de **materialización** tampoco tienen conector federado. Provisa 
 
 ## Todos los orígenes {: #all-sources }
 
-Provisa registra **83** tipos de origen, los que ofrece el formulario de Orígenes. Las tablas siguientes cubren los 83; el índice es el recuento.
+Provisa registra **85** tipos de origen, los que ofrece el formulario de Orígenes. Las tablas siguientes cubren los 85; el índice es el recuento.
 
 | # | Grupo | Tipos de origen |
 | --- | --- | --- |
@@ -42,12 +42,12 @@ Provisa registra **83** tipos de origen, los que ofrece el formulario de Orígen
 | 52–56 | [Basados en archivos](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observabilidad y otros](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [SaaS empresarial](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
-| 68–77 | [Orígenes de API](#api-sources) | `openapi`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub |
-| 78 | [GovData](#govdata) | `govdata` |
-| 79–80 | [Verificadores de calidad de datos](#data-quality-checkers) | `soda`, `great_expectations` |
-| 81 | [Perfilador de datos](#data-profiler) | `data_profiler` |
-| 82 | [Conjuntos de datos de Kaggle](#kaggle-datasets) | Kaggle (preparado mediante el formulario de Orígenes; se registra como un origen `files` — véase [Conjuntos de datos de Kaggle](#kaggle-datasets)) |
-| 83 | [Wikipedia](#wikipedia) | Wikipedia (se registra como un origen `files` que rastrea las páginas indicadas — véase [Wikipedia](#wikipedia)) |
+| 68–79 | [Orígenes de API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
+| 80 | [GovData](#govdata) | `govdata` |
+| 81–82 | [Verificadores de calidad de datos](#data-quality-checkers) | `soda`, `great_expectations` |
+| 83 | [Perfilador de datos](#data-profiler) | `data_profiler` |
+| 84 | [Conjuntos de datos de Kaggle](#kaggle-datasets) | Kaggle (preparado mediante el formulario de Orígenes; se registra como un origen `files` — véase [Conjuntos de datos de Kaggle](#kaggle-datasets)) |
+| 85 | [Wikipedia](#wikipedia) | Wikipedia (se registra como un origen `files` que rastrea las páginas indicadas — véase [Wikipedia](#wikipedia)) |
 
 Referencia de todos los tipos de origen que soporta Provisa. "Controlador directo" significa que las consultas de un solo origen se ejecutan de forma nativa contra el origen (menos de 100 ms). "Nombre del conector" es el conector federado que se usa cuando el origen participa en JOIN entre varios orígenes.
 

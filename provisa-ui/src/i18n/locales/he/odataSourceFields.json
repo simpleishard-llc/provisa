@@ -30,6 +30,11 @@
       "nextlink": "קישור לעמוד הבא"
     },
     "checkPassed": "{{check}}: עבר",
-    "checkFailed": "{{check}}: נכשל ({{reason}})"
+    "checkFailed": "{{check}}: נכשל ({{reason}})",
+    "writeName": {
+      "insert": "הוספה",
+      "update": "עדכון",
+      "delete": "מחיקה"
+    }
   }
 }

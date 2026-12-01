@@ -16,6 +16,8 @@ Detect saves nothing."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import strawberry
 
 
@@ -23,7 +25,8 @@ import strawberry
 class ODataSourceDetectInput:
     #: The source's URI: a service root, or an entity set or navigation path with its options.
     uri: str
-    #: The source's auth as its mapping states it (code_source.py): none, bearer, basic or header.
+    #: The source's auth as its mapping states it (provisa/odata_source/auth.py): none, bearer,
+    #: basic, header or oauth2_client_credentials.
     auth_type: str = "none"
     username: str = ""
     # As the form holds them: a value, or a secret reference the operator typed.
@@ -31,6 +34,14 @@ class ODataSourceDetectInput:
     token: str = ""
     #: The header a ``header`` auth sends its token in.
     header: str = ""
+    #: An ``oauth2_client_credentials`` auth's token endpoint, client id and secret.
+    token_url: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+    #: The source's brand (provisa/odata_source/brands.py), empty for a plain OData source, and
+    #: its client setting, sent as the brand's query parameter (SAP's sap-client).
+    brand: str = ""
+    sap_client: str = ""
 
 
 @strawberry.type
@@ -67,31 +78,55 @@ class ODataSourceDetectionType:
     tables: list[ODataTableDetectionType]
 
 
-def auth_of(input: ODataSourceDetectInput) -> dict | None:
-    """The auth the form describes, in the mapping's shape; refused by name for an unknown type."""
+def auth_of(input: Any) -> dict | None:
+    """The auth the form describes (an input with the auth fields of
+    :class:`ODataSourceDetectInput`), in the mapping's shape; refused by name for an unknown
+    type."""
+    from provisa.odata_source.auth import AUTH_FIELDS
+
     if input.auth_type == "none":
         return None
-    if input.auth_type == "bearer":
-        return {"type": "bearer", "token": input.token}
-    if input.auth_type == "basic":
-        return {"type": "basic", "username": input.username, "password": input.password}
-    if input.auth_type == "header":
-        return {"type": "header", "header": input.header, "token": input.token}
-    raise ValueError(f"the OData source's auth type {input.auth_type!r} is unknown")
+    if input.auth_type not in AUTH_FIELDS:
+        raise ValueError(f"the OData source's auth type {input.auth_type!r} is unknown")
+    fields = AUTH_FIELDS[input.auth_type]
+    return {"type": input.auth_type, **{f: getattr(input, f) for f in fields}}
+
+
+async def read_auth(auth: dict | None) -> dict | None:
+    """``auth`` with its credential read now (a value, or the reference the form holds)."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.odata_source.auth import AUTH_CREDENTIAL
+
+    if auth is None:
+        return None
+    field = AUTH_CREDENTIAL[auth["type"]]
+    return {**auth, field: await resolved_credential(auth[field])}
+
+
+def params_of(brand: str, sap_client: str) -> tuple[tuple[str, str], ...]:
+    """The query parameters the form's brand sends with its client setting; none for a plain
+    OData source."""
+    from provisa.odata_source.brands import brand_named, check_client
+
+    if not brand:
+        return ()
+    named = brand_named(brand)
+    return named.params(check_client(named, sap_client))
 
 
 async def detect(input: ODataSourceDetectInput) -> ODataSourceDetectionType:
     """Every table the URI offers, checked with the credential the form holds (a reference read
     now)."""
     from provisa.core.secrets_store import resolved_credential
-    from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
     from provisa.odata_source.detect import detect_uri
 
-    auth = auth_of(input)
-    field = None if auth is None else AUTH_CREDENTIAL[auth["type"]]
-    if auth is not None and field is not None:
-        auth = {**auth, field: await resolved_credential(auth[field])}
-    version, found = await detect_uri(await resolved_credential(input.uri), auth)
+    from provisa.odata_source.brands import brand_named, branded_auth
+
+    given = auth_of(input)
+    # A brand's form sends the auth its brand takes (SAP's API key goes in its header).
+    auth = await read_auth(branded_auth(brand_named(input.brand), given) if input.brand else given)
+    params = params_of(input.brand, input.sap_client)
+    version, found = await detect_uri(await resolved_credential(input.uri), auth, params)
     return ODataSourceDetectionType(
         version=version,
         tables=[

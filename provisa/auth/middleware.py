@@ -25,7 +25,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from provisa.audit.context import audit_identity_scope
-from provisa.auth.models import AuthIdentity, AuthProvider, RoleAssignment, verified_email
+from provisa.auth.models import (
+    REGISTERED_SCHEME,
+    AuthIdentity,
+    AuthProvider,
+    RoleAssignment,
+    verified_email,
+)
 from provisa.auth.role_mapping import resolve_assignments, resolve_role
 from provisa.auth.superuser import (
     BREAKGLASS_USERNAME,
@@ -754,7 +760,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         validators = getattr(self._provider, "token_validators", None) or {
             getattr(self._provider, "auth_scheme", "bearer"): self._provider.validate_token
         }
-        return [scheme.capitalize() for scheme in validators]
+        return [REGISTERED_SCHEME[scheme] for scheme in validators]
 
     def _challenging(self, send):
         """RFC 9110 §15.5.2: every 401 from any surface behind this chokepoint (the middleware's

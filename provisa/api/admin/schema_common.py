@@ -722,6 +722,32 @@ def _preset_wikidata_if_needed(input: SourceInput) -> Optional[MutationResult]: 
     return None
 
 
+def _preset_odata_brand_if_needed(input: SourceInput) -> Optional[MutationResult]:  # REQ-1923
+    """The ONE place an OData source whose hints name a brand (SAP) takes it (REQ-2192): the brand
+    kept in its mapping, where the save writes its code from, and the brand's settings checked by
+    name (provisa.odata_source.brands) -- called from inside create_source and update_source, as
+    the Wikidata preset is."""
+    import json as _json
+
+    from provisa.odata_source import brands
+
+    mapping = _json.loads(input.mapping_json or "{}")
+    try:
+        if not brands.apply_preset(
+            input.type, _json.loads(input.federation_hints_json or "{}"), mapping
+        ):
+            return None
+    except brands.BrandRefused as exc:
+        return MutationResult(
+            success=False,
+            message=f"OData source {input.id!r}: {exc}",
+            code="odata.brand_refused",
+            params={"source": input.id, "reason": str(exc)},
+        )
+    input.mapping_json = _json.dumps(mapping)
+    return None
+
+
 async def _upsert_source_with_domains(
     pool, model, input: SourceInput, *, create: bool = False
 ) -> None:

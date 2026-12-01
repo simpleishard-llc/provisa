@@ -779,11 +779,14 @@ def test_a_limit_is_not_sent_unless_every_filter_was():
     )
     cols = (("A", "Edm.Int32"), ("B", "Edm.Int32"))
     only_a = Capability(frozenset({"A"}), True, True)
-    request = plan_request("http://x/svc", "T", cols, None, only_a, ctx)
+    request = plan_request("http://x/svc", "T", cols, None, only_a, ctx, params=())
     assert dict(request.options)["$filter"] == "A eq 1"
     assert "$top" not in dict(request.options) and request.limit is None
     both = Capability(frozenset({"A", "B"}), True, True)
-    assert dict(plan_request("http://x/svc", "T", cols, None, both, ctx).options)["$top"] == "5"
+    assert (
+        dict(plan_request("http://x/svc", "T", cols, None, both, ctx, params=()).options)["$top"]
+        == "5"
+    )
 
 
 # -- OData V2: the same service, its $metadata, literals and response shapes -------------------------
@@ -978,7 +981,7 @@ async def test_detect_ticks_every_capability_the_service_answers(v2, service, se
 
     svc = service_v2 if v2 else service
     svc.page_size = 5  # the service pages itself: a next-page link beyond five rows
-    version, found = await detect_uri(svc.root, None)
+    version, found = await detect_uri(svc.root, None, ())
     assert version == ("2.0" if v2 else "4.0")
     orders = next(t for t in found if t.table == "Orders")
     failed = [(c.capability, c.column, c.reason) for c in orders.checks if not c.passed]
@@ -1012,7 +1015,7 @@ async def test_detect_shows_each_failure_with_the_services_own_error(v2, service
     svc.refused = {"$orderby", count}
     svc.ignored = {"$skip", "$select"}
     svc.ignore_filter = True
-    _, found = await detect_uri(svc.root, None)
+    _, found = await detect_uri(svc.root, None, ())
     orders = next(t for t in found if t.table == "Orders")
     checks = _checks(orders)
     assert checks[("top", None)].passed
@@ -1036,7 +1039,7 @@ async def test_a_filter_the_service_errors_on_is_not_ticked_and_says_why(service
     from provisa.odata_source.detect import detect_uri
 
     service.refused = {"$filter"}
-    _, found = await detect_uri(f"{service.root}/Customers", None)
+    _, found = await detect_uri(f"{service.root}/Customers", None, ())
     (customers,) = found
     reasons = {c.column: c.reason for c in customers.checks if c.capability == "filter"}
     assert reasons == {
