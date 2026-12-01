@@ -307,7 +307,7 @@ def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
         graph,
         "ana",
         "gleif_analyst",
-        "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.entity_edges",
+        "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.gleif_entity_edges",
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
         [(k["B2"], "parent_of", k["A1"]), (k["C3"], "parent_of", k["B2"])]
@@ -375,7 +375,7 @@ def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
         "hub_reader",
         "POST",
         "/data/sql",
-        json.dumps({"sql": "SELECT from_key FROM gleif.entity_edges"}).encode(),
+        json.dumps({"sql": "SELECT from_key FROM gleif.gleif_entity_edges"}).encode(),
         "application/json",
     )
     assert status != 200

@@ -15,9 +15,11 @@ from __future__ import annotations
 from provisa.compiler.ontology_classes import class_table_id, is_class_table_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import (
+    EDGE_TABLE,
     ENTITY_SCHEMA,
     LINK_TABLE,
     build_rows,
+    edge_table,
     hub_table,
     is_entity_table_id,
     link_table,
@@ -91,6 +93,19 @@ def test_each_domains_link_table_is_its_own_domains_table():
     assert link_table("billing").id != crm.id
 
 
+def test_each_domains_link_and_edge_tables_are_served_under_its_domains_name():
+    # Two domains' link and edge tables never share a GraphQL name (REQ-2281).
+    assert link_table("crm").row([])["alias"] == "crm_entity_links"
+    assert link_table("catalog").row([])["alias"] == "catalog_entity_links"
+    assert edge_table("crm").row([])["alias"] == "crm_entity_edges"
+    assert edge_table("gleif").row([])["alias"] == "gleif_entity_edges"
+    # The stored name stays the one the refresh writes.
+    assert link_table("crm").table_name == LINK_TABLE
+    assert edge_table("crm").table_name == EDGE_TABLE
+    # A hub is served under its entity's name.
+    assert hub_table("party", 3).row([])["alias"] is None
+
+
 def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
     hub = hub_table("party", 3)
     values = values_table("party", 3)
@@ -160,18 +175,32 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
 def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to_the_hub():
     # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; a surrogate of another
     # type than text locates its rows by row key and joins no text raw value.
+    # One relationship per table (its most decisive grounded column), so each case is its own
+    # table: 11 is grounded by an attribute only, 12 by a non-text surrogate only, 13 by a text
+    # surrogate only.
+    def only(table_id, column, role, **kw):
+        return {
+            **DECLARED[0],
+            "table_id": table_id,
+            "table_name": f"t{table_id}",
+            "column_name": column,
+            "role": role,
+            **kw,
+        }
+
     declared = [
         *DECLARED,
-        {**DECLARED[0], "column_name": "tier", "role": "attribute", "key_space": "tier"},
-        {**DECLARED[0], "column_name": "id", "role": "surrogate", "data_type": "integer"},
-        {**DECLARED[0], "column_name": "code", "role": "surrogate", "data_type": "varchar"},
+        only(11, "tier", "attribute", key_space="tier"),
+        only(12, "id", "surrogate", data_type="integer"),
+        only(13, "code", "surrogate", data_type="varchar"),
     ]
     _, rels = build_rows(
         ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
     )
-    assert sorted(r["source_column"] for r in rels if r["source_table_id"] == 7) == [
-        "code",
-        "email",
+    assert sorted((r["source_table_id"], r["source_column"]) for r in rels) == [
+        (7, "email"),
+        (9, "email"),
+        (13, "code"),
     ]
 
 
@@ -188,3 +217,17 @@ def test_the_values_table_is_a_table_of_the_entities_domain():
         "reference": "boolean",
         "reason": "varchar",
     }
+
+
+def test_stored_names_table_holds_every_served_table_id():
+    """A served hub's, link table's and edge table's id is below -(2^40); the stored names table
+    (model_names) keeps each table row's id, so its column is 64-bit, as a 32-bit one refused the
+    build's write of a built link table and ended the build's after-answer pass."""
+    from sqlalchemy import BigInteger
+
+    from provisa.core.schema_org import model_names
+    from provisa.entities.served import edge_table_id, hub_table_id, link_table_id
+
+    assert isinstance(model_names.c.table_id.type, BigInteger)
+    ids = [hub_table_id(1), link_table_id("catalog"), edge_table_id("catalog")]
+    assert all(-(2**63) <= i < -(2**31) for i in ids), ids

@@ -256,7 +256,7 @@ def test_each_customer_and_its_gleif_record_are_one_hub_row(party):
     assert set(hub) == {"ALPHABET INC", "GOOGLE LLC"}, hub
     links = _sql(
         party,
-        "SELECT source_ref, raw_value, hub_key, score, match FROM crm.entity_links "
+        "SELECT source_ref, raw_value, hub_key, score, match FROM crm.crm_entity_links "
         "WHERE entity = 'party' ORDER BY source_ref, raw_value",
     )
     alphabet, google = hub["ALPHABET INC"]["hub_key"], hub["GOOGLE LLC"]["hub_key"]
@@ -271,7 +271,7 @@ def test_each_customer_and_its_gleif_record_are_one_hub_row(party):
     ]
     gleif = _sql(
         party,
-        "SELECT raw_value, score FROM ref.entity_links "
+        "SELECT raw_value, score FROM ref.ref_entity_links "
         "WHERE entity = 'party' AND source_ref = 'gleif.lei' ORDER BY raw_value",
     )
     assert [(r["raw_value"], r["score"]) for r in gleif] == [
@@ -303,7 +303,7 @@ def test_the_sub_foreign_key_resolves_through_the_row_its_surrogate_locates(part
     hub = _hub(party)
     edges = _sql(
         party,
-        "SELECT from_key, type, to_key, score, source_ref FROM crm.entity_edges "
+        "SELECT from_key, type, to_key, score, source_ref FROM crm.crm_entity_edges "
         "WHERE origin = 'declared'",
     )
     assert [(e["from_key"], e["type"], e["to_key"]) for e in edges] == [
@@ -319,9 +319,9 @@ def test_google_subsidiary_of_alphabet_is_walked_from_the_gleif_side(party):
         "SELECT p.lei AS parent, p.legal_name AS parent_name, "
         "l.score * e.score * lp.score AS confidence "
         "FROM ref.gleif g "
-        "JOIN ref.entity_links l ON l.source_ref = 'gleif.lei' AND l.raw_value = g.lei "
-        "JOIN crm.entity_edges e ON e.from_key = l.hub_key AND e.type = 'subsidiary_of' "
-        "JOIN ref.entity_links lp ON lp.hub_key = e.to_key AND lp.source_ref = 'gleif.lei' "
+        "JOIN ref.ref_entity_links l ON l.source_ref = 'gleif.lei' AND l.raw_value = g.lei "
+        "JOIN crm.crm_entity_edges e ON e.from_key = l.hub_key AND e.type = 'subsidiary_of' "
+        "JOIN ref.ref_entity_links lp ON lp.hub_key = e.to_key AND lp.source_ref = 'gleif.lei' "
         "JOIN ref.gleif p ON p.lei = lp.raw_value "
         f"WHERE g.lei = '{_GOOGLE_LEI}'",
     )

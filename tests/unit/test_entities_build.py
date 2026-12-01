@@ -14,7 +14,7 @@ survive by their own rule after the canonical sources, a closed entity mints hub
 canonical sources alone and lists the rest as unmatched, the key stays stable across refreshes, a
 retired hub row is never deleted, and exclusions and negative aliases survive every refresh."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import duckdb
 import pytest
 
 from provisa.entities.build import (
+    FOUND_SOURCE,
     MAX_ROUNDS,
     BuildTargets,
     Exclusion,
@@ -85,6 +86,7 @@ def _refresh(
     exclusions=(),
     entity=PARTY,
     domains=None,
+    found=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
     one), then the resolution of every feeding domain's."""
@@ -97,7 +99,7 @@ def _refresh(
                 entity, TARGETS.obs_ref(d), observation_select(entity, listed, d)
             ),
         )
-    resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at)
+    resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
     _run(con, resolution.setup())
     for _ in range(MAX_ROUNDS):
         _run(con, resolution.step())
@@ -565,3 +567,48 @@ def test_a_narrower_entitys_hub_rows_map_to_the_broader_entitys(con):
     assert con.execute(
         "SELECT hub_key, key_space, value FROM \"values_customer\" WHERE role = 'broader'"
     ).fetchall() == [(customer_key, "party", party_key)]
+
+
+# -- found values (REQ-2282) -----------------------------------------------------------------------
+
+
+def _all_links(con, domain):
+    return con.execute(f'SELECT source_ref FROM "links_{domain}"').fetchall()
+
+
+def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
+    # REQ-2282: an approved found value is one more name observation, beside the groundings'.
+    con.execute("UPDATE customers SET name = 'Alphabet Inc.'")
+    _refresh(con, [_g("crm", "customers", "name", "name")], found=[("alphabet", "ALPHABET")])
+    [(key, display, *_)] = _hub(con)
+    assert display == "Alphabet Inc."
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    # It has no source domain, so no domain's link table holds it.
+    assert (FOUND_SOURCE,) not in _all_links(con, "crm")
+
+
+def test_a_found_value_alone_is_a_hub_row_of_its_own(con):
+    _refresh(con, found=[("widget pro", "Widget Pro")])
+    rows = {r[1]: r for r in _hub(con)}
+    assert rows["Widget Pro"][2] == "survivorship:most_complete"
+    found_key = rows["Widget Pro"][0]
+    assert (found_key, None, "widget pro", False, None) in _values(con, "name")
+    assert all(key != found_key for *_, key, _s, _m in _links(con, "crm"))
+
+
+def test_a_found_value_never_observes_a_negative_alias(con):
+    entity = Entity(name="party", negative_aliases=frozenset({"widget pro", "bobxcom"}))
+    _refresh(con, entity=entity, found=[("widget pro", "Widget Pro")])
+    assert _hub(con) == []
+
+
+def test_a_found_value_is_matched_as_the_name_its_alias_stands_for(con):
+    con.execute("UPDATE customers SET name = 'Google LLC'")
+    entity = Entity(name="party", aliases={"alphabet": "google"})
+    _refresh(
+        con,
+        [_g("crm", "customers", "name", "name")],
+        entity=entity,
+        found=[("alphabet", "Alphabet")],
+    )
+    assert len(_hub(con)) == 1

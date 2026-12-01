@@ -61,7 +61,7 @@ def _bash(tmp_path: Path, lines: list[str]) -> subprocess.CompletedProcess:
 
 
 def test_the_overlay_points_the_sandbox_tier_at_openrouter_by_reference(tmp_path):
-    out = tmp_path / "overlay.yml"
+    out = tmp_path / "docker-compose.overlay.yml"
     result = _bash(
         tmp_path,
         [
@@ -70,13 +70,11 @@ def test_the_overlay_points_the_sandbox_tier_at_openrouter_by_reference(tmp_path
             "OVERLAY_DIR=/o HF_CACHE_DIR=/h RUNTIME_DEPS_DIR=/r OVERLAY_EXT=/x/overlay.yml",
             "SANDBOX_PUBLISH=127.0.0.1:18000 API_CONTAINER=compose-provisa-1",
             'REGIONS_NODES_OVERLAY=""',
-            "ssh_node() { :; }",
-            f'scp_node() {{ cp "$1" {out}; }}',
+            "COMMERCIAL_DIR=/no-plugin",
             "SITE=https://cloud.provisa.dev",
             _function("org_base_domain"),
-            _function("stage_runtime_deps"),
-            _function("push_overlay"),
-            "push_overlay",
+            _function("render_overlay"),
+            "render_overlay",
         ],
     )
     assert result.returncode == 0, result.stderr

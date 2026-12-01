@@ -2292,6 +2292,11 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
                 code="schema.tag_param_unknown",
                 params={"tag": model.base_tag_id(), "value": param},
             )
+    elif tag_row["param_policy"] == "optional":
+        # REQ-2282: natural_language's names are entities and glossary terms, not a value list.
+        refused = await _scan_tag_refusal(cast("Connection", conn), model)
+        if refused is not None:
+            return refused
     elif param is not None:
         return MutationResult(
             success=False,
@@ -2307,6 +2312,57 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
             params={"tag": model.tag_id, "objectType": model.object_type},
         )
     await tag_repo.assign(cast("Connection", conn), model)
+    return None
+
+
+async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult | None":
+    """Why a ``natural_language`` assignment may not be made (REQ-2282), or None: each name it
+    narrows its scan to is an entity or a glossary term in service, and the column holds text."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import glossary_terms
+    from provisa.entities import store as entity_store
+    from provisa.entities.text.scope import ScopeRefused, column_type, narrowing, unknown_names
+    from provisa.security.masking import is_text_type
+
+    try:
+        names = narrowing(model.tag_id)
+    except ScopeRefused as exc:
+        return MutationResult(
+            success=False, message=str(exc), code=exc.code, params={"tag": model.tag_id}
+        )
+    known = [e["name"] for e in await entity_store.list_entities(conn)]
+    known.extend(
+        r.name
+        for r in (
+            await conn.execute_core(
+                select(glossary_terms.c.name).where(glossary_terms.c.retired.is_(False))
+            )
+        ).fetchall()
+    )
+    unknown = unknown_names(names, known)
+    if unknown:
+        return MutationResult(
+            success=False,
+            message=(
+                f"{', '.join(unknown)} is no entity or glossary term: natural_language narrows "
+                "its scan to entities and terms by name"
+            ),
+            code="text_scan.unknown_name",
+            params={"tag": model.base_tag_id(), "value": ", ".join(unknown)},
+        )
+    if model.object_type == "column":
+        data_type = await column_type(conn, model.table_id, model.column_name)
+        if data_type is None or not is_text_type(data_type):
+            return MutationResult(
+                success=False,
+                message=(
+                    f"natural_language marks prose; column {model.column_name!r} is "
+                    f"{data_type or 'of no recorded type'}"
+                ),
+                code="text_scan.not_text",
+                params={"tag": model.base_tag_id(), "column": model.column_name},
+            )
     return None
 
 

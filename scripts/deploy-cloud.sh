@@ -37,7 +37,9 @@
 # around its own build command and gives it back (in_slot), and the pushes, the restart and the
 # remote verification run outside it. The demo walk alone once held the slot for 80+ minutes.
 #
-# Every arm that pushes first ensures the observability and demo overlays are installed on the
+# Every arm pushes the code, plugin, dependency set and configs first, then the compose files and
+# overlays, then restarts the stack once (restart: a recreate when any of them changed). Every
+# arm that pushes ensures the observability and demo overlays are installed on the
 # node — the ops reports over the OTLP parquet store (traces, queries, metrics, logs) are empty
 # without a collector, and the demo config's OpenAPI/GraphQL/gRPC sources are unresolvable without
 # the mock backends (REQ-1468). Both are content-compared; already-current is a no-op.
@@ -205,19 +207,33 @@ push_cfg() {
     && echo \"host config=\$(sudo sh -c 'ls $OVERLAY_DIR/config/*.yaml' | wc -l) \$(sudo grep ^federation_engine: $OVERLAY_DIR/config/provisa-install.yaml)\""
 }
 
+# The arm's one restart, after every package, plugin, dependency and config push. A container
+# restart keeps the compose, environment and image it was created from, so a node a step asked to
+# recreate (request_recreate: a compose file, provisa.env or the image changed) is recreated
+# instead, once, and that step's checks run on the recreated stack.
 restart() {
-  # A container restart keeps the image it was created from, so a node whose image push_deps just
-  # rebuilt is recreated instead -- the same `systemctl restart provisa` push_app recreates with.
-  if [ "$DEPS_RECREATE" = "$NODE" ]; then
-    DEPS_RECREATE=""
-    echo "== recreating the stack on $NODE's rebuilt image"
+  if [ -n "$RECREATE" ]; then
+    [ "$RECREATE" = "$NODE" ] \
+      || { echo "restart on $NODE: the recreate was asked for $RECREATE" >&2; exit 1; }
+    local checks="$RECREATE_CHECKS" check
+    RECREATE="" RECREATE_CHECKS="" COLLECTOR_RESTART=""
+    echo "== recreating the stack on $NODE"
     ssh_node "sudo systemctl restart provisa"
+    for check in $checks; do "$check"; done
     return
   fi
   local containers
   containers="$(node_containers)"
+  # The collector's own config changed (push_obs_config): restarted with the app, not before it.
+  [ -z "$COLLECTOR_RESTART" ] || containers="$containers $COLLECTOR_CONTAINER"
+  COLLECTOR_RESTART=""
   echo "== restarting"
   ssh_node "sudo docker restart $containers"
+}
+
+# The ui arm restarts nothing unless a step asked for a recreate (its overlay changed).
+recreate_if_requested() {
+  [ -z "$RECREATE" ] || restart
 }
 
 # The release's Python dependency set. push_api ships the source tree onto the node's image and
@@ -234,7 +250,6 @@ DEPS_BUILD_LOG=/tmp/provisa-deps-build.log
 # and the GCE startup-script runs it on every instance start: a rebuilt image is saved over its
 # tarball, or the node's next wake would bring back the image without the set.
 IMAGE_TARBALL=/root/.provisa/images/provisa-local.tar.gz
-DEPS_RECREATE=""
 
 build_deps() {
   echo "== staging the release's python dependency set"
@@ -244,8 +259,8 @@ build_deps() {
 }
 
 # Installs the set into the image $API_CONTAINER runs on $NODE when the image's record differs, then
-# proves it (verify_deps). Before the restart, so a node that cannot import the pushed code is
-# refused while its running containers are still up.
+# proves it (verify_deps). Before any compose change and the restart, so a node that cannot import
+# the pushed code is refused while its running containers are still up.
 push_deps() {
   local image have action
   image="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER" | tr -d '\r')"
@@ -271,7 +286,7 @@ push_deps() {
     ssh_node "sudo test -f $IMAGE_TARBALL" \
       || { echo "dependencies on $NODE: no $IMAGE_TARBALL to save the rebuilt image over" >&2; exit 1; }
     ssh_node "sudo sh -c 'docker save $image | gzip > $IMAGE_TARBALL.new && mv $IMAGE_TARBALL.new $IMAGE_TARBALL'"
-    DEPS_RECREATE="$NODE"
+    request_recreate
   else
     echo "== dependencies on $NODE: current"
   fi
@@ -308,8 +323,8 @@ verify_deps() {
 # collector and points the app at it. The observability config tree it mounts
 # (./observability/*.yaml) already ships to ${PROVISA_HOME}/compose/observability.
 #
-# Adding a compose file needs a stack recreate, which reverts hot-pushed code, so this runs BEFORE
-# the pushes in every arm that pushes. Already-installed is the no-op path: no recreate, no loss.
+# Adding a compose file needs a stack recreate, which the arm's one restart does after the pushes.
+# Already-installed is the no-op path: no recreate.
 # What makes a push durable. The three push targets used to be written into the CONTAINER
 # filesystem, and the container is not durable: provisa.service runs `provisa stop` on shutdown,
 # which is `docker compose down` — it REMOVES the containers (scripts/provisa, cmd_stop) — and the
@@ -322,7 +337,8 @@ verify_deps() {
 # enumerates ${PROVISA_HOME}/extensions/*/docker-compose.*.yml into COMPOSE_FILES
 # (scripts/provisa:141-146), and compose unions `volumes` across files, so the mounts land on the
 # services the generated control-plane base already declares without editing that generated file.
-# Adding a compose file recreates the stack, so this runs BEFORE the pushes like the other overlays.
+# The host tree is seeded from the image (seed_overlay) BEFORE the pushes, which land in it; the
+# overlay file is installed (push_overlay) after them, and the arm's one restart recreates the stack.
 # OVERLAY_DIR and OVERLAY_EXT are in scripts/cloud-node-lib.sh: a release install removes the overlay.
 # The hub cache of the embedding models the app and the sandbox tier load (a demo's own, REQ-2006).
 HF_CACHE_DIR="/root/.provisa/hf-cache"
@@ -348,9 +364,34 @@ stage_runtime_deps() {
          \$IMG python -m provisa.runtime_deps.stage_pgwire_bundles"
 }
 
-push_overlay() {
-  local ORG_BASE
+# The private plugin (provisa_commercial) of a checkout that carries it, as push_plugins finds it.
+COMMERCIAL_DIR="$REPO/.claude/commercial"
+
+# The plugin's tree onto the host disk beside provisa/, which render_overlay mounts at
+# /app/provisa_commercial wherever push_plugins used to copy it: copied into a container, it was
+# gone at the next recreate, and the arm's one restart recreates whenever a compose changed.
+push_plugin_tree() {
+  if [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ]; then
+    echo "== no private plugins in this checkout; the node deploys without them"
+    return 0
+  fi
+  tar czf "$STAGE/commercial.tgz" -C "$COMMERCIAL_DIR" \
+    --exclude='__pycache__' --exclude='*.pyc' provisa_commercial
+  echo "== pushing provisa_commercial ($(du -h "$STAGE/commercial.tgz" | cut -f1))"
+  scp_node "$STAGE/commercial.tgz" /tmp/provisa-commercial-deploy.tgz
+  # Extracted over the host tree, as push_api's is: the running container mounts it.
+  ssh_node "sudo mkdir -p $OVERLAY_DIR && sudo tar xzf /tmp/provisa-commercial-deploy.tgz -C $OVERLAY_DIR \
+    && echo \"host provisa_commercial=\$(sudo ls $OVERLAY_DIR/provisa_commercial | wc -l)\""
+}
+
+# Writes the overlay this node is to run to $STAGE/docker-compose.overlay.yml.
+render_overlay() {
+  local ORG_BASE PLUGIN_MOUNT=""
   ORG_BASE="$(org_base_domain)" || exit 1
+  # The services push_plugins reached (node_containers' API, UI and sandbox tier), only for a
+  # checkout that carries the plugin: push_plugin_tree puts it on the host first.
+  [ ! -f "$COMMERCIAL_DIR/deploy-plugin.sh" ] || PLUGIN_MOUNT="
+      - ${OVERLAY_DIR}/provisa_commercial:/app/provisa_commercial"
   cat > "$STAGE/docker-compose.overlay.yml" <<YAML
 # Installed by scripts/deploy-cloud.sh — the deployed app tree, on the host disk, so that a
 # container recreate (every idle-stop on this node) does not revert it.
@@ -364,7 +405,7 @@ services:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
       - ${OVERLAY_DIR}/buenavista:/app/buenavista
-      - ${OVERLAY_DIR}/config:/app/config
+      - ${OVERLAY_DIR}/config:/app/config${PLUGIN_MOUNT}
       # A huggingface embedding model is fetched into the hub cache at its first use; on the host,
       # a recreate does not fetch it again.
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
@@ -376,7 +417,7 @@ services:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
       - ${OVERLAY_DIR}/buenavista:/app/buenavista
-      - ${OVERLAY_DIR}/config:/app/config
+      - ${OVERLAY_DIR}/config:/app/config${PLUGIN_MOUNT}
   # REQ-2006: the sandbox tier runs the same app; without the tree it ran the image's own code
   # beside an API on the deployed one.
   provisa-sandbox:
@@ -384,7 +425,7 @@ services:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
       - ${OVERLAY_DIR}/buenavista:/app/buenavista
-      - ${OVERLAY_DIR}/config:/app/config
+      - ${OVERLAY_DIR}/config:/app/config${PLUGIN_MOUNT}
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps
     # Where the tier is published (first-launch.sh's PROVISA_SANDBOX_PUBLISH): on a sandbox VM its
@@ -426,14 +467,24 @@ services:
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps
 ${REGIONS_NODES_OVERLAY}
 YAML
+}
+
+# Whether the node's installed overlay is the one render_overlay wrote.
+overlay_current() {
   local want have
   want="$(shasum -a 256 "$STAGE/docker-compose.overlay.yml" | cut -d' ' -f1)"
-  # A node that has never had the overlay is the case this function installs, so shasum's failure
+  # A node that has never had the overlay is the case push_overlay installs, so shasum's failure
   # on a missing file is a probe result, not an abort — the same rule push_obs follows.
   have="$(ssh_node "sudo shasum -a 256 $OVERLAY_EXT 2>/dev/null" | tr -d '\r' | cut -d' ' -f1)" || have=""
-  if [ "$want" = "$have" ]; then
+  [ "$want" = "$have" ]
+}
+
+# Before the pushes, which land in the host tree: a node whose overlay is to change has its tree
+# seeded from the image first.
+seed_overlay() {
+  render_overlay
+  if overlay_current; then
     echo "== host overlay: up to date"
-    stage_runtime_deps
     return
   fi
   # Seeded from the IMAGE, through a created (never started) container of it. A bind mount hides
@@ -452,15 +503,26 @@ YAML
            && sudo docker cp \$SEED:/app/\$d $OVERLAY_DIR/\$d \
            && echo \"seeded \$d=\$(sudo ls $OVERLAY_DIR/\$d | wc -l)\"; \
        done"
+}
+
+# After the pushes: the connector bundles staged against the deployed tree, then the overlay
+# installed when it differs, and the stack recreated from it at the arm's one restart.
+push_overlay() {
+  render_overlay
   stage_runtime_deps
+  if overlay_current; then
+    return
+  fi
   echo "== host overlay: installing overlay"
   scp_node "$STAGE/docker-compose.overlay.yml" /tmp/docker-compose.overlay.yml
   ssh_node "sudo mkdir -p $(dirname $OVERLAY_EXT) \
     && sudo cp /tmp/docker-compose.overlay.yml $OVERLAY_EXT"
-  echo "== host overlay: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
-  # The mount is the whole point of the function, so prove it took rather than assume it: the file
-  # is written on the host and read inside the container.
+  request_recreate check_overlay_mount
+}
+
+# The mount is the whole point of the overlay, so prove it took rather than assume it: the file is
+# written on the host and read inside the recreated container.
+check_overlay_mount() {
   ssh_node "sudo touch $OVERLAY_DIR/provisa/.overlay-probe \
     && sudo docker exec $API_CONTAINER test -f /app/provisa/.overlay-probe \
     && sudo rm -f $OVERLAY_DIR/provisa/.overlay-probe" \
@@ -487,10 +549,13 @@ push_obs() {
   scp_node "$REPO/docker-compose.observability.yml" /tmp/docker-compose.observability.yml
   ssh_node "sudo mkdir -p $(dirname $OBS_EXT) \
     && sudo cp /tmp/docker-compose.observability.yml $OBS_EXT"
-  # systemctl, not `docker restart`: the collector container does not exist yet, and the app's
+  # A recreate, not `docker restart`: the collector container does not exist yet, and the app's
   # OTEL_EXPORTER_OTLP_ENDPOINT is set from the resolved compose set at `provisa start`.
-  echo "== observability: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
+  echo "== observability: installed; the stack is recreated at the restart"
+  request_recreate check_otlp_endpoint
+}
+
+check_otlp_endpoint() {
   local otlp
   # printenv exits 1 for an unset variable: that, a failed ssh and an empty value are the same refusal.
   if ! otlp="$(ssh_node "sudo docker exec $API_CONTAINER printenv OTEL_EXPORTER_OTLP_ENDPOINT")" \
@@ -508,6 +573,8 @@ push_obs() {
 # for rows no view reads — while the queries report the filter exists to serve stayed empty. Config
 # is bind-mounted, so a container restart is enough; no stack recreate, no loss of hot-pushed code.
 OBS_CONF_DIR="/root/.provisa/compose/observability"
+COLLECTOR_CONTAINER="compose-otel-collector-1"
+COLLECTOR_RESTART=""
 
 push_obs_config() {
   local changed=0 name want have
@@ -525,7 +592,8 @@ push_obs_config() {
     echo "== collector config: up to date"
     return
   fi
-  ssh_node "sudo docker restart compose-otel-collector-1"
+  # Restarted by the arm's one restart (a recreate starts it on this config too).
+  COLLECTOR_RESTART=1
 }
 
 # The sandbox tier's demo-stores sync (scripts/demo_stores_sync.sh) and its systemd units
@@ -625,7 +693,7 @@ preflight_sandbox_ai() {
   echo "   OPENROUTER_API_KEY=<set>"
 }
 
-# Same ordering rule as the extensions: it recreates the stack, so it runs BEFORE the pushes.
+# Same rule as the extensions: the stack is recreated from it at the arm's one restart.
 APP_YML="/root/.provisa/compose/docker-compose.app.yml"
 
 push_app() {
@@ -642,8 +710,8 @@ push_app() {
   echo "== app overlay: updating"
   scp_node "$REPO/docker-compose.app.yml" /tmp/docker-compose.app.yml
   ssh_node "sudo cp $APP_YML $APP_YML.bak-\$(date +%s) && sudo cp /tmp/docker-compose.app.yml $APP_YML"
-  echo "== app overlay: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
+  echo "== app overlay: updated; the stack is recreated at the restart"
+  request_recreate
 }
 
 # The node's generated control-plane base, the same gap push_app closes for the app overlay.
@@ -711,6 +779,51 @@ push_unit_restart() {
   echo "== provisa.service restart policy: installed ($NODE)"
 }
 
+# The control-plane compose the arm's restart will create the API container from, for
+# preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
+# (the reset arm installs none).
+COMMERCE_COMPOSE=""
+stage_commerce_compose() {
+  COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
+  case "$1" in
+    rendered) render_control_plane_compose "$COMMERCE_COMPOSE" ;;
+    installed) ssh_node "sudo cat $CP_YML" | tr -d '\r' > "$COMMERCE_COMPOSE" ;;
+    *) echo "stage_commerce_compose: rendered or installed, not '$1'" >&2; exit 1 ;;
+  esac
+  grep -q '^  provisa:$' "$COMMERCE_COMPOSE" \
+    || { echo "the control-plane compose for $NODE has no provisa service" >&2; exit 1; }
+}
+
+# preflight_commerce's environment (cloud-node-lib.sh): the STRIPE_ settings the provisa service
+# of $COMMERCE_COMPOSE will hand the recreated container, resolved against the node's provisa.env
+# and store-credentials.env as `provisa start` interpolates them, after push_commerce_env has
+# written them there. Names only leave the node: a set value is printed as <set>, STRIPE_MODE (a
+# mode, not a secret) as itself.
+commerce_env() {
+  [ -n "$COMMERCE_COMPOSE" ] || { echo "commerce_env: no compose staged (stage_commerce_compose)" >&2; exit 1; }
+  local keys mode key template var default
+  keys="$(ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
+    | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p')"
+  mode="$(ssh_node "sudo sed -n 's/^STRIPE_MODE=//p' $ENV_FILE" | tr -d '\r' | tail -1)"
+  # KEY<tab>template for each STRIPE_ entry of the provisa service's environment.
+  awk '/^  [A-Za-z0-9_-]+:/ { svc = $1 } /^    [A-Za-z_]+:/ { block = $1 }
+       svc == "provisa:" && block == "environment:" && match($0, /^      STRIPE_[A-Z_]+: /) {
+         key = substr($0, 7, RLENGTH - 8); value = substr($0, RLENGTH + 1)
+         gsub(/^"|"$/, "", value); print key "\t" value }' "$COMMERCE_COMPOSE" \
+  | while IFS=$'\t' read -r key template; do
+      if [[ "$template" =~ ^\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-([^}]*))?\}$ ]]; then
+        var="${BASH_REMATCH[1]}" default="${BASH_REMATCH[3]}"
+        if grep -qx "$var" <<<"$keys"; then
+          if [ "$var" = STRIPE_MODE ]; then echo "$key=$mode"; else echo "$key=<set>"; fi
+        elif [ -n "$default" ]; then
+          echo "$key=$default"
+        fi
+      elif [ -n "$template" ]; then
+        echo "$key=$template"
+      fi
+    done
+}
+
 # The variables a compose file requires (${NAME:?...}) that $2 did not already require and that
 # the node's environment ($3: one name per line, each set to a non-empty value) does not set.
 # What the installed file requires is already satisfied however the launcher satisfies it (the
@@ -753,8 +866,8 @@ push_cp_compose() {
     | sed -n 's/^\([-+]\)\([^-+]\)/   \1\2/p' || true
   scp_node "$STAGE/compose-control-plane.yml" /tmp/compose-control-plane.yml
   ssh_node "sudo cp $CP_YML $CP_YML.bak-\$(date +%s) && sudo cp /tmp/compose-control-plane.yml $CP_YML"
-  echo "== control-plane compose: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
+  echo "== control-plane compose: updated; the stack is recreated at the restart"
+  request_recreate
 }
 
 # The compose files this script pushes come from the build, while the launcher that interpolates
@@ -830,8 +943,8 @@ push_mail_env() {
   fi
 
   [ -n "$changed" ] || return 0
-  echo "== mail env: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
+  echo "== mail env: set; the stack is recreated at the restart"
+  request_recreate
 }
 
 # REQ-1468: the demo overlay, which is what makes the demo sources part of the deployment rather
@@ -844,7 +957,7 @@ push_mail_env() {
 # The overlay is generated, not shipped: write_demo_overlay() in packaging/linux/first-launch.sh
 # holds the only copy, so the expected content is extracted from that heredoc rather than
 # duplicated here — two copies would drift and the installed node would be right by accident.
-# Recreates the stack when it changes, so it runs BEFORE the pushes, like the other overlays.
+# The stack is recreated from it at the arm's one restart, like the other overlays.
 DEMO_EXT="/root/.provisa/extensions/demo/docker-compose.demo.yml"
 
 push_demo() {
@@ -871,10 +984,14 @@ push_demo() {
   for svc in petstore-mock graphql-demo grpc-demo; do
     ssh_node "sudo docker rm -f $svc >/dev/null 2>&1 || true"
   done
-  echo "== demo overlay: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
-  # The mocks are what the demo config's sources resolve to, so their absence is a broken deploy,
-  # not a cosmetic gap. Compose names them <project>-<service>-1; match on the service name.
+  echo "== demo overlay: installed; the stack is recreated at the restart"
+  request_recreate check_demo_mocks
+}
+
+# The mocks are what the demo config's sources resolve to, so their absence is a broken deploy,
+# not a cosmetic gap. Compose names them <project>-<service>-1; match on the service name.
+check_demo_mocks() {
+  local svc
   for svc in petstore-mock graphql-demo grpc-demo; do
     [ -n "$(ssh_node "sudo docker ps --filter name=$svc --format '{{.Names}} {{.Status}}'")" ] \
       || { echo "demo overlay installed but $svc is not running" >&2; exit 1; }
@@ -894,8 +1011,9 @@ SANDBOX_PUBLISH="127.0.0.1:18000"
 # while every deploy pushes the configs that name what it sets: a config naming a variable the
 # node's compose did not (PROVISA_DEMO_LEDGER_ADDRESS) crash-looped the regions tier at startup.
 # Rendered by first-launch.sh's own function, as push_demo extracts its overlay, so the two cannot
-# drift. Recreates the stack when it changes, so it runs BEFORE the pushes, like the overlays. The
-# coordinator's is push_cp_compose's: the UI server reads what it holds (PROVISA_SANDBOX_REGIONS_*).
+# drift. The stack is recreated from it at the arm's one restart, after the pushes: recreated on
+# the code from before it, the VM's new compose started a module that code did not have
+# (2026-12-01). The coordinator's is push_cp_compose's: the UI server reads what it holds (PROVISA_SANDBOX_REGIONS_*).
 CONTROL_PLANE_YML="/root/.provisa/compose-control-plane.yml"
 
 push_compose() {
@@ -920,8 +1038,8 @@ push_compose() {
   echo "== compose: updating"
   scp_node "$STAGE/compose-control-plane.yml" /tmp/compose-control-plane.yml
   ssh_node "sudo cp $CONTROL_PLANE_YML $CONTROL_PLANE_YML.bak-\$(date +%s) && sudo cp /tmp/compose-control-plane.yml $CONTROL_PLANE_YML"
-  echo "== compose: recreating stack"
-  ssh_node "sudo systemctl restart provisa"
+  echo "== compose: updated; the stack is recreated at the restart"
+  request_recreate
 }
 
 # The sandbox tier's containers on its VM: the tier and, where they run, the regions tier's nodes.
@@ -1101,10 +1219,15 @@ deploy_sandbox_vm() {
       - ${OVERLAY_DIR}/config:/app/config
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps"
-  push_unit_restart; push_demo_stores; push_demo_stores_env; push_compose; push_overlay
+  # Every package, plugin, dependency and config push first, then the compose and overlay
+  # changes, then the one restart: recreated before its code, the VM's new compose started a
+  # module the old tree did not have and the tier restart-looped (2026-12-01).
+  seed_overlay
   # What this deploy built: the api arm has no configs, the cfg arm no package.
-  [ -f "$STAGE/api.tgz" ] && { push_api; push_plugins; push_deps; }
+  [ -f "$STAGE/api.tgz" ] && { push_api; push_deps; }
   [ -f "$STAGE/cfg.tgz" ] && push_cfg
+  push_plugin_tree
+  push_unit_restart; push_demo_stores; push_demo_stores_env; push_compose; push_overlay
   # New code against the tier's old tables fails (no migrations): whenever the package is pushed,
   # or asked for alone (sandbox-reset), the tier starts from no orgs of its own but the templates
   # built under the pushed code's table shapes.
@@ -1127,16 +1250,16 @@ esac
 # shellcheck disable=SC2119  # push_engine_env without a tag pins the checkout's own release
 case "$TARGET" in
   ui)
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; push_overlay; build_ui; push_ui; verify; verify_org_base ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; recreate_if_requested; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_api; build_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_api; push_plugins; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_cfg; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1144,11 +1267,11 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; deploy_sandbox_vm ;;
   reset)
     # No build: 'ui' deliberately has no reset arm because it never restarts.
-    preflight_engine; push_commerce_env; push_engine_env; preflight_commerce; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
+    preflight_engine; push_commerce_env; stage_commerce_compose installed; preflight_commerce; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; push_engine_env; build_ui; build_api; build_deps; build_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; preflight_commerce; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_ui; push_api; push_plugins; push_cfg; push_deps; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

@@ -961,6 +961,14 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             seconds=settings_registry.value("materialized_views.default_ttl"),
             refresh=refresh_all,
         )
+        # REQ-2282: the text scanner's cycle, on the same cadence.
+        from provisa.api._entity_text import register_scan_job
+
+        register_scan_job(
+            scheduler,
+            wiring=wired_for(),
+            seconds=settings_registry.value("materialized_views.default_ttl"),
+        )
         # A node recorded here already has its poll job registered (or is a push node, not this
         # mechanism's job) — wire_new_poll_jobs skips anything in this set, mirroring
         # wire_push_listeners' own state.push_listener_disconnects idempotency.

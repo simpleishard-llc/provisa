@@ -35,6 +35,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.compiler.naming import library_table_alias
 from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
@@ -138,6 +139,11 @@ class ServedTable:
     columns: tuple[tuple[str, str], ...]
     key: str | None
     description: str
+    #: The model name it is served under: none for a hub or values table, served as its entity's
+    #: name (and ``<name>__values``), which no other table of the Entities domain shares; a link or
+    #: edge table is named for its domain
+    #: (REQ-2281: each domain's link and edge tables are served under its domain's name).
+    alias: str | None
 
     def row(self, role_ids: list[str]) -> dict[str, Any]:
         """The table in the shape a registered table's row takes (``fetch_tables``). Each column
@@ -149,7 +155,7 @@ class ServedTable:
             "domain_id": self.domain_id,
             "schema_name": self.schema_name,
             "table_name": self.table_name,
-            "alias": None,
+            "alias": self.alias,
             "description": self.description,
             "unique_constraints": [],
             "l1_cluster": None,
@@ -206,6 +212,7 @@ def hub_table(entity_name: str, term_id: int) -> ServedTable:
         columns=HUB_COLUMNS,
         key="hub_key",
         description=f"The {entity_name} hub: one row per resolved {entity_name} (REQ-2281)",
+        alias=None,
     )
 
 
@@ -221,6 +228,7 @@ def values_table(entity_name: str, term_id: int) -> ServedTable:
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
             "each attribute's survivor and the broader entities' hub rows (REQ-2281)"
         ),
+        alias=None,
     )
 
 
@@ -230,6 +238,7 @@ def link_table(domain_id: str) -> ServedTable:
         domain_id=domain_id,
         schema_name=domain_id,
         table_name=LINK_TABLE,
+        alias=library_table_alias(LINK_TABLE, domain_id),
         columns=LINK_COLUMNS,
         key=None,
         description=(
@@ -247,6 +256,7 @@ def edge_table(domain_id: str) -> ServedTable:
         domain_id=domain_id,
         schema_name=domain_id,
         table_name=EDGE_TABLE,
+        alias=library_table_alias(EDGE_TABLE, domain_id),
         columns=EDGE_COLUMNS,
         key=None,
         description=(

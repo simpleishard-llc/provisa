@@ -263,7 +263,7 @@ def _link_rows(boot, domain: str) -> list[dict]:
         boot,
         "steward",
         "org_admin",
-        f"SELECT source_table, raw_value, hub_key, score FROM {domain}.entity_links "
+        f"SELECT source_table, raw_value, hub_key, score FROM {domain}.{domain}_entity_links "
         "WHERE entity = 'party' ORDER BY raw_value",
     )
 
@@ -316,9 +316,10 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
         "joiner",
         "SELECT c.id AS customer, a.id AS account "
         "FROM crm.customers c "
-        "JOIN crm.entity_links lc ON lc.raw_value = c.email AND lc.source_ref = 'customers.email' "
+        "JOIN crm.crm_entity_links lc ON lc.raw_value = c.email "
+        "AND lc.source_ref = 'customers.email' "
         "JOIN entities.party h ON h.hub_key = lc.hub_key "
-        "JOIN billing.entity_links lb ON lb.hub_key = h.hub_key "
+        "JOIN billing.billing_entity_links lb ON lb.hub_key = h.hub_key "
         "AND lb.source_ref = 'accounts.email' "
         "JOIN billing.accounts a ON a.email = lb.raw_value",
     )
@@ -362,7 +363,7 @@ def _links_as(boot, user: str, role: str, domain: str) -> list[tuple[str, str]]:
         boot,
         user,
         role,
-        f"SELECT source_ref, raw_value FROM {domain}.entity_links "
+        f"SELECT source_ref, raw_value FROM {domain}.{domain}_entity_links "
         "WHERE entity = 'party' AND score = 1 ORDER BY source_ref",
     )
     return [(r["source_ref"], r["raw_value"]) for r in rows]

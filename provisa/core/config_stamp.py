@@ -113,6 +113,9 @@ TENANT_TABLES: dict[str, str] = {
     "entity_column_rules": MODEL,
     "entity_groundings": MODEL,
     "entity_exclusions": MODEL,
+    # REQ-2282: the build reads which tables and columns found text mentions name (each role's
+    # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
+    "entity_text_edges": MODEL,
     "entity_edge_types": MODEL,
     "entity_edge_declarations": MODEL,
     "entity_edge_exclusions": MODEL,
@@ -127,6 +130,17 @@ PLATFORM_TABLES: dict[str, str] = {"deployment_settings": SETTINGS}
 # REQ-2219); its status is read from the store by the admin surfaces, the catalog exports and the
 # meta view.
 NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
+    # REQ-2282: the build reads a found edge's target alone (its kind and key).
+    "entity_text_edges": (
+        "score",
+        "mentions",
+        "origin",
+        "reason",
+        "decided_by",
+        "decided_at",
+        "updated_at",
+        "entity",
+    ),
     "data_products": (
         "status",
         "status_reason",

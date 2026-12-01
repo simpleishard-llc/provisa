@@ -10,7 +10,7 @@ SELECT streamed into the store broker's write -- and rebuilds a domain's links o
 sources' change signal moved (incrementally, from change signals). The sources are the
 groundings of the entity's term, each with a role (amended 2026-12-01)."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
@@ -145,6 +145,21 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     assert status.state == "built"
     assert status.refreshed_at == "2026-11-30 10:00:00"
     assert status.domains == ("billing", "crm")
+
+
+def test_a_plans_found_values_are_resolved_into_the_hub(con):
+    # REQ-2282: an approved found value is a name observation of the refresh, of no domain.
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    plan = EntityPlan(3, PARTY, [CRM, BILLING], [], found=(("widget pro", "Widget Pro"),))
+    _run(plan, store, ScanBook(), Signals())
+    hub = con.execute(
+        f"SELECT display_name FROM {store.ref(hub_table('party', 3))} ORDER BY display_name"
+    ).fetchall()
+    assert hub == [("Widget Pro",), (None,)]
+    for domain in ("crm", "billing"):
+        raw = con.execute(f"SELECT raw_value FROM {store.ref(link_table(domain))}").fetchall()
+        assert ("Widget Pro",) not in raw
 
 
 def test_a_second_refresh_is_not_newly_built(con):

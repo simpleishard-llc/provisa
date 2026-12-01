@@ -68,7 +68,7 @@ async def test_a_refresh_lock_is_released_when_its_holder_is_cancelled():
     entered = asyncio.Event()
 
     async def holder() -> None:
-        async with _entity_tables._held(key):
+        async with _entity_tables.held(_entity_tables._LOCKS, key):
             entered.set()
             await asyncio.sleep(3600)
 
@@ -77,5 +77,5 @@ async def test_a_refresh_lock_is_released_when_its_holder_is_cancelled():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    async with _entity_tables._held(key):
+    async with _entity_tables.held(_entity_tables._LOCKS, key):
         pass

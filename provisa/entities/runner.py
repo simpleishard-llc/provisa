@@ -76,12 +76,12 @@ Signals = Callable[[str, "list[GroundedColumn] | list[DeclaredEdges]"], Awaitabl
 
 def obs_table(domain_id: str) -> ServedTable:
     """Domain ``domain_id``'s observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, OBS_TABLE, (), None, "")
+    return ServedTable(0, domain_id, domain_id, OBS_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
     """Domain ``domain_id``'s edge observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "")
+    return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "", None)
 
 
 def _quote(*parts: str) -> str:
@@ -403,6 +403,7 @@ async def refresh_plan(
             targets_of(store, {name: plan.term_id}),
             feeding,
             now=now,
+            found=plan.found,
         )
         await _resolve(resolution, store)
     except Exception as exc:

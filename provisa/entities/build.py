@@ -19,7 +19,9 @@ distinct combination of a table's grounded columns, keyed by those values hashed
 OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
 per grounded value of each source row, with its role, key space and normalized value. A domain's
 observations of an entity are rebuilt from its sources when a change signal says they changed;
-they read the sources only, so the serving engine runs them wherever the store is.
+they read the sources only, so the serving engine runs them wherever the store is. REQ-2282: each
+approved value the statistical model found in scanned text is one more name observation, of no
+domain (:func:`found_observations`).
 
 RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
 identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
@@ -376,6 +378,33 @@ def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[s
     return out
 
 
+#: REQ-2282: the ``source_ref`` of a found value's observation: the statistical model found it in
+#: scanned text, so no source table or column holds it.
+FOUND_SOURCE = "text:found"
+
+
+def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[str]:
+    """REQ-2282: each approved value the statistical model found (normalized by the entity's
+    rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
+    it resolves into the hub row whose name it shares, or is a hub row of its own. An alias is
+    matched as the name it stands for, and a negative alias is never observed. It has no source
+    domain, so it is written to no domain's link table."""
+    out: list[str] = []
+    for norm, display in sorted(found):
+        if norm in entity.negative_aliases:
+            continue
+        value = _lit(entity.aliases.get(norm, norm))
+        out.append(
+            f"SELECT {_lit(entity.name)} AS entity, "
+            f"{_key(entity.name + '|' + FOUND_SOURCE, value)} AS row_key, "
+            f"{_lit(FOUND_SOURCE)} AS source_ref, CAST(NULL AS TEXT) AS source_table, "
+            "CAST(NULL AS TEXT) AS source_column, 'name' AS role, CAST(NULL AS TEXT) AS key_space, "
+            f"{_lit(display)} AS raw_value, {value} AS norm_value, "
+            "CAST(NULL AS TIMESTAMP) AS seen_at, CAST(NULL AS TEXT) AS domain_id"
+        )
+    return out
+
+
 class Resolution:
     """The store statements resolving ``entity``'s observations in the observation tables of
     ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
@@ -390,6 +419,7 @@ class Resolution:
         domains: Iterable[str],
         *,
         now: str,
+        found: Iterable[tuple[str, str]] = (),
     ) -> None:
         self.entity = entity
         self.groundings = groundings
@@ -397,6 +427,7 @@ class Resolution:
         self.targets = targets
         self.domains = sorted(set(domains))
         self.now = now
+        self.found = sorted(set(found))
         self._attributes = attribute_rules(groundings, entity.name)
 
     def _st(self, part: str) -> str:
@@ -408,12 +439,14 @@ class Resolution:
     def setup(self) -> list[str]:
         name = _lit(self.entity.name)
         out = [f"DROP TABLE IF EXISTS {ref}" for ref in self.stages()]
-        if self.domains:
-            obs = " UNION ALL ".join(
-                f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
-                f"FROM {self.targets.obs_ref(d)} WHERE entity = {name}"
-                for d in self.domains
-            )
+        selects = [
+            f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
+            f"FROM {self.targets.obs_ref(d)} WHERE entity = {name}"
+            for d in self.domains
+        ]
+        selects.extend(found_observations(self.entity, self.found))
+        if selects:
+            obs = " UNION ALL ".join(selects)
         else:
             obs = (
                 "SELECT "

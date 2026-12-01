@@ -107,10 +107,13 @@ class _Node:
                 f'CP_HOME="{self.home}"',
                 'CP_YML="$CP_HOME/compose-control-plane.yml"',
                 'STORE_CREDENTIALS="$CP_HOME/store-credentials.env"',
+                'RECREATE="" RECREATE_CHECKS=""',
+                _function("request_recreate"),
                 _function("render_control_plane_compose"),
                 _function("missing_compose_vars"),
                 _function("push_cp_compose"),
                 "push_cp_compose",
+                'echo "RECREATE=$RECREATE"',
             ]
         )
         return subprocess.run(
@@ -186,7 +189,9 @@ def test_a_stale_node_gets_the_shipped_compose_and_the_stack_is_recreated(tmp_pa
     # The node's previous file is kept beside it.
     (backup,) = node.home.glob("compose-control-plane.yml.bak-*")
     assert backup.read_text() == stale
-    assert node.restarts.read_text() == "restart provisa\n"
+    # Recreated once, by the arm's restart after every push: never here, before the code.
+    assert not node.restarts.exists()
+    assert "RECREATE=test-node" in result.stdout
     # What changed is printed, so the deploy log says what the refresh did.
     assert "PROVISA_SANDBOX_REGIONS_DEMOS" in result.stdout
 

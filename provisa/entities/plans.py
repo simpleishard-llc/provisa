@@ -25,6 +25,7 @@ from provisa.entities import store
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.graph import EdgeEnd, EdgeExclusion, EdgeSource, EdgeType
 from provisa.entities.model import Entity
+from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -65,6 +66,9 @@ class EntityPlan:
     exclusions: list[Exclusion]
     #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
     broader: tuple[str, ...] = field(default=())
+    #: REQ-2282: the approved values the statistical model found, (normalized, display), each
+    #: resolved as one more name observation (``build.found_observations``).
+    found: tuple[tuple[str, str], ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
@@ -137,6 +141,7 @@ async def load_plans(
                 grounded,
                 exclusions,
                 broader,
+                tuple(await approved_values(conn, name)),
             )
         )
     return plans

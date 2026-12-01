@@ -193,6 +193,13 @@
     text: The glossary and the tag graph are data. Terms, their physical references and relationships,
       and every tag assignment can be queried like any other table in the meta domain, so a report or
       an agent can ask what a column means or what is tagged sensitive.
+  - id: glossary-tags-ontology-entity-resolution-quality
+    text: Entity resolution scores and explains every match. A name match is weighted by how common the
+      name is, so a rare name is strong evidence and a common one only a candidate. Two rows of one domain
+      that carry different identifiers of one kind never merge. Fuzzy matching compares rows only within
+      blocks, so it scales to many millions of rows. A hub row that would grow too large or gather
+      conflicting identifiers is held for a steward, and every hub row says which rule, evidence and score
+      joined each of its rows.
 - id: catalog-and-discovery
   name: Catalog and discovery
   section: Model your data

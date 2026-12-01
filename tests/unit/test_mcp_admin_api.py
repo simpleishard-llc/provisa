@@ -207,7 +207,8 @@ async def test_discovery_runs_for_the_named_table_as_a_stored_run_jev_asked_by_n
         ("id", 0.3, 0.31, "below_threshold"),
     ]
     # The column pair of a listed table pair the model did not name is listed too, scored zero
-    # (REQ-413, amended 2026-11-18): orders' own id and customer_id.
+    # (REQ-413, amended 2026-11-18): orders' own id and customer_id. The model stated no
+    # confidence for it, so its Confidence is empty, never 0 (REQ-413, amended 2026-11-28).
     assert [
         (
             r["source_table_id"],
@@ -219,7 +220,7 @@ async def test_discovery_runs_for_the_named_table_as_a_stored_run_jev_asked_by_n
         )
         for r in stored
         if r not in named
-    ] == [(7, "id", 7, "customer_id", 0.0, "below_threshold")]
+    ] == [(7, "id", 7, "customer_id", None, "below_threshold")]
     # Jev was asked with the tables and columns by name and their context, no sample values.
     ((jev_state, questions),) = asked
     assert [t["table"]["name"] for t in jev_state["tables"]] == ["orders", "customers"]
