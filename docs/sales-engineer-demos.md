@@ -16,7 +16,7 @@ You need:
 Set up once:
 
 ```bash
-git clone https://github.com/kenstott/provisa.git
+git clone https://github.com/simpleishard-llc/provisa.git
 cd provisa
 ./setup.sh
 ```

@@ -1,6 +1,6 @@
 # provisa-pyspark
 
-A Spark data source for [Provisa](https://github.com/kenstott/provisa). Spark reads a governed Provisa table as a DataFrame over Arrow Flight SQL, as the principal whose credential you give it. Provisa applies that principal's row rules, masks and redaction before any row leaves the server, and audits the read.
+A Spark data source for [Provisa](https://github.com/simpleishard-llc/provisa). Spark reads a governed Provisa table as a DataFrame over Arrow Flight SQL, as the principal whose credential you give it. Provisa applies that principal's row rules, masks and redaction before any row leaves the server, and audits the read.
 
 ## Install
 

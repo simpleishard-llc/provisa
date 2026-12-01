@@ -1,6 +1,6 @@
 # Contributing
 
-To work on Provisa, clone `main`. To run Provisa, install a release from the [Releases page](https://github.com/kenstott/provisa/releases).
+To work on Provisa, clone `main`. To run Provisa, install a release from the [Releases page](https://github.com/simpleishard-llc/provisa/releases).
 
 A feature or fix starts from `main` and lands on `main`. Before it lands it needs:
 

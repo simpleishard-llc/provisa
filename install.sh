@@ -274,7 +274,7 @@ ensure_project_source() {
     # Try to clone
     info "Project source not found locally. Cloning..."
     if command -v git &>/dev/null; then
-        git clone https://github.com/kenstott/provisa.git "${SCRIPT_DIR}/provisa-source" 2>&1
+        git clone https://github.com/simpleishard-llc/provisa.git "${SCRIPT_DIR}/provisa-source" 2>&1
         SCRIPT_DIR="${SCRIPT_DIR}/provisa-source"
         ok "Cloned Provisa source to ${SCRIPT_DIR}"
     else

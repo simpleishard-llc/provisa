@@ -14,7 +14,7 @@ files / sharepoint / splunk sources are reached by NO federation engine's own co
 materialize them, Provisa lands a replica through the connector's BUNDLED Calcite pgwire server:
 
 1. RESOLVE + CACHE the bundle via the runtime_deps system — pgwire-file / -sharepoint / -splunk from
-   the pinned kenstott/calcite release, fetched on demand (REQ-956).
+   the pinned simpleishard-llc/calcite release, fetched on demand (REQ-956).
 2. CONFIGURE the server: write ``model/model.json`` into the bundle from the Source config — the
    source-specific creds/paths per connector (REQ-955).
 3. LIFECYCLE: start the server on a UNIQUE ``--port`` / ``--calcite-child`` pair (default 5433 /

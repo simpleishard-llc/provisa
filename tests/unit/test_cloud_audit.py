@@ -58,7 +58,7 @@ class _Runs:
 
 def _github(runs: _Runs | None = None):
     runs = runs or _Runs()
-    return ca.GitHubRuns("kenstott/provisa", runs.get), runs
+    return ca.GitHubRuns("simpleishard-llc/provisa", runs.get), runs
 
 
 @dataclass
@@ -147,7 +147,7 @@ def test_each_github_run_is_asked_once():
     runs, asked = _github()
     provider = _FakeProvider([_res("a", _tags("gh-101")), _res("b", _tags("gh-101"))])
     ca.audit([provider], runs, NOW, dry_run=False)
-    assert asked.asked == ["/repos/kenstott/provisa/actions/runs/101"]
+    assert asked.asked == ["/repos/simpleishard-llc/provisa/actions/runs/101"]
 
 
 def test_a_run_whose_status_cannot_be_read_is_kept_and_fails_the_audit():
@@ -449,7 +449,7 @@ def test_main_reports_an_absent_scope_group_in_its_summary(monkeypatch, capsys):
     scope = ca.AzureScope(SUB, ("my-rg", "gone-rg"))
     az = _Az({"my-rg": []})
     runs = _Runs()
-    monkeypatch.setenv("GITHUB_REPOSITORY", "kenstott/provisa")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "simpleishard-llc/provisa")
     monkeypatch.setenv("GITHUB_TOKEN", "token")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setattr(ca, "check_scopes", lambda scopes, env: None)

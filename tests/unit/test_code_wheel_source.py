@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 VERSION = "0.1.0a510"
 TAG = "v0.1.0-alpha.510"
-DOWNLOAD = f"https://github.com/kenstott/provisa/releases/download/{TAG}"
+DOWNLOAD = f"https://github.com/simpleishard-llc/provisa/releases/download/{TAG}"
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +54,7 @@ def _name(version: str = VERSION, machine: str = "x86_64") -> str:
 
 
 def _listing(wheels: dict[str, bytes], digest: bool = True) -> dict[str, Any]:
-    """The release as the GitHub API lists it (GET /repos/kenstott/provisa/releases/tags/<tag>),
+    """The release as the GitHub API lists it (GET /repos/simpleishard-llc/provisa/releases/tags/<tag>),
     recorded and trimmed to the fields read, with the release's other assets beside the wheels."""
     others = ["provisa_client-0.1.0a510-py3-none-any.whl", _name(machine="win_amd64")]
     return {

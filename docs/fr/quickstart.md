@@ -18,7 +18,7 @@ Ce guide explique comment exécuter Provisa **depuis le dépôt**, quand vous d�
 ## 1. Cloner et configurer {: #1-clone-and-set-up }
 
 ```bash
-git clone https://github.com/kenstott/provisa.git
+git clone https://github.com/simpleishard-llc/provisa.git
 cd provisa
 ./setup.sh
 ```

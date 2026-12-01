@@ -35,7 +35,7 @@
         default = (pkgsFor system).callPackage ./packaging/nixos/package.nix { };
       });
 
-      # `nix run github:kenstott/provisa` starts Provisa; `nix run github:kenstott/provisa -- <command>`
+      # `nix run github:simpleishard-llc/provisa` starts Provisa; `nix run github:simpleishard-llc/provisa -- <command>`
       # runs any other provisa command (status, stop, logs, ...).
       apps = lib.genAttrs releaseSystems (
         system:

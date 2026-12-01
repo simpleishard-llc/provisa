@@ -15,7 +15,7 @@
 // every release is a pre-release and GitHub has no "Latest"). The link target
 // (https://provisa.dev/dl/macos) never changes across releases — docs link to it once.
 
-const REPO = "kenstott/provisa";
+const REPO = "simpleishard-llc/provisa";
 
 // name matchers per platform — match both versioned assets (Provisa-v0.1.0-alpha.1-macOS.dmg)
 // and the version-less stable aliases (Provisa-macOS.dmg) the release workflow uploads.

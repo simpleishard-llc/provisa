@@ -14,7 +14,7 @@ Some connector runtimes are NOT shipped inside the Provisa distribution — they
 from a pinned upstream release and cached locally. This package owns that resolve+cache contract. The
 first (and currently only) consumer is the Calcite pgwire connector bundles used by the replica
 strategy (``provisa.federation.pgwire_replica``): pgwire-file / pgwire-sharepoint / pgwire-splunk from
-the pinned github.com/kenstott/calcite release.
+the pinned github.com/simpleishard-llc/calcite release.
 """
 
 from __future__ import annotations

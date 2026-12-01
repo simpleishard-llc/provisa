@@ -104,7 +104,7 @@ variable "commit" {
 variable "repo_url" {
   description = "The repository the devices clone."
   type        = string
-  default     = "https://github.com/kenstott/provisa.git"
+  default     = "https://github.com/simpleishard-llc/provisa.git"
 }
 
 variable "repo_dir" {

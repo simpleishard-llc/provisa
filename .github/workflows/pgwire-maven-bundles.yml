@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "engine release of kenstott/calcite (e.g. engine-v0.131.1)"
+        description: "engine release of simpleishard-llc/calcite (e.g. engine-v0.131.1)"
         required: true
         type: string
 
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tarballs
-          gh release download "$TAG" --repo kenstott/calcite --dir tarballs --pattern 'pgwire-*.tar.gz'
+          gh release download "$TAG" --repo simpleishard-llc/calcite --dir tarballs --pattern 'pgwire-*.tar.gz'
 
       - name: Split the shared files and lay out the Central bundles
         env:

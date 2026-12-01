@@ -23,7 +23,7 @@ ARG TRINO_VERSION=481
 FROM alpine:3.21 AS fetch
 
 ARG PROVISA_VERSION
-ARG GITHUB_REPO=kenstott/provisa
+ARG GITHUB_REPO=simpleishard-llc/provisa
 ARG OTEL_AGENT_VERSION=v2.11.0
 
 RUN apk add --no-cache curl tar

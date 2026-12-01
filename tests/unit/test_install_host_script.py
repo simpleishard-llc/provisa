@@ -93,7 +93,7 @@ def test_defaults_install_under_opt_with_trino_on_8080():
     got = _parsed("--version", _TAG)
     assert got["IH_VERSION"] == _TAG
     assert got["IH_SSH"] == ""
-    assert got["IH_REPO"] == "kenstott/provisa"
+    assert got["IH_REPO"] == "simpleishard-llc/provisa"
     assert got["IH_PREFIX"] == "/opt/provisa"
     assert got["IH_DATA_DIR"] == "/var/lib/provisa"
     assert got["IH_CONFIG_DIR"] == "/etc/provisa"
@@ -323,11 +323,11 @@ def test_an_unsupported_machine_is_refused():
 
 
 def test_download_urls_are_the_releases_own():
-    assert _ok(f"release_download_url kenstott/provisa {_TAG} x.whl").strip() == (
-        f"https://github.com/kenstott/provisa/releases/download/{_TAG}/x.whl"
+    assert _ok(f"release_download_url simpleishard-llc/provisa {_TAG} x.whl").strip() == (
+        f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}/x.whl"
     )
-    assert _ok(f"release_api_url kenstott/provisa {_TAG}").strip() == (
-        f"https://api.github.com/repos/kenstott/provisa/releases/tags/{_TAG}"
+    assert _ok(f"release_api_url simpleishard-llc/provisa {_TAG}").strip() == (
+        f"https://api.github.com/repos/simpleishard-llc/provisa/releases/tags/{_TAG}"
     )
 
 
@@ -863,7 +863,7 @@ def test_the_core_image_assets_are_named_as_the_release_names_them():
 
 
 _LOAD_STUBS = """
-IH_REPO=kenstott/provisa IH_VERSION=v0.1.0-alpha.511
+IH_REPO=simpleishard-llc/provisa IH_VERSION=v0.1.0-alpha.511
 uname() { [ "$1" = -m ] && echo "$MACHINE" || command uname "$@"; }
 docker() {
   case "$1" in
@@ -1047,7 +1047,7 @@ def test_a_published_aarch64_install_loads_zaychik_from_the_releases_core_images
     )
     assert out == "provisa/zaychik:local"
     assert loaded.read_bytes() == b"the arm64 zaychik image"
-    base = f"https://github.com/kenstott/provisa/releases/download/{_TAG}"
+    base = f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}"
     assert fetched.read_text().splitlines() == [
         f"{base}/provisa-core-images-arm64-{_TAG}.sha256",
         f"{base}/provisa-core-image-zaychik-local-arm64-{_TAG}.tar.gz",

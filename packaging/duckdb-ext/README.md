@@ -1,6 +1,6 @@
 # provisa-duckdb-ext
 
-Pinned, per-platform DuckDB extension binaries for the [Provisa](https://github.com/kenstott/provisa)
+Pinned, per-platform DuckDB extension binaries for the [Provisa](https://github.com/simpleishard-llc/provisa)
 embedded tier, delivered via PyPI.
 
 ## Why this package exists

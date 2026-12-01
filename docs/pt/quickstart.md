@@ -18,7 +18,7 @@ Este guia explica como rodar o Provisa **a partir do reposit√≥rio**, quando voc√
 ## 1. Clonar e configurar {: #1-clone-and-set-up }
 
 ```bash
-git clone https://github.com/kenstott/provisa.git
+git clone https://github.com/simpleishard-llc/provisa.git
 cd provisa
 ./setup.sh
 ```

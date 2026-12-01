@@ -19,7 +19,7 @@ This guide is for running Provisa **from the repository**, when you're developin
 ## 1. Clone and set up
 
 ```bash
-git clone https://github.com/kenstott/provisa.git
+git clone https://github.com/simpleishard-llc/provisa.git
 cd provisa
 ./setup.sh
 ```

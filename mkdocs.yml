@@ -2,7 +2,7 @@ site_name: Provisa
 site_description: Federation, metrics, ontology and governance from a single model. 83 connectors reaching over 200 data sources; query with GraphQL, Cypher, or SQL.
 site_url: https://provisa.dev/docs/
 site_dir: docs_site
-repo_url: https://github.com/kenstott/provisa
+repo_url: https://github.com/simpleishard-llc/provisa
 repo_name: provisa
 edit_uri: edit/main/docs/
 

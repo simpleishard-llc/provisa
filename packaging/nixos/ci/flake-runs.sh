@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # On stock NixOS (the `bare` guest: no nix-ld, no Docker, flakes not enabled), `nix run` of the
-# repository's root flake starts Provisa as `nix run github:kenstott/provisa` does: the Linux
+# repository's root flake starts Provisa as `nix run github:simpleishard-llc/provisa` does: the Linux
 # release in an FHS environment. Enter at each first-launch question, so the default native tier;
 # then the API and the UI answer.
 #
@@ -10,7 +10,7 @@ set -euo pipefail
 
 nix_() { nix --extra-experimental-features "nix-command flakes" "$@"; }
 
-# Run from the home directory, as a user runs `nix run github:kenstott/provisa`, not from the
+# Run from the home directory, as a user runs `nix run github:simpleishard-llc/provisa`, not from the
 # checkout vm-run starts in: the pinned release's first launch checks its install with
 # `python3 -c "import provisa._encoders.pgwire"`, which from the checkout imports its provisa/ source
 # tree (no compiled encoders) and fails (run 45680556710). The flakes are this checkout's, by path.

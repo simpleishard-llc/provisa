@@ -680,7 +680,9 @@ def test_the_servicenow_lane_reads_the_pinned_release_bundle():
     server of its own and takes no calcite ref, so a dispatch needs nothing beyond the instance's
     credentials."""
     steps = _job_steps("servicenow")
-    assert not [s for s in steps if s.get("with", {}).get("repository") == "kenstott/calcite"]
+    assert not [
+        s for s in steps if s.get("with", {}).get("repository") == "simpleishard-llc/calcite"
+    ]
     assert not [s for s in steps if "build-bundle.sh" in s.get("run", "")]
     job = _lanes_workflow()["jobs"]["servicenow"]
     assert job["env"]["PROVISA_RUNTIME_DEPS_CACHE"] == "${{ github.workspace }}/.runtime-deps"

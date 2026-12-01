@@ -46,7 +46,7 @@ _POM = """<?xml version="1.0" encoding="UTF-8"?>
   <packaging>tar.gz</packaging>
   <name>{artifact}</name>
   <description>{description}</description>
-  <url>https://github.com/kenstott/calcite</url>
+  <url>https://github.com/simpleishard-llc/calcite</url>
   <licenses>
     <license>
       <name>Apache License, Version 2.0</name>
@@ -57,8 +57,8 @@ _POM = """<?xml version="1.0" encoding="UTF-8"?>
     <developer><name>SimpleIsHard LLC</name></developer>
   </developers>
   <scm>
-    <url>https://github.com/kenstott/calcite</url>
-    <connection>scm:git:https://github.com/kenstott/calcite.git</connection>
+    <url>https://github.com/simpleishard-llc/calcite</url>
+    <connection>scm:git:https://github.com/simpleishard-llc/calcite.git</connection>
   </scm>
 </project>
 """
@@ -128,7 +128,7 @@ def _placeholder_jar(out: Path, artifact: str, kind: str) -> None:
         jar.writestr(
             "README.txt",
             f"{artifact} is a packaged runtime bundle with no Java API of its own; its {kind} are "
-            "those of the engine release it is built from: https://github.com/kenstott/calcite\n",
+            "those of the engine release it is built from: https://github.com/simpleishard-llc/calcite\n",
         )
 
 
