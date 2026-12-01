@@ -264,6 +264,8 @@ _NOT_ORG_SCHEMA_DDL = {
     "hive/fetch.py": "names CREATE TABLE in a comment",
     "mv/refresh.py": "a materialized view's target (data)",
     "mv/bitemporal.py": "a materialized view's target (data)",
+    "entities/build.py": "an entity's hub and link tables in the materialization store (data)",
+    "entities/text/mentions.py": "mentions in a domain's link table in the materialization store (data)",
     "pgwire/catalog_constraints.py": "pgwire's in-process catalog",
     "pgwire/catalog_pg17.py": "pgwire's in-process catalog",
     "pgwire/catalog_pg17_procs.py": "pgwire's in-process catalog",

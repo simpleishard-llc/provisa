@@ -39,12 +39,16 @@ def visible_targets(tables: Iterable[dict], targets: Iterable[str], role_id: str
     """The keys of ``targets`` (table ids, ``<table id>.<column>``) ``role_id`` sees among the
     build's ``tables`` (their column grants folded): a column it is served, a table one of whose
     columns it is served."""
+    from provisa.security.rights import column_served
+
     served: dict[int, set[str]] = {}
     for t in tables:
+        # By their grants alone, by the one column rule (REQ-2152), as the found-edge judge reads
+        # them (entity_text_router._target_judge).
         served[t["id"]] = {
             c["column_name"]
             for c in t.get("columns") or []
-            if role_id in (c.get("visible_to") or ())
+            if column_served({"id": role_id}, t["domain_id"], c, reaches=True)
         }
     out: list[str] = []
     for key in targets:
