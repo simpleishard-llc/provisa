@@ -2,8 +2,8 @@
 #
 # The release's publications: the draft release checked for every asset and undrafted,
 # the provisa wheel index regenerated on GitHub Pages, the engine and Flight proxy images pushed.
-# Nothing goes to PyPI (maintainer 2026-11-21). The server, client and notebook wheels are release
-# assets: users install them through the Pages index, https://pkgs.provisa.dev/simple/.
+# The PyPI uploads are the orchestrator's own jobs (build-dmg.yml publish-pypi,
+# publish-provisa-pypi), which this leg runs after: users install from PyPI.
 #
 # Nothing is attached here. Every job that builds a release asset attaches it to the draft itself,
 # once (.github/actions/attach-release-assets): GitHub has no server-side copy from a workflow

@@ -50,11 +50,10 @@ Copy the two directories it fills (`duckdb-ext` and `runtime-deps`) to the match
 
 Every install ships the library the default embedding model runs on: sentence-transformers over a CPU-only PyTorch. That covers the macOS and Windows installers, the Linux AppImage, the container image and `pip install 'provisa[embedded]'`. Glossary term embeddings, catalog search and the reference library need nothing more installed.
 
-Budget about 700 MB of extra disk for it, most of it PyTorch. No install carries a CUDA build. The Linux installers and the container image take PyTorch from PyTorch's CPU index (`https://download.pytorch.org/whl/cpu`), and a pip install on Linux needs that index too, beside the Provisa index that serves the `provisa` wheels (see [CLI Reference](cli.md)):
+Budget about 700 MB of extra disk for it, most of it PyTorch. No install carries a CUDA build. The Linux installers and the container image take PyTorch from PyTorch's CPU index (`https://download.pytorch.org/whl/cpu`), and a pip install from PyPI on Linux needs that index too (see [CLI Reference](cli.md)):
 
 ```bash
 pip install 'provisa[embedded]' \
-  --extra-index-url https://pkgs.provisa.dev/simple/ \
   --extra-index-url https://download.pytorch.org/whl/cpu
 ```
 

@@ -431,9 +431,10 @@ jobs:
   # platform's blobs, every wheel under PyPI's 100 MB per-file limit. collect.py's PARTS names each
   # part's extensions and stops the build by name when one passes the limit. The stage command
   # (python -m provisa.runtime_deps.stage_assets) fetches every part from the machine's package
-  # index, so installs get the extensions through the release's wheel index or an Artifactory proxy
-  # of it, never extensions.duckdb.org.
-  # Nothing goes to PyPI (maintainer 2026-11-21): the wheels are release assets.
+  # index, so installs get the extensions from PyPI or an Artifactory proxy of it, never
+  # extensions.duckdb.org. A release's own run builds these wheels too (release-prebuilt.yml calls
+  # this workflow) and build-dmg.yml's publish-pypi uploads them to PyPI from that run: PyPI
+  # refuses a trusted-publisher token issued to a reusable workflow, which this one also is.
   # No sdist: it would carry every platform's blobs again. The label -> tag map is
   # packaging/duckdb-ext/collect.py's PLATFORMS, whose labels are this workflow's mirror matrix.
   wheel:
@@ -497,7 +498,7 @@ jobs:
           /tmp/toolchain-venv/bin/pip-audit --timeout 60 -f json | tee sbom/provisa-duckdb-ext-cve-report.json
 
       # The wheels are attached to the draft by this job; the publish leg verifies them and the
-      # Pages index (scripts/release_wheel_index.py) links them. Nothing goes to PyPI.
+      # Pages index (scripts/release_wheel_index.py) links them. PyPI gets them from build-dmg.yml.
       - name: Attach the wheels, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets
