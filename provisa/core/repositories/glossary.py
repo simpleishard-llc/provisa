@@ -1365,7 +1365,7 @@ async def upsert_declared_term(
 
 class TermIsEntity(ValueError):
     """A rename of a term that is an entity (REQ-2281, amended 2026-11-30): the entity shares the
-    term's name, which is the value of every column tag declaring it a source."""
+    term's name, which names its hub and every link of it."""
 
     code = "glossary.term_is_entity"
 

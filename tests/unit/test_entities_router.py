@@ -7,7 +7,9 @@
 """REQ-2281: the Context > Entities page's endpoints. Reading needs the Entities domain; creating
 an entity and editing it is the steward's right there (ordinary rights: an org that grants nobody
 rights in the Entities domain has no entities page). A feeding table in a domain the caller cannot
-reach is counted, never named."""
+reach is counted, never named. An entity's sources are its term's groundings (amended
+2026-12-01): confirming a grounding's role is the right to create relationships in the column's
+domain, or a request to its stewards."""
 
 # Requirements: REQ-2281
 
@@ -26,11 +28,12 @@ from provisa.core import domain_policy
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
+    glossary_term_refs,
     registered_tables,
     sources,
     table_columns,
-    tag_assignments,
 )
+from provisa.entities import groundings
 
 ROLES = {
     "entity_steward": {
@@ -43,6 +46,11 @@ ROLES = {
         "id": "outsider",
         "capabilities": ["table_registration"],
         "domain_access": ["crm"],
+    },
+    "crm_steward": {
+        "id": "crm_steward",
+        "capabilities": ["table_registration", "create_relationship"],
+        "domain_access": ["entities", "crm"],
     },
 }
 
@@ -88,28 +96,37 @@ async def plane(monkeypatch, control_plane):
                     data_type="varchar",
                 )
             )
-            await conn.execute_core(
-                insert(tag_assignments).values(
-                    tag_id="entity:party",
-                    base_tag_id="entity",
-                    object_type="column",
-                    table_id=ids[table],
-                    column_name="email",
-                    object_key=f"column:{ids[table]}:email",
-                )
-            )
         term_id = await glossary_repo.create_abstract_term(
             conn, "party", definition="Someone we deal with", domains={"entities"}
         )
+        # Each domain's stewards grounded its email column to party as an identifier.
+        for table in ("customers", "accounts"):
+            await conn.execute_core(
+                insert(glossary_term_refs).values(
+                    term_id=term_id, table_id=ids[table], column_name="email"
+                )
+            )
+            await groundings.confirm_role(
+                conn, ids[table], "email", role="identifier", key_space="email_address", by="s"
+            )
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    changed: list[set[str]] = []
+
+    async def after_grounding_change(names: set[str]) -> bool:
+        changed.append(set(names))
+        return bool(names)
+
+    from provisa.api import _entity_tables
+
+    monkeypatch.setattr(_entity_tables, "after_grounding_change", after_grounding_change)
     return term_id, ids
 
 
 async def _create(term_id: int, role: str = "entity_steward") -> dict:
     return await entities_router.create_entity(
-        _request(role, {"term_id": term_id, "rules": ["trim", "lowercase"]})  # type: ignore[arg-type]
+        _request(role, {"term_id": term_id})  # type: ignore[arg-type]
     )
 
 
@@ -172,7 +189,7 @@ async def test_an_exclusion_with_a_negative_alias_and_its_reversal(plane):
     }
     out = await entities_router.exclude(_request("entity_steward", body), "party")  # type: ignore[arg-type]
     detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert [(a["alias"], a["negative"]) for a in detail["aliases"]] == [("bob@x.com", True)]
+    assert [(a["alias"], a["negative"]) for a in detail["aliases"]] == [("bobxcom", True)]
     assert [e["id"] for e in detail["exclusions"] if not e["reversed"]] == [out["id"]]
     await entities_router.reverse_exclusion(
         _request("entity_steward", {"reason": "same Bob"}),
@@ -203,8 +220,8 @@ async def test_an_exclusion_in_a_domain_the_reader_cannot_reach_is_not_named(pla
 async def test_the_tables_page_reads_which_entity_a_column_feeds(plane):
     term_id, ids = plane
     await _create(term_id)
-    shown = await entities_router.tagged_columns(_request("entity_steward"))  # type: ignore[arg-type]
-    assert shown == {str(ids["customers"]): {"email": "party"}}
+    shown = await entities_router.grounded_columns(_request("entity_steward"))  # type: ignore[arg-type]
+    assert shown == {str(ids["customers"]): {"email": ["party"]}}
 
 
 async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
@@ -362,3 +379,157 @@ async def test_a_link_its_row_rule_excludes_is_not_shown(plane, monkeypatch):
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {}
     assert out["hidden_count"] == 1
+
+
+# -- groundings (REQ-2281, amended 2026-12-01) ------------------------------------------------------
+
+
+async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(plane):
+    term_id, _ids = plane
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert out["entity"] is None and out["can_create"] is True
+    [customers] = out["groundings"]
+    assert (customers["table_name"], customers["role"], customers["key_space"]) == (
+        "customers",
+        "identifier",
+        "email_address",
+    )
+    # Text with no key and no classified kind is suggested as a name.
+    assert customers["suggested"] == {"role": "name", "key_space": None}
+    assert out["hidden_groundings"] == 1
+    await _create(term_id)
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert out["entity"] == "party"
+
+
+async def test_creating_from_a_term_with_no_name_or_identifier_is_refused_by_name(plane):
+    _term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        bare = await glossary_repo.create_abstract_term(
+            conn, "vessel", definition="A ship", domains={"entities"}
+        )
+    with pytest.raises(ApiError) as refused:
+        await _create(bare)
+    assert refused.value.code == "entity.term_without_name_or_identifier"
+    assert refused.value.params["term"] == "vessel"
+
+
+async def test_creating_confirms_the_roles_it_lists_with_the_right_in_their_domains(plane):
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "sources": [
+            {"table_id": ids["customers"], "column_name": "email", "role": "name"},
+        ],
+    }
+    # The Entities steward holds no right to create relationships in crm.
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("entity_steward", body))  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
+    assert await entities_router.create_entity(_request("crm_steward", body)) == {"name": "party"}  # type: ignore[arg-type]
+    detail = await entities_router.get_entity(_request("crm_steward"), "party")  # type: ignore[arg-type]
+    assert [(s["table_name"], s["role"]) for s in detail["sources"]] == [("customers", "name")]
+
+
+async def test_confirming_a_role_without_the_right_raises_a_request(plane, monkeypatch):
+    from provisa.api.admin import request_queue
+
+    term_id, ids = plane
+    raised: list[tuple] = []
+
+    async def raise_request(conn, kind, payload, by, *, state):
+        raised.append((kind, payload, by))
+        return 41
+
+    monkeypatch.setattr(request_queue, "raise_request", raise_request)
+    body = {"role": "name"}
+    out = await entities_router.confirm_grounding(
+        _request("outsider", body),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out == {"requested": 41}
+    assert raised == [
+        (
+            "entity_grounding",
+            {
+                "table_id": ids["customers"],
+                "column_name": "email",
+                "role": "name",
+                "key_space": None,
+                "survivorship": None,
+            },
+            "u-outsider",
+        )
+    ]
+    out = await entities_router.confirm_grounding(
+        _request("crm_steward", body),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out["entities"] == []
+
+
+async def test_the_last_name_or_identifier_grounding_cannot_be_withdrawn(plane):
+    term_id, ids = plane
+    await _create(term_id)
+    # crm's steward withdraws customers' role: accounts' identifier still feeds the entity.
+    out = await entities_router.withdraw_grounding_role(
+        _request("crm_steward"),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out["entities"] == ["party"]
+    async with appmod.state.model_db.acquire() as conn:
+        with pytest.raises(Exception) as refused:
+            await groundings.remove_role(conn, ids["accounts"], "email")
+    assert getattr(refused.value, "code", None) == "entity.last_grounding"
+
+
+async def test_grounding_a_column_to_an_entitys_term_needs_the_right_or_asks(plane, monkeypatch):
+    # REQ-2281 (amended 2026-12-01): the Ontology's column move (glossary refs/move) grounding a
+    # column to an entity's term is the right to create relationships in the column's domain, or
+    # a request to its stewards; moving the last name or identifier grounding away is refused,
+    # naming the entity.
+    from provisa.api.admin import glossary_router, request_queue
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        label = await glossary_repo.create_abstract_term(
+            conn, "label", definition="What it is called", domains={"crm"}
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"], domain_id="crm", column_name="name", data_type="varchar"
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=label, table_id=ids["customers"], column_name="name"
+            )
+        )
+    raised: list[str] = []
+
+    async def raise_request(conn, kind, payload, by, *, state):
+        raised.append(kind)
+        return 41
+
+    monkeypatch.setattr(request_queue, "raise_request", raise_request)
+    move = {"table_id": ids["customers"], "column_name": "name", "to_term_id": term_id}
+    async with appmod.state.model_db.acquire() as conn:
+        asked = await glossary_router._entity_grounding_gate(
+            conn, _request("outsider"), move, "crm", label
+        )
+        assert (asked, raised) == (41, ["entity_grounding"])
+        touched = await glossary_router._entity_grounding_gate(
+            conn, _request("crm_steward"), move, "crm", label
+        )
+        assert touched == {"party"}
+        await groundings.remove_role(conn, ids["customers"], "email")
+        away = {"table_id": ids["accounts"], "column_name": "email", "to_term_id": label}
+        with pytest.raises(ApiError) as refused:
+            await glossary_router._entity_grounding_gate(
+                conn, _request("crm_steward"), away, "billing", term_id
+            )
+    assert (refused.value.status_code, refused.value.code) == (409, "entity.last_grounding")

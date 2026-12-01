@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-11-30): the entity graph's reads and writes -- the closed list of
-// relationship types, and the declarations that tables state edges
+// relationship types, and the declarations that registered relationships state edges
 // (provisa/api/admin/entity_graph_router.py).
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
@@ -30,14 +30,18 @@ export interface EdgeType {
   cypher_type: string;
 }
 
-/** A table declared to state edges: of one type, or of the types its kind column's values map to. */
+/** A registered relationship declared to state edges: of one type, or of the types its kind
+ * column's values map to. Each end resolves to a hub row through its column's grounding role. */
 export interface EdgeDeclaration {
   id: number;
+  relationship_id: string;
   table_id: number;
   table_name: string;
   domain_id: string;
-  from_column: string;
-  to_column: string;
+  source_column: string;
+  target_table_id: number;
+  target_table_name: string;
+  target_column: string;
   edge_type: string | null;
   kind_column: string | null;
   kind_map: Record<string, string> | null;
@@ -47,11 +51,17 @@ export interface EdgeDeclaration {
   can_withdraw: boolean;
 }
 
-/** A table the caller may declare (or ask to declare) edges of. */
-export interface DeclarableTable {
-  id: number;
+/** A registered relationship the caller may declare (or ask to declare) edges of, with its
+ * source table's columns (graph_store.declarable_relationships). */
+export interface DeclarableRelationship {
+  id: string;
   domain_id: string;
+  table_id: number;
   table_name: string;
+  source_column: string;
+  target_table_id: number;
+  target_table_name: string;
+  target_column: string;
   columns: { name: string; data_type: string | null }[];
 }
 
@@ -86,21 +96,20 @@ export const removeEdgeType = (name: string) =>
   );
 
 export const fetchEdgeDeclarations = () =>
-  call<{ declarations: EdgeDeclaration[]; hidden_count: number; tables: DeclarableTable[] }>(
-    "fetchEdgeDeclarations",
-    "/admin/entity-graph/declarations",
-  );
+  call<{
+    declarations: EdgeDeclaration[];
+    hidden_count: number;
+    relationships: DeclarableRelationship[];
+  }>("fetchEdgeDeclarations", "/admin/entity-graph/declarations");
 
 export interface EdgeDeclarationInput {
-  table_id: number;
-  from_column: string;
-  to_column: string;
+  relationship_id: string;
   edge_type: string | null;
   kind_column: string | null;
   kind_map: Record<string, string> | null;
 }
 
-/** Declared at once ({id, scan}) by a steward of the table's domain; else a request ({requested}). */
+/** Declared at once ({id, scan}) by a steward of the relationship's source table's domain; else a request ({requested}). */
 export const declareEdges = (body: EdgeDeclarationInput) =>
   call<{ id?: number; scan?: EntityScan; requested?: number }>(
     "declareEdges",

@@ -69,6 +69,7 @@ ORG_OVERRIDABLE_KEYS: frozenset[str] = frozenset(
         "hot_tables",  # REQ-1327
         "replication",  # REQ-1327
         "graphql_remote",  # REQ-1327
+        "text_scan",  # REQ-2282: the statistical entity types' handling, placement and budget
     }
 )
 

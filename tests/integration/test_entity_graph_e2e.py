@@ -11,14 +11,16 @@
 """REQ-2281 (amended 2026-11-30): entities form a graph, on one real server with auth enforced,
 over a GLEIF-shaped reference domain registered as ordinary tables.
 
-* level 1: a table of legal entities whose ``lei`` column is tagged ``entity:lei``;
-* level 2: a table of relationship records (child, parent, kind), declared by a steward of the
-  domain to state ``parent_of`` from parent to child for the kind
+* level 1: a table of legal entities whose ``lei`` and ``legal_name`` columns are grounded to the
+  entity's term as an identifier (kind ``lei``) and a name (amended 2026-12-01);
+* level 2: a table of relationship records (child, parent, kind) whose ``child`` is grounded as an
+  identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` a steward of
+  the domain declares to state ``child_of`` (``parent_of`` from parent to child) for the kind
   ``IS_DIRECTLY_CONSOLIDATED_BY``; its other kinds map to no type and state nothing.
 
 When the edges are built:
 
-* the domain's edge table holds one edge per mapped row, between the hub keys of the values;
+* the domain's edge table holds one edge per mapped row, between the hub rows its ends resolve to;
 * Cypher walks the hierarchy as a variable-length path: the ancestors of A1;
 * SPARQL walks it as a property path: the same ancestors;
 * a reader of the hubs without the domain's edge table sees no edges, on any front door;
@@ -50,8 +52,8 @@ _PASSWORD = "correct horse"
 _READS = ["query_development", "full_results"]
 _ROLES = ["org_admin", "gleif_analyst", "hub_reader"]
 _ANCESTORS = (
-    "MATCH (a:Lei)-[:PARENT_OF*]->(c:Lei) WHERE c.canonical_value = 'A1' "
-    "RETURN a.canonical_value AS ancestor ORDER BY ancestor"
+    "MATCH (a:Lei)-[:PARENT_OF*]->(c:Lei) WHERE c.display_name = 'Alpha Ltd' "
+    "RETURN a.display_name AS ancestor ORDER BY ancestor"
 )
 
 
@@ -90,6 +92,16 @@ def _model() -> dict:
         "tables": [
             _table("level1", ["lei", "legal_name"]),
             _table("level2", ["child", "parent", "kind"]),
+        ],
+        "relationships": [
+            {
+                "id": "level2-parent",
+                "source_table_id": "level2",
+                "target_table_id": "level1",
+                "source_column": "parent",
+                "target_column": "lei",
+                "cardinality": "many-to-one",
+            }
         ],
         "roles": [
             {
@@ -207,31 +219,49 @@ def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
     return _call(boot, user, role, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
 
 
+def _ground(boot, term_id: int, sources: list[tuple[int, str, str, str | None]]) -> None:
+    """Ground each (table, column) to the term, and confirm its role and key space."""
+    for table_id, column, role, space in sources:
+        moved = _steward(
+            boot,
+            "POST",
+            "/admin/glossary/refs/move",
+            {"table_id": table_id, "column_name": column, "to_term_id": term_id},
+        )
+        assert moved["ok"] is True and "requested" not in moved, moved
+        confirmed = _steward(
+            boot,
+            "PUT",
+            f"/admin/entities/groundings/{table_id}/{column}",
+            {"role": role, "key_space": space},
+        )
+        assert "requested" not in confirmed, confirmed
+
+
 @pytest.fixture(scope="module")
 def graph(server):
-    """Entity lei, fed by level 1's lei column; type parent_of on the list; level 2 declared to
-    state it by its kind column; hubs and edges built."""
+    """Entity lei, fed by level 1's LEI and name and level 2's child; type parent_of on the list;
+    level 2's parent relationship declared to state it by its kind column; hubs and edges built."""
     term = _steward(
         server,
         "POST",
         "/admin/glossary/terms",
-        {"name": "lei", "definition": "A Legal Entity Identifier", "domains": ["entities"]},
+        {"name": "lei", "definition": "A legal entity, by its LEI", "domains": ["entities"]},
     )
-    assert _steward(
-        server, "POST", "/admin/entities", {"term_id": term["id"], "rules": ["trim"]}
-    ) == {"name": "lei"}
     tables = {
         t["tableName"]: t["id"]
         for t in _admin_graphql(server, "{ tables { id tableName } }")["tables"]
     }
-    assignment = (
-        f'{{tagId: "entity:lei", objectType: "column", tableId: {tables["level1"]}, '
-        'columnName: "lei"}'
+    _ground(
+        server,
+        term["id"],
+        [
+            (tables["level1"], "lei", "identifier", "lei"),
+            (tables["level1"], "legal_name", "name", None),
+            (tables["level2"], "child", "identifier", "lei"),
+        ],
     )
-    tagged = _admin_graphql(
-        server, f"mutation {{ assignTag(input: {assignment}) {{ success message }} }}"
-    )["assignTag"]
-    assert tagged["success"], tagged["message"]
+    assert _steward(server, "POST", "/admin/entities", {"term_id": term["id"]}) == {"name": "lei"}
     assert _steward(server, "POST", "/admin/entities/lei/refresh")["scan"]["state"] == "built"
     assert _steward(
         server,
@@ -251,11 +281,9 @@ def graph(server):
         "POST",
         "/admin/entity-graph/declarations",
         {
-            "table_id": tables["level2"],
-            "from_column": "parent",
-            "to_column": "child",
+            "relationship_id": "level2-parent",
             "kind_column": "kind",
-            "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "parent_of"},
+            "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
         },
     )
     assert declared["scan"]["state"] == "built", declared
@@ -263,8 +291,14 @@ def graph(server):
 
 
 def _keys(boot) -> dict[str, str]:
-    rows = _sql(boot, "steward", "org_admin", "SELECT hub_key, canonical_value FROM entities.lei")
-    return {r["canonical_value"]: r["hub_key"] for r in rows}
+    """Each hub row's key, by its LEI."""
+    rows = _sql(
+        boot,
+        "steward",
+        "org_admin",
+        "SELECT hub_key, value FROM entities.lei__values WHERE role = 'identifier'",
+    )
+    return {r["value"]: r["hub_key"] for r in rows}
 
 
 def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
@@ -273,7 +307,7 @@ def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
         graph,
         "ana",
         "gleif_analyst",
-        "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.entity_edges",
+        "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.gleif_entity_edges",
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
         [(k["B2"], "parent_of", k["A1"]), (k["C3"], "parent_of", k["B2"])]
@@ -299,7 +333,7 @@ def _cypher(boot, user: str, role: str, query: str) -> tuple[int, dict]:
 def test_cypher_walks_the_hierarchy_as_a_variable_length_path(graph):
     status, body = _cypher(graph, "ana", "gleif_analyst", _ANCESTORS)
     assert status == 200, body
-    assert [r["ancestor"] for r in body["rows"]] == ["B2", "C3"]
+    assert [r["ancestor"] for r in body["rows"]] == ["Beta Holdings", "Gamma Group"]
 
 
 def _vocabulary(boot, user: str, role: str) -> dict:
@@ -309,11 +343,9 @@ def _vocabulary(boot, user: str, role: str) -> dict:
 def _sparql(boot, user: str, role: str) -> tuple[int, str]:
     vocabulary = _vocabulary(boot, "ana", "gleif_analyst")
     [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "PARENT_OF"]
-    [value] = [
-        p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#canonical_value")
-    ]
+    [value] = [p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#display_name")]
     query = (
-        f'SELECT ?ancestor WHERE {{ ?c <{value}> "A1" . ?a <{edge}>+ ?c . '
+        f'SELECT ?ancestor WHERE {{ ?c <{value}> "Alpha Ltd" . ?a <{edge}>+ ?c . '
         f"?a <{value}> ?ancestor }} ORDER BY ?ancestor"
     )
     return _raw(
@@ -331,7 +363,7 @@ def test_sparql_walks_the_hierarchy_as_a_property_path(graph):
     status, text = _sparql(graph, "ana", "gleif_analyst")
     assert status == 200, text
     bindings = json.loads(text)["results"]["bindings"]
-    assert [b["ancestor"]["value"] for b in bindings] == ["B2", "C3"]
+    assert [b["ancestor"]["value"] for b in bindings] == ["Beta Holdings", "Gamma Group"]
 
 
 def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
@@ -343,7 +375,7 @@ def test_a_reader_without_the_domains_edge_table_sees_no_edges(graph):
         "hub_reader",
         "POST",
         "/data/sql",
-        json.dumps({"sql": "SELECT from_key FROM gleif.entity_edges"}).encode(),
+        json.dumps({"sql": "SELECT from_key FROM gleif.gleif_entity_edges"}).encode(),
         "application/json",
     )
     assert status != 200
@@ -372,4 +404,4 @@ def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):
     assert _steward(graph, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     status, body = _cypher(graph, "ana", "gleif_analyst", _ANCESTORS)
     assert status == 200, body
-    assert [r["ancestor"] for r in body["rows"]] == ["B2"]
+    assert [r["ancestor"] for r in body["rows"]] == ["Beta Holdings"]

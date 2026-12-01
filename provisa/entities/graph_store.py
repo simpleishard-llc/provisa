@@ -9,7 +9,8 @@
 # permission from the copyright holder.
 
 """REQ-2281 (amended 2026-11-30): the entity graph's model store -- the closed list of
-relationship types, the declarations that tables state edges, and the edges stewards excluded.
+relationship types, the declarations that registered relationships state edges (amended
+2026-12-01), and the edges stewards excluded.
 
 The control plane holds what was declared; each source domain's edge table is built from it on the
 serving engine (:mod:`provisa.entities.graph`)."""
@@ -29,11 +30,11 @@ from provisa.core.schema_org import (
     entity_edge_exclusions,
     entity_edge_types,
     registered_tables,
+    relationships,
     table_columns,
 )
 from provisa.entities.graph import EdgeExclusion, EdgeType, check_type, typings
 from provisa.entities.model import EntityRefused
-from provisa.security.masking import is_text_type
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -121,27 +122,44 @@ def _named_types(declaration: dict, listed: dict[str, EdgeType]) -> set[str]:
 
 # -- declarations -------------------------------------------------------------------------------
 
+#: The fields a declaration is made of.
+DECLARATION_FIELDS = (
+    "relationship_id",
+    "edge_type",
+    "kind_column",
+    "kind_map",
+    "valid_from_column",
+    "valid_to_column",
+)
+
 
 def _declaration_select():
-    return select(
-        entity_edge_declarations,
-        registered_tables.c.table_name,
-        registered_tables.c.source_id,
-        registered_tables.c.schema_name,
-        registered_tables.c.domain_id,
-    ).join(registered_tables, entity_edge_declarations.c.table_id == registered_tables.c.id)
+    source = registered_tables.alias("source_table")
+    target = registered_tables.alias("target_table")
+    return (
+        select(
+            entity_edge_declarations,
+            relationships.c.source_table_id.label("table_id"),
+            relationships.c.source_column,
+            relationships.c.target_table_id,
+            relationships.c.target_column,
+            source.c.table_name,
+            source.c.source_id,
+            source.c.schema_name,
+            source.c.domain_id,
+            target.c.table_name.label("target_table_name"),
+        )
+        .join(relationships, entity_edge_declarations.c.relationship_id == relationships.c.id)
+        .join(source, relationships.c.source_table_id == source.c.id)
+        .outerjoin(target, relationships.c.target_table_id == target.c.id)
+    )
 
 
 async def list_declarations(conn: "Connection") -> list[dict]:
-    """Every declaration, with its table's registered name, source, schema and domain."""
-    rows = (
-        await conn.execute_core(
-            _declaration_select().order_by(
-                registered_tables.c.domain_id, entity_edge_declarations.c.id
-            )
-        )
-    ).fetchall()
-    return [dict(r._mapping) for r in rows]
+    """Every declaration, with its relationship's source table (id, registered name, source,
+    schema and domain), foreign key column, and referenced table and column."""
+    rows = (await conn.execute_core(_declaration_select())).fetchall()
+    return sorted((dict(r._mapping) for r in rows), key=lambda d: (d["domain_id"], d["id"]))
 
 
 async def get_declaration(conn: "Connection", declaration_id: int) -> dict | None:
@@ -164,55 +182,83 @@ async def _column_types(conn: "Connection", table_id: int) -> dict[str, str | No
     return {r.column_name: r.data_type for r in rows}
 
 
-async def check_declaration(conn: "Connection", payload: dict) -> None:
-    """Refuse declaration ``payload`` by name: a table not registered, a column it does not have,
-    an entity column (from or to) that is not a varchar, or a typing the list refuses."""
-    table_id = int(payload["table_id"])
-    known = (
+async def _relationship(conn: "Connection", relationship_id: str) -> Any:
+    row = (
         await conn.execute_core(
-            select(registered_tables.c.table_name).where(registered_tables.c.id == table_id)
+            select(
+                relationships.c.id,
+                relationships.c.source_table_id,
+                relationships.c.source_column,
+                relationships.c.target_table_id,
+                relationships.c.target_column,
+                registered_tables.c.table_name,
+            )
+            .join(registered_tables, relationships.c.source_table_id == registered_tables.c.id)
+            .where(relationships.c.id == relationship_id)
         )
     ).fetchone()
-    if known is None:
+    if row is None or row.target_table_id is None or row.target_column is None:
         raise EntityRefused(
-            f"No registered table {table_id}", "entity.edge_table_not_found", tableId=table_id
+            f"No registered relationship {relationship_id!r} from a column to a column",
+            "entity.edge_relationship_not_found",
+            relationship=relationship_id,
         )
-    columns = await _column_types(conn, table_id)
-    named = [
-        payload.get(k)
-        for k in (
-            "from_column",
-            "to_column",
-            "kind_column",
-            "valid_from_column",
-            "valid_to_column",
-        )
-    ]
-    for column in named:
+    return row
+
+
+def _sources_of(sources: list[dict], entity: str, table_id: int) -> list[dict]:
+    return [s for s in sources if s["entity"] == entity and s["table_id"] == table_id]
+
+
+async def check_declaration(conn: "Connection", payload: dict) -> None:
+    """Refuse declaration ``payload`` by name: a relationship not registered or not between two
+    columns, a kind or validity column its source table does not have, a typing the list refuses,
+    a source table no grounding of the row's entity is in, or a referenced column that is not a
+    name, identifier or surrogate grounding of the other end's entity."""
+    from provisa.entities.groundings import entity_sources
+
+    rel = await _relationship(conn, str(payload.get("relationship_id")))
+    columns = await _column_types(conn, rel.source_table_id)
+    for key in ("kind_column", "valid_from_column", "valid_to_column"):
+        column = payload.get(key)
         if column is not None and column not in columns:
             raise EntityRefused(
-                f"Table {known.table_name!r} has no column {column!r}",
+                f"Table {rel.table_name!r} has no column {column!r}",
                 "entity.edge_column_not_found",
-                table=known.table_name,
+                table=rel.table_name,
                 column=column,
             )
-    for key in ("from_column", "to_column"):
-        column = payload[key]
-        data_type = columns[column]
-        if data_type is None or not is_text_type(data_type):
-            raise EntityRefused(
-                f"Column {column!r} holds an entity's values, which are varchar; it is "
-                f"{data_type or 'of no recorded type'}",
-                "entity.tag_not_varchar",
-                column=column,
-                dataType=data_type,
-            )
-    typings(
+    typed = typings(
         edge_type=payload.get("edge_type"),
         kind_column=payload.get("kind_column"),
         kind_map=payload.get("kind_map"),
         types=await list_types(conn),
     )
+    row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
+    sources = await entity_sources(conn)
+    if not [
+        s for s in _sources_of(sources, row_entity, rel.source_table_id) if s["role"] != "attribute"
+    ]:
+        raise EntityRefused(
+            f"Table {rel.table_name!r} is no source of entity {row_entity!r}: its rows cannot "
+            "be one end of an edge",
+            "entity.edge_rows_not_source",
+            table=rel.table_name,
+            entity=row_entity,
+        )
+    end = [
+        s
+        for s in _sources_of(sources, end_entity, rel.target_table_id)
+        if s["column_name"] == rel.target_column and s["role"] != "attribute"
+    ]
+    if not end:
+        raise EntityRefused(
+            f"Column {rel.target_column!r} is no name, identifier or surrogate grounding of "
+            f"entity {end_entity!r}",
+            "entity.edge_end_not_grounded",
+            column=rel.target_column,
+            entity=end_entity,
+        )
 
 
 async def declare(conn: "Connection", payload: dict, *, by: str | None) -> int:
@@ -221,9 +267,7 @@ async def declare(conn: "Connection", payload: dict, *, by: str | None) -> int:
     return await conn.insert_returning(
         entity_edge_declarations,
         {
-            "table_id": int(payload["table_id"]),
-            "from_column": payload["from_column"],
-            "to_column": payload["to_column"],
+            "relationship_id": str(payload["relationship_id"]),
             "edge_type": payload.get("edge_type"),
             "kind_column": payload.get("kind_column"),
             "kind_map": payload.get("kind_map"),
@@ -244,24 +288,44 @@ async def withdraw(conn: "Connection", declaration_id: int) -> bool:
     return (result.rowcount or 0) > 0
 
 
-async def declarable_tables(conn: "Connection", domains: frozenset[str] | None) -> list[dict]:
-    """The registered tables of ``domains`` (None: every domain), each with its columns and their
-    types: what a declaration may name."""
-    stmt = select(
-        registered_tables.c.id,
-        registered_tables.c.domain_id,
-        registered_tables.c.table_name,
-    ).order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
+async def declarable_relationships(
+    conn: "Connection", domains: frozenset[str] | None
+) -> list[dict]:
+    """The registered relationships between two columns whose source table is in ``domains``
+    (None: every domain), each with its source table's columns: what a declaration may name."""
+    source = registered_tables.alias("source_table")
+    target = registered_tables.alias("target_table")
+    stmt = (
+        select(
+            relationships.c.id,
+            relationships.c.source_table_id,
+            relationships.c.source_column,
+            relationships.c.target_table_id,
+            relationships.c.target_column,
+            source.c.domain_id,
+            source.c.table_name,
+            target.c.table_name.label("target_table_name"),
+        )
+        .join(source, relationships.c.source_table_id == source.c.id)
+        .join(target, relationships.c.target_table_id == target.c.id)
+        .where(relationships.c.target_column.is_not(None))
+        .order_by(source.c.domain_id, relationships.c.id)
+    )
     if domains is not None:
-        stmt = stmt.where(registered_tables.c.domain_id.in_(sorted(domains)))
+        stmt = stmt.where(source.c.domain_id.in_(sorted(domains)))
     out = []
     for r in (await conn.execute_core(stmt)).fetchall():
-        columns = await _column_types(conn, r.id)
+        columns = await _column_types(conn, r.source_table_id)
         out.append(
             {
                 "id": r.id,
                 "domain_id": r.domain_id,
+                "table_id": r.source_table_id,
                 "table_name": r.table_name,
+                "source_column": r.source_column,
+                "target_table_id": r.target_table_id,
+                "target_table_name": r.target_table_name,
+                "target_column": r.target_column,
                 "columns": [
                     {"name": name, "data_type": data_type}
                     for name, data_type in sorted(columns.items())

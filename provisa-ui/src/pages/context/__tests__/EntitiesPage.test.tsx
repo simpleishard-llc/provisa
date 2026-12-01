@@ -41,6 +41,19 @@ vi.mock("../../../api/glossary", async (importOriginal) => ({
   listGlossaryTerms,
 }));
 
+// REQ-2282: the text scanner's status line the page shows.
+const textApi = vi.hoisted(() => ({
+  fetchTextScanStatus: vi.fn(async () => ({
+    line: "Text scan: nothing is tagged natural_language",
+    items: [],
+    can_scan: false,
+  })),
+}));
+vi.mock("../../../api/entityText", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/entityText")>()),
+  ...textApi,
+}));
+
 import { EntitiesPage } from "../EntitiesPage";
 
 const PARTY: EntitySummary = {

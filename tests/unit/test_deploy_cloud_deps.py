@@ -459,7 +459,7 @@ def test_every_arm_that_pushes_code_installs_the_set_before_its_restart():
 
 def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
     body = _function("deploy_sandbox_vm")
-    assert '[ -f "$STAGE/api.tgz" ] && { push_api; push_plugins; push_deps; }' in body
+    assert '[ -f "$STAGE/api.tgz" ] && { push_api; push_deps; }' in body
     # The stack's restart, not push_unit_restart (which runs before the pushes).
     restart = body.index("\n  restart\n")
     assert body.index("push_deps") < body.index("reset_sandbox_state") < restart
@@ -499,7 +499,7 @@ def _run_push_deps(
             _assignment("DEPS_BUILD_LOG"),
             _assignment("IMAGE_TARBALL"),
             _assignment("OVERLAY_DIR"),
-            'DEPS_RECREATE=""',
+            'RECREATE="" RECREATE_CHECKS=""',
             'scp_node() { echo "scp $1 $2" >> "$LOG"; }',
             "ssh_node() {",
             '  echo "$1" >> "$LOG"',
@@ -515,10 +515,11 @@ def _run_push_deps(
             "    *) return 0 ;;",
             "  esac",
             "}",
+            _function("request_recreate"),
             _function("verify_deps"),
             _function("push_deps"),
             "push_deps",
-            'echo "RECREATE=$DEPS_RECREATE"',
+            'echo "RECREATE=$RECREATE"',
         ]
     )
     path = f"{Path(sys.executable).parent}:/usr/bin:/bin"
@@ -612,12 +613,12 @@ def test_restart_recreates_a_node_whose_image_was_rebuilt(recreate, expected):
         [
             "set -euo pipefail",
             "NODE=test-node",
-            f'DEPS_RECREATE="{recreate}"',
+            f'RECREATE="{recreate}" RECREATE_CHECKS="" COLLECTOR_RESTART=""',
             'node_containers() { echo "compose-provisa-1"; }',
             'ssh_node() { echo "ssh: $1"; }',
             _function("restart"),
             "restart",
-            'echo "after=$DEPS_RECREATE"',
+            'echo "after=$RECREATE"',
         ]
     )
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)

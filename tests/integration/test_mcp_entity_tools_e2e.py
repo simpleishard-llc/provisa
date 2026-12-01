@@ -10,15 +10,17 @@
 
 """REQ-2281 (amended 2026-12-01): the MCP server's entity tools over the Streamable-HTTP MCP
 transport of one real server, on the entity graph scenario's model (``test_entity_graph_e2e``):
-entity ``lei`` fed by GLEIF level 1, ``parent_of`` stated by level 2 (B2 parent of A1, C3 parent
-of B2).
+entity ``lei`` made from a grounded term, fed by GLEIF level 1's LEI (an identifier of kind lei)
+and legal name (a name) and level 2's child (an identifier), ``parent_of`` stated by level 2's
+registered relationship (B2 parent of A1, C3 parent of B2).
 
-* resolve_entity normalizes a value by the entity's rules to its hub key, and scores a near value
-  by similarity when asked;
-* entity_references names A1's link to the analyst, who reads GLEIF, and counts it for the hub
-  reader, who does not;
+* resolve_entity normalizes a name by the entity's name rules, and an identifier by its kind's, to
+  its hub key, and scores a near name by similarity when asked;
+* entity_references names A1's links to the analyst, who reads GLEIF, and counts them for the hub
+  reader, who does not; with the entity's disclosure hidden, not even the count;
 * entity_neighbors walks from A1 to its ancestors with path confidence for the analyst; for the
-  hub reader the edge is counted, never walked.
+  hub reader the edge is counted, never walked, and with disclosure hidden not counted;
+* request_entity_grounding raises an entity_grounding request and grounds nothing.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -31,7 +33,13 @@ import json
 
 import pytest
 
-from tests.integration.test_entity_graph_e2e import _keys, graph, server  # noqa: F401
+from tests.integration.test_entity_graph_e2e import (  # noqa: F401
+    _admin_graphql,
+    _keys,
+    _steward,
+    graph,
+    server,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -60,25 +68,49 @@ def _ok(boot, tool: str, args: dict) -> dict:
 
 def test_resolve_entity_normalizes_a_value_to_its_hub_key(graph):  # noqa: F811
     k = _keys(graph)
-    exact = _ok(graph, "resolve_entity", {"entity": "lei", "value": "  A1 ", "role": "hub_reader"})
-    assert exact["normalized"] == "A1"
-    assert [(m["hub_key"], m["score"]) for m in exact["matches"]] == [(k["A1"], 1.0)]
+    by_name = _ok(
+        graph, "resolve_entity", {"entity": "lei", "value": "  Alpha, LTD. ", "role": "hub_reader"}
+    )
+    assert by_name["normalized"] == "alpha"
+    assert [(m["hub_key"], m["display_name"], m["score"]) for m in by_name["matches"]] == [
+        (k["A1"], "Alpha Ltd", 1.0)
+    ]
+    by_lei = _ok(
+        graph,
+        "resolve_entity",
+        {"entity": "lei", "value": " a-1 ", "kind": "lei", "role": "hub_reader"},
+    )
+    assert by_lei["normalized"] == "A1"
+    assert [m["hub_key"] for m in by_lei["matches"]] == [k["A1"]]
     near = _ok(
         graph,
         "resolve_entity",
-        {"entity": "lei", "value": "A7", "min_score": 0.5, "role": "hub_reader"},
+        {"entity": "lei", "value": "Alpho", "min_score": 0.75, "role": "hub_reader"},
     )
-    assert [(m["canonical_value"], m["score"]) for m in near["matches"]] == [("A1", 0.5)]
+    assert [(m["hub_key"], m["score"]) for m in near["matches"]] == [(k["A1"], 0.8)]
+
+
+def _places(found: dict) -> set[tuple[str, str, str]]:
+    return {
+        (table, column, item["raw_value"])
+        for by_table in found.values()
+        for table, by_column in by_table.items()
+        for column, items in by_column.items()
+        for item in items
+    }
 
 
 def test_entity_references_names_values_to_a_domain_reader_and_counts_them_otherwise(graph):  # noqa: F811
     k = _keys(graph)
     args = {"entity": "lei", "hub_key": k["A1"]}
     seen = _ok(graph, "entity_references", {**args, "role": "gleif_analyst"})
-    assert seen["references"] == {"gleif": {"level1": {"lei": [{"raw_value": "A1", "score": 1.0}]}}}
-    assert seen["hidden_count"] == 0
+    assert set(seen["references"]) == {"gleif"}
+    places = _places(seen["references"])
+    assert {("level1", "lei", "A1"), ("level1", "legal_name", "Alpha Ltd")} <= places
+    assert seen["mentions"] == {} and seen["hidden_count"] == 0
     counted = _ok(graph, "entity_references", {**args, "role": "hub_reader"})
-    assert counted["references"] == {} and counted["hidden_count"] == 1
+    assert counted["references"] == {} and counted["mentions"] == {}
+    assert counted["hidden_count"] == len(places)
     assert "level1" not in json.dumps(counted)
 
 
@@ -89,9 +121,9 @@ def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: 
         "entity_neighbors",
         {"entity": "lei", "hub_key": k["A1"], "depth": 2, "role": "gleif_analyst"},
     )
-    assert [(n["canonical_value"], n["depth"], n["confidence"]) for n in walked["neighbors"]] == [
-        ("B2", 1, 1.0),
-        ("C3", 2, 1.0),
+    assert [(n["display_name"], n["depth"], n["confidence"]) for n in walked["neighbors"]] == [
+        ("Beta Holdings", 1, 1.0),
+        ("Gamma Group", 2, 1.0),
     ]
     assert [s["rel"] for s in walked["neighbors"][1]["path"]] == ["child_of", "child_of"]
     assert walked["hidden_edges"] == 0
@@ -101,3 +133,40 @@ def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: 
         {"entity": "lei", "hub_key": k["A1"], "depth": 2, "role": "hub_reader"},
     )
     assert hidden["neighbors"] == [] and hidden["hidden_edges"] == 1
+
+
+def test_hidden_disclosure_hides_the_counts(graph):  # noqa: F811
+    k = _keys(graph)
+    args = {"entity": "lei", "hub_key": k["A1"], "role": "hub_reader"}
+    _steward(graph, "PATCH", "/admin/entities/lei", {"disclosure": "hidden"})
+    try:
+        references = _ok(graph, "entity_references", args)
+        neighbors = _ok(graph, "entity_neighbors", {**args, "depth": 2})
+    finally:
+        _steward(graph, "PATCH", "/admin/entities/lei", {"disclosure": "count"})
+    assert references["references"] == {} and references["hidden_count"] is None
+    assert neighbors["neighbors"] == [] and neighbors["hidden_edges"] is None
+
+
+def test_request_entity_grounding_raises_an_entity_grounding_request(graph):  # noqa: F811
+    tables = {
+        t["tableName"]: t["id"]
+        for t in _admin_graphql(graph, "{ tables { id tableName } }")["tables"]
+    }
+    asked = _ok(
+        graph,
+        "request_entity_grounding",
+        {
+            "entity": "lei",
+            "table_id": tables["level2"],
+            "column": "parent",
+            "reason": "the parent is an LEI too",
+            "grounding_role": "identifier",
+            "key_space": "lei",
+            "role": "gleif_analyst",
+        },
+    )
+    assert asked["status"] == "pending" and "create_relationship" in asked["message"]
+    # Nothing is grounded until a steward approves it: level 2's parent feeds no entity yet.
+    columns = _steward(graph, "GET", "/admin/entities/columns")
+    assert "parent" not in columns.get(str(tables["level2"]), {})

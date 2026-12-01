@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "Análisis de texto",
+    "command": "Elegir cómo se tratan los tipos de entidad que el modelo estadístico encuentra en el texto",
+    "title": "Análisis de texto",
+    "loading": "Cargando la configuración del análisis de texto...",
+    "intro": "En las columnas etiquetadas natural_language se buscan entidades, términos del glosario y nombres de tablas y columnas. Cada tipo que detecta el modelo estadístico puede asignarse a una entidad: ignorarlo, enlazarlo solo con los valores existentes de esa entidad, ofrecer valores nuevos para revisión o añadirlos. Un tipo sin entidad se ignora. Nunca se usan fechas, importes ni números.",
+    "typesTitle": "Tipos de entidad",
+    "runTitle": "Dónde se ejecuta",
+    "noEntity": "Sin entidad",
+    "handlingLabel": "Tratamiento",
+    "handling": {
+      "ignore": "Ignorar",
+      "link_only": "Solo enlazar",
+      "review": "Revisar",
+      "add": "Añadir"
+    },
+    "type": {
+      "PERSON": "Persona",
+      "NORP": "Nacionalidad o grupo",
+      "ORG": "Organización",
+      "GPE": "País, ciudad o estado",
+      "LOC": "Lugar",
+      "FAC": "Edificio o instalación",
+      "PRODUCT": "Producto",
+      "EVENT": "Evento",
+      "WORK_OF_ART": "Obra de arte",
+      "LAW": "Ley",
+      "LANGUAGE": "Idioma"
+    },
+    "placementLabel": "Ubicación",
+    "placementHelp": "Dónde se ejecuta el modelo estadístico.",
+    "placement": {
+      "server": "Servidor de Provisa",
+      "remote": "Trabajador remoto emparejado"
+    },
+    "budgetLabel": "Presupuesto",
+    "budgetHelp": "Textos analizados de nuevo por ciclo.",
+    "saved": "Configuración del análisis de texto guardada",
+    "scanNow": "Analizar ahora"
+  }
+}

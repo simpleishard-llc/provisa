@@ -8,91 +8,113 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281: what a build of each entity reads from the model store -- the entity with its rules
-and aliases, the columns tagged with it (each with the formatting rules it adds and the reference
-that reads its table on the serving engine), and its active exclusions."""
+"""REQ-2281: what a build of each entity reads from the model store -- the entity with its rules,
+aliases and canonical sources, the groundings that feed it with their roles (each with the
+formatting rules its column adds and the reference that reads its table on the serving engine),
+its active exclusions, and the entities whose terms are broader than its own."""
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
-from provisa.entities.build import Exclusion, SourceColumn
-from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
+from provisa.entities.build import Exclusion, Grounding
+from provisa.entities.graph import EdgeEnd, EdgeExclusion, EdgeSource, EdgeType
 from provisa.entities.model import Entity
+from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
 @dataclass(frozen=True)
-class TaggedColumn:
-    """A column tagged with an entity: its registered table (id, source and schema, what its
-    change signal and its generated relationship name) and the column as a build reads it."""
+class GroundedColumn:
+    """A grounding feeding an entity: its registered table (id, source and schema, what its change
+    signal and its generated relationship name) and the grounding as a build reads it."""
 
     table_id: int
     source_id: str
     schema_name: str
-    column: SourceColumn
+    grounding: Grounding
 
     @property
     def domain_id(self) -> str:
-        return self.column.domain_id
+        return self.grounding.domain_id
 
     @property
     def table_name(self) -> str:
-        return self.column.table_name
+        return self.grounding.table_name
 
     @property
     def column_name(self) -> str:
-        return self.column.column_name
+        return self.grounding.column_name
+
+    @property
+    def role(self) -> str:
+        return self.grounding.role
 
 
 @dataclass(frozen=True)
 class EntityPlan:
     term_id: int
     entity: Entity
-    tagged: list[TaggedColumn]
+    grounded: list[GroundedColumn]
     exclusions: list[Exclusion]
+    #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
+    broader: tuple[str, ...] = field(default=())
+    #: REQ-2282: the approved values the statistical model found, (normalized, display), each
+    #: resolved as one more name observation (``build.found_observations``).
+    found: tuple[tuple[str, str], ...] = ()
 
     @property
-    def sources(self) -> list[SourceColumn]:
-        return [t.column for t in self.tagged]
+    def groundings(self) -> list[Grounding]:
+        return [g.grounding for g in self.grounded]
 
     @property
     def domains(self) -> set[str]:
-        return {t.column.domain_id for t in self.tagged}
+        return {g.domain_id for g in self.grounded}
+
+
+def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]]) -> Grounding:
+    return Grounding(
+        domain_id=row["domain_id"],
+        table_name=row["table_name"],
+        table_ref=table_ref,
+        column_name=row["column_name"],
+        role=row["role"],
+        key_space=row["key_space"],
+        column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
+        dating_column=row["watermark_column"],
+        survivorship=row["survivorship"],
+    )
 
 
 async def load_plans(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> list[EntityPlan]:
-    """Every entity in service, as a build reads it. ``table_ref(column_row)`` is the SQL
-    reference that reads the row's table on the serving engine (its source, schema and table)."""
+    """Every entity in service, as a build reads it. ``table_ref(row)`` is the SQL reference that
+    reads the row's table on the serving engine (its source, schema and table)."""
+    from provisa.entities.groundings import entity_sources, kind_of_closure
+
     rules = await store.column_rules(conn)
-    columns = await store.declared_columns(conn)
+    sources = await entity_sources(conn)
+    listed = await store.list_entities(conn)
+    closures = {row["name"]: await kind_of_closure(conn, row["term_id"]) for row in listed}
     plans: list[EntityPlan] = []
-    for row in await store.list_entities(conn):
+    for row in listed:
         name = row["name"]
-        tagged = [
-            TaggedColumn(
+        grounded = [
+            GroundedColumn(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                column=SourceColumn(
-                    domain_id=c["domain_id"],
-                    table_name=c["table_name"],
-                    table_ref=await table_ref(c),
-                    column_name=c["column_name"],
-                    column_rules=tuple(rules.get((c["table_name"], c["column_name"]), [])),
-                    dating_column=c["watermark_column"],
-                ),
+                grounding=_grounding(c, await table_ref(c), rules),
             )
-            for c in columns
+            for c in sources
             if c["entity"] == name
         ]
         exclusions = [
@@ -105,16 +127,30 @@ async def load_plans(
             )
             for e in await store.active_exclusions(conn, name)
         ]
+        broader = tuple(
+            sorted(
+                other["name"]
+                for other in listed
+                if other["name"] != name and row["term_id"] in closures[other["name"]]
+            )
+        )
         plans.append(
-            EntityPlan(row["term_id"], await store.entity_for_build(conn, name), tagged, exclusions)
+            EntityPlan(
+                row["term_id"],
+                await store.entity_for_build(conn, name),
+                grounded,
+                exclusions,
+                broader,
+                tuple(await approved_values(conn, name)),
+            )
         )
     return plans
 
 
 @dataclass(frozen=True)
 class DeclaredEdges:
-    """A declaration as an edge build reads it, with its registered table (id, source and schema:
-    what its change signal names)."""
+    """A declaration as an edge build reads it, with its source table (id, source and schema: what
+    its change signal names)."""
 
     table_id: int
     source_id: str
@@ -133,11 +169,13 @@ class DeclaredEdges:
 @dataclass(frozen=True)
 class EdgePlan:
     """What one refresh of the entity graph reads: every declaration, the list of types, the
-    entities their ends are (by name), and the active edge and whole-hub exclusions."""
+    entities their ends are (by name) with the domains that feed each, and the active edge and
+    whole-hub exclusions."""
 
     declared: list[DeclaredEdges]
     types: list[EdgeType]
     entities: dict[str, Entity]
+    feeding: dict[str, set[str]]
     exclusions: list[EdgeExclusion]
     hub_exclusions: list[Exclusion]
 
@@ -153,18 +191,48 @@ class EdgePlan:
 async def load_edge_plan(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it. A declaration whose typing no longer holds (a type
-    taken off the list) is refused by name: the refresh fails, never narrowed."""
+    """The entity graph as a refresh reads it. A declaration that no longer holds (a type taken
+    off the list, a grounding gone) is refused by name: the refresh fails, never narrowed."""
     from provisa.entities import graph_store
     from provisa.entities.graph import typings
+    from provisa.entities.groundings import entity_sources
 
     types = await graph_store.list_types(conn)
     rules = await store.column_rules(conn)
+    sources = await entity_sources(conn)
     named = {row["name"] for row in await store.list_entities(conn)}
     entities = {n: await store.entity_for_build(conn, n) for n in sorted(named)}
+    feeding: dict[str, set[str]] = {n: set() for n in named}
+    for s in sources:
+        feeding[s["entity"]].add(s["domain_id"])
     declared: list[DeclaredEdges] = []
     for d in await graph_store.list_declarations(conn):
-        columns = (d["from_column"], d["to_column"])
+        await graph_store.check_declaration(conn, d)
+        typed = tuple(
+            typings(
+                edge_type=d["edge_type"],
+                kind_column=d["kind_column"],
+                kind_map=d["kind_map"],
+                types=types,
+            )
+        )
+        row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
+        [end] = [
+            s
+            for s in sources
+            if s["entity"] == end_entity
+            and s["table_id"] == d["target_table_id"]
+            and s["column_name"] == d["target_column"]
+        ]
+        row_columns = tuple(
+            sorted(
+                {
+                    s["column_name"]
+                    for s in sources
+                    if s["entity"] == row_entity and s["table_id"] == d["table_id"]
+                }
+            )
+        )
         declared.append(
             DeclaredEdges(
                 table_id=d["table_id"],
@@ -175,24 +243,19 @@ async def load_edge_plan(
                     domain_id=d["domain_id"],
                     table_name=d["table_name"],
                     table_ref=await table_ref(d),
-                    from_column=d["from_column"],
-                    to_column=d["to_column"],
-                    typings=tuple(
-                        typings(
-                            edge_type=d["edge_type"],
-                            kind_column=d["kind_column"],
-                            kind_map=d["kind_map"],
-                            types=types,
-                        )
+                    fk_column=d["source_column"],
+                    end=EdgeEnd(
+                        table_name=end["table_name"],
+                        column_name=end["column_name"],
+                        role=end["role"],
+                        key_space=end["key_space"],
+                        column_rules=tuple(rules.get((end["table_name"], end["column_name"]), [])),
                     ),
+                    typings=typed,
+                    row_columns=row_columns,
                     kind_column=d["kind_column"],
                     valid_from_column=d["valid_from_column"],
                     valid_to_column=d["valid_to_column"],
-                    column_rules={
-                        c: tuple(rules[(d["table_name"], c)])
-                        for c in columns
-                        if (d["table_name"], c) in rules
-                    },
                 ),
             )
         )
@@ -206,6 +269,7 @@ async def load_edge_plan(
         declared=declared,
         types=types,
         entities=entities,
+        feeding=feeding,
         exclusions=await graph_store.active_edge_exclusions(conn),
         hub_exclusions=hub_exclusions,
     )

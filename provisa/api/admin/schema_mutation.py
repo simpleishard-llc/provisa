@@ -63,7 +63,6 @@ from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
-from provisa.api.admin import entity_tag_gate  # REQ-2281
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
@@ -1707,8 +1706,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 
         return await carry_out_domains_request(req["payload"])
-    if kind == entity_tag_gate.REQUEST_TYPE:  # REQ-2281: the column's stewards approved the tag
-        return await entity_tag_gate.carry_out_request(info, req["payload"])
+    if kind == "entity_grounding":  # REQ-2281: the column's stewards approved the grounding
+        from provisa.api.admin import entities_router
+
+        return await entities_router.carry_out_request(info, req["payload"])
     if kind == "entity_edge":  # REQ-2281: the table's stewards approved its edge declaration
         from provisa.api.admin import entity_graph_router
 
@@ -2295,6 +2296,11 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
                 code="schema.tag_param_unknown",
                 params={"tag": model.base_tag_id(), "value": param},
             )
+    elif tag_row["param_policy"] == "optional":
+        # REQ-2282: natural_language's names are entities and glossary terms, not a value list.
+        refused = await _scan_tag_refusal(cast("Connection", conn), model)
+        if refused is not None:
+            return refused
     elif param is not None:
         return MutationResult(
             success=False,
@@ -2310,6 +2316,57 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
             params={"tag": model.tag_id, "objectType": model.object_type},
         )
     await tag_repo.assign(cast("Connection", conn), model)
+    return None
+
+
+async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult | None":
+    """Why a ``natural_language`` assignment may not be made (REQ-2282), or None: each name it
+    narrows its scan to is an entity or a glossary term in service, and the column holds text."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import glossary_terms
+    from provisa.entities import store as entity_store
+    from provisa.entities.text.scope import ScopeRefused, column_type, narrowing, unknown_names
+    from provisa.security.masking import is_text_type
+
+    try:
+        names = narrowing(model.tag_id)
+    except ScopeRefused as exc:
+        return MutationResult(
+            success=False, message=str(exc), code=exc.code, params={"tag": model.tag_id}
+        )
+    known = [e["name"] for e in await entity_store.list_entities(conn)]
+    known.extend(
+        r.name
+        for r in (
+            await conn.execute_core(
+                select(glossary_terms.c.name).where(glossary_terms.c.retired.is_(False))
+            )
+        ).fetchall()
+    )
+    unknown = unknown_names(names, known)
+    if unknown:
+        return MutationResult(
+            success=False,
+            message=(
+                f"{', '.join(unknown)} is no entity or glossary term: natural_language narrows "
+                "its scan to entities and terms by name"
+            ),
+            code="text_scan.unknown_name",
+            params={"tag": model.base_tag_id(), "value": ", ".join(unknown)},
+        )
+    if model.object_type == "column":
+        data_type = await column_type(conn, model.table_id, model.column_name)
+        if data_type is None or not is_text_type(data_type):
+            return MutationResult(
+                success=False,
+                message=(
+                    f"natural_language marks prose; column {model.column_name!r} is "
+                    f"{data_type or 'of no recorded type'}"
+                ),
+                code="text_scan.not_text",
+                params={"tag": model.base_tag_id(), "column": model.column_name},
+            )
     return None
 
 
@@ -4762,24 +4819,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         code="schema.tag_filter_misfit",
                         params={"tag": input.tag_id, "reason": misfit},
                     )
-            if entity_tag_gate.governs(model):  # REQ-2281: varchar, and the column's domain
-                answer = await entity_tag_gate.assign_gate(
-                    info, cast("Connection", conn), model, input
-                )
-                if answer is not None:
-                    return answer
-            else:
-                await _require_tag_assignment_right(
-                    info,
-                    cast("Connection", conn),
-                    tag_row,
-                    model.object_type,
-                    model.table_id,
-                    model.term_id,
-                    model.product_id,
-                    await _rule_domains_of(cast("Connection", conn), model),
-                    model,
-                )
+            await _require_tag_assignment_right(
+                info,
+                cast("Connection", conn),
+                tag_row,
+                model.object_type,
+                model.table_id,
+                model.term_id,
+                model.product_id,
+                await _rule_domains_of(cast("Connection", conn), model),
+                model,
+            )
             for citation in citations or []:  # REQ-2208: a document the caller reads
                 refused = await _unread_document(
                     info, cast("Connection", conn), citation.document_id
@@ -4793,8 +4843,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return refused
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
-        if not await entity_tag_gate.after_change(model):  # REQ-2281: the relationship, the links
-            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4843,7 +4892,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_capability(
                     info, _CURATING_RIGHT.get(model.object_type, "table_registration")
                 )
-            elif not entity_tag_gate.governs(model):
+            else:
                 # REQ-1943: removing a sensitive tag from a column stops it being sensitive.
                 await _require_tag_assignment_right(
                     info,
@@ -4856,8 +4905,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await _rule_domains_of(cast("Connection", conn), model),
                     model,
                 )
-            if entity_tag_gate.governs(model):  # REQ-2281: removing it retires the relationship
-                await entity_tag_gate.require_unassign(info, cast("Connection", conn), model)
             if model.object_type == "column":  # REQ-2145
                 from provisa.core.term_tags import inherited_from
 
@@ -4893,8 +4940,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 params={"tag": input.tag_id, "objectKey": model.object_key()},
             )
         await _refresh_config_tags()
-        if not await entity_tag_gate.after_change(model):  # REQ-2281: retires the relationship
-            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",

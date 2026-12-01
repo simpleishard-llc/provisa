@@ -96,6 +96,9 @@ Tags come from one org-wide registry. A tag can apply to sources, tables, column
 The glossary and the tag graph are data. Terms, their physical references and relationships, and every tag assignment can be queried like any other table in the meta domain, so a report or an agent can ask what a column means or what is tagged sensitive.
 { #glossary-tags-ontology-queryable-metadata }
 
+Entity resolution scores and explains every match. A name match is weighted by how common the name is, so a rare name is strong evidence and a common one only a candidate. Two rows of one domain that carry different identifiers of one kind never merge. Fuzzy matching compares rows only within blocks, so it scales to many millions of rows. A hub row that would grow too large or gather conflicting identifiers is held for a steward, and every hub row says which rule, evidence and score joined each of its rows.
+{ #glossary-tags-ontology-entity-resolution-quality }
+
 ### Catalog and discovery
 
 People find data in layers that get more governed as they go: the source's own schema, the registered model, the semantic names and the data products. Catalog and schema metadata also say which tables support aggregates and group-by.

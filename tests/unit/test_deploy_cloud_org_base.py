@@ -81,11 +81,10 @@ RUNTIME_DEPS_DIR=/rd
 SANDBOX_PUBLISH=127.0.0.1:18000
 REGIONS_NODES_OVERLAY=""
 API_CONTAINER=compose-provisa-1
-ssh_node() {{ exit 0; }}
-scp_node() {{ exit 0; }}
+COMMERCIAL_DIR=/no-plugin
 {_function("org_base_domain")}
-{_function("push_overlay")}
-push_overlay
+{_function("render_overlay")}
+render_overlay
 """
     _run(script)
     return yaml.safe_load((stage / "docker-compose.overlay.yml").read_text())

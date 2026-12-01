@@ -30,6 +30,12 @@ from dataclasses import dataclass
 from sqlglot import exp
 
 
+#: The links an entity's references are drawn from: a matched or candidate name, identifier or
+#: surrogate (never an attribute, which is carried, nor an unmatched row: REQ-2281, amended
+#: 2026-12-01).
+REFERENCE_LINKS = "role <> 'attribute' AND match IN ('exact', 'name', 'fuzzy')"
+
+
 @dataclass(frozen=True)
 class Link:
     """One link of an entity, as its domain's link table holds it."""
@@ -81,13 +87,16 @@ _READ = ("source_table", "source_column", "raw_value", "hub_key", "score")
 def link_read_sql(entity_name: str, domain_id: str) -> str:
     """The governed statement reading entity ``entity_name``'s links in ``domain_id``'s link
     table, one :data:`_READ` row per link, as a reader's query names that table."""
+    import sqlglot
+
     from provisa.compiler.naming import domain_to_sql_name
-    from provisa.entities.served import LINK_TABLE
+    from provisa.entities.served import link_table
 
     return (
         exp.select(*(exp.column(c) for c in _READ))
-        .from_(exp.table_(LINK_TABLE, db=domain_to_sql_name(domain_id)))
+        .from_(exp.table_(link_table(domain_id).alias, db=domain_to_sql_name(domain_id)))
         .where(exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(entity_name)))
+        .where(sqlglot.parse_one(REFERENCE_LINKS, read="postgres"))
         .order_by(exp.column("source_table"), exp.column("raw_value"))
         .sql(dialect="postgres")
     )

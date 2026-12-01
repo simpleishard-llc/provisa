@@ -1075,22 +1075,59 @@ entities = Table(
     metadata,
     Column("name", Text, primary_key=True),
     Column("term_id", Integer, ForeignKey("glossary_terms.id"), nullable=False, unique=True),
-    Column("normalization", JSON, nullable=False, server_default="[]"),
+    Column("normalization", JSON, nullable=False, server_default="{}"),
     Column("disclosure", Text, nullable=False, server_default="count"),
-    Column("survivorship", Text, nullable=False, server_default="preferred_source"),
+    Column("survivorship", Text, nullable=False, server_default="most_complete"),
     Column("fuzzy_threshold", Float),
+    # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
+    Column("canonical", JSON, nullable=False, server_default="[]"),
+    Column("closed", Boolean, nullable=False, server_default=false()),
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
-        "survivorship IN ('preferred_source', 'most_complete', 'most_recent')",
+        "survivorship IN ('most_complete', 'most_recent')",
         name="entities_survivorship_check",
     ),
     CheckConstraint(
         "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
         name="entities_fuzzy_threshold_check",
+    ),
+)
+
+# REQ-2281 (amended 2026-12-01): the role of a column grounding of a term that feeds an entity
+# (schema.sql).
+entity_groundings = Table(
+    "entity_groundings",
+    metadata,
+    Column(
+        "table_id",
+        Integer,
+        ForeignKey("registered_tables.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("column_name", Text, primary_key=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column("role", Text, nullable=False),
+    Column("key_space", Text),
+    Column("survivorship", Text),
+    Column("confirmed_by", Text),
+    Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "role IN ('name', 'identifier', 'surrogate', 'attribute')",
+        name="entity_groundings_role_check",
+    ),
+    CheckConstraint(
+        "survivorship IN ('most_complete', 'most_recent')",
+        name="entity_groundings_survivorship_check",
+    ),
+    CheckConstraint("(role = 'name') = (key_space IS NULL)", name="entity_groundings_key_space"),
+    CheckConstraint(
+        "(role = 'attribute') = (survivorship IS NOT NULL)",
+        name="entity_groundings_attribute_rule",
     ),
 )
 
@@ -1148,6 +1185,58 @@ entity_exclusions = Table(
     ),
 )
 
+# REQ-2282: a value the statistical model found for an entity, approved ('add') or offered for
+# review ('review') (schema.sql).
+entity_found_values = Table(
+    "entity_found_values",
+    metadata,
+    Column("entity", Text, ForeignKey("entities.name", ondelete="CASCADE"), primary_key=True),
+    Column("norm_value", Text, primary_key=True),
+    Column("display_value", Text, nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("mentions", Integer, nullable=False, server_default="1"),
+    Column("examples", JSON, nullable=False, server_default="[]"),
+    Column("approved", Boolean, nullable=False, server_default=false()),
+    Column("rejected", Boolean, nullable=False, server_default=false()),
+    Column("found_by", Text, nullable=False, server_default="model"),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint("NOT (approved AND rejected)", name="entity_found_values_one_decision"),
+)
+
+# REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).
+entity_text_edges = Table(
+    "entity_text_edges",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_domain", Text, nullable=False),
+    Column("source_table_id", Integer, nullable=False),
+    Column("source_table", Text, nullable=False),
+    Column("source_column", Text, nullable=False),
+    Column("section_id", Text, nullable=False, server_default=""),
+    Column("target_kind", Text, nullable=False),
+    Column("target_key", Text, nullable=False),
+    Column("entity", Text),
+    Column("score", Float, nullable=False),
+    Column("mentions", Integer, nullable=False),
+    Column("origin", Text, nullable=False, server_default="found"),
+    Column("reason", Text),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("source_table_id", "source_column", "section_id", "target_kind", "target_key"),
+    CheckConstraint(
+        "target_kind IN ('entity', 'term', 'table', 'column')",
+        name="entity_text_edges_target_kind_check",
+    ),
+    CheckConstraint(
+        "origin IN ('found', 'curated', 'excluded')", name="entity_text_edges_origin_check"
+    ),
+)
+
 # REQ-2281 (amended 2026-11-30): the closed list of entity relationship types (schema.sql).
 entity_edge_types = Table(
     "entity_edge_types",
@@ -1165,18 +1254,23 @@ entity_edge_types = Table(
     CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
 )
 
-# REQ-2281 (amended 2026-11-30): a table declared to state edges of one type, or of the types a
-# kind column's values map to (schema.sql).
+# REQ-2281 (amended 2026-12-01): a registered relationship declared to state edges of one type,
+# or of the types a kind column's values map to (schema.sql).
 entity_edge_declarations = Table(
     "entity_edge_declarations",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("table_id", Integer, nullable=False),
-    Column("from_column", Text, nullable=False),
-    Column("to_column", Text, nullable=False),
+    Column(
+        "relationship_id",
+        Text,
+        ForeignKey("relationships.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("edge_type", Text),
     Column("kind_column", Text),
-    Column("kind_map", JSON),
+    # none_as_null: a declaration of one type (no kind map) is SQL NULL, which the typing check
+    # requires, never the JSON value null.
+    Column("kind_map", JSON(none_as_null=True)),
     Column("valid_from_column", Text),
     Column("valid_to_column", Text),
     Column("declared_by", Text),
@@ -1466,7 +1560,8 @@ model_names = Table(
     Column("physical_name", Text, nullable=False),
     Column("label", Text, nullable=False),
     Column("domain_id", Text, nullable=False, server_default=""),
-    Column("table_id", Integer),
+    # 64-bit: a served entity table's id (entities.served) is at or below -(2^40).
+    Column("table_id", BigInteger),
     Column("is_alias", Boolean, nullable=False, server_default=false()),
     Column("warnings", JSON, nullable=False, server_default="[]"),
     # REQ-194 (A COLUMN'S PRIME GROUNDED TERM): a column's owning Property term and its ontology

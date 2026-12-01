@@ -264,16 +264,15 @@ RIGHTS_OF: dict[str, frozenset[str]] = {
     "upsert_metric": frozenset({"create_view"}),
     "delete_metric": frozenset({"create_view"}),
     # entities: what they read is governed by the role and its reach of the Entities domain; an
-    # exclusion is anyone's to ask for. A grounding is asked for by a holder of the ordinary tag
-    # right or of create_relationship in the column's domain (entity_tag_gate), which the call
-    # checks there.
+    # exclusion is anyone's to ask for, and a grounding anyone's who reaches the column's domain
+    # (an entity_grounding request, as the Entities page raises one), which the call checks.
     "list_entities": _NONE,
     "describe_entity": _NONE,
     "resolve_entity": _NONE,
     "entity_references": _NONE,
     "entity_neighbors": _NONE,
     "request_entity_exclusion": _NONE,
-    "request_entity_grounding": frozenset({"table_registration", "create_relationship"}),
+    "request_entity_grounding": _NONE,
     # proposals: anyone may propose; a person with the right reviews it
     "propose_source": _NONE,
     "propose_table": _NONE,

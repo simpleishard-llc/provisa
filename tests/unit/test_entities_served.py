@@ -15,12 +15,15 @@ from __future__ import annotations
 from provisa.compiler.ontology_classes import class_table_id, is_class_table_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import (
+    EDGE_TABLE,
     ENTITY_SCHEMA,
     LINK_TABLE,
     build_rows,
+    edge_table,
     hub_table,
     is_entity_table_id,
     link_table,
+    values_table,
 )
 
 DECLARED = [
@@ -32,6 +35,9 @@ DECLARED = [
         "schema_name": "public",
         "domain_id": "crm",
         "column_name": "email",
+        "data_type": "varchar",
+        "role": "identifier",
+        "key_space": "email_address",
     },
     {
         "entity": "party",
@@ -41,6 +47,9 @@ DECLARED = [
         "schema_name": "public",
         "domain_id": "billing",
         "column_name": "email",
+        "data_type": "varchar",
+        "role": "identifier",
+        "key_space": "email_address",
     },
 ]
 ENTITIES = [{"name": "party", "term_id": 3}]
@@ -60,7 +69,15 @@ def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
     assert cols["hub_key"]["is_primary_key"] is True
     assert cols["hub_key"]["data_type"] == "varchar"
     assert cols["first_seen"]["data_type"] == "timestamp"
-    assert set(cols) >= {"canonical_value", "display_value", "last_seen", "retired", "excluded"}
+    assert set(cols) >= {
+        "display_name",
+        "display_source",
+        "display_reason",
+        "norm_name",
+        "last_seen",
+        "retired",
+        "excluded",
+    }
     # Granted to every role: who reads it is who reaches its domain (rights.column_served).
     assert all(c["visible_to"] == ["analyst", "steward"] for c in row["columns"])
     assert all(c["scope"] == "domain" for c in row["columns"])
@@ -71,15 +88,32 @@ def test_each_domains_link_table_is_its_own_domains_table():
     assert (crm.domain_id, crm.schema_name, crm.table_name) == ("crm", "crm", LINK_TABLE)
     cols = {c["column_name"]: c["data_type"] for c in crm.row([])["columns"]}
     assert cols["score"] == "double"
-    assert cols["preferred"] == "boolean"
+    assert cols["match"] == "varchar"
+    assert cols["role"] == "varchar"
     assert link_table("billing").id != crm.id
+
+
+def test_each_domains_link_and_edge_tables_are_served_under_its_domains_name():
+    # Two domains' link and edge tables never share a GraphQL name (REQ-2281).
+    assert link_table("crm").row([])["alias"] == "crm_entity_links"
+    assert link_table("catalog").row([])["alias"] == "catalog_entity_links"
+    assert edge_table("crm").row([])["alias"] == "crm_entity_edges"
+    assert edge_table("gleif").row([])["alias"] == "gleif_entity_edges"
+    # The stored name stays the one the refresh writes.
+    assert link_table("crm").table_name == LINK_TABLE
+    assert edge_table("crm").table_name == EDGE_TABLE
+    # A hub is served under its entity's name.
+    assert hub_table("party", 3).row([])["alias"] is None
 
 
 def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
     hub = hub_table("party", 3)
+    values = values_table("party", 3)
     assert hub.id == hub_table("party", 3).id < 0
+    assert values.id == values_table("party", 3).id < 0
+    assert len({hub.id, values.id, link_table("crm").id}) == 3
     assert link_table("crm").id == link_table("crm").id < 0
-    for t in (hub, link_table("crm")):
+    for t in (hub, values, link_table("crm")):
         assert is_entity_table_id(t.id)
         assert not is_class_table_id(t.id)
     assert is_class_table_id(class_table_id(3))
@@ -92,7 +126,12 @@ def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
         ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
     )
     by_name = {(t["domain_id"], t["table_name"]): t for t in tables}
-    assert set(by_name) == {("entities", "party"), ("crm", LINK_TABLE), ("billing", LINK_TABLE)}
+    assert set(by_name) == {
+        ("entities", "party"),
+        ("entities", "party__values"),
+        ("crm", LINK_TABLE),
+        ("billing", LINK_TABLE),
+    }
     hub_id = by_name[("entities", "party")]["id"]
     assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
         (7, hub_id, by_name[("crm", LINK_TABLE)]["id"]),
@@ -108,7 +147,7 @@ def test_an_entity_not_built_yet_serves_nothing():
     tables, rels = build_rows(
         ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=hub_only_unbuilt
     )
-    assert [t["table_name"] for t in tables if t["domain_id"] == "entities"] == []
+    assert "party" not in [t["table_name"] for t in tables if t["domain_id"] == "entities"]
     assert rels == []
 
 
@@ -131,3 +170,64 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     )
     links = [t for t in tables if t["table_name"] == LINK_TABLE]
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
+
+
+def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to_the_hub():
+    # REQ-2281 (amended 2026-12-01): an attribute is carried, not matched; a surrogate of another
+    # type than text locates its rows by row key and joins no text raw value.
+    # One relationship per table (its most decisive grounded column), so each case is its own
+    # table: 11 is grounded by an attribute only, 12 by a non-text surrogate only, 13 by a text
+    # surrogate only.
+    def only(table_id, column, role, **kw):
+        return {
+            **DECLARED[0],
+            "table_id": table_id,
+            "table_name": f"t{table_id}",
+            "column_name": column,
+            "role": role,
+            **kw,
+        }
+
+    declared = [
+        *DECLARED,
+        only(11, "tier", "attribute", key_space="tier"),
+        only(12, "id", "surrogate", data_type="integer"),
+        only(13, "code", "surrogate", data_type="varchar"),
+    ]
+    _, rels = build_rows(
+        ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
+    assert sorted((r["source_table_id"], r["source_column"]) for r in rels) == [
+        (7, "email"),
+        (9, "email"),
+        (13, "code"),
+    ]
+
+
+def test_the_values_table_is_a_table_of_the_entities_domain():
+    values = values_table("party", 3)
+    assert (values.domain_id, values.table_name) == ("entities", "party__values")
+    cols = {c["column_name"]: c["data_type"] for c in values.row([])["columns"]}
+    assert cols == {
+        "hub_key": "varchar",
+        "role": "varchar",
+        "key_space": "varchar",
+        "value": "varchar",
+        "source_ref": "varchar",
+        "reference": "boolean",
+        "reason": "varchar",
+    }
+
+
+def test_stored_names_table_holds_every_served_table_id():
+    """A served hub's, link table's and edge table's id is below -(2^40); the stored names table
+    (model_names) keeps each table row's id, so its column is 64-bit, as a 32-bit one refused the
+    build's write of a built link table and ended the build's after-answer pass."""
+    from sqlalchemy import BigInteger
+
+    from provisa.core.schema_org import model_names
+    from provisa.entities.served import edge_table_id, hub_table_id, link_table_id
+
+    assert isinstance(model_names.c.table_id.type, BigInteger)
+    ids = [hub_table_id(1), link_table_id("catalog"), edge_table_id("catalog")]
+    assert all(-(2**63) <= i < -(2**31) for i in ids), ids

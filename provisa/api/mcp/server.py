@@ -1096,14 +1096,14 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def list_entities(role: str | None = None) -> dict:
-        """Entities (shared keys across sources): definition, rules, tagged columns, relationship
+        """Entities (shared keys across sources): term, definition, rules, sources, relationship
         types."""
         resolved = _role(role)
         return await entity_tools.list_entities(state, resolved, _capability_request(resolved))
 
     @_tool
     async def describe_entity(entity: str, role: str | None = None) -> dict:
-        """One entity: definition, rules, aliases, exclusions, tagged columns, relationship
+        """One entity: definition, rules, aliases, exclusions, groundings and roles, relationship
         types."""
         resolved = _role(role)
         return await entity_tools.describe_entity(
@@ -1112,18 +1112,23 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def resolve_entity(
-        entity: str, value: str, min_score: float | None = None, role: str | None = None
+        entity: str,
+        value: str,
+        min_score: float | None = None,
+        kind: str | None = None,
+        role: str | None = None,
     ) -> dict:
-        """Hub keys a value resolves to, normalized by the entity's rules, with scores. Omit
-        min_score for the exact match; below 1 also matches by similarity."""
+        """Hub keys a name (or, with kind, an identifier) resolves to, normalized by the entity's
+        rules, with scores. min_score below 1 also matches names by similarity."""
         resolved = _role(role)
         return await entity_tools.resolve_entity(
-            state, resolved, _capability_request(resolved), entity, value, min_score
+            state, resolved, _capability_request(resolved), entity, value, min_score, kind
         )
 
     @_tool
     async def entity_references(entity: str, hub_key: str, role: str | None = None) -> dict:
-        """A hub key's references by domain, table and column; unreadable domains counted."""
+        """A hub key's references and text mentions by domain, table and column; unreadable
+        domains counted."""
         resolved = _role(role)
         return await entity_tools.entity_references(
             state, resolved, _capability_request(resolved), entity, hub_key
@@ -1182,10 +1187,17 @@ def build_mcp_server(state: Any):
 
     @_tool
     async def request_entity_grounding(
-        entity: str, table_id: int, column: str, reason: str, role: str | None = None
+        entity: str,
+        table_id: int,
+        column: str,
+        reason: str,
+        grounding_role: str | None = None,
+        key_space: str | None = None,
+        survivorship: str | None = None,
+        role: str | None = None,
     ) -> dict:
-        """Ask the stewards of a column's domain to ground the column in an entity. Never
-        grounds it."""
+        """Ask the column's stewards to ground it to an entity and confirm its grounding_role
+        (name, identifier, surrogate, attribute)."""
         resolved = _role(role)
         return await entity_tools.request_entity_grounding(
             state,
@@ -1195,6 +1207,9 @@ def build_mcp_server(state: Any):
             table_id,
             column,
             reason,
+            grounding_role=grounding_role,
+            key_space=key_space,
+            survivorship=survivorship,
             requested_by=_proposer(resolved),
         )
 

@@ -15,21 +15,23 @@ Entities domain is reached as the Context > Entities page reaches it, and every 
 edge row is read through the governed pipeline as the caller's role, so the rules, masks and
 column visibility of those tables apply as to any query of the role's.
 
-* :func:`resolve_entity` -- a value normalized by the entity's rules, its aliases and negative
-  aliases applied, to the hub keys whose canonical value it matches: exactly (score 1), or, given
-  a threshold below 1, by similarity (one less the edit distance over the longer length, as the
-  entity's fuzzy candidates are scored). An excluded or retired hub row is never a match.
-* :func:`entity_references` -- a hub key's links, grouped by domain, table and column; links in
-  domains the caller cannot read are a count, unless the entity's disclosure hides it.
+* :func:`resolve_entity` -- a value normalized by the entity's rules (its name rules, or an
+  identifier kind's), its aliases and negative aliases applied, to the hub rows holding it among
+  their values: exactly (score 1), or, given a threshold below 1, a name by similarity (one less
+  the edit distance over the longer length, as the entity's fuzzy candidates are scored). An
+  excluded or retired hub row is never a match.
+* :func:`entity_references` -- a hub key's links and its text mentions (REQ-2282), each grouped by
+  domain, table and column; those in domains the caller cannot read are a count, unless the
+  entity's disclosure hides it.
 * :func:`entity_neighbors` -- a walk of the entity graph from a hub key. A path's confidence is
   the product of the edge scores along it; an edge in a domain the caller cannot read stops the
-  walk there and is counted, never named.
+  walk there and is counted, never named, unless the entity's disclosure hides the count.
 * :func:`list_entities`, :func:`describe_entity` -- the entities with their definitions, rules
   and relationship types.
 * Writes are requests only, decided by the stewards: :func:`request_entity_exclusion` (an
   ``entity_exclusion`` request, decided by the entity stewards) and
-  :func:`request_entity_grounding` (the ``entity_tag`` request flow: a column grounded in the
-  entity, decided by the stewards of the column's domain).
+  :func:`request_entity_grounding` (an ``entity_grounding`` request: a column grounded to the
+  entity's term and its role confirmed, decided by the stewards of the column's domain).
 """
 
 # Requirements: REQ-2281
@@ -68,11 +70,32 @@ async def _governed(sql: str, role: str) -> list[tuple]:
     return [tuple(row) for row in result.rows]
 
 
-def _hub(entity: str) -> exp.Table:
+def _hub(entity: str, alias: str | None = None) -> exp.Table:
+    """Entity ``entity``'s hub, as a reader's query names it."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.entities.model import ENTITIES_DOMAIN_ID
 
-    return exp.table_(entity, db=domain_to_sql_name(ENTITIES_DOMAIN_ID))
+    return exp.table_(entity, db=domain_to_sql_name(ENTITIES_DOMAIN_ID), alias=alias)
+
+
+def _values(entity: str, alias: str | None = None) -> exp.Table:
+    """Entity ``entity``'s values table (its hub rows' names and identifiers), as a reader's query
+    names it."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.entities.model import ENTITIES_DOMAIN_ID
+    from provisa.entities.served import VALUES_SUFFIX
+
+    return exp.table_(
+        f"{entity}{VALUES_SUFFIX}", db=domain_to_sql_name(ENTITIES_DOMAIN_ID), alias=alias
+    )
+
+
+def _domain_table(table: Any) -> exp.Table:
+    """A domain's link or edge table (``served.link_table``, ``served.edge_table``), as a
+    reader's query names it: by its domain's name (REQ-2281)."""
+    from provisa.compiler.naming import domain_to_sql_name
+
+    return exp.table_(table.alias, db=domain_to_sql_name(table.domain_id))
 
 
 def _keys_in(column: str, keys: list[str]) -> exp.Expr:
@@ -102,8 +125,8 @@ def _relationship_types(types: "list[EdgeType]", entity: str) -> list[dict]:
 
 
 async def list_entities(state: Any, role: str, request: Any) -> dict:
-    """The entities the caller may read, each with its definition, rules, the tagged columns it
-    may name (others counted) and its relationship types."""
+    """The entities the caller may read, each with its term, definition, normalization rules, the
+    groundings feeding it that it may name (others counted) and its relationship types."""
     require_role(role, state)
     from provisa.api.admin import entities_router
     from provisa.entities import graph_store
@@ -113,8 +136,11 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
         types = await graph_store.list_types(cast("Connection", conn))
     keep = (
         "name",
+        "term_id",
         "definition",
-        "rules",
+        "normalization",
+        "canonical",
+        "closed",
         "disclosure",
         "survivorship",
         "fuzzy_threshold",
@@ -130,8 +156,8 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
 
 
 async def describe_entity(state: Any, role: str, request: Any, entity: str) -> dict:
-    """One entity: its definition, rules, aliases, exclusions, tagged columns and relationship
-    types, as the Entities page shows them to the caller."""
+    """One entity: its definition, rules, aliases, exclusions, its term's groundings with their
+    roles and relationship types, as the Entities page shows them to the caller."""
     require_role(role, state)
     from provisa.api.admin import entities_router
     from provisa.entities import graph_store
@@ -152,32 +178,67 @@ def _score_bound(min_score: float | None) -> float | None:
     return float(min_score)
 
 
-def _resolve_sql(entity: str, normalized: str, min_score: float | None) -> str:
-    """The governed read of the hub rows ``normalized`` matches: exactly, or (``min_score`` below
-    1) by similarity at least ``min_score``. Excluded and retired rows are never matches."""
-    value = exp.Literal.string(normalized)
-    live = exp.and_(
-        exp.EQ(this=exp.column("excluded"), expression=exp.false()),
-        exp.EQ(this=exp.column("retired"), expression=exp.false()),
+def _live(hub: str) -> exp.Expr:
+    """A hub row that may be a match: neither excluded nor retired."""
+    return exp.and_(
+        exp.EQ(this=exp.column("excluded", table=hub), expression=exp.false()),
+        exp.EQ(this=exp.column("retired", table=hub), expression=exp.false()),
     )
-    cols = [exp.column("hub_key"), exp.column("canonical_value"), exp.column("display_value")]
+
+
+def _held(role: str, kind: str | None) -> exp.Expr:
+    """A values-table row of ``role`` (an identifier in its ``kind``)."""
+    held: exp.Expr = exp.EQ(this=exp.column("role", table="v"), expression=exp.Literal.string(role))
+    if kind is not None:
+        held = exp.and_(
+            held,
+            exp.EQ(this=exp.column("key_space", table="v"), expression=exp.Literal.string(kind)),
+        )
+    return held
+
+
+def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: float | None) -> str:
+    """The governed read of the hub rows holding ``normalized`` among their values: a name (an
+    identifier of ``kind``) exactly, or (``min_score`` below 1) a name by similarity at least
+    ``min_score``, each hub row at its best. Excluded and retired rows are never matches."""
+    value = exp.Literal.string(normalized)
+    cols = [exp.column("hub_key", table="h"), exp.column("display_name", table="h")]
+    joined = (
+        exp.select()
+        .from_(_hub(entity, "h"))
+        .join(
+            _values(entity, "v"),
+            on=exp.EQ(
+                this=exp.column("hub_key", table="v"), expression=exp.column("hub_key", table="h")
+            ),
+        )
+    )
+    held = _held("identifier" if kind is not None else "name", kind)
     if min_score is None or min_score == 1.0:
         return (
-            exp.select(*cols, exp.alias_(exp.Literal.number(1.0), "score"))
-            .from_(_hub(entity))
-            .where(exp.and_(exp.EQ(this=exp.column("canonical_value"), expression=value), live))
+            joined.select(*cols, exp.alias_(exp.Literal.number(1.0), "score"))
+            .where(
+                exp.and_(
+                    _live("h"), held, exp.EQ(this=exp.column("value", table="v"), expression=value)
+                )
+            )
+            .distinct()
             .order_by(exp.column("hub_key"))
             .sql(dialect="postgres")
         )
     # The similarity an entity's fuzzy candidates are scored by (entities.build).
     similarity = sqlglot.parse_one(
-        "1.0 - CAST(levenshtein(canonical_value, {v}) AS DOUBLE PRECISION) "
-        "/ GREATEST(length(canonical_value), length({v}))".format(v=value.sql(dialect="postgres")),
+        "MAX(1.0 - CAST(levenshtein(v.value, {v}) AS DOUBLE PRECISION) "
+        "/ GREATEST(length(v.value), length({v})))".format(v=value.sql(dialect="postgres")),
         dialect="postgres",
     )
-    scored = exp.select(*cols, exp.alias_(similarity, "score")).from_(_hub(entity)).where(live)
+    scored = (
+        joined.select(*cols, exp.alias_(similarity, "score"))
+        .where(exp.and_(_live("h"), held))
+        .group_by(*cols)
+    )
     return (
-        exp.select("hub_key", "canonical_value", "display_value", "score")
+        exp.select("hub_key", "display_name", "score")
         .from_(scored.subquery("s"))
         .where(exp.GTE(this=exp.column("score"), expression=exp.Literal.number(min_score)))
         .order_by(exp.Ordered(this=exp.column("score"), desc=True), exp.column("hub_key"))
@@ -192,10 +253,12 @@ async def resolve_entity(
     entity: str,
     value: str,
     min_score: float | None = None,
+    kind: str | None = None,
 ) -> dict:
-    """The hub keys ``value`` resolves to in entity ``entity``, with scores: normalized by the
-    entity's rules, its negative aliases matching nothing and its aliases mapped to their
-    canonical values. ``min_score`` None (or 1): the exact match alone."""
+    """The hub keys ``value`` resolves to in entity ``entity``, with scores: a name normalized by
+    the entity's name rules, its negative aliases matching nothing and its aliases mapped to the
+    names they stand for; or, with ``kind``, an identifier of that kind normalized by its rules.
+    ``min_score`` None (or 1): the exact match alone; below 1 a name also matches by similarity."""
     require_role(role, state)
     from provisa.api import _entity_tables
     from provisa.api.admin.entities_router import _require_reader
@@ -205,27 +268,34 @@ async def resolve_entity(
 
     _require_reader(request)
     bound = _score_bound(min_score)
+    fuzzy = bound is not None and bound < 1.0
+    if fuzzy and kind is not None:
+        raise ValueError("An identifier matches exactly: omit min_score with kind")
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
         try:
             built = await store.entity_for_build(c, entity)
-            normalized = await store._normalized(c, list(built.rules), value)
+            folded = await store._normalized(c, list(built.name_rules), value)
+            normalized = (
+                folded
+                if kind is None
+                else await store._normalized(c, list(built.rules_for("identifier", kind)), value)
+            )
         except EntityRefused as exc:
             raise _refused(exc) from exc
     answer: dict[str, Any] = {"entity": entity, "value": value, "normalized": normalized}
-    if normalized in built.negative_aliases:
+    if kind is not None:
+        answer["kind"] = kind
+    # A negative alias is matched as a name folds it, for a name or an identifier (entities.build).
+    if folded in built.negative_aliases:
         return {**answer, "negative_alias": True, "matches": []}
-    key_value = built.aliases.get(normalized, normalized)
-    if bound is not None and bound < 1.0:
-        if not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
-            raise FuzzyMatchUnavailable(entity)
-    rows = await _governed(_resolve_sql(entity, key_value, bound), role)
+    key_value = normalized if kind is not None else built.aliases.get(normalized, normalized)
+    if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
+        raise FuzzyMatchUnavailable(entity)
+    rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
     return {
         **answer,
-        "matches": [
-            {"hub_key": k, "canonical_value": cv, "display_value": dv, "score": float(s)}
-            for k, cv, dv, s in rows
-        ],
+        "matches": [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc in rows],
     }
 
 
@@ -240,14 +310,48 @@ def _link_sql(entity: str, domain_id: str, hub_key: str) -> str:
     ).sql(dialect="postgres")
 
 
+def _mention_kind(entity: str) -> str:
+    """The ``entity`` column of a text mention of entity ``entity`` (REQ-2282)."""
+    from provisa.entities.text.mentions import TEXT_PREFIX
+
+    return f"{TEXT_PREFIX}entity:{entity}"
+
+
+#: The link-table columns a text mention is read from: the text column it was found in, the text,
+#: the words that matched and its score.
+_MENTION_READ = ("source_table", "source_column", "raw_value", "norm_value", "score")
+
+
+def _mention_sql(entity: str, domain_id: str, hub_key: str) -> str:
+    """The governed read of ``hub_key``'s text mentions in ``domain_id``'s link table (REQ-2282):
+    the link table's governance from the text's own inputs applies to them as to its links."""
+    from provisa.entities.served import link_table
+
+    return (
+        exp.select(*(exp.column(c) for c in _MENTION_READ))
+        .from_(_domain_table(link_table(domain_id)))
+        .where(
+            exp.and_(
+                exp.EQ(
+                    this=exp.column("entity"), expression=exp.Literal.string(_mention_kind(entity))
+                ),
+                exp.EQ(this=exp.column("hub_key"), expression=exp.Literal.string(hub_key)),
+            )
+        )
+        .order_by(exp.column("source_table"), exp.column("raw_value"))
+        .sql(dialect="postgres")
+    )
+
+
 def _quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
 async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str]) -> int:
-    """How many of ``hub_key``'s links stand in the link tables of ``domains``, read as the
-    system: only the count leaves here."""
+    """How many of ``hub_key``'s references (its links and its text mentions) stand in the link
+    tables of ``domains``, read as the system: only the count leaves here."""
     from provisa.api._entity_tables import entity_store
+    from provisa.entities.references import REFERENCE_LINKS
     from provisa.entities.served import link_table
 
     writer = entity_store(state, f"references of {entity}")
@@ -257,16 +361,28 @@ async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str
         if not await writer.exists(table):
             continue
         [(count,)] = await writer.read(
-            f"SELECT COUNT(*) FROM {writer.ref(table)} "
-            f"WHERE entity = {_quote(entity)} AND hub_key = {_quote(hub_key)}"
+            f"SELECT COUNT(*) FROM {writer.ref(table)} WHERE hub_key = {_quote(hub_key)} AND "
+            f"((entity = {_quote(entity)} AND {REFERENCE_LINKS}) "
+            f"OR entity = {_quote(_mention_kind(entity))})"
         )
         hidden += int(count)
     return hidden
 
 
+def _grouped(found: "dict[str, dict[str, dict[str, list]]]", row) -> dict:
+    return {
+        domain: {
+            table: {column: [row(x) for x in items] for column, items in by_column.items()}
+            for table, by_column in by_table.items()
+        }
+        for domain, by_table in found.items()
+    }
+
+
 async def entity_references(state: Any, role: str, request: Any, entity: str, hub_key: str) -> dict:
-    """Hub key ``hub_key``'s references the caller may see, grouped by domain, table and column,
-    each with its raw value and score; references in domains it cannot read are a count
+    """Hub key ``hub_key``'s references the caller may see, and its text mentions (REQ-2282),
+    each grouped by domain, table and column: a link with its raw value and score, a mention with
+    its text, the words that matched and its score. Those in domains it cannot read are a count
     (``hidden_count``), None when the entity's disclosure hides even that."""
     require_role(role, state)
     from provisa.api.admin.capabilities import allowed_domains_request
@@ -279,38 +395,44 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
     _require_reader(request)
     allowed = allowed_domains_request(request)
     async with state.model_db.acquire() as conn:
-        c = cast("Connection", conn)
-        found = await store.get_entity(c, entity)
-        if found is None:
-            raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
-        columns = await store.declared_columns(c, entity)
-    domains = sorted({col["domain_id"] for col in columns} & _built(LINK_TABLE))
+        found = await store.get_entity(cast("Connection", conn), entity)
+    if found is None:
+        raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
+    # Every built link table: a value link stands in a grounding's domain, a mention in the domain
+    # of the text it was found in.
+    domains = sorted(_built(LINK_TABLE))
     readable = [d for d in domains if _readable(allowed, d)]
+    sees = _input_judge(request)
     links: list[Link] = []
+    mentions: dict[str, dict[str, dict[str, list[dict]]]] = {}
     for domain_id in readable:
         rows = await _governed(_link_sql(entity, domain_id, hub_key), role)
         links.extend(link_of(domain_id, row) for row in rows)
+        for table, column, text, matched, score in await _governed(
+            _mention_sql(entity, domain_id, hub_key), role
+        ):
+            if not sees(domain_id, table, column):
+                continue
+            mentions.setdefault(domain_id, {}).setdefault(table, {}).setdefault(column, []).append(
+                {"text": text, "matched": matched, "score": float(score)}
+            )
     seen = references(
-        links,
-        reads_domain=lambda _d: True,
-        sees_column=_input_judge(request),
-        disclosure=found["disclosure"],
+        links, reads_domain=lambda _d: True, sees_column=sees, disclosure=found["disclosure"]
     )
-    hidden = await _hidden_links(state, entity, hub_key, [d for d in domains if d not in readable])
+    disclosed = found["disclosure"] == "count"
+    hidden = (
+        await _hidden_links(state, entity, hub_key, [d for d in domains if d not in readable])
+        if disclosed
+        else None
+    )
     return {
         "entity": entity,
         "hub_key": hub_key,
-        "references": {
-            domain: {
-                table: {
-                    column: [{"raw_value": lk.raw_value, "score": lk.score} for lk in found_links]
-                    for column, found_links in by_column.items()
-                }
-                for table, by_column in by_table.items()
-            }
-            for domain, by_table in seen.grouped.items()
-        },
-        "hidden_count": hidden if found["disclosure"] == "count" else None,
+        "references": _grouped(
+            seen.grouped, lambda lk: {"raw_value": lk.raw_value, "score": lk.score}
+        ),
+        "mentions": mentions,
+        "hidden_count": hidden,
     }
 
 
@@ -370,12 +492,11 @@ def _walked_types(
 
 
 def _edge_sql(domain_id: str, keys: list[str], type_names: list[str]) -> str:
-    from provisa.compiler.naming import domain_to_sql_name
-    from provisa.entities.served import EDGE_TABLE
+    from provisa.entities.served import edge_table
 
     return (
         exp.select("from_key", "type", "to_key", "score", "source_table")
-        .from_(exp.table_(EDGE_TABLE, db=domain_to_sql_name(domain_id)))
+        .from_(_domain_table(edge_table(domain_id)))
         .where(
             exp.and_(
                 exp.or_(_keys_in("from_key", keys), _keys_in("to_key", keys)),
@@ -438,15 +559,15 @@ def _steps_from(
     return out
 
 
-async def _canonical_values(role: str, reached: dict[str, _Reached]) -> dict[str, str | None]:
-    """Each reached hub row's canonical value, read from its entity's hub as the caller."""
+async def _display_names(role: str, reached: dict[str, _Reached]) -> dict[str, str | None]:
+    """Each reached hub row's display name, read from its entity's hub as the caller."""
     by_entity: dict[str, list[str]] = {}
     for key, node in reached.items():
         by_entity.setdefault(node.entity, []).append(key)
     out: dict[str, str | None] = {}
     for entity, keys in sorted(by_entity.items()):
         sql = (
-            exp.select("hub_key", "canonical_value")
+            exp.select("hub_key", "display_name")
             .from_(_hub(entity))
             .where(_keys_in("hub_key", sorted(keys)))
             .sql(dialect="postgres")
@@ -469,7 +590,8 @@ async def entity_neighbors(
     shallowest depth along its most confident path there. A path's confidence is the product of
     its edge scores; one below ``min_score`` is not walked. ``rel_type``: walk one type only, by
     its name (forward) or its inverse name (backward). Edges in domains the caller cannot read
-    stop the walk and are counted in ``hidden_edges``."""
+    stop the walk and are counted in ``hidden_edges``: None when the entity's disclosure hides
+    even that count."""
     require_role(role, state)
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _require_reader
@@ -484,9 +606,11 @@ async def entity_neighbors(
     allowed = allowed_domains_request(request)
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
-        if await store.get_entity(c, entity) is None:
+        described = await store.get_entity(c, entity)
+        if described is None:
             raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
         types = await graph_store.list_types(c)
+    disclosed = described["disclosure"] == "count"
     by_name, directions = _walked_types(types, rel_type)
     type_names = sorted({name for name, _ in directions})
     domains = sorted(_built(EDGE_TABLE))
@@ -503,7 +627,8 @@ async def entity_neighbors(
         for domain_id in readable:
             rows = await _governed(_edge_sql(domain_id, keys, type_names), role)
             edges.extend((domain_id, f, t, k, float(s), tbl) for f, t, k, s, tbl in rows)
-        hidden |= await _hidden_edges(state, hidden_domains, keys, type_names)
+        if disclosed:
+            hidden |= await _hidden_edges(state, hidden_domains, keys, type_names)
         found: dict[str, _Reached] = {}
         for node in keys:
             here = reached[node]
@@ -519,7 +644,7 @@ async def entity_neighbors(
         reached.update(found)
         frontier = list(found)
     del reached[hub_key]
-    values = await _canonical_values(role, reached) if reached else {}
+    names = await _display_names(role, reached) if reached else {}
     return {
         "entity": entity,
         "hub_key": hub_key,
@@ -527,14 +652,14 @@ async def entity_neighbors(
             {
                 "entity": node.entity,
                 "hub_key": key,
-                "canonical_value": values.get(key),
+                "display_name": names.get(key),
                 "depth": node.depth,
                 "confidence": node.confidence,
                 "path": [step.row() for step in node.path],
             }
             for key, node in sorted(reached.items(), key=lambda kv: (kv[1].depth, kv[0]))
         ],
-        "hidden_edges": len(hidden),
+        "hidden_edges": len(hidden) if disclosed else None,
     }
 
 
@@ -610,61 +735,71 @@ async def request_entity_grounding(
     column: str,
     reason: str,
     *,
+    grounding_role: str | None = None,
+    key_space: str | None = None,
+    survivorship: str | None = None,
     requested_by: str,
 ) -> dict:
-    """Ask the stewards of a column's domain to ground the column in entity ``entity``: an
-    ``entity_tag`` request, whose approval tags the column ``entity:<name>``. Never tags it. The
-    caller holds the ordinary tag right or the right to create relationships in that domain."""
+    """Ask the stewards of a column's domain to make the column a source of entity ``entity``: an
+    ``entity_grounding`` request, as the Entities page raises it, whose approval grounds the column
+    to the entity's term (where it is grounded to a term the entity does not span) and confirms
+    its role (``grounding_role``, with its key space and attribute rule). Never grounds it. The
+    caller reaches the column's domain; refusals the approval would meet are given now, by name."""
     require_role(role, state)
-    from provisa.api.admin.capabilities import right_domain_refusal
+    from provisa.api.admin.capabilities import require_domain_request
     from provisa.api.admin.domain_guard import table_domain
-    from provisa.api.admin.entity_tag_gate import TAG_RIGHT
     from provisa.api.admin.request_queue import deciding_right, raise_request
-    from provisa.api.admin.schema_common import request_payload
-    from provisa.api.admin.types import TagAssignmentInput
     from provisa.api.errors import ApiError
     from provisa.api.mcp.tools import _refuse_table_outside_selection
-    from provisa.entities import store
-    from provisa.entities.declare import DECLARE_RIGHT, REQUEST_TYPE, refuse_non_varchar
-    from provisa.entities.model import EntityRefused, entity_tag_id
+    from provisa.entities import groundings, store
+    from provisa.entities.model import EntityRefused
 
-    tag_id = entity_tag_id(entity)
     why = _reason(reason)
+    payload: dict[str, Any] = {"table_id": int(table_id), "column_name": column}
     async with state.model_db.acquire() as conn:
         c = cast("Connection", conn)
-        if await store.get_entity(c, entity) is None:
+        found = await store.get_entity(c, entity)
+        if found is None:
             raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
         await _refuse_table_outside_selection(c, table_id)
         domain = await table_domain(c, table_id)
-        identity = request.state.identity
-        if right_domain_refusal(identity, state, (TAG_RIGHT, DECLARE_RIGHT), {domain}) is not None:
-            raise ApiError(
-                403,
-                "entity.tag_request_needs_tag_right",
-                f"Asking to ground a column in entity {entity!r} needs {TAG_RIGHT!r} or "
-                f"{DECLARE_RIGHT!r} in domain {domain!r}",
-                domain=domain,
-                tag=tag_id,
-            )
+        require_domain_request(request, domain)
         try:
-            await refuse_non_varchar(c, tag_id, table_id, column)
+            if grounding_role is not None:
+                groundings.check_role(grounding_role, key_space, survivorship)
+            term_id = await groundings._grounded_term(c, table_id, column)
+            if term_id is None:
+                raise EntityRefused(
+                    f"Column {column!r} of table {table_id} is grounded to no term",
+                    "entity.not_grounded",
+                    tableId=table_id,
+                    column=column,
+                )
+            if term_id not in await groundings.kind_of_closure(c, found["term_id"]):
+                await groundings.refuse_last_grounding(c, table_id, column)
+                payload["to_term_id"] = found["term_id"]
+            elif grounding_role is None:
+                raise EntityRefused(
+                    f"Column {column!r} of table {table_id} is grounded to entity {entity!r}'s "
+                    "term already: name the role to confirm",
+                    "entity.already_grounded",
+                    entity=entity,
+                    column=column,
+                )
         except EntityRefused as exc:
             raise _refused(exc) from exc
-        payload = request_payload(
-            TagAssignmentInput(
-                tag_id=tag_id,
-                object_type="column",
-                table_id=table_id,
-                column_name=column,
-                reason=why,
-            )
+        if grounding_role is not None:
+            payload.update(role=grounding_role, key_space=key_space, survivorship=survivorship)
+        payload["reason"] = why
+        request_id = await raise_request(
+            c, groundings.REQUEST_TYPE, payload, requested_by, state=state
         )
-        request_id = await raise_request(c, REQUEST_TYPE, payload, requested_by, state=state)
     return {
         "request_id": request_id,
         "status": "pending",
         "message": (
-            f"Queued as request #{request_id}: a holder of {deciding_right(REQUEST_TYPE)!r} in "
-            f"domain {domain!r} decides it on the Requests page."
+            f"Queued as request #{request_id}: a holder of "
+            f"{deciding_right(groundings.REQUEST_TYPE)!r} in domain {domain!r} decides it on the "
+            "Requests page."
         ),
     }

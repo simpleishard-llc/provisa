@@ -1108,7 +1108,8 @@ async def move_ref(request: Request) -> dict:
         # the same ANY rule every other curation act uses.
         from provisa.api.admin.domain_guard import table_domain
 
-        _require_domain(request, await table_domain(_conn, int(body["table_id"])))
+        domain = await table_domain(_conn, int(body["table_id"]))
+        _require_domain(request, domain)
         losing = await glossary_repo.get_term_by_ref(
             _conn, int(body["table_id"]), str(body["column_name"])
         )
@@ -1120,6 +1121,9 @@ async def move_ref(request: Request) -> dict:
             raise ApiError(404, "glossary.ref_not_found", "physical ref not found")
         await _require_term_curatable(_conn, losing["id"], request)
         await _require_term_curatable(_conn, int(body["to_term_id"]), request)
+        entity_moves = await _entity_grounding_gate(_conn, request, body, domain, losing["id"])
+        if isinstance(entity_moves, int):
+            return {"ok": True, "requested": entity_moves}
         from provisa.core.term_tags import (
             TagLossRefused,
             TermTagRefused,
@@ -1174,10 +1178,58 @@ async def move_ref(request: Request) -> dict:
     if moved is None:
         raise ApiError(404, "glossary.ref_not_found", "physical ref not found")
     await rebuild_if(ruled)
+    from provisa.api import _entity_tables
+
+    await _entity_tables.after_grounding_change(entity_moves)  # REQ-2281
     await _notify(org_id, "ontology ref moved")
     # Moving a term's last ref retires it, so the losing term may no longer exist. Report that
     # here: the admin UI has it open and would otherwise re-read it and surface a bare 404.
     return {"ok": True, **moved, "tag_changes": changes}  # REQ-2145
+
+
+async def _entity_grounding_gate(
+    conn: "Connection", request: Request, body: dict, domain: str, losing_term_id: int
+) -> "set[str] | int":
+    """REQ-2281 (amended 2026-12-01): a column grounded to an entity's term (or a term that is a
+    kind of one) is a source of that entity, which needs the right to create relationships in the
+    column's domain; without it the move is raised as a request to that domain's stewards (its
+    id returned). A column that is the last name or identifier grounding of an entity's term is
+    refused, naming the entity. Otherwise the entities the move touches."""
+    from provisa.api.admin.capabilities import right_domain_refusal
+    from provisa.api.admin.request_queue import raise_request
+    from provisa.api.app import state
+    from provisa.entities import groundings as entity_groundings
+    from provisa.entities.model import EntityRefused
+
+    table_id, column = int(body["table_id"]), str(body["column_name"])
+    to_term_id = int(body["to_term_id"])
+    if to_term_id == losing_term_id:
+        return set()
+    try:
+        await entity_groundings.refuse_last_grounding(conn, table_id, column)
+    except EntityRefused as exc:
+        error = ApiError(409, exc.code, str(exc))
+        error.params = dict(exc.params)
+        raise error from exc
+    fed_to = set(await entity_groundings.entities_fed_by_term(conn, to_term_id))
+    if (
+        fed_to
+        and right_domain_refusal(
+            getattr(request.state, "identity", None),
+            state,
+            entity_groundings.GROUNDING_RIGHT,
+            {domain},
+        )
+        is not None
+    ):
+        return await raise_request(
+            conn,
+            entity_groundings.REQUEST_TYPE,
+            {"table_id": table_id, "column_name": column, "to_term_id": to_term_id},
+            _caller_id(request),
+            state=state,
+        )
+    return fed_to | set(await entity_groundings.entities_fed_by_term(conn, losing_term_id))
 
 
 # REQ-1159 (amended 2026-11-25): a command's output column means a term as a table column does.

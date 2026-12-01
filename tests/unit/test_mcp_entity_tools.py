@@ -111,41 +111,82 @@ def _readers(allowed: frozenset[str] | None):
 
 
 def _lei(**kw) -> Entity:
-    return Entity(name="lei", rules=("trim", "lowercase"), **kw)
+    return Entity(name="lei", name_rules=("trim", "lowercase"), **kw)
 
 
-async def _resolve(governed, entity: Entity, normalized: str, **kw):
+def _normalizer(by_rules: dict[tuple[str, ...], str]):
+    """``store._normalized`` answering each value by the rules it is normalized with."""
+
+    async def normalized(_conn, rules: list[str], _value: str) -> str:
+        return by_rules[tuple(rules)]
+
+    return normalized
+
+
+async def _resolve(governed, entity: Entity, normalized: str | dict, **kw):
+    by_rules = normalized if isinstance(normalized, dict) else {entity.name_rules: normalized}
     reader, allowed = _readers(None)
     with (
         reader,
         allowed,
         patch("provisa.entities.store.entity_for_build", new=AsyncMock(return_value=entity)),
-        patch("provisa.entities.store._normalized", new=AsyncMock(return_value=normalized)),
+        patch("provisa.entities.store._normalized", new=_normalizer(by_rules)),
         patch.object(entity_tools, "_governed", new=governed),
     ):
         return await entity_tools.resolve_entity(_state(), "analyst", _request(), "lei", **kw)
 
 
-async def test_resolve_entity_reads_the_exact_hub_row_as_the_caller():
-    governed = _Governed([("entities.lei", [(_A1, "a1", "A1", 1)])])
-    answer = await _resolve(governed, _lei(), "a1", value=" A1 ")
+async def test_resolve_entity_reads_the_hub_row_holding_the_name_as_the_caller():
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 1)])])
+    answer = await _resolve(governed, _lei(), "acme ltd", value=" Acme Ltd ")
     assert answer == {
         "entity": "lei",
-        "value": " A1 ",
-        "normalized": "a1",
-        "matches": [{"hub_key": _A1, "canonical_value": "a1", "display_value": "A1", "score": 1.0}],
+        "value": " Acme Ltd ",
+        "normalized": "acme ltd",
+        "matches": [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 1.0}],
     }
     [sql] = governed.statements
-    assert "canonical_value = 'a1'" in sql
-    assert "excluded = FALSE" in sql and "retired = FALSE" in sql
-    assert "levenshtein" not in sql
+    # The hub row is found by its values (its names), never by a column the hub does not have.
+    assert "entities.lei__values" in sql and "v.value = 'acme ltd'" in sql
+    assert "v.role = 'name'" in sql
+    assert "h.excluded = FALSE" in sql and "h.retired = FALSE" in sql
+    assert "levenshtein" not in sql and "canonical_value" not in sql
 
 
-async def test_resolve_entity_maps_an_alias_to_its_canonical_value():
-    governed = _Governed([])
-    await _resolve(governed, _lei(aliases={"alpha": "a1"}), "alpha", value="Alpha")
+async def test_resolve_entity_matches_an_identifier_by_its_kinds_rules():
+    entity = _lei(identifier_rules={"lei": ("trim", "uppercase")})
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 1)])])
+    answer = await _resolve(
+        governed,
+        entity,
+        {entity.name_rules: "5493001", ("trim", "uppercase"): "5493001KJTIIGC8Y1R12"},
+        value=" 5493001kjtiigc8y1r12 ",
+        kind="lei",
+    )
+    assert answer["normalized"] == "5493001KJTIIGC8Y1R12" and answer["kind"] == "lei"
     [sql] = governed.statements
-    assert "canonical_value = 'a1'" in sql
+    assert "v.role = 'identifier'" in sql and "v.key_space = 'lei'" in sql
+    assert "v.value = '5493001KJTIIGC8Y1R12'" in sql
+
+
+async def test_resolve_entity_refuses_an_identifier_kind_without_rules():
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="no normalization rules"):
+        await _resolve(_Governed([]), _lei(), "x", value="X", kind="duns")
+
+
+async def test_resolve_entity_refuses_similarity_for_an_identifier():
+    entity = _lei(identifier_rules={"lei": ("trim",)})
+    with pytest.raises(ValueError, match="exactly"):
+        await _resolve(_Governed([]), entity, "x", value="X", kind="lei", min_score=0.5)
+
+
+async def test_resolve_entity_maps_an_alias_to_the_name_it_stands_for():
+    governed = _Governed([])
+    await _resolve(governed, _lei(aliases={"alpha": "acme ltd"}), "alpha", value="Alpha")
+    [sql] = governed.statements
+    assert "v.value = 'acme ltd'" in sql
 
 
 async def test_resolve_entity_matches_nothing_for_a_negative_alias():
@@ -155,17 +196,16 @@ async def test_resolve_entity_matches_nothing_for_a_negative_alias():
     assert governed.statements == []
 
 
-async def test_resolve_entity_below_one_scores_by_similarity():
-    governed = _Governed([("entities.lei", [(_A1, "a1", "A1", 0.5)])])
+async def test_resolve_entity_below_one_scores_names_by_similarity():
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 0.5)])])
     with patch(
         "provisa.api._entity_tables.entity_store", return_value=SimpleNamespace(matches_fuzzy=True)
     ):
-        answer = await _resolve(governed, _lei(), "a7", value="A7", min_score=0.5)
-    assert answer["matches"] == [
-        {"hub_key": _A1, "canonical_value": "a1", "display_value": "A1", "score": 0.5}
-    ]
+        answer = await _resolve(governed, _lei(), "acme", value="Acme", min_score=0.5)
+    assert answer["matches"] == [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 0.5}]
     [sql] = governed.statements
-    assert "levenshtein(canonical_value, 'a7')" in sql.lower() and "score >= 0.5" in sql
+    assert "levenshtein(v.value, 'acme')" in sql.lower() and "score >= 0.5" in sql
+    assert "v.role = 'name'" in sql
 
 
 async def test_resolve_entity_refuses_similarity_on_an_engine_without_edit_distance():
@@ -205,22 +245,73 @@ async def test_resolve_entity_refuses_a_caller_outside_the_entities_domain():
 # --- entity_references ------------------------------------------------------------------------
 
 
+def _link_row(entity, hub_key, table, raw, *, role="name", match="exact"):
+    """A link-table row (``build.LINK_COLUMNS``): 13 columns."""
+    return (
+        entity,
+        hub_key,
+        f"{table}.lei",
+        table,
+        "lei",
+        raw,
+        raw.lower(),
+        role,
+        None,
+        "row",
+        1.0,
+        match,
+        "2026-12-01 00:00:00",
+    )
+
+
+class _LinkStore(_SystemStore):
+    """A system read of link tables holding :func:`_link_row` rows: a count answers the rows of the
+    hub key named, as the statement's own predicate selects them."""
+
+    async def read(self, sql: str) -> list[tuple]:
+        import duckdb
+
+        from provisa.entities.build import LINK_COLUMNS
+
+        self.reads.append(sql)
+        [ref] = [r for r in self.rows_by_ref if r in sql]
+        db = duckdb.connect()
+        db.execute(f"CREATE TABLE t ({', '.join(f'{n} {k}' for n, k in LINK_COLUMNS)})")
+        for row in self.rows_by_ref[ref]:
+            db.execute(f"INSERT INTO t VALUES ({', '.join('?' * len(row))})", list(row))
+        return db.execute(sql.replace(ref, "t")).fetchall()
+
+
+_CRM_LINKS = [
+    _link_row("lei", _A1, "accounts", "CRM-A1"),
+    _link_row("lei", _B2, "accounts", "CRM-B2"),
+    # An attribute or an unmatched row is no reference, and is not counted as one.
+    _link_row("lei", _A1, "accounts", "London", role="attribute"),
+    _link_row("lei", _A1, "accounts", "CRM-A1?", match="unmatched"),
+    # A text mention of A1 in the CRM's notes (REQ-2282) is counted as one.
+    _link_row("text:entity:lei", _A1, "notes", "Acme called", role="mention", match="mention"),
+]
+
+
 async def _references(allowed, disclosure: str = "count"):
     governed = _Governed(
         [
             (
-                "gleif.entity_links",
+                "text:entity:lei",
+                [("filings", "body", "Acme Ltd filed its accounts", "acme ltd", 0.9)],
+            ),
+            (
+                "gleif.gleif_entity_links",
                 [("level1", "lei", "A1", _A1, 1.0), ("level1", "lei", "a1 ", _A1, 1.0)],
-            )
+            ),
         ]
     )
-    system = _SystemStore(
+    system = _LinkStore(
         {
-            '"crm"."entity_links"': [(_A1, "accounts", "CRM-A1"), (_B2, "accounts", "CRM-B2")],
-            '"gleif"."entity_links"': [(_A1, "level1", "A1")],
+            '"crm"."entity_links"': _CRM_LINKS,
+            '"gleif"."entity_links"': [_link_row("lei", _A1, "level1", "A1")],
         }
     )
-    declared = [{"domain_id": "gleif"}, {"domain_id": "crm"}]
     reader, allowed_patch = _readers(allowed)
     with (
         reader,
@@ -229,7 +320,6 @@ async def _references(allowed, disclosure: str = "count"):
             "provisa.entities.store.get_entity",
             new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
         ),
-        patch("provisa.entities.store.declared_columns", new=AsyncMock(return_value=declared)),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api.admin.entities_router._input_judge", return_value=lambda d, t, c: True),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
@@ -248,35 +338,56 @@ async def test_entity_references_groups_the_readable_links_and_counts_the_rest()
             }
         }
     }
-    assert answer["hidden_count"] == 1
-    # The readable domain is read as the caller, for this hub key alone; the other only counted.
-    [sql] = governed.statements
-    assert "gleif.entity_links" in sql and f"hub_key = '{_A1}'" in sql
+    # CRM's link of A1 and its text mention of A1; its attribute and unmatched rows are no
+    # references, and its link of B2 is another hub row's.
+    assert answer["hidden_count"] == 2
+    # The readable domain is read as the caller, for this hub key alone, by its domain's name.
+    link_reads = [s for s in governed.statements if "text:entity:" not in s]
+    [sql] = link_reads
+    assert "gleif.gleif_entity_links" in sql and f"hub_key = '{_A1}'" in sql
     assert all("crm" not in s for s in governed.statements)
     assert [r for r in system.reads if r.startswith("SELECT COUNT(*)")] == system.reads
-    assert "CRM-A1" not in str(answer)
+    assert "CRM-A1" not in str(answer) and "Acme called" not in str(answer)
+
+
+async def test_entity_references_carries_the_hub_keys_text_mentions():
+    answer, governed, _ = await _references(frozenset({"entities", "gleif"}))
+    assert answer["mentions"] == {
+        "gleif": {
+            "filings": {
+                "body": [
+                    {"text": "Acme Ltd filed its accounts", "matched": "acme ltd", "score": 0.9}
+                ]
+            }
+        }
+    }
+    [sql] = [s for s in governed.statements if "text:entity:" in s]
+    assert "entity = 'text:entity:lei'" in sql and f"hub_key = '{_A1}'" in sql
+    assert "gleif.gleif_entity_links" in sql
 
 
 async def test_a_caller_without_a_domain_sees_its_references_as_a_count_not_values():
     answer, governed, _ = await _references(frozenset({"entities"}))
-    assert answer["references"] == {} and answer["hidden_count"] == 2
+    assert answer["references"] == {} and answer["mentions"] == {}
+    assert answer["hidden_count"] == 3
     assert governed.statements == []
     assert "CRM-A1" not in str(answer) and "level1" not in str(answer)
 
 
 async def test_entity_references_hidden_disclosure_hides_the_count():
-    answer, _, _ = await _references(frozenset({"entities"}), disclosure="hidden")
+    answer, _, system = await _references(frozenset({"entities"}), disclosure="hidden")
     assert answer["hidden_count"] is None and answer["references"] == {}
+    assert system.reads == []
 
 
 # --- entity_neighbors -------------------------------------------------------------------------
 
 
-async def _neighbors(allowed, **kw):
+async def _neighbors(allowed, disclosure: str = "count", **kw):
     governed = _Governed(
         [
             (
-                "gleif.entity_edges",
+                "gleif.gleif_entity_edges",
                 [(_B2, "parent_of", _A1, 1.0, "level2"), (_C3, "parent_of", _B2, 0.9, "level2")],
             ),
             ("entities.lei", [(_B2, "B2"), (_C3, "C3")]),
@@ -300,7 +411,10 @@ async def _neighbors(allowed, **kw):
     with (
         reader,
         allowed_patch,
-        patch("provisa.entities.store.get_entity", new=AsyncMock(return_value={"name": "lei"})),
+        patch(
+            "provisa.entities.store.get_entity",
+            new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
+        ),
         patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
@@ -309,12 +423,12 @@ async def _neighbors(allowed, **kw):
         answer = await entity_tools.entity_neighbors(
             _state(), "analyst", _request(), "lei", _A1, **kw
         )
-    return answer, governed
+    return answer, governed, system
 
 
 async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edges():
-    answer, governed = await _neighbors(frozenset({"entities", "gleif"}), depth=2)
-    assert [(n["hub_key"], n["canonical_value"], n["depth"]) for n in answer["neighbors"]] == [
+    answer, governed, _ = await _neighbors(frozenset({"entities", "gleif"}), depth=2)
+    assert [(n["hub_key"], n["display_name"], n["depth"]) for n in answer["neighbors"]] == [
         (_B2, "B2", 1),
         (_C3, "C3", 2),
     ]
@@ -331,26 +445,32 @@ async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edg
 
 
 async def test_entity_neighbors_stops_at_the_given_depth():
-    answer, _ = await _neighbors(frozenset({"entities", "gleif"}))
+    answer, _, _ = await _neighbors(frozenset({"entities", "gleif"}))
     assert [n["hub_key"] for n in answer["neighbors"]] == [_B2]
 
 
 async def test_entity_neighbors_drops_a_path_below_min_score():
-    answer, _ = await _neighbors(frozenset({"entities", "gleif"}), depth=2, min_score=0.95)
+    answer, _, _ = await _neighbors(frozenset({"entities", "gleif"}), depth=2, min_score=0.95)
     assert [n["hub_key"] for n in answer["neighbors"]] == [_B2]
 
 
 async def test_entity_neighbors_walks_one_direction_by_type_name():
-    forward, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="parent_of")
+    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="parent_of")
     assert forward["neighbors"] == []
-    backward, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="child_of")
+    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="child_of")
     assert [n["hub_key"] for n in backward["neighbors"]] == [_B2]
 
 
 async def test_a_caller_without_the_edges_domain_sees_counts_not_neighbors():
-    answer, governed = await _neighbors(frozenset({"entities"}), depth=2)
+    answer, governed, _ = await _neighbors(frozenset({"entities"}), depth=2)
     assert answer["neighbors"] == [] and answer["hidden_edges"] == 2
     assert governed.statements == []
+
+
+async def test_entity_neighbors_hidden_disclosure_hides_the_hidden_edge_count():
+    answer, _, system = await _neighbors(frozenset({"entities"}), disclosure="hidden", depth=2)
+    assert answer["neighbors"] == [] and answer["hidden_edges"] is None
+    assert system.reads == []
 
 
 async def test_entity_neighbors_refuses_a_type_not_on_the_list():
@@ -371,7 +491,9 @@ _LISTED = {
     "name": "lei",
     "term_id": 7,
     "definition": "A Legal Entity Identifier",
-    "rules": ["trim"],
+    "normalization": {"name": ["trim"]},
+    "canonical": [],
+    "closed": False,
     "disclosure": "count",
     "survivorship": "preferred_source",
     "fuzzy_threshold": None,
@@ -379,7 +501,16 @@ _LISTED = {
     "created_at": None,
     "scan": {"state": "built"},
     "sources": [
-        {"domain_id": "gleif", "table_id": 1, "table_name": "level1", "column_name": "lei"}
+        {
+            "domain_id": "gleif",
+            "table_id": 1,
+            "table_name": "level1",
+            "column_name": "lei",
+            "term_id": 7,
+            "role": "identifier",
+            "key_space": "lei",
+            "survivorship": None,
+        }
     ],
     "hidden_sources": 1,
 }
@@ -399,7 +530,8 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
     ):
         answer = await entity_tools.list_entities(_state(), "analyst", _request())
     [lei] = answer["entities"]
-    assert lei["definition"] == "A Legal Entity Identifier" and lei["rules"] == ["trim"]
+    assert lei["definition"] == "A Legal Entity Identifier"
+    assert lei["term_id"] == 7 and lei["normalization"] == {"name": ["trim"]}
     assert lei["sources"] == _LISTED["sources"] and lei["hidden_sources"] == 1
     assert [t["name"] for t in lei["relationship_types"]] == ["parent_of"]
     assert lei["relationship_types"][0]["inverse_name"] == "child_of"
@@ -407,7 +539,14 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
 
 
 async def test_describe_entity_adds_its_relationship_types():
-    found = {**_LISTED, "can_edit": False, "aliases": [], "exclusions": []}
+    found = {
+        **_LISTED,
+        "can_edit": False,
+        "aliases": [],
+        "exclusions": [],
+        "groundings": [{"table_id": 1, "column_name": "lei", "role": "identifier"}],
+        "hidden_groundings": 0,
+    }
     with (
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
@@ -417,6 +556,7 @@ async def test_describe_entity_adds_its_relationship_types():
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"
     assert answer["aliases"] == [] and answer["exclusions"] == []
+    assert answer["groundings"] == found["groundings"]
     assert [t["name"] for t in answer["relationship_types"]] == ["parent_of"]
     assert "can_edit" not in answer and "scan" not in answer
 
@@ -497,42 +637,116 @@ async def test_request_entity_exclusion_of_a_link_in_an_unreadable_domain_is_ref
         )
 
 
-async def _ground(refusal: str | None):
+_TERM_LEI, _TERM_CODE = 7, 11
+
+
+async def _ground(grounded_to: int | None, *, reached: bool = True, **kw):
+    """Ask to ground column ``lei`` of table 3 (in domain gleif, grounded to term
+    ``grounded_to``) to entity lei, whose term is :data:`_TERM_LEI`."""
+    from provisa.api.errors import ApiError
+
     raise_request = AsyncMock(return_value=42)
+
+    def reach(_request, domain):
+        if not reached:
+            raise ApiError(403, "auth.domain_denied", f"no reach of {domain}", domain=domain)
+
     with (
-        patch("provisa.entities.store.get_entity", new=AsyncMock(return_value={"name": "lei"})),
+        patch(
+            "provisa.entities.store.get_entity",
+            new=AsyncMock(return_value={"name": "lei", "term_id": _TERM_LEI}),
+        ),
         patch("provisa.api.admin.domain_guard.table_domain", new=AsyncMock(return_value="gleif")),
-        patch("provisa.api.admin.capabilities.right_domain_refusal", return_value=refusal),
-        patch("provisa.entities.declare.refuse_non_varchar", new=AsyncMock()),
+        patch("provisa.api.admin.capabilities.require_domain_request", new=reach),
+        patch(
+            "provisa.entities.groundings._grounded_term", new=AsyncMock(return_value=grounded_to)
+        ),
+        patch(
+            "provisa.entities.groundings.kind_of_closure", new=AsyncMock(return_value=[_TERM_LEI])
+        ),
+        patch("provisa.entities.groundings.refuse_last_grounding", new=AsyncMock()) as last,
+        patch("provisa.entities.groundings.confirm_role", new=AsyncMock()) as confirm,
+        patch("provisa.core.repositories.glossary.move_ref", new=AsyncMock()) as move,
         patch("provisa.api.admin.request_queue.raise_request", new=raise_request),
     ):
         answer = await entity_tools.request_entity_grounding(
-            _state(), "analyst", _request(), "lei", 3, "lei", "it holds LEIs", requested_by="ana"
+            _state(),
+            "analyst",
+            _request(),
+            "lei",
+            3,
+            "lei",
+            " it holds LEIs ",
+            requested_by="ana",
+            **kw,
         )
-    return answer, raise_request
+    # A request only: nothing is grounded or confirmed here.
+    confirm.assert_not_awaited()
+    move.assert_not_awaited()
+    return answer, raise_request, last
 
 
-async def test_request_entity_grounding_raises_an_entity_tag_request():
-    answer, raise_request = await _ground(None)
+async def test_request_entity_grounding_raises_an_entity_grounding_request():
+    answer, raise_request, last = await _ground(
+        _TERM_CODE, grounding_role="identifier", key_space="lei"
+    )
     assert answer["request_id"] == 42 and answer["status"] == "pending"
+    assert "create_relationship" in answer["message"] and "gleif" in answer["message"]
     (_conn, kind, payload, by), _ = raise_request.await_args
-    assert kind == "entity_tag" and by == "ana"
-    assert {
-        k: payload[k] for k in ("tag_id", "object_type", "table_id", "column_name", "reason")
-    } == {
-        "tag_id": "entity:lei",
-        "object_type": "column",
+    assert kind == "entity_grounding" and by == "ana"
+    # Grounded to another term: the request moves it to the entity's term and confirms its role,
+    # as the Entities page's request does (entities_router.carry_out_request).
+    assert payload == {
         "table_id": 3,
         "column_name": "lei",
+        "to_term_id": _TERM_LEI,
+        "role": "identifier",
+        "key_space": "lei",
+        "survivorship": None,
         "reason": "it holds LEIs",
     }
+    last.assert_awaited_once()
 
 
-async def test_request_entity_grounding_needs_a_tag_right_in_the_columns_domain():
+async def test_request_entity_grounding_of_a_column_on_the_entitys_term_confirms_its_role():
+    _, raise_request, last = await _ground(_TERM_LEI, grounding_role="name")
+    (_conn, _kind, payload, _by), _ = raise_request.await_args
+    assert "to_term_id" not in payload and payload["role"] == "name"
+    last.assert_not_awaited()
+
+
+async def test_request_entity_grounding_with_nothing_to_ask_is_refused():
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="already"):
+        await _ground(_TERM_LEI)
+
+
+async def test_request_entity_grounding_of_an_ungrounded_column_is_refused_by_name():
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="grounded to no term"):
+        await _ground(None, grounding_role="name")
+
+
+async def test_request_entity_grounding_refuses_a_role_that_does_not_fit():
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="name has no key space"):
+        await _ground(_TERM_CODE, grounding_role="name", key_space="lei")
+
+
+async def test_request_entity_grounding_needs_a_reach_of_the_columns_domain():
     from provisa.api.errors import ApiError
 
     with pytest.raises(ApiError, match="gleif"):
-        await _ground("no right in gleif")
+        await _ground(_TERM_CODE, reached=False)
+
+
+async def test_an_approved_grounding_request_is_carried_out_by_the_entity_grounding_flow():
+    from provisa.api.admin.request_queue import deciding_right
+
+    assert deciding_right("entity_grounding") == "create_relationship"
 
 
 async def test_an_approved_exclusion_request_is_carried_out_by_a_steward_only():

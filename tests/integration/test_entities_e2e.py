@@ -10,8 +10,9 @@
 
 """REQ-2281's scenario, on one real server with auth enforced.
 
-An Entities steward creates entity ``party``; two domains each tag an email column
-``entity:party``, whose values are ``Bob@X.com`` and ``bob@x.com``. When the party hub is built:
+An Entities steward creates entity ``party`` from its term, grounded (amended 2026-12-01) to two
+domains' email columns as identifiers of kind ``email_address``, whose values are ``Bob@X.com``
+and ``bob@x.com``. When the party hub is built:
 
 * the hub holds one party with a stable key;
 * each domain's own link table maps its row to that key with score 1;
@@ -205,31 +206,44 @@ def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def party(server):
-    """Entity party, created by the Entities steward, fed by both domains' email columns, and
-    built by a refresh."""
+    """Entity party, created by the Entities steward from its term, which both domains' email
+    columns are grounded to as identifiers, and built by a refresh."""
     term = _steward(
         server,
         "POST",
         "/admin/glossary/terms",
         {"name": "party", "definition": "Someone we deal with", "domains": ["entities"]},
     )
-    created = _steward(
-        server, "POST", "/admin/entities", {"term_id": term["id"], "rules": ["trim", "lowercase"]}
-    )
-    assert created == {"name": "party"}
     tables = {
         t["tableName"]: t["id"]
         for t in _admin_graphql(server, "{ tables { id tableName } }")["tables"]
     }
     for table in ("customers", "accounts"):
-        assignment = (
-            f'{{tagId: "entity:party", objectType: "column", tableId: {tables[table]}, '
-            'columnName: "email"}'
+        moved = _steward(
+            server,
+            "POST",
+            "/admin/glossary/refs/move",
+            {"table_id": tables[table], "column_name": "email", "to_term_id": term["id"]},
         )
-        tagged = _admin_graphql(
-            server, f"mutation {{ assignTag(input: {assignment}) {{ success message }} }}"
-        )["assignTag"]
-        assert tagged["success"], tagged["message"]
+        assert moved["ok"] is True and "requested" not in moved, moved
+    created = _steward(
+        server,
+        "POST",
+        "/admin/entities",
+        {
+            "term_id": term["id"],
+            "sources": [
+                {
+                    "table_id": tables[table],
+                    "column_name": "email",
+                    "role": "identifier",
+                    "key_space": "email_address",
+                }
+                for table in ("customers", "accounts")
+            ],
+        },
+    )
+    assert created == {"name": "party"}
     refreshed = _steward(server, "POST", "/admin/entities/party/refresh")
     assert refreshed["scan"]["state"] == "built", refreshed
     return server
@@ -240,7 +254,7 @@ def _hub(boot) -> list[dict]:
         boot,
         "steward",
         "org_admin",
-        "SELECT hub_key, canonical_value, retired FROM entities.party ORDER BY hub_key",
+        "SELECT hub_key, display_reason, retired FROM entities.party ORDER BY hub_key",
     )
 
 
@@ -249,7 +263,7 @@ def _link_rows(boot, domain: str) -> list[dict]:
         boot,
         "steward",
         "org_admin",
-        f"SELECT source_table, raw_value, hub_key, score FROM {domain}.entity_links "
+        f"SELECT source_table, raw_value, hub_key, score FROM {domain}.{domain}_entity_links "
         "WHERE entity = 'party' ORDER BY raw_value",
     )
 
@@ -257,8 +271,19 @@ def _link_rows(boot, domain: str) -> list[dict]:
 def test_the_hub_holds_one_party_with_a_stable_key(party):
     hub = _hub(party)
     assert len(hub) == 1, hub
-    assert hub[0]["canonical_value"] == "bob@x.com"
     assert hub[0]["retired"] is False
+    # No name grounding links to it, so it has no display name, and says so; its identifier is
+    # kept normalized in the hub's values.
+    assert hub[0]["display_reason"] == "no_name"
+    values = _sql(
+        party,
+        "steward",
+        "org_admin",
+        "SELECT hub_key, key_space, value FROM entities.party__values WHERE role = 'identifier'",
+    )
+    assert [(v["hub_key"], v["key_space"], v["value"]) for v in values] == [
+        (hub[0]["hub_key"], "email_address", "bob@x.com")
+    ]
     _steward(party, "POST", "/admin/entities/party/refresh")
     assert _hub(party)[0]["hub_key"] == hub[0]["hub_key"]
 
@@ -291,9 +316,10 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
         "joiner",
         "SELECT c.id AS customer, a.id AS account "
         "FROM crm.customers c "
-        "JOIN crm.entity_links lc ON lc.raw_value = c.email AND lc.source_ref = 'customers.email' "
+        "JOIN crm.crm_entity_links lc ON lc.raw_value = c.email "
+        "AND lc.source_ref = 'customers.email' "
         "JOIN entities.party h ON h.hub_key = lc.hub_key "
-        "JOIN billing.entity_links lb ON lb.hub_key = h.hub_key "
+        "JOIN billing.billing_entity_links lb ON lb.hub_key = h.hub_key "
         "AND lb.source_ref = 'accounts.email' "
         "JOIN billing.accounts a ON a.email = lb.raw_value",
     )
@@ -337,7 +363,7 @@ def _links_as(boot, user: str, role: str, domain: str) -> list[tuple[str, str]]:
         boot,
         user,
         role,
-        f"SELECT source_ref, raw_value FROM {domain}.entity_links "
+        f"SELECT source_ref, raw_value FROM {domain}.{domain}_entity_links "
         "WHERE entity = 'party' AND score = 1 ORDER BY source_ref",
     )
     return [(r["source_ref"], r["raw_value"]) for r in rows]

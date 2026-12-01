@@ -78,8 +78,11 @@ def test_a_domains_links_are_read_from_its_link_table_by_the_readers_query():
     from provisa.entities.references import link_read_sql
 
     assert link_read_sql("o'brien", "crm") == (
-        "SELECT source_table, source_column, raw_value, hub_key, score FROM crm.entity_links "
-        "WHERE entity = 'o''brien' ORDER BY source_table, raw_value"
+        "SELECT source_table, source_column, raw_value, hub_key, score FROM crm.crm_entity_links "
+        # REQ-2281 (amended 2026-12-01): an attribute is carried, and an unmatched row is listed
+        # apart; neither is a reference.
+        "WHERE entity = 'o''brien' AND (role <> 'attribute' AND match IN ('exact', 'name', "
+        "'fuzzy')) ORDER BY source_table, raw_value"
     )
 
 
@@ -98,7 +101,7 @@ async def test_each_readable_domains_links_are_read_through_the_governed_pipelin
         return sql
 
     async def execute(plan):
-        masked = "****" if "crm.entity_links" in plan else "bob@x.com"
+        masked = "****" if "crm.crm_entity_links" in plan else "bob@x.com"
         return SimpleNamespace(rows=[("customers", "email", masked, "k1", 1)])
 
     monkeypatch.setattr(_pipeline, "_govern_and_route", govern)
