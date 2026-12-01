@@ -19,8 +19,7 @@
 #                  beside it (provisa.pg_extensions.staging), so PL/Python runs the interpreter that
 #                  holds provisa and faker -- the pg engine's fake functions (REQ-1494).
 #   extras       : parquet_fdw, parquet_s3_fdw (Arrow/Parquet C++ and aws-sdk-cpp from vcpkg, linked
-#                  static), pg_lake (Snowflake-Labs/pg_lake: its extensions + pgduck_server, the
-#                  DuckDB process it reads through), pg_analytics (paradedb, pgrx). Each is built ALONE
+#                  static), pg_analytics (paradedb, pgrx). Each is built ALONE
 #                  with PG_EXT_ONLY=<name> (its own CI job, so one extra's build error never hides
 #                  another's) into dist/pg-ext-extra/<name>-<bundle>; a bundle build merges the extra
 #                  trees named in EXTRA_TREES (a directory of them) into the platform bundle.
@@ -39,8 +38,8 @@ PG_VERSION="${PG_VERSION:-16.11}"                # pixeltable-pgserver 0.5.1's b
 PG_MAJOR="${PG_VERSION%%.*}"
 ONLY="${PG_EXT_ONLY:-}"                          # build one extra alone (see "extras" above)
 case "$ONLY" in
-  ""|parquet_fdw|parquet_s3_fdw|pg_lake|pg_analytics) ;;
-  *) echo "unknown PG_EXT_ONLY=$ONLY (parquet_fdw | parquet_s3_fdw | pg_lake | pg_analytics)"; exit 1 ;;
+  ""|parquet_fdw|parquet_s3_fdw|pg_analytics) ;;
+  *) echo "unknown PG_EXT_ONLY=$ONLY (parquet_fdw | parquet_s3_fdw | pg_analytics)"; exit 1 ;;
 esac
 PGDUCKDB_TAG="${PG_DUCKDB_TAG:-v1.1.1}"
 CACHE="${PROVISA_FDW_CACHE:-$HOME/.cache/provisa-fdw}"
@@ -233,28 +232,27 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 pkg-config modules; Arrow and Parq
 case "$ONLY" in
   parquet_fdw)
     echo "== build parquet_fdw (Apache Arrow/Parquet C++ from vcpkg, static) =="
-    vcpkg_install "arrow[core,parquet,snappy,zstd,lz4,brotli,zlib]"
+    # The port links every codec (brotli, bzip2, lz4, snappy, zlib, zstd) as a plain dependency;
+    # it has no codec features ("arrow has no feature named zstd", dry run 46717409445).
+    vcpkg_install "arrow[core,parquet]"
     arrow_fdw parquet_fdw https://github.com/adjust/parquet_fdw \
       "${PARQUET_FDW_REF:-d15664ebdcb1cbb759a7bb39fd26fb2fa2fff3ea}" "parquet arrow" ;;
   parquet_s3_fdw)
     echo "== build parquet_s3_fdw (Arrow/Parquet + aws-sdk-cpp s3 from vcpkg, static) =="
-    vcpkg_install "arrow[core,parquet,snappy,zstd,lz4,brotli,zlib]" "aws-sdk-cpp[core,s3]"
+    vcpkg_install "arrow[core,parquet]" "aws-sdk-cpp[core,s3]"
     arrow_fdw parquet_s3_fdw https://github.com/pgspider/parquet_s3_fdw \
       "${PARQUET_S3_FDW_REF:-v1.1.1}" "parquet arrow aws-cpp-sdk-s3 aws-cpp-sdk-core" ;;
-  pg_lake)
-    echo "== build pg_lake (its extensions + pgduck_server) =="
-    # pg_lake's own install.sh installs these from vcpkg; its build finds them through the toolchain.
-    vcpkg_install azure-identity-cpp azure-storage-blobs-cpp azure-storage-files-datalake-cpp openssl
-    src="$CACHE/pg_lake-pg$PG_MAJOR"
-    [ -d "$src/.git" ] || git clone -q --depth 1 --branch "${PG_LAKE_TAG:-v3.7.4}" \
-      --recurse-submodules --shallow-submodules https://github.com/Snowflake-Labs/pg_lake "$src"
-    run_logged env PATH="$PREFIX/bin:$PATH" VCPKG_TOOLCHAIN_PATH="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-      make -C "$src" -j"$NPROC" install PG_CONFIG="$PGC" ;;
   pg_analytics)
     echo "== build pg_analytics (pgrx) =="
     src="$CACHE/pg_analytics-pg$PG_MAJOR"
     [ -d "$src/.git" ] || git clone -q --depth 1 --branch "${PG_ANALYTICS_TAG:-v0.3.7}" \
       https://github.com/paradedb/pg_analytics "$src"
+    # paradedb's forks of duckdb-rs and wrappers are deleted (cargo: "revision c2f9e201... not
+    # found", dry run 46717409445); the pinned commits are served by their upstreams, so the git
+    # sources are repointed there and Cargo.lock keeps the same commits.
+    perl -pi -e 's#github\.com/paradedb/duckdb-rs\.git#github.com/duckdb/duckdb-rs.git#g;
+      s#github\.com/paradedb/wrappers\.git#github.com/supabase/wrappers.git#g' \
+      "$src/Cargo.toml" "$src/tests/Cargo.toml" "$src/Cargo.lock"
     # cargo-pgrx must be the version of the pgrx the extension pins.
     pgrx="$(sed -n 's/^pgrx = "=\{0,1\}\([0-9.]*\)".*/\1/p' "$src/Cargo.toml")"
     [ -n "$pgrx" ] || { echo "FAIL: no pgrx pin in $src/Cargo.toml"; exit 1; }

@@ -35,7 +35,6 @@ from typing import Any
 
 import yaml
 
-from provisa.codesource.wheel_source import release_tag
 
 # The host platform tags ``current_platform`` reports; a catalog bundle is published for a subset.
 PLATFORM_TAGS: frozenset[str] = frozenset(
@@ -72,9 +71,9 @@ NAMED_EXTENSIONS: frozenset[str] = frozenset(
 
 # Built one per CI job (scripts/ci/build_pg_extensions.sh PG_EXT_ONLY) and merged into a bundle;
 # each is listed only once a release publishes it (REQ-898).
-EXTRA_EXTENSIONS: frozenset[str] = frozenset(
-    {"parquet_fdw", "parquet_s3_fdw", "pg_lake", "pg_analytics"}
-)
+# pg_lake is not built: it stays out of the catalog until Provisa stages and supervises its
+# pgduck_server (REQ-898, amended 2026-12-01).
+EXTRA_EXTENSIONS: frozenset[str] = frozenset({"parquet_fdw", "parquet_s3_fdw", "pg_analytics"})
 
 _SCHEMA_VERSION = 2
 # REQ-1127: prefer the config/ copy embedded in the wheel (provisa/_config/); fall back to the
@@ -309,6 +308,16 @@ class ExtensionCatalog:
                 f"provisa {version} is not a released version; no release publishes its bundle",
             )
         return f"{_RELEASE_BASE}/{tag}/{build.artifact}"
+
+
+def release_tag(version: str) -> str | None:
+    """provisa.codesource.wheel_source.release_tag, imported on call: that module's imports reach
+    SQLAlchemy (provisa.core.package_registries), and this package is imported where only the
+    bundle's own runtime is installed (scripts/ci/smoke_pg_extensions.py, the clean staging
+    check)."""
+    from provisa.codesource.wheel_source import release_tag as _release_tag
+
+    return _release_tag(version)
 
 
 def running_version() -> str:

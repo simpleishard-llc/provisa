@@ -44,7 +44,7 @@ from typing import Protocol
 _OS = {"Linux": "linux", "Darwin": "darwin"}
 _ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 # Extensions that load only from shared_preload_libraries.
-PRELOAD = frozenset({"pg_duckdb", "pg_analytics", "pg_extension_base"})
+PRELOAD = frozenset({"pg_duckdb", "pg_analytics"})
 
 
 class BundleUnavailable(Exception):

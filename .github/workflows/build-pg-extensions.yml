@@ -18,10 +18,10 @@ on:
       extras:
         description: >-
           The extras to build, each alone on every platform and major (a JSON list of
-          parquet_fdw, parquet_s3_fdw, pg_lake, pg_analytics); each one built merges into its
+          parquet_fdw, parquet_s3_fdw, pg_analytics); each one built merges into its
           bundle. [] builds none.
         type: string
-        default: '["parquet_fdw", "parquet_s3_fdw", "pg_lake", "pg_analytics"]'
+        default: '["parquet_fdw", "parquet_s3_fdw", "pg_analytics"]'
 
 permissions:
   contents: write   # upload release assets
@@ -35,6 +35,13 @@ jobs:
   # Each extra is built alone (PG_EXT_ONLY) and smoke-tested alone, so one extra's build error never
   # hides another's. Its tree is merged into its bundle by the unix job below; an extra whose job
   # failed is absent from that bundle, and the failed job is this run's record of why.
+  #
+  # pg_lake is not built (REQ-898, amended 2026-12-01: it stays out of the catalog until Provisa
+  # stages and supervises its pgduck_server). Its build failed on every platform in dry run
+  # 46717409445 (Snowflake-Labs/pg_lake v3.7.4):
+  #   linux x64     duckdb_pglake's azure extension: "/usr/bin/ld: cannot find -lflatccrt"
+  #   linux arm64   vcpkg nanoarrow: "Download timed out" from archive.apache.org
+  #   macOS         vcpkg curl: "Could NOT find OpenSSL ... (missing: OPENSSL_INCLUDE_DIR)"
   extras:
     name: extra ${{ matrix.ext }} ${{ matrix.target.bundle }}
     if: inputs.extras != '[]'
@@ -73,15 +80,6 @@ jobs:
             autoconf automake libtool libssl-dev liblz4-dev libzstd-dev libcurl4-openssl-dev \
             uuid-dev libjansson-dev libsnappy-dev liblzma-dev libclang-dev clang
 
-      # pg_lake's vcpkg ports need cmake 3.31 on macOS (its docs/building-from-source.md).
-      - name: cmake 3.31 for pg_lake (macOS)
-        if: matrix.ext == 'pg_lake' && matrix.target.os == 'darwin'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/cmake-3.31"
-          "$RUNNER_TEMP/cmake-3.31/bin/pip" install -q cmake==3.31.1
-          mkdir "$RUNNER_TEMP/cmake-bin" && ln -s "$RUNNER_TEMP/cmake-3.31/bin/cmake" "$RUNNER_TEMP/cmake-bin/cmake"
-          echo "$RUNNER_TEMP/cmake-bin" >> "$GITHUB_PATH"
-
       - name: Rust toolchain (pg_analytics, pgrx)
         if: matrix.ext == 'pg_analytics'
         run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
@@ -111,6 +109,7 @@ jobs:
 
       - name: Build ${{ matrix.ext }}
         env:
+          GH_TOKEN: ${{ github.token }}
           PG_VERSION: ${{ matrix.target.pg }}
           PG_EXT_ONLY: ${{ matrix.ext }}
           VCPKG_TARGET_TRIPLET: ${{ matrix.target.triplet }}

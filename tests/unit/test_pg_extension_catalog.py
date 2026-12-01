@@ -387,3 +387,35 @@ def test_download_url_fails_loud_for_an_unreleased_version(catalog: ExtensionCat
 
 def test_current_platform_is_a_known_tag() -> None:
     assert current_platform() in PLATFORM_TAGS
+
+
+def test_the_bundle_smoke_imports_need_only_the_bundle_runtime() -> None:
+    """The bundle smoke (scripts/ci/smoke_pg_extensions.py) and the clean staging check run with
+    only pyyaml, faker and asyncpg installed: the provisa modules they import must not reach any
+    other third-party package. Dry run 46717409445 failed every bundle on catalog.py's import of
+    provisa.codesource.wheel_source, which reaches SQLAlchemy."""
+    import subprocess
+    import sys
+
+    probe = textwrap.dedent(
+        """
+        import importlib.abc, sys
+        ALLOWED = {"provisa", "yaml", "faker", "asyncpg", "_yaml"}
+        class Block(importlib.abc.MetaPathFinder):
+            def find_spec(self, name, path, target=None):
+                top = name.partition(".")[0]
+                if top in sys.stdlib_module_names or top in ALLOWED:
+                    return None
+                raise ModuleNotFoundError(f"No module named {name!r} (not in the smoke runtime)")
+        sys.meta_path.insert(0, Block())
+        from provisa.fakes.digest import definition_hash, digest, fingerprint
+        from provisa.fakes.duckdb_functions import fake_method
+        from provisa.fakes.pg_functions import FUNCTIONS_SQL
+        from provisa.pg_extensions.staging import link_interpreter, plpython_environment
+        print("ok")
+        """
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", probe], cwd=_ROOT, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr[-3000:]

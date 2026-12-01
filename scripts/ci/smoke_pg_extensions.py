@@ -54,8 +54,8 @@ REQUIRED = {
 if sys.platform != "win32":
     REQUIRED |= {"plpython3u"}  # REQ-1494: the pg engine's fake functions; not built for Windows
 
-# Libraries preloaded before their extension is created (pg_lake's base among them).
-PRELOAD = ("pg_duckdb", "pg_analytics", "pg_extension_base")
+# Libraries preloaded before their extension is created.
+PRELOAD = ("pg_duckdb", "pg_analytics")
 
 # The repository root: the smoke runs Provisa's own fake functions and interpreter linking.
 _REPO = Path(__file__).resolve().parents[2]
