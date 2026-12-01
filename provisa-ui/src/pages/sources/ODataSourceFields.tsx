@@ -31,6 +31,7 @@ import { useTranslation } from "react-i18next";
 import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
 import { FieldGroup, FormChecks, FormEntry, FormField } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import {
   useDetectODataSource,
   type ODataSourceCheck,
@@ -73,6 +74,8 @@ export function ODataSourceFields({
   const { detect, loading: detecting } = useDetectODataSource();
   const [detection, setDetection] = useState<ODataSourceDetection | null>(null);
   const [detectError, setDetectError] = useState<string | null>(null);
+  // REQ-1968: Detect needs the service URL; pressing it without one marks the field.
+  const required = useRequiredFields({ uri: form.path });
   const capabilities = capabilitiesOf(authFields);
   const writes = writesOf(authFields);
   const field = (name: string) => authFields[name] ?? "";
@@ -86,6 +89,7 @@ export function ODataSourceFields({
     setAuthFields(withODataWrites(authFields, { ...writes, [table]: next }));
   const runDetect = async () => {
     setDetectError(null);
+    if (!required.validate()) return;
     try {
       const found = await detect({
         uri: form.path,
@@ -117,7 +121,7 @@ export function ODataSourceFields({
     <>
       <FormField size="long" hint={t("odataSourceFields.uriHint")}>
         <TextInput
-          required
+          {...required.field("uri")}
           label={t("odataSourceFields.uri")}
           value={form.path}
           onChange={(e) => {
@@ -201,7 +205,6 @@ export function ODataSourceFields({
         <Button
           variant="light"
           loading={detecting}
-          disabled={!form.path.trim()}
           onClick={runDetect}
           data-testid="odata-source-detect"
         >

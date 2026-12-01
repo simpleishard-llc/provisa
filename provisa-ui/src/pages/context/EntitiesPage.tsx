@@ -60,6 +60,7 @@ import {
 } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { ListRow } from "../../components/list/ListTable";
+import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { PanelActions, SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
@@ -676,7 +677,7 @@ function EntityPanel({
     }
   };
   return (
-    <Stack gap="sm" data-testid={`entity-detail-${entity.name}`}>
+    <PanelBody data-testid={`entity-detail-${entity.name}`}>
       {entity.can_edit && (
         <PanelActions>
           <fieldset className="panel-action-set">
@@ -722,118 +723,122 @@ function EntityPanel({
           { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
         ]}
       />
-      <Text fw={600}>{t("entitiesPage.columnScan")}</Text>
-      <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
-      <Text fw={600}>{t("entitiesPage.referencesTitle")}</Text>
-      {byDomain.size === 0 && entity.hidden_sources === 0 && (
-        <Text c="dimmed" fz="sm">
-          {t("entitiesPage.noReferences")}
-        </Text>
-      )}
-      {[...byDomain.entries()].map(([domain, sources]) => (
-        <Stack key={domain} gap={2} data-testid={`entity-references-${domain}`}>
-          <Badge variant="light">{domain}</Badge>
-          <List size="sm">
-            {sources.map((s) => (
-              <List.Item key={`${s.table_id}.${s.column_name}`}>
-                <Code>{`${s.table_name}.${s.column_name}`}</Code>
-              </List.Item>
-            ))}
-          </List>
-        </Stack>
-      ))}
-      {entity.hidden_sources > 0 && (
-        <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
-          {t("entitiesPage.hiddenSources", { count: entity.hidden_sources })}
-        </Text>
-      )}
-      <Text fw={600}>{t("entitiesPage.aliasesTitle")}</Text>
-      {entity.aliases.length === 0 ? (
-        <Text c="dimmed" fz="sm">
-          {t("entitiesPage.noAliases")}
-        </Text>
-      ) : (
-        <List size="sm" data-testid="entity-aliases">
-          {entity.aliases.map((a) => (
-            <List.Item key={a.alias}>
-              <Group gap="xs">
-                <Code>{a.alias}</Code>
-                <Text fz="sm">
-                  {a.negative
-                    ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
-                    : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
-                </Text>
-                {entity.can_edit && (
-                  <Button
-                    variant="subtle"
-                    size="compact-xs"
-                    aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
-                    onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
-                  >
-                    <X size={12} />
-                  </Button>
-                )}
-              </Group>
-            </List.Item>
-          ))}
-        </List>
-      )}
-      {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
-      <Text fw={600}>{t("entitiesPage.exclusionsTitle")}</Text>
-      {entity.exclusions.length === 0 ? (
-        <Text c="dimmed" fz="sm">
-          {t("entitiesPage.noExclusions")}
-        </Text>
-      ) : (
-        <List size="sm" data-testid="entity-exclusions">
-          {entity.exclusions.map((x) => (
-            <List.Item key={x.id}>
-              <Group gap="xs">
-                <Text fz="sm">
-                  {x.hidden
-                    ? t("entitiesPage.exclusionHidden")
-                    : x.domain_id === null
-                      ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
-                      : t("entitiesPage.exclusionLink", {
-                          place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
-                          value: x.raw_value ?? "",
-                        })}
-                </Text>
-                <Text fz="xs" c="dimmed">
-                  {x.reason}
-                </Text>
-                {x.reversed ? (
-                  <Badge color="gray" variant="light">
-                    {t("entitiesPage.reversed")}
-                  </Badge>
-                ) : (
-                  entity.can_edit && (
+      <PanelSection title={t("entitiesPage.columnScan")}>
+        <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
+      </PanelSection>
+      <PanelSection title={t("entitiesPage.referencesTitle")}>
+        {byDomain.size === 0 && entity.hidden_sources === 0 && (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noReferences")}
+          </Text>
+        )}
+        {[...byDomain.entries()].map(([domain, sources]) => (
+          <div key={domain} data-testid={`entity-references-${domain}`}>
+            <Badge variant="light">{domain}</Badge>
+            <List size="sm">
+              {sources.map((s) => (
+                <List.Item key={`${s.table_id}.${s.column_name}`}>
+                  <Code>{`${s.table_name}.${s.column_name}`}</Code>
+                </List.Item>
+              ))}
+            </List>
+          </div>
+        ))}
+        {entity.hidden_sources > 0 && (
+          <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
+            {t("entitiesPage.hiddenSources", { count: entity.hidden_sources })}
+          </Text>
+        )}
+      </PanelSection>
+      <PanelSection title={t("entitiesPage.aliasesTitle")}>
+        {entity.aliases.length === 0 ? (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noAliases")}
+          </Text>
+        ) : (
+          <List size="sm" data-testid="entity-aliases">
+            {entity.aliases.map((a) => (
+              <List.Item key={a.alias}>
+                <Group gap="xs">
+                  <Code>{a.alias}</Code>
+                  <Text fz="sm">
+                    {a.negative
+                      ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
+                      : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
+                  </Text>
+                  {entity.can_edit && (
                     <Button
                       variant="subtle"
                       size="compact-xs"
-                      data-testid={`entity-reverse-${x.id}`}
-                      onClick={() => setReversing(reversing === x.id ? null : x.id)}
+                      aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
+                      onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
                     >
-                      {t("entitiesPage.reverse")}
+                      <X size={12} />
                     </Button>
-                  )
+                  )}
+                </Group>
+              </List.Item>
+            ))}
+          </List>
+        )}
+        {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
+      </PanelSection>
+      <PanelSection title={t("entitiesPage.exclusionsTitle")}>
+        {entity.exclusions.length === 0 ? (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noExclusions")}
+          </Text>
+        ) : (
+          <List size="sm" data-testid="entity-exclusions">
+            {entity.exclusions.map((x) => (
+              <List.Item key={x.id}>
+                <Group gap="xs">
+                  <Text fz="sm">
+                    {x.hidden
+                      ? t("entitiesPage.exclusionHidden")
+                      : x.domain_id === null
+                        ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
+                        : t("entitiesPage.exclusionLink", {
+                            place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
+                            value: x.raw_value ?? "",
+                          })}
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    {x.reason}
+                  </Text>
+                  {x.reversed ? (
+                    <Badge color="gray" variant="light">
+                      {t("entitiesPage.reversed")}
+                    </Badge>
+                  ) : (
+                    entity.can_edit && (
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        data-testid={`entity-reverse-${x.id}`}
+                        onClick={() => setReversing(reversing === x.id ? null : x.id)}
+                      >
+                        {t("entitiesPage.reverse")}
+                      </Button>
+                    )
+                  )}
+                </Group>
+                {reversing === x.id && (
+                  <ReverseForm
+                    onCancel={() => setReversing(null)}
+                    onReverse={(reason) =>
+                      act(async () => {
+                        await reverseEntityExclusion(x.id, reason);
+                        setReversing(null);
+                      })
+                    }
+                  />
                 )}
-              </Group>
-              {reversing === x.id && (
-                <ReverseForm
-                  onCancel={() => setReversing(null)}
-                  onReverse={(reason) =>
-                    act(async () => {
-                      await reverseEntityExclusion(x.id, reason);
-                      setReversing(null);
-                    })
-                  }
-                />
-              )}
-            </List.Item>
-          ))}
-        </List>
-      )}
-    </Stack>
+              </List.Item>
+            ))}
+          </List>
+        )}
+      </PanelSection>
+    </PanelBody>
   );
 }
