@@ -23,7 +23,10 @@ built, refreshed on the serving engine, and the schema rebuilt when a refresh fi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import threading
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -39,8 +42,22 @@ log = logging.getLogger(__name__)
 #: Each org environment's refresh record, by (org, env).
 _BOOKS: dict[tuple[str, str], ScanBook] = {}
 #: One refresh of an entity at a time in this process, by (org, env, entity): two would interleave
-#: their link and hub statements (a tag change's refresh and a steward's, say).
-_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+#: their link and hub statements (a tag change's refresh and a steward's, say). A thread lock, not
+#: an asyncio one: the two run on different event loops (a request's, a background worker's).
+_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+
+
+@contextlib.asynccontextmanager
+async def _held(key: tuple[str, str, str]) -> AsyncIterator[None]:
+    """Hold the refresh lock ``key``, waiting without blocking the loop; released on any exit,
+    a cancellation included."""
+    lock = _LOCKS.setdefault(key, threading.Lock())
+    while not lock.acquire(blocking=False):
+        await asyncio.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _bound() -> tuple[str, str]:
@@ -173,7 +190,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         if names is not None and plan.entity.name not in names:
             continue
         writer = entity_store(state, plan.entity.name)
-        async with _LOCKS.setdefault((*_bound(), plan.entity.name), asyncio.Lock()):
+        async with _held((*_bound(), plan.entity.name)):
             await refresh_plan(
                 plan,
                 writer,
@@ -184,7 +201,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if edge_plan is not None:
         # REQ-2281 (amended 2026-11-30): the edges' keys are the hubs' keys of the values, so
         # they are refreshed after the hubs, from their own declarations.
-        async with _LOCKS.setdefault((*_bound(), ""), asyncio.Lock()):
+        async with _held((*_bound(), "")):
             await refresh_edges(
                 edge_plan,
                 entity_store(state, "entity graph"),

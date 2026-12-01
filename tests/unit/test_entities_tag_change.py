@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import types
 
+import pytest
+
 from provisa.api import _entity_tables
 from provisa.api.admin import entity_tag_gate, schema_helpers
 
@@ -109,3 +111,25 @@ async def test_neither_tag_right_cannot_raise_a_request(monkeypatch):
     assert queued == []
     assert answer.success is False
     assert answer.code == "entity.tag_request_needs_tag_right"
+
+
+async def test_a_refresh_lock_is_released_when_its_holder_is_cancelled():
+    """The lock is shared across event loops (a request's, a background worker's), so a holder
+    cancelled when its request ends must not leave it held for the next refresh."""
+    from provisa.api import _entity_tables
+
+    key = ("acme", "dev", "lock-test")
+    entered = asyncio.Event()
+
+    async def holder() -> None:
+        async with _entity_tables._held(key):
+            entered.set()
+            await asyncio.sleep(3600)
+
+    task = asyncio.create_task(holder())
+    await entered.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with _entity_tables._held(key):
+        pass
