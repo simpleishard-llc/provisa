@@ -51,10 +51,10 @@ fechamento de contaminação continuamente das colunas declaradas da relação d
 
 Anéis adicionais em um nó:
 
-- **Anel laranja** — uma coluna de saída final da declaração.
-- **Borda dupla** — a relação da coluna é uma exibição materializada (snapshot MV/CTAS).
-- **Anel vermelho** — membro de um ciclo classificado como erro.
-- **Anel amarelo** — membro de um ciclo classificado como laço de realimentação.
+- **Anel laranja.** Uma coluna de saída final da declaração.
+- **Borda dupla.** A relação da coluna é uma exibição materializada (snapshot MV/CTAS).
+- **Anel vermelho.** Membro de um ciclo classificado como erro.
+- **Anel amarelo.** Membro de um ciclo classificado como laço de realimentação.
 
 ### Transformações nomeadas nas arestas {: #named-transforms-on-edges }
 
@@ -98,8 +98,8 @@ O motor de linhagem detecta cada ciclo dirigido e o **classifica**. Um ciclo é 
 
 | Classificação | Cor da borda | Significado |
 | --- | --- | --- |
-| `feedback` | Amarelo | O ciclo cruza um nó materializado — um laço de realimentação legítimo e defasado no tempo. O snapshot da MV é a fronteira de versão que o torna bem definido. |
-| `error` | Vermelho | Nenhuma fronteira de materialização no laço — uma definição circular sem ordem de avaliação estável. Provavelmente um erro de projeto. |
+| `feedback` | Amarelo | O ciclo cruza um nó materializado, o que o torna um laço de realimentação legítimo e defasado no tempo. O snapshot da MV é a fronteira de versão que o torna bem definido. |
+| `error` | Vermelho | Nenhuma fronteira de materialização no laço, então é uma definição circular sem ordem de avaliação estável. Provavelmente um erro de projeto. |
 
 Um ciclo `feedback` é um padrão válido. Uma MV de enriquecimento que devolve uma coluna derivada à sua própria relação de origem funciona desde que um nó do laço esteja materializado, porque o snapshot separa as duas metades no tempo. Um ciclo `error` precisa do julgamento de um operador. Em geral significa que duas views se referenciam sem um snapshot no meio.
 
@@ -179,8 +179,7 @@ Parâmetros de consulta:
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | Qual direção percorrer a partir de `focus` |
 | `depth` | inteiro | sem limite | Distância máxima em saltos a partir de `focus` |
 
-A resposta tem o mesmo formato do grafo de declaração, com um campo `cycles` adicionado
-:
+A resposta tem o mesmo formato do grafo de declaração, com um campo `cycles` adicionado:
 
 ```json
 {
@@ -222,12 +221,12 @@ A visão lê os registros de atualização em `"ops"."traces"` e responde em tod
 
 ## Uma view como estava, e como foi registrada {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-Uma leitura simples responde o estado atual. Dois argumentos da view, escritos onde a instrução a nomeia, leem o seu passado:
+Uma view que mapeia as colunas da sua fonte como `business_key`, `valid_time` e `recorded_time` guarda toda versão que já teve. Cada atualização acrescenta, e nenhuma versão é reescrita, em qualquer armazenamento. Uma leitura simples responde o estado atual. Dois argumentos da view, escritos onde a instrução a nomeia, leem o seu passado:
 
 - `as_of` lê a view em um momento, ou sobre um intervalo: `"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`.
 - `as_recorded` a lê como a Provisa a tinha registrado em um momento. As versões registradas depois desse momento ficam de fora, de modo que uma correção registrada mais tarde não muda uma reprodução do passado.
 
-Em 30 de setembro e registrada em 1º de outubro dá o valor original; registrada em 5 de outubro dá a correção. O registro de auditoria de cada instrução guarda os dois tempos (`as_of`, `as_recorded`), para que um relatório possa ser reproduzido como foi produzido da primeira vez. [Views com histórico](configuration.md#views-with-history-time-travel) descreve as três declarações, com exemplos, e cada superfície que aceita os dois valores.
+Em 30 de setembro e registrada em 1º de outubro dá o valor original; registrada em 5 de outubro dá a correção. O registro de auditoria de cada instrução guarda os tempos em que leu (`as_of`, `as_recorded`), para que um relatório possa ser reproduzido como foi produzido da primeira vez. [Views com histórico](configuration.md#views-with-history-time-travel) descreve as três declarações, com exemplos, e cada superfície que aceita os dois valores.
 
 ## O que uma renomeação ou remoção de coluna quebraria {: #what-a-column-rename-or-drop-would-break }
 
