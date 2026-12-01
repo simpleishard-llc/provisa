@@ -373,7 +373,7 @@ jobs:
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: pg-ext-wheels
+          name: provisa-pg-ext-wheels
           path: dist-pg-ext/
 
   # The wheels just attached to the draft, downloaded from it and installed into a clean virtualenv
@@ -435,7 +435,7 @@ jobs:
       - name: Download dist
         uses: actions/download-artifact@v4
         with:
-          name: pg-ext-wheels
+          name: provisa-pg-ext-wheels
           path: dist/
 
       - name: Publish to PyPI
