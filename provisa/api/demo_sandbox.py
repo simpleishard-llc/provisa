@@ -465,6 +465,12 @@ async def _build_in_its_process(
         # Its process goes before its folder and file do (the open's reap).
         await sandbox_process.stop(org_id)
         raise
+    # Handed to its own process: what this template's process kept for it while it prepared it
+    # (its rendering, its scoped tables) is never read here again, and held it grew with every
+    # sandbox opened from this template.
+    from provisa.core.org_forget import forget_org
+
+    forget_org(org_id)
     return answer["token"]
 
 

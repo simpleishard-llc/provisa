@@ -67,6 +67,7 @@ from provisa.core import step_clock
 from provisa.core.env_files import Rendered, dump_reusing
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
+from provisa.core.org_forget import on_forget
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -352,6 +353,15 @@ def forget_pushed(org_id: str, env: str) -> None:
 #: the objects the change touched (env_files.dump_reusing). Any entry is correct whatever it is
 #: reused for -- text is reused only for an entity equal to the one it was rendered from.
 _rendered: dict[tuple[str, str], Rendered] = {}
+
+
+@on_forget(size=lambda: len(_rendered))
+def _forget_rendered(org_id: str) -> None:
+    """Drop every rendering of ``org_id``'s environments (REQ-2006): a process that opens demo
+    sandboxes renders each one's model, and kept them for its life. A deleted org's, and a sandbox
+    handed to its own process (demo_sandbox._build_in_its_process), are never reused here."""
+    for key in [key for key in _rendered if key[0] == org_id]:
+        del _rendered[key]
 
 
 async def write_through(

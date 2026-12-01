@@ -1075,6 +1075,12 @@ services:
       # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
       PROVISA_SANDBOX_PORTS: "18200-18239"
       PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # REQ-2006: the control-plane connections the children hold together, divided over the
+      # processes above (provisa/core/sandbox_pg_budget.py): 12 each, two per pool. Under the
+      # control-db's max_connections (terraform/gcp-saas/main.tf) with room for the coordinator's
+      # API and UI server and the regions tier's nodes
+      # (tests/unit/test_sandbox_supervisor_deploy.py).
+      PROVISA_SANDBOX_PG_CONNECTIONS: "480"
       PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
       PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"

@@ -354,38 +354,7 @@ locals {
   control_db_setup = <<-SHELL
     mkdir -p /var/lib/provisa-object-store/control-db /root/.provisa/extensions/control-db
     cat > /root/.provisa/extensions/control-db/docker-compose.control-db.yml <<'YAML'
-    services:
-      control-db:
-        image: pgvector/pgvector:pg16-trixie@sha256:9cf8b511f0e9a2c209b61430fc139f1ab9c75edbb31fb1751db6617b246a897a
-        restart: unless-stopped
-        command: ["postgres", "-c", "max_connections=200"]
-        environment:
-          POSTGRES_DB: "$${CONFIG_DB_NAME:?}"
-          POSTGRES_USER: "$${CONFIG_DB_USER:?}"
-          POSTGRES_PASSWORD: "$${CONFIG_DB_PASSWORD:?}"
-        ports:
-          - "${google_compute_address.coordinator_internal.address}:5432:5432"
-        volumes:
-          - /var/lib/provisa-object-store/control-db:/var/lib/postgresql/data
-        healthcheck:
-          test: ["CMD-SHELL", "pg_isready -U $${CONFIG_DB_USER} -d $${CONFIG_DB_NAME}"]
-          interval: 5s
-          timeout: 5s
-          retries: 30
-      provisa:
-        environment:
-          PROVISA_ENGINE_CONTROL_PLANE_HOST: "${google_compute_address.coordinator_internal.address}"
-        depends_on:
-          control-db:
-            condition: service_healthy
-      provisa-ui:
-        depends_on:
-          control-db:
-            condition: service_healthy
-      provisa-sandbox:
-        depends_on:
-          control-db:
-            condition: service_healthy
+    ${trimsuffix(templatefile("${path.module}/control-db.compose.yml.tftpl", { coordinator_internal_address = google_compute_address.coordinator_internal.address }), "\n")}
     YAML
     cat > /usr/local/bin/provisa-control-db-backup <<'BACKUP'
     #!/bin/bash

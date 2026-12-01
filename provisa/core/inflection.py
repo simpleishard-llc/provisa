@@ -23,11 +23,46 @@ glossary terms).
 
 import functools
 import gzip
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from lemminflect import config as _lemminflect_config
-from lemminflect import getAllInflectionsOOV
+
+class _SpacyAbsent:
+    """A finder that answers ``import spacy`` with ModuleNotFoundError, as an install without it
+    does; on ``sys.meta_path`` only while lemminflect's package is imported."""
+
+    @staticmethod
+    def find_spec(fullname: str, path: object = None, target: object = None) -> None:
+        if fullname == "spacy":
+            raise ModuleNotFoundError("No module named 'spacy'", name="spacy")
+
+
+def _import_lemminflect_without_spacy() -> None:
+    """Import lemminflect without the spaCy import its package runs (REQ-2006).
+
+    lemminflect's ``__init__`` imports spaCy, when installed, only to register spaCy token
+    extensions nothing here uses; spaCy imports thinc, which imports torch. So every process of the
+    deployment -- each demo template's and each visitor sandbox's own on the sandbox tier --
+    carried spaCy and torch from its first import of this module, whether or not anything in it
+    ever ran spaCy or an embedding model. While lemminflect's package is imported, ``import spacy``
+    is answered as an install without spaCy answers it (lemminflect catches the ImportError and
+    registers nothing); the finder is then removed, so a later ``import spacy`` (the text
+    scanner's) imports it. This module is imported while ``provisa.api.app`` is, before the
+    process starts any thread."""
+    if "lemminflect" in sys.modules or "spacy" in sys.modules:
+        return
+    sys.meta_path.insert(0, _SpacyAbsent)  # type: ignore[arg-type]
+    try:
+        import lemminflect  # noqa: F401
+    finally:
+        sys.meta_path.remove(_SpacyAbsent)  # type: ignore[arg-type]
+
+
+_import_lemminflect_without_spacy()
+
+from lemminflect import config as _lemminflect_config  # noqa: E402
+from lemminflect import getAllInflectionsOOV  # noqa: E402
 
 _TABLE = Path(__file__).parent / "data" / "noun_plurals.tsv.gz"
 
