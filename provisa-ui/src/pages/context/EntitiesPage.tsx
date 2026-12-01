@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Alert, Code, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Fingerprint } from "lucide-react";
 import {
   fetchEntities,
@@ -106,10 +106,10 @@ export function EntitiesPage() {
       {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
       {tab === "types" && <EntityTypesTab />}
       {tab === "settings" && (
-        <div data-testid="entities-settings">
+        <Stack gap="md" mt="md" data-testid="entities-settings">
           <TextScanLine />
           <TextScanSettingsForm />
-        </div>
+        </Stack>
       )}
     </div>
   );
@@ -191,7 +191,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
 
   return (
     <>
-      <Text size="sm" c="dimmed" mb="sm" data-testid="entities-intro">
+      <Text size="sm" c="dimmed" mt="md" mb="sm" data-testid="entities-intro">
         {t("entitiesPage.intro")}
       </Text>
       {error && <Alert color="red">{error}</Alert>}

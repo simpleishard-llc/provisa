@@ -83,7 +83,7 @@ export function EntityTypesTab() {
   if (types === null) return error ? <Alert color="red">{error}</Alert> : null;
 
   return (
-    <Stack gap="md" data-testid="entity-graph">
+    <Stack gap="md" mt="md" data-testid="entity-graph">
       {error && <Alert color="red">{error}</Alert>}
       {message && <Alert color="green">{message}</Alert>}
       <PanelSection
