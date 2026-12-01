@@ -131,7 +131,7 @@ workload:
 
 Das Vertragsformat ist in `setup_contract.py` und `contract_parse.py` definiert; ein ungültiger Vertrag wird mit einer Meldung abgelehnt, die das Feld nennt. Die Gewichte von `workload` müssen sich zu 1 summieren, und jeder darin genannte Transport muss einer sein, den der Vertrag ausführt.
 
-Beschreiben Sie die Anfragen so, wie sie wirklich sind. Der Leitfaden dimensioniert genau die Anfragen, die dieser Vertrag erzeugt: Die Dimensionierung zieht sie aus demselben Generator mit festem Seed, den auch ein Lauf verwendet.
+Beschreiben Sie die Anfragen so, wie sie wirklich sind. Der Leitfaden dimensioniert genau die Anfragen, die dieser Vertrag erzeugt, denn die Dimensionierung zieht sie aus demselben Generator mit festem Seed, den auch ein Lauf verwendet.
 
 ## Ausführen {: #run-it }
 
@@ -148,7 +148,7 @@ Führen Sie den Baseline-Vertrag einmal aus. Der Lauf fragt das Deployment, wie 
 
 ### Die CPU des Servers von einem anderen Host aus messen {: #measuring-the-servers-cpu-from-another-host }
 
-Lassen Sie den Lastgenerator nach Möglichkeit auf einer eigenen Maschine laufen: Dann nimmt er dem Server keine Kerne weg. Um die CPU des Servers von dort aus zu messen, starten Sie `server_cpu_agent.py` auf dem Host des Servers und übergeben dem Lauf seine URL anstelle von `--server-pid`:
+Lassen Sie den Lastgenerator nach Möglichkeit auf einer eigenen Maschine laufen, damit er dem Server keine Kerne wegnimmt. Um die CPU des Servers von dort aus zu messen, starten Sie `server_cpu_agent.py` auf dem Host des Servers und übergeben dem Lauf seine URL anstelle von `--server-pid`:
 
 ```bash
 # on the server's host, from demo/named/perf/bench
@@ -161,7 +161,7 @@ Lassen Sie den Lastgenerator nach Möglichkeit auf einer eigenen Maschine laufen
 
 Der Agent beantwortet genau eine Zahl, dieselbe, die `--server-pid` liest: `GET /` liefert `{"pid": ..., "cpu_seconds": ...}`, die kumulierten CPU-Sekunden des Serverprozesses und seiner Worker. Jeder andere Pfad antwortet mit 404, und jede andere Methode wird abgelehnt. Geben Sie einem Lauf entweder `--server-pid` oder `--server-cpu-url`, nie beides.
 
-`--listen` ist erforderlich: Der Agent hat keine Standardadresse. Binden Sie ihn an eine private Adresse, die nur der Lastgenerator erreichen kann, nie an eine öffentliche Schnittstelle, und beenden Sie ihn (Strg+C), wenn die Läufe abgeschlossen sind.
+`--listen` ist erforderlich, denn der Agent hat keine Standardadresse. Binden Sie ihn an eine private Adresse, die nur der Lastgenerator erreichen kann, nie an eine öffentliche Schnittstelle, und beenden Sie ihn (Strg+C), wenn die Läufe abgeschlossen sind.
 
 ### 2. Die Läufe planen {: #2-plan-the-runs }
 
@@ -196,11 +196,11 @@ Jeder Manifest-Eintrag nennt seine Vertragsdatei. Führen Sie jeden in `results/
   --server-pid "$PROVISA_PID" --output-dir results/sizing/results/graphql.sales-pg.filters.1
 ```
 
-Verwenden Sie von einem anderen Host aus `--server-cpu-url` anstelle von `--server-pid`. Ein Worker-Lauf startet den Server neu, daher ändert sich seine Prozess-ID: Starten Sie auch den Agenten mit der neuen `--pid` neu.
+Verwenden Sie von einem anderen Host aus `--server-cpu-url` anstelle von `--server-pid`. Ein Worker-Lauf startet den Server neu, daher ändert sich seine Prozess-ID. Starten Sie auch den Agenten mit der neuen `--pid` neu.
 
 Fügen Sie `--apply-replication` zu jedem Lauf hinzu, dessen Manifest-Eintrag `"apply_replication": true` hat (die Replikationsläufe und die quellenübergreifenden Join-Läufe). Es setzt die Replikation, die der Vertrag des Laufs deklariert, und stellt sie danach wieder her.
 
-Jeder Lauf trägt im Manifest ein `server_env`: Der Server muss damit laufen. Bei einem Stellschrauben-Lauf ist das seine Engine, `{"PROVISA_ENGINE": "duckdb"}`; führen Sie alle Läufe einer Engine aus und starten Sie den Server dann mit der nächsten neu. Bei einem Worker-Lauf kommen seine Worker und die Obergrenze laufender Anfragen hinzu, zum Beispiel `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`: `PROVISA_WORKERS` ist die Anzahl der Worker-Prozesse, und `PROVISA_REQUEST_THREADS` setzt `concurrency.request_threads`, die laufenden Anfragen, die jeder Worker gleichzeitig bearbeitet. Warten Sie, bis jeder Worker bedient (`/health` meldet `workers.ready` von `workers.expected`), bevor Sie den Lauf starten.
+Jeder Lauf trägt im Manifest ein `server_env`, und der Server muss damit laufen. Bei einem Stellschrauben-Lauf ist das seine Engine, `{"PROVISA_ENGINE": "duckdb"}`; führen Sie alle Läufe einer Engine aus und starten Sie den Server dann mit der nächsten neu. Bei einem Worker-Lauf kommen seine Worker und die Obergrenze laufender Anfragen hinzu, zum Beispiel `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`: `PROVISA_WORKERS` ist die Anzahl der Worker-Prozesse, und `PROVISA_REQUEST_THREADS` setzt `concurrency.request_threads`, die laufenden Anfragen, die jeder Worker gleichzeitig bearbeitet. Warten Sie, bis jeder Worker bedient (`/health` meldet `workers.ready` von `workers.expected`), bevor Sie den Lauf starten.
 
 ### 4. Den Bericht erstellen {: #4-build-the-report }
 
@@ -245,7 +245,74 @@ Der Kapazitätsfaktor sind die Anfragen pro Sekunde, die ein physischer Kern lei
 
 ### Was eine Anfrage kostet {: #what-a-request-costs }
 
-Für jede Engine, jeden Transport und jede Quelle nebeneinander: die Grundkosten einer ungecachten Anfrage, die Kosten, die jedes Feld, jeder Filter, jede Zeile und jeder Join hinzufügt, und wie gut das Modell zu den Messungen passt (R², 1 ist eine perfekte Anpassung). Ein quellenübergreifender Join hat drei Kosten, je nachdem, wie seine beiden Enden gelesen werden: beide live, beide aus Replikaten oder eines von jedem. Ein Strich bedeutet, dass die Läufe diese Stellschraube nicht variiert haben. Läuft die Engine als eigener Server, gibt eine zweite Tabelle die CPU der Engine auf dieselbe Weise an: Eine Anfrage, die die Engine bedient, etwa ein quellenübergreifender Join, zeigt dort ihre Engine-Zeit. Anhand dieser Zahlen sehen Sie, was eine Änderung Ihrer Anfragen kosten würde, bevor Sie sie vornehmen: zwei Felder mehr in jeder Anfrage fügen das Doppelte der Kosten pro Feld hinzu.
+Für jede Engine, jeden Transport und jede Quelle nebeneinander: die Grundkosten einer ungecachten Anfrage, die Kosten, die jedes Feld, jeder Filter, jede Zeile und jeder Join hinzufügt, und wie gut das Modell zu den Messungen passt (R², 1 ist eine perfekte Anpassung). Ein quellenübergreifender Join hat drei Kosten, je nachdem, wie seine beiden Enden gelesen werden: beide live, beide aus Replikaten oder eines von jedem. Ein Strich bedeutet, dass die Läufe diese Stellschraube nicht variiert haben. Läuft die Engine als eigener Server, gibt eine zweite Tabelle die CPU der Engine auf dieselbe Weise an, sodass eine Anfrage, die die Engine bedient, etwa ein quellenübergreifender Join, dort ihre Engine-Zeit zeigt. Anhand dieser Zahlen sehen Sie, was eine Änderung Ihrer Anfragen kosten würde, bevor Sie sie vornehmen. Zwei Felder mehr in jeder Anfrage fügen zum Beispiel das Doppelte der Kosten pro Feld hinzu.
+
+### Was die Funktionen von Provisa einer Abfrage hinzufügen {: #what-provisas-features-add-to-a-query }
+
+#### Einmal pro Abfrageform bezahlt {: #paid-once-per-query-shape }
+
+Provisa prüft und schreibt eine Anweisung um, bevor eine Quelle sie sieht. Es prüft die Tabellen und Spalten, die die Rolle lesen darf (Domänenreichweite, Scope, `visible_to`), setzt die Zeilenregeln und Maskierungen der Rolle in die Anweisung ein und expandiert Sichten und Metriken. Diese Ergebnisse werden aufbewahrt. Eine Wiederholung derselben Form überspringt die Arbeit.
+
+Die Form ist die Anweisung mit jedem Literal ausgeblendet, sodass zwei Anweisungen, die sich nur in einem Wert unterscheiden, einen Eintrag teilen. Eine vorbereitete Anweisung behält ihre `$1`-Platzhalter und bindet Werte später, sodass jede ihrer Ausführungen den Eintrag wiederverwendet. Dasselbe gilt für das Blättern mit einem neuen Offset-Wert. Der Schlüssel trägt außerdem die Rolle, die Schemaversion und die Boot-Generation des Servers und, für das Validierungsergebnis, die Person. Der gesteuerte Plan, den eine Wiederholung wiederverwendet, ist dagegen nach Anweisungstext und Sitzungsvariablen verschlüsselt, binden Sie Werte also über Platzhalter.
+
+Eine Änderung am Schema, an einer Zeilenregel, einer Maskierung oder einer Rolle verwirft die Einträge. Jede erhöht die Schemaversion. Ein aufbewahrter Plan verfällt außerdem, wenn ein Governance-Objekt ersetzt wird, aus dem er gebaut wurde, und wenn sich das Standard-Zeilenlimit oder der Sicherheitsmodus ändert.
+
+Die Route, die Provisa wählt (direkt Ihre Quelle oder die Federation Engine), wird ebenfalls zwischengespeichert, pro Form, Rolle, Schemaversion, Boot-Generation und Replikatzustand, standardmäßig 60 Sekunden lang. Vier Fälle umgehen diesen Cache und entscheiden bei jedem Aufruf neu:
+
+- die Anfrage trägt einen Routenhinweis;
+- die Anweisung nennt eine API-gestützte Tabelle, weil sich der Cache- und Hot-Table-Zustand dieser Tabelle zwischen Aufrufen ändert;
+- eine materialisierte Sicht beantwortet die Anweisung;
+- die Anweisung liest den Katalog.
+
+Das Abgleichen materialisierter Sichten gehört nicht zur Arbeit pro Form. Es läuft bei jedem Aufruf, weil es davon abhängt, ob die Sicht in diesem Moment aktuell ist.
+
+#### Bei jeder Ausführung bezahlt, von der Datenbank {: #paid-on-every-execution-by-the-database }
+
+Die Zeilenregeln und Maskierungen, die Provisa einsetzt, sind gewöhnliches SQL, das Ihre Quelle oder die Engine bei jeder Ausführung ausführt. Ihre Kosten hängen davon ab, wie die Regel geschrieben ist, was Provisa nicht wissen kann.
+
+#### Sichten {: #views }
+
+Eine Sicht wird während der Arbeit pro Form inline expandiert. Sie kostet etwa so viel wie dasselbe von Hand geschriebene SQL. Manche Datenbanken berechnen eine Sicht vorab; in Provisa ist das eine materialisierte Sicht, siehe unten. Sichere Sichten in manchen Warehouses blockieren Optimierungen am SQL darunter. Die expandierte Form tut das nicht.
+
+#### Ob die Abfrage optimierbar bleibt {: #whether-the-query-stays-optimizable }
+
+Provisa setzt die Zeilenregel der Rolle in das `WHERE` jedes `SELECT`, das die Tabelle liest, angehängt an die eigenen Bedingungen der Abfrage. Beide erreichen die Quelle als einfache Prädikate, sodass Filter so weit nach unten gereicht werden, wie ihr Text es erlaubt. Eine Maskierung ist anders. Provisa ersetzt die maskierte Spalte überall, wo die Anweisung sie nennt, durch den Maskierungsausdruck, auch in `WHERE`, `JOIN ON` und `GROUP BY`. Ein Filter oder Join auf einer maskierten Spalte vergleicht daher den Ausdruck, und ein Index auf der Spalte kann ihn nicht bedienen.
+
+Provisa führt eine Anweisung nur dann direkt auf ihrer Quelle aus, wenn sie jede dieser Prüfungen der Reihe nach besteht. Die erste fehlgeschlagene Prüfung schickt die Anweisung an die Federation Engine, und der Grund der Route nennt sie:
+
+| Prüfung | Schlägt fehl, wenn |
+|-------|------------|
+| eine Quelle | die Anweisung mehr als eine Quelle liest, außer sie teilen eine Datenbank und eine Anmeldung |
+| Dialekt | der Dialekt der Quelle ein Konstrukt der Anweisung nicht schreiben kann, einschließlich JSON-Pfadzugriff und einer SQL-Ausdrucksfunktion, die er nicht schreiben kann |
+| Zugriffspfad | der Quellentyp keinen direkten Treiber hat (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, Lakehouse, Kafka und einige andere) |
+| nicht erzwungen | eine Betreiber-Untergrenze eine Tabelle auf ein Replikat legt, die Anweisung gefakte Spalten liest oder einer der unten genannten Gründe zutrifft |
+| vollständiger Datensatz | die Quelle einen Proxy hat und dieser den Lesevorgang nicht als vollständigen Datensatz der Tabelle planen kann |
+
+„Nicht erzwungen“ schlägt auch fehl, wenn eine materialisierte Sicht die Anweisung beantwortet, wenn die Anweisung geladene Zeilen liest und wenn eine Quelle auf dem Knoten, der die Anfrage bedient, keine direkte Verbindung hat. Ein Hinweis `route=engine` schickt sie ohne die Prüfungen an die Engine. Ein Hinweis `route=direct` versucht sie und wird mit Begründung ignoriert, wenn eine fehlschlägt.
+
+Auf der Engine-Route führt die Engine die Anweisung über Zeilen aus, die sie geladen hat oder über einen Connector liest. Die gemessenen Tabellen oben bepreisen einen quellenübergreifenden Join auf diese Weise.
+
+In einem Fall wird abgelehnt, statt eine Quelle ganz zu lesen. Eine reine Live-Quelle (heute Qdrant) hat kein Replikat. Wenn die Engine eine Anweisung über eine solche beantwortet, liest sie den Teil dieser Tabelle live und übergibt die Zeilen. Der Teil besteht aus den Spalten der Tabelle, den Bedingungen, die nur diese Tabelle betreffen (darunter ihre Zeilenregeln), und einer Ähnlichkeitssortierung mit ihrem `LIMIT`, wenn die Tabelle in ihrem `SELECT` allein gelesen wird. Ein Teil ohne Bedingung und ohne Top-k würde die ganze Tabelle lesen, ein Replikat unter anderem Namen. Provisa lehnt ihn ab und nennt die Tabelle. Fügen Sie eine Bedingung auf der Tabelle hinzu oder ein `LIMIT` mit einer Ähnlichkeitssortierung.
+
+#### Materialisierte Sichten {: #materialized-views }
+
+Provisa gleicht eine Sicht nach der Governance ab, auf der Anweisung, die bereits die Zeilenregeln und Maskierungen der Rolle trägt. Die eigenen Berechtigungen der Sicht werden nicht herangezogen. Eine Sicht bringt Geschwindigkeit, ohne zu ändern, was eine Rolle sieht.
+
+Bei einer Join-Sicht wird eine Zeilenregel oder Maskierung auf einer Spalte, die die Sicht behält, auf die Spalte der Sicht übertragen. Eine auf einer Spalte, die die Sicht nicht behält, lässt die Anweisung auf den Basistabellen, sodass diese Rolle den vollen Preis zahlt, während eine andere Rolle die Sicht liest. Entwerfen Sie eine Sicht so, dass sie jede Spalte behält, auf die Ihre Zeilenregeln verweisen. Eine Antwort aus einer Sicht nimmt außerdem die Engine-Route, weil die Sicht dort gespeichert ist, wo die Engine sie liest.
+
+Eine Aggregatsicht beantwortet nur eine exakte Neuaggregation. Die Abfrage liest eine Tabelle. Sie gruppiert nach einer Teilmenge der Gruppierungsspalten der Sicht und liest außerhalb ihrer Aggregate nur diese Spalten. Sie fragt nur nach Aggregaten, die die gespeicherten Measures der Sicht neu aggregieren: `SUM`, `COUNT`, `MIN`, `MAX` und `AVG`, wenn die Sicht sowohl die Summe als auch die Anzahl speichert. Eine Abfrage mit `AVG` über einer Sicht ohne gespeicherte Summe und Anzahl, mit `COUNT(DISTINCT ...)` oder mit einem Aggregat eines Aggregats wird aus den Basistabellen beantwortet.
+
+#### Weitere Funktionen {: #other-features }
+
+| Funktion | Was sie hinzufügt | Wo sie läuft | Wirkung auf das Routing |
+|---------|--------------|---------------|-------------------|
+| Fakes | ein berechneter Wert anstelle der Spalte | die bedienende Engine | erzwingt die Engine-Route |
+| SQL-Ausdrucksfunktionen | die Vorlage der Funktion, vor der Governance in die Anweisung eingesetzt | wo immer die Anweisung läuft, sodass sie mit ihr nach unten gereicht wird | Engine-Route nur, wenn der Dialekt der Quelle sie nicht schreiben kann |
+| JSON-Pfadspalten | eine Pfadextraktion | wo immer die Anweisung läuft | Engine-Route, wenn der Dialekt der Quelle keinen Pfadzugriff ausführen kann |
+| Quellenübergreifende Joins | ein Join zweier Quellen | die Engine | Engine-Route; siehe die gemessenen Join-Tabellen oben |
+| Ähnlichkeitssuche auf einer reinen Live-Quelle | eine Sortierung nach `cosine_similarity` mit einem `LIMIT` | die Quelle, für diese Anweisung | nötig, um die Ablehnung des Lesens der ganzen Tabelle zu vermeiden, wenn keine Bedingung greift |
+| Antwort-Cache | eine Antwort, aufbewahrt von einer früheren Anfrage, die sich dafür entschieden hat | Provisa | beantwortet, bevor eine Route gewählt wird |
+| Zeilenlimit | ein `LIMIT` beim Zeilenlimit der Rolle und eine Obergrenze für jede verschachtelte Liste | die Quelle oder Engine, mit dem Rest der Anweisung | keine |
 
 ### Das Opt-in für den Antwort-Cache {: #the-response-cache-opt-in }
 

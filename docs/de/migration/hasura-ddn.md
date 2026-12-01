@@ -62,7 +62,7 @@ my_pg_connector:
 | --- | --- | --- |
 | **DataConnectorLink** | `sources[]` | Der Quelltyp wird aus der Connector-URL abgeleitet (postgres, mysql, mssql, mongo, clickhouse, snowflake, bigquery). Verbindungsdetails verwenden standardmäßig Platzhalter; verwenden Sie `--source-overrides`, um die tatsächlichen Werte festzulegen. |
 | **ObjectType** | Spaltendefinitionen in `tables[]` | Felder werden zu Spalten. `dataConnectorTypeMapping.fieldMapping` löst GraphQL-Feldnamen zu physischen Spaltennamen auf. |
-| **Model** | `tables[]` | Jedes Model erzeugt eine Tabelle. `source_id` stammt vom Connector, `table_name` von der Collection. `graphql_type_name` wird zu `alias`. Der Subgraph (und damit `domain_id`) wird aus dem Verzeichnis der Datei abgeleitet: der erste Verzeichnisbestandteil unter dem Projekt-Root. |
+| **Model** | `tables[]` | Jedes Model erzeugt eine Tabelle. `source_id` stammt vom Connector, `table_name` von der Collection. `graphql_type_name` wird zu `alias`. Der Subgraph (und damit `domain_id`) wird aus dem Verzeichnis der Datei abgeleitet, dem ersten Verzeichnisbestandteil unter dem Projekt-Root. |
 | **Relationship** | `relationships[]` | Object-Typ -> `many-to-one`, Array-Typ -> `one-to-many`. Die Feldzuordnung wird durch Nachschlagen der physischen Spalte aufgelöst. |
 | **TypePermissions** | `columns[].visible_to[]` | `allowedFields` bestimmt, welche Rollen welche Spalte sehen können. |
 | **ModelPermissions** | `rls_rules[]` | Filterprädikate werden in SQL-WHERE-Klauseln umgewandelt. Unterstützt `_eq`, `_neq`, `_gt`, `_lt`, `_gte`, `_lte`, `_in`, `_nin`, `_like`, `_is_null`, `_and`, `_or`, `_not`. Verweise auf Sitzungsvariablen bleiben als `${x-hasura-...}` erhalten. |
@@ -122,7 +122,7 @@ im durchsuchten Verzeichnis enthalten sind.
 
 ### Subgraph-Erkennung {: #subgraph-discovery }
 
-Subgraphs werden aus der Verzeichnisstruktur abgeleitet: Der erste Verzeichnisbestandteil unter
+Subgraphs werden aus der Verzeichnisstruktur abgeleitet. Der erste Verzeichnisbestandteil unter
 dem Projekt-Root wird als Subgraph-Name verwendet. Das Feld `subgraph` innerhalb von HML-Dokumenten
 wird nicht verwendet. Dateien unter einem `globals/`-Verzeichnis werden dem Subgraph `globals`
 zugeordnet und von der Domain-Erkennung ausgeschlossen.
@@ -135,7 +135,7 @@ Wenn kein Model den angegebenen ObjectType verwendet, wird die Beziehung stillsc
 ### Spaltenaliase überall {: #column-aliases-everywhere }
 
 Wenn Ihr DDN-Projekt `fieldMapping` umfangreich verwendet, ist zu erwarten, dass die meisten Spalten
-in der Ausgabe einen `alias` haben. Das ist so vorgesehen: `name` ist die physische Spalte,
+in der Ausgabe einen `alias` haben. Das ist so vorgesehen. `name` ist die physische Spalte,
 `alias` ist der GraphQL-Name, den Ihre Anwendung verwendet hat.
 
 ### Aggregatausdrücke {: #aggregate-expressions }

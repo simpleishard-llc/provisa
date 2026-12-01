@@ -100,7 +100,7 @@ Der Kommandozeilen-Konverter gibt den Bericht auf stderr als `Carried as`, `Mapp
 | **Admin-Rolle** | übernommen | `org_admin` | Hält jede Berechtigung über jede Spalte und Zeile und wird in jeder importierten Spalte genannt. |
 | **Object-Relationships** | übernommen | `relationships[]` mit `cardinality: many-to-one` | Genehmigt. Das GraphQL-Feld ist der Name der Hasura-Relationship. |
 | **Array-Relationships** | übernommen | `relationships[]` mit `cardinality: one-to-many` | Genehmigt. Das GraphQL-Feld ist der Name der Hasura-Relationship. |
-| **Geerbte Rollen** (eine Rolle) | übernommen | `roles[].parent_role_id` | Die Rolle wird zum Elternteil. |
+| **Geerbte Rollen** (eine Rolle) | übernommen | `roles[].parents` | Die Rolle wird zum Elternteil und erhält, was dem Kind gewährt wurde. Jede andere importierte Rolle hat keine Eltern und erhält, was ihr gewährt wird, sodass sie liest, was Hasura ihr gewährt hat, und keine Berechtigungen einer Standardrolle. |
 | **Geerbte Rollen** (mehrere Rollen) | abgebildet | Eine Rolle, die die Vereinigung ihrer Berechtigungen hält | Provisa-Rollen haben einen Elternteil, daher wird die Vereinigung auf der Rolle ausgeschrieben. |
 | **Computed Fields** | nacharbeiten | Eine Sichtspalte | Der Export nennt die Funktion, nicht ihren Rumpf. Der Bericht nennt das hinzuzufügende `SELECT`. |
 | **Getrackte Funktionen** | übernommen, sonst nacharbeiten | `functions[]`-Befehle | Die Vorschau liest die Signatur aus der Datenbank. Ohne sie fügen Sie die Funktion auf der Seite Commands hinzu. |
@@ -118,13 +118,13 @@ Der Kommandozeilen-Konverter gibt den Bericht auf stderr als `Carried as`, `Mapp
 - Eine Relationship über mehrere Spaltenpaare wird gewarnt und nicht angelegt, da eine Provisa-Beziehung über ein Paar verbindet. Zeilenregeln über sie werden dennoch konvertiert.
 - Eine allein über eine Fremdschlüsselspalte deklarierte Object-Relationship wird über die inverse Array-Relationship aufgelöst; ohne eine solche wird gewarnt.
 
-### Schreibberechtigungen {: #write-grants }
+### Schreibbeschränkungen {: #write-restrictions }
 
 Eine Berechtigung legt fest, was eine Rolle mit einer Operation in eine Tabelle schreiben darf. Ein leeres `filter` oder `check` steht für jede Zeile (`TRUE`). Ein `set`-Wert `X-Hasura-User-Id` wird zu einem `session`-Preset von `hasura_user_id`; jeder andere Wert wird zu einem `literal`-Preset. Eine Preset-Spalte steht nicht zusätzlich in den Spalten der Berechtigung.
 
 ### Actions, getrackte Funktionen und Trigger {: #actions-tracked-functions-and-triggers }
 
-- Eine **Action** wird zu einem Befehl, der ihren Handler aufruft, sichtbar für die Rollen, die ihre Berechtigungen nennen (nur für `org_admin`, wenn sie keine nennen). Eine asynchrone Action wird gewarnt: Der Befehl wartet auf die Antwort des Handlers.
+- Eine **Action** wird zu einem Befehl, der ihren Handler aufruft, sichtbar für die Rollen, die ihre Berechtigungen nennen (nur für `org_admin`, wenn sie keine nennen). Eine asynchrone Action wird gewarnt, denn der Befehl wartet auf die Antwort des Handlers.
 - Eine **getrackte Funktion** wird zu einem Befehl, wenn die Vorschau ihre Argumente und ihre Rückgabetabelle aus einer PostgreSQL-Quelle lesen kann. Offline, und für jede Funktion, die fehlt, überladen ist oder eine Tabelle zurückgibt, die der Import nicht registriert, geht sie in die Nacharbeit.
 - Ein **Event Trigger** feuert bei jeder Änderung seiner Tabelle, einmal je Stapel, und sendet die Tabelle und die geänderten Zeilen statt eines Ereignisses je Zeile mit alten und neuen Werten. Ein Trigger, der auf weniger als alle drei Operationen hörte, wird gewarnt.
 
@@ -148,7 +148,7 @@ Eine Berechtigung legt fest, was eine Rolle mit einer Operation in eine Tabelle 
 ### Die Verbindung kommt aus einer Umgebungsvariable {: #connection-comes-from-an-environment-variable }
 
 Ist die `database_url` der Quelle eine Referenz auf eine Umgebungsvariable (`{"from_env": "PG_URL"}`),
-steht ihr Wert nicht im Export. Der Konverter errät keinen: Die Quelle hat leere Werte für
+steht ihr Wert nicht im Export. Der Konverter errät keinen. Die Quelle hat leere Werte für
 Host, Datenbank, Benutzername und Passwort, und der Bericht führt sie unter `Redo by hand` auf.
 Tragen Sie die Verbindung in den Quelleinstellungen des Imports (oder mit `--source-overrides`) ein und konvertieren Sie
 erneut.
@@ -175,8 +175,8 @@ kommt aber in keiner davon vor, erscheint sie nicht in der Ausgabe.
 ### Benutzerdefinierte Root-Felder {: #custom-root-fields }
 
 Die Wurzelfeldnamen `select` und `select_by_pk` ergeben den Tabellen-Alias. Die übrigen benutzerdefinierten Wurzelfelder
-(`select_aggregate`, `insert`, `update`, `delete`) werden namentlich gemeldet: Provisa stellt
-eine Tabelle als ein Feld bereit, mit Aggregaten und Schreibvorgängen als ihrem Feld `_aggregate` und ihren Mutationen.
+(`select_aggregate`, `insert`, `update`, `delete`) werden namentlich gemeldet, weil Provisa
+eine Tabelle als ein Feld bereitstellt, mit Aggregaten und Schreibvorgängen als ihrem Feld `_aggregate` und ihren Mutationen.
 
 ## Beispiel {: #example }
 
