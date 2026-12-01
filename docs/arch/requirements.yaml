@@ -39007,7 +39007,7 @@
   type: behavioral
   description: HTTP-addressable local materialization. Extend the existing local_dir file:// materialization
     to an http:// addressable serve endpoint (e.g. /data/redirect-file/<name>) so locally-materialized
-    redirect results are downloadable over HTTP by a client, not only via desktop file:// paths. (Amended 2026-11-26 by the maintainer, a local-disk redirect URL is absolute, the request's base URI followed by /data/redirect-file/<id>.<ext>. A request that arrived without HTTP (pgwire, Flight SQL, Bolt, gRPC, stdio MCP) uses server.public_url as the base; when that is unset the delivery is refused, naming the setting.)
+    redirect results are downloadable over HTTP by a client, not only via desktop file:// paths. (Amended 2026-11-26 by the maintainer, a local-disk redirect URL is absolute, the request's base URI followed by /data/redirect-file/<id>.<ext>. A request that arrived without HTTP (pgwire, Flight SQL, Bolt, gRPC, stdio MCP) uses server.public_url as the base; when that is unset the delivery is refused, naming the setting.) (Amended 2026-12-01, maintainer) A request with no HTTP base of its own (pgwire, Flight SQL, Bolt, gRPC) gets a link at the address its org's subject IRIs start with (REQ-2135). Under a declared base domain that is the bound org's own host, so two orgs under one base never share a link host; with no bound org or no declared base it is server.public_url as it is.
   use_case: HTTP-addressable local materialization generalizes the Trino "engine writes the file, client
     receives only a URL" property to the embedded/no-object-store case, enabling web clients and remote
     consumers to retrieve materialized results.
