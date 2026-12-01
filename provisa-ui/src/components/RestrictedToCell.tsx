@@ -9,14 +9,16 @@
 // permission from the copyright holder.
 
 // REQ-2365: a column restriction's cell, the one used wherever a list shows a column's or command's
-// role list (visible_to), under the label Restricted to. It names the roles the restriction lists,
-// each as a chip (the roles named, not the roles that inherit them: security/inheritance.py). A
-// chip whose role has descendants carries a +N button that shows, in place after it, the roles the
-// restriction admits by inheritance; collapsed by default. The cell is at most three chip rows tall
-// and scrolls inside itself beyond that. The list is an allow-list: one that admits only the readers
-// the org's default read roles admit (every role it names a default role or below one, and every
-// default role admitted) shows nothing, any other shows its roles, and an empty one admits no role
-// and says so.
+// role list (visible_to), under the label Restricted to. It shows the topmost roles the restriction
+// admits, each as a chip: a role the list names whose parent the list also admits (named, or below a
+// named role: security/inheritance.py) is not a chip of its own but sits under that parent. A
+// composite entry names no single role and is its own chip. A chip whose role has descendants
+// carries a +N button (N the roles admitted through it) that expands, in place and indented, to the
+// roles inheriting directly from it, each with its own +N when it has descendants; collapsed by
+// default. The cell is at most three chip rows tall and scrolls inside itself beyond that. The list
+// is an allow-list: one that admits only the readers the org's default read roles admit (every role
+// it names a default role or below one, and every default role admitted) shows nothing, any other
+// shows its roles, and an empty one admits no role and says so.
 
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +26,13 @@ import { Badge, Group, Text } from "@mantine/core";
 import { grantLabel, grantParts } from "../lib/grants";
 import { EntityLink } from "./EntityLink";
 import { Tip } from "./Tip";
-import { admitsOnlyTheDefault, inheritingRoles, type RoleNode } from "./restrictedToRoles";
+import {
+  admitsOnlyTheDefault,
+  entrySuccessors,
+  inheritingRoles,
+  topmostEntries,
+  type RoleNode,
+} from "./restrictedToRoles";
 import { useDefaultReadRoles } from "../hooks/useDefaultReadRoles";
 
 /** The gap between chips, across and down. */
@@ -50,6 +58,143 @@ function EntryRoles({ entry }: { entry: string }) {
   ));
 }
 
+/** The +N button that opens a chip's successors: a badge drawn as a button, so it is a chip row's
+ *  height and the cap stays three rows. */
+function MoreButton({
+  count,
+  label,
+  open,
+  onToggle,
+  testId,
+}: {
+  count: number;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  testId: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Badge
+      component="button"
+      type="button"
+      size="sm"
+      variant="transparent"
+      color="gray"
+      style={{ cursor: "pointer" }}
+      aria-expanded={open}
+      aria-label={t(open ? "restrictedToCell.hideInheriting" : "restrictedToCell.showInheriting", {
+        count,
+        role: label,
+      })}
+      data-testid={testId}
+      // The cell sits in a list row whose click opens the row: the button only expands.
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      {`+${count}`}
+    </Badge>
+  );
+}
+
+/** An open chip's successors, in place after it and indented by a rule on their left, so a nested
+ *  expansion reads as a level below its parent. */
+function Successors({
+  path,
+  parentLabel,
+  successors,
+  roles,
+  testId,
+}: {
+  path: string;
+  parentLabel: string;
+  successors: readonly string[];
+  roles: readonly RoleNode[];
+  testId: string;
+}) {
+  return (
+    <Group
+      gap={CHIP_GAP}
+      wrap="wrap"
+      data-testid={`${testId}-successors-${path}`}
+      style={{
+        borderLeft: "2px solid var(--mantine-color-default-border)",
+        paddingLeft: CHIP_GAP,
+      }}
+    >
+      {successors.map((role) => (
+        <InheritedChip
+          key={role}
+          role={role}
+          parentPath={path}
+          parentLabel={parentLabel}
+          roles={roles}
+          testId={testId}
+        />
+      ))}
+    </Group>
+  );
+}
+
+/** A role admitted by inheritance, under the chip it inherits from; its own +N opens its children. */
+function InheritedChip({
+  role,
+  parentPath,
+  parentLabel,
+  roles,
+  testId,
+}: {
+  role: string;
+  parentPath: string;
+  parentLabel: string;
+  roles: readonly RoleNode[];
+  testId: string;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const path = `${parentPath}/${role}`;
+  const inheriting = inheritingRoles(role, roles);
+  return (
+    <>
+      <Tip text={t("restrictedToCell.inheritsFrom", { role: parentLabel })}>
+        <Badge
+          size="sm"
+          variant="outline"
+          color="gray"
+          ff="monospace"
+          style={{ ...chipStyle, opacity: 0.75 }}
+          data-testid={`${testId}-inherited-${parentPath}-${role}`}
+        >
+          <EntityLink kind="role" id={role}>
+            {role}
+          </EntityLink>
+        </Badge>
+      </Tip>
+      {inheriting.length > 0 && (
+        <MoreButton
+          count={inheriting.length}
+          label={role}
+          open={open}
+          onToggle={() => setOpen(!open)}
+          testId={`${testId}-more-${path}`}
+        />
+      )}
+      {open && (
+        <Successors
+          path={path}
+          parentLabel={role}
+          successors={entrySuccessors(role, roles)}
+          roles={roles}
+          testId={testId}
+        />
+      )}
+    </>
+  );
+}
+
+/** A topmost entry's chip: a role the list names with no admitted parent, or a composite entry. */
 function RoleChip({
   entry,
   roles,
@@ -75,56 +220,30 @@ function RoleChip({
         <EntryRoles entry={entry} />
       </Badge>
       {inheriting.length > 0 && (
-        // A badge drawn as a button, so the +N is a chip row's height and the cap stays three rows.
-        <Badge
-          component="button"
-          type="button"
-          size="sm"
-          variant="transparent"
-          color="gray"
-          style={{ cursor: "pointer" }}
-          aria-expanded={open}
-          aria-label={t(
-            open ? "restrictedToCell.hideInheriting" : "restrictedToCell.showInheriting",
-            {
-              count: inheriting.length,
-              role: label,
-            },
-          )}
-          data-testid={`${testId}-more-${entry}`}
-          // The cell sits in a list row whose click opens the row: the button only expands.
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpen(!open);
-          }}
-        >
-          {`+${inheriting.length}`}
-        </Badge>
+        <MoreButton
+          count={inheriting.length}
+          label={label}
+          open={open}
+          onToggle={() => setOpen(!open)}
+          testId={`${testId}-more-${entry}`}
+        />
       )}
-      {open &&
-        inheriting.map((role) => (
-          <Tip key={role} text={t("restrictedToCell.inheritsFrom", { role: label })}>
-            <Badge
-              size="sm"
-              variant="outline"
-              color="gray"
-              ff="monospace"
-              style={{ ...chipStyle, opacity: 0.75 }}
-              data-testid={`${testId}-inherited-${entry}-${role}`}
-            >
-              <EntityLink kind="role" id={role}>
-                {role}
-              </EntityLink>
-            </Badge>
-          </Tip>
-        ))}
+      {open && (
+        <Successors
+          path={entry}
+          parentLabel={label}
+          successors={entrySuccessors(entry, roles)}
+          roles={roles}
+          testId={testId}
+        />
+      )}
     </>
   );
 }
 
 /**
  * A role list's cell (REQ-2365). A list admitting only the default read roles' readers shows nothing; an
- * empty list admits no role and says "No role"; any other list shows its roles. Nothing is shown
+ * empty list admits no role and says "No role"; any other list shows its topmost admitted roles. Nothing is shown
  * until the default read roles are read. A null list is not this cell's to show (the caller says it
  * is withheld). `roles` is the roles list the page loaded, their parents placing each under the
  * roles it inherits from.
@@ -155,7 +274,7 @@ export function RestrictedToCell({
       data-testid={testId}
       style={{ maxHeight: RESTRICTED_CELL_MAX_HEIGHT, overflowY: "auto" }}
     >
-      {entries.map((entry) => (
+      {topmostEntries(entries, roles).map((entry) => (
         <RoleChip key={entry} entry={entry} roles={roles} testId={testId} />
       ))}
     </Group>
