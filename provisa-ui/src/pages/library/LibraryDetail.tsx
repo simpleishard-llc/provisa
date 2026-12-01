@@ -379,7 +379,11 @@ function RequestReaders({
         data-testid="reflib-request-dialog"
       >
         <FormLayout>
-          <FormField help={t("referenceLibrary.requestReadersHelp")} size="long">
+          <FormField
+            docs="admin/#readers-of-a-library-document"
+            help={t("referenceLibrary.requestReadersHelp")}
+            size="long"
+          >
             <MultiSelect
               label={t("referenceLibrary.fieldReaders")}
               data-testid="reflib-request-domains-select"

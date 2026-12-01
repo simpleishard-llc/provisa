@@ -25,6 +25,8 @@ jobs:
           extras: ""
 
       - name: Build the reasoner jar, check its pinned sum and lay out the Central bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python scripts/ci/reasoner_maven_bundle.py bundles
 
       # pipefail: a key that fails to decode stops here, not as an empty import gpg reports as fine.

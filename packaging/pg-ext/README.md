@@ -5,8 +5,9 @@ Pinned, per-platform PostgreSQL extension/FDW binaries for the
 
 ## Why this package exists
 
-The prebuilt PG extension bundles the embedded tier layers onto `pgserver` (`sqlite_fdw`,
-`parquet_fdw`, `parquet_s3_fdw`, `pg_lake`, `pg_duckdb`, `pg_analytics`) are published as GitHub
+The prebuilt PG extension bundles the embedded tier layers onto `pgserver` (PostgreSQL 16,
+`darwin-arm64` and `linux-x64`, each holding `file_fdw`, `postgres_fdw`, `fuzzystrmatch`,
+`sqlite_fdw`, `mysql_fdw`, `pg_duckdb`, `pg_clickhouse` and `plpython3`) are published as GitHub
 release assets. Behind an enterprise firewall where only PyPI/Maven/npm/NuGet are proxied
 (Artifactory), that host is unreachable and the out-of-the-box extension layer breaks.
 

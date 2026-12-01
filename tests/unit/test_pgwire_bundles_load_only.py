@@ -27,6 +27,8 @@ def _no_network(monkeypatch) -> None:
         raise AssertionError("a runtime resolution reached for the network")
 
     monkeypatch.setattr(httpx, "stream", _refuse)
+    # Release assets are fetched through github_release's own client, not httpx.stream.
+    monkeypatch.setattr(pb.github_release, "client", _refuse)
 
 
 def _lay_down(spec: pb.BundleSpec, dest: Path) -> None:
