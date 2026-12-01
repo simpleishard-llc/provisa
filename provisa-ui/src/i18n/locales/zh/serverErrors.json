@@ -977,7 +977,9 @@
       "bad_column_type": "Wikidata 属性不提供的列类型：{{types}}",
       "filter_required": "此类有 {{count}} 个实例，超过 {{limit}}：请选择筛选条件",
       "filter_too_wide": "筛选后仍有超过 {{limit}} 个实例",
-      "unreachable": "无法访问 Wikidata：{{reason}}"
+      "unreachable": "无法访问 Wikidata：{{reason}}",
+      "rate_limited": "Wikidata 正在限制请求速率：请在 {{seconds}} 秒后重试",
+      "rate_limited_unstated": "Wikidata 正在限制请求速率，且未说明需等待多久：请稍后重试"
     },
     "access_review": {
       "not_found": "没有这个访问审查",
