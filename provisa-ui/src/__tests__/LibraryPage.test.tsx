@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   reembedLibrary: vi.fn(),
   uploadLibraryVersion: vi.fn(),
   removeLibraryDocument: vi.fn(),
+  requestLibraryDomains: vi.fn(),
   fetchReviewsDue: vi.fn(),
   fetchWritableDomains: vi.fn(),
 }));
@@ -555,6 +556,64 @@ describe("LibraryPage", () => {
       expect(options.map((o) => o.textContent ?? "")).toEqual(["sales", "finance"]);
       expect(options[0]).toHaveAttribute("data-combobox-disabled", "true");
     });
+  });
+
+  it("raises the document_domains request for a new domain set where the right is lacking (REQ-2282)", async () => {
+    api.fetchWritableDomains.mockResolvedValue({ domains: ["sales"], whole_org: false });
+    api.fetchLibraryDocument.mockResolvedValue({ ...URL_DOC, passage_list: [] });
+    api.requestLibraryDomains.mockResolvedValue({ id: 41, status: "pending" });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    fireEvent.click(await screen.findByTestId("reflib-tab-readers"));
+    fireEvent.click(await screen.findByTestId("reflib-request-domains"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Request a change of readers");
+    // Unchanged, there is nothing to ask for.
+    expect(within(dialog).getByTestId("reflib-request-send")).toBeDisabled();
+    // The request may name a domain the person cannot write: every domain is offered.
+    const field = within(dialog).getByTestId("reflib-request-domains-select");
+    fireEvent.click(field);
+    const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");
+    if (!listbox) throw new Error("Readers opened no list");
+    await waitFor(() =>
+      expect(
+        within(listbox)
+          .queryAllByRole("option", { hidden: true })
+          .map((o) => o.textContent ?? ""),
+      ).toEqual(["Whole organization", "sales", "finance"]),
+    );
+    fireEvent.click(within(listbox).getByText("finance"));
+    fireEvent.click(within(dialog).getByTestId("reflib-request-send"));
+    await waitFor(() =>
+      expect(api.requestLibraryDomains).toHaveBeenCalledWith(3, ["sales", "finance"]),
+    );
+    // The edit itself waits for the org admins: nothing was changed here.
+    expect(api.setLibraryDomains).not.toHaveBeenCalled();
+    const sent = await screen.findByTestId("reflib-request-sent");
+    expect(sent).toHaveTextContent("Request 41 sent to the org admins.");
+    expect(within(sent).getByRole("link", { name: "View request" })).toHaveAttribute(
+      "href",
+      "/admin/requests?request=41",
+    );
+  });
+
+  it("offers no request to a person whose right reaches every domain (REQ-2282)", async () => {
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    fireEvent.click(await screen.findByTestId("reflib-tab-readers"));
+    await screen.findByTestId("reflib-domains");
+    await waitFor(() => expect(api.fetchWritableDomains).toHaveBeenCalled());
+    expect(screen.queryByTestId("reflib-request-domains")).toBeNull();
+  });
+
+  it("offers the request to a reader without the library-editing right (REQ-2282)", async () => {
+    rights.canEdit = false;
+    api.fetchWritableDomains.mockResolvedValue({ domains: [], whole_org: false });
+    render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    fireEvent.click(await screen.findByTestId("reflib-tab-readers"));
+    expect(await screen.findByTestId("reflib-request-domains")).toBeInTheDocument();
+    expect(screen.queryByTestId("reflib-domains")).toBeNull();
   });
 
   it("adds a document by its URL with its domains", async () => {

@@ -263,6 +263,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "the payment of a plan change",
   },
+  "pages/library/LibraryDetail.tsx::referenceLibrary.requestReaders": {
+    kind: "form",
+    what: "a request to the org admins for a document's new readers",
+  },
   "components/NativeParamsModal.tsx::nativeParams.title": {
     kind: "form",
     what: "a native table's parameters",

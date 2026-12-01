@@ -177,6 +177,18 @@ export async function setLibraryDomains(id: number, domains: string[]): Promise<
   return ok(await fetch(`${BASE}/${id}`, send("PATCH", { domains })), "Change domains");
 }
 
+/** REQ-2282: ask the org admins to set a document's domains to `domains` -- the ordinary request a
+ * person raises where they lack the table registration right in a domain added or removed. */
+export async function requestLibraryDomains(
+  id: number,
+  domains: string[],
+): Promise<{ id: number; status: string }> {
+  return ok(
+    await fetch(`${BASE}/${id}/domain-request`, send("POST", { domains })),
+    "Request domains",
+  );
+}
+
 export async function keepLibraryDocument(id: number): Promise<LibraryDocument> {
   return ok(await fetch(`${BASE}/${id}`, send("PATCH", { status: "kept" })), "Keep document");
 }

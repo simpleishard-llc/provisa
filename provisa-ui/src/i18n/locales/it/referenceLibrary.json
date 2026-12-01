@@ -90,6 +90,10 @@
     "helpWho": "Polly risponde basandosi su di essa e ne cita i passaggi. Gli agenti IA collegati tramite il server MCP di Provisa vi effettuano ricerche (search_reference_library). «Trova termini» la legge per proporre termini e definizioni del glossario.",
     "helpSees": "Un assistente che agisce per un ruolo usa solo i documenti mantenuti nei domini che il ruolo legge, più quelli dell'intera organizzazione.",
     "helpEmbedding": "I passaggi di un documento vengono incorporati con il modello di embedding dell'organizzazione quando viene aggiunto; «Reincorpora» serve solo quando quel modello cambia.",
-    "reviewsDueOnly": "Revisioni in scadenza"
+    "reviewsDueOnly": "Revisioni in scadenza",
+    "requestReaders": "Richiedi una modifica dei lettori",
+    "requestReadersHelp": "Non hai il diritto di collegare documenti in alcuni di questi domini, quindi sono gli amministratori dell'organizzazione a decidere questa modifica.",
+    "requestReadersSent": "Richiesta {{id}} inviata agli amministratori dell'organizzazione.",
+    "requestReadersView": "Visualizza richiesta"
   }
 }

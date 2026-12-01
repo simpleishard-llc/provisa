@@ -90,6 +90,10 @@
     "helpWho": "Polly antwoordt eruit en citeert de passages. AI-agents die via de MCP-server van Provisa zijn verbonden, doorzoeken haar (search_reference_library). 'Termen vinden' leest haar om glossariumtermen en definities voor te stellen.",
     "helpSees": "Een assistent die voor een rol handelt, gebruikt alleen behouden documenten in domeinen die de rol leest, plus documenten voor de hele organisatie.",
     "helpEmbedding": "De passages van een document worden bij het toevoegen ingesloten met het embeddingmodel van de organisatie; 'Opnieuw insluiten' is alleen nodig als dat model verandert.",
-    "reviewsDueOnly": "Openstaande beoordelingen"
+    "reviewsDueOnly": "Openstaande beoordelingen",
+    "requestReaders": "Wijziging van lezers aanvragen",
+    "requestReadersHelp": "Je hebt in sommige van deze domeinen niet het recht om documenten te koppelen, dus de organisatiebeheerders beslissen over deze wijziging.",
+    "requestReadersSent": "Aanvraag {{id}} verzonden naar de organisatiebeheerders.",
+    "requestReadersView": "Aanvraag bekijken"
   }
 }

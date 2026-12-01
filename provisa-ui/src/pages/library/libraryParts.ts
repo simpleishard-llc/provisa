@@ -61,9 +61,9 @@ export function useReaderOptions(held: readonly string[] = NONE_HELD) {
       live = false;
     };
   }, []);
+  const ids = useMemo(() => assignableDomainIds(domains.map((d) => d.id)), [domains]);
   const options = useMemo(() => {
     const may = new Set(writable?.domains ?? []);
-    const ids = assignableDomainIds(domains.map((d) => d.id));
     const offered = ids.filter((id) => may.has(id) || held.includes(id));
     const whole = writable?.whole_org === true || held.includes(WHOLE_ORG);
     return [
@@ -78,8 +78,18 @@ export function useReaderOptions(held: readonly string[] = NONE_HELD) {
         : []),
       ...offered.map((id) => ({ value: id, label: id, disabled: !may.has(id) })),
     ];
-  }, [domains, held, t, writable]);
-  return { options, error };
+  }, [held, ids, t, writable]);
+  // REQ-2282: every domain, for a request to the org admins naming a new domain set.
+  const everyOption = useMemo(
+    () => [
+      { value: WHOLE_ORG, label: t("referenceLibrary.wholeOrg") },
+      ...ids.map((id) => ({ value: id, label: id })),
+    ],
+    [ids, t],
+  );
+  // The person lacks the right in some domain, so a change there is a request (REQ-2282).
+  const lacksRight = writable !== null && !writable.whole_org;
+  return { options, everyOption, lacksRight, error };
 }
 
 /** What a document's index badge says. */

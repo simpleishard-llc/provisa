@@ -20,6 +20,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Button,
   FileButton,
   Group,
   Stack,
@@ -28,7 +29,16 @@ import {
   Text,
 } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
-import { Check, DatabaseZap, RefreshCw, RotateCw, TriangleAlert, Upload, X } from "lucide-react";
+import {
+  Check,
+  DatabaseZap,
+  RefreshCw,
+  RotateCw,
+  Send,
+  TriangleAlert,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   fetchCitedBy,
   fetchLibraryDocument,
@@ -36,6 +46,7 @@ import {
   reembedLibraryDocument,
   refreshLibraryDocument,
   removeLibraryDocument,
+  requestLibraryDomains,
   retryLibraryDocument,
   setLibraryDomains,
   uploadLibraryVersion,
@@ -47,6 +58,7 @@ import { scopeChange } from "../../components/admin/referenceScope";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { PanelDelete } from "../../components/list/PanelDelete";
+import { ModalLayout } from "../../components/modal/ModalLayout";
 import { PanelActions } from "../../components/list/SplitPane";
 import { TagControl } from "../../components/TagControl";
 import { objectHref, objectName } from "../../components/tagObjectLink";
@@ -304,6 +316,94 @@ function CitedByTab({ cited }: { cited: LibraryCitedBy | null }) {
   );
 }
 
+/** REQ-2282: a person who lacks the table registration right in a domain asks the org admins for
+ * the document's new domain set, by the ordinary request (Requests page); its approval applies it.
+ * The dialog offers every domain, as the request may name any. */
+function RequestReaders({
+  doc,
+  options,
+}: {
+  doc: LibraryDocument;
+  options: { value: string; label: string }[];
+}) {
+  const { t } = useTranslation();
+  const [opened, setOpened] = useState(false);
+  const [domains, setDomains] = useState<string[]>(doc.domains);
+  const [problem, setProblem] = useState("");
+  const [sent, setSent] = useState<number | null>(null);
+  const changed =
+    domains.length !== doc.domains.length || domains.some((d) => !doc.domains.includes(d));
+
+  const close = () => {
+    setOpened(false);
+    setProblem("");
+  };
+  const send = async () => {
+    setProblem("");
+    try {
+      const raised = await requestLibraryDomains(doc.id, domains);
+      setSent(raised.id);
+      setOpened(false);
+    } catch (e) {
+      setProblem(message(e));
+    }
+  };
+
+  return (
+    <Stack gap="xs">
+      <Group>
+        <Button
+          variant="default"
+          leftSection={<Send size={14} />}
+          data-testid="reflib-request-domains"
+          onClick={() => {
+            setDomains(doc.domains);
+            setOpened(true);
+          }}
+        >
+          {t("referenceLibrary.requestReaders")}
+        </Button>
+      </Group>
+      {sent !== null && (
+        <Alert color="blue" data-testid="reflib-request-sent">
+          {t("referenceLibrary.requestReadersSent", { id: sent })}{" "}
+          <Anchor component={Link} to={detailHref("requests", sent)}>
+            {t("referenceLibrary.requestReadersView")}
+          </Anchor>
+        </Alert>
+      )}
+      <ModalLayout
+        opened={opened}
+        onClose={close}
+        title={t("referenceLibrary.requestReaders")}
+        data-testid="reflib-request-dialog"
+      >
+        <FormLayout>
+          <FormField help={t("referenceLibrary.requestReadersHelp")} size="long">
+            <MultiSelect
+              label={t("referenceLibrary.fieldReaders")}
+              data-testid="reflib-request-domains-select"
+              data={options}
+              value={domains}
+              onChange={(v) => setDomains(scopeChange(domains, v))}
+              searchable
+            />
+          </FormField>
+          <FormFooter
+            onSave={send}
+            onCancel={close}
+            problem={problem || undefined}
+            saveProps={{
+              "data-testid": "reflib-request-send",
+              disabled: !changed || domains.length === 0,
+            }}
+          />
+        </FormLayout>
+      </ModalLayout>
+    </Stack>
+  );
+}
+
 function ReadersTab({
   doc,
   canEdit,
@@ -314,24 +414,28 @@ function ReadersTab({
   onChanged: (d: LibraryDocument) => void;
 }) {
   const { t } = useTranslation();
-  const { options, error: optionsError } = useReaderOptions(doc.domains);
+  const { options, everyOption, lacksRight, error: optionsError } = useReaderOptions(doc.domains);
   const [readers, setReaders] = useState<string[]>(doc.domains);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const changed =
     readers.length !== doc.domains.length || readers.some((d) => !doc.domains.includes(d));
+  const request = lacksRight ? <RequestReaders doc={doc} options={everyOption} /> : null;
 
   if (!canEdit) {
     return (
-      <DetailFields
-        testId={`reflib-readers-${doc.id}`}
-        fields={[
-          {
-            label: t("referenceLibrary.fieldReaders"),
-            value: <ReaderBadges domains={doc.domains} />,
-          },
-        ]}
-      />
+      <Stack gap="sm">
+        <DetailFields
+          testId={`reflib-readers-${doc.id}`}
+          fields={[
+            {
+              label: t("referenceLibrary.fieldReaders"),
+              value: <ReaderBadges domains={doc.domains} />,
+            },
+          ]}
+        />
+        {request}
+      </Stack>
     );
   }
 
@@ -348,32 +452,35 @@ function ReadersTab({
   };
 
   return (
-    <FormLayout>
-      <FormField
-        docs="admin/#tags-library-sections-and-objects"
-        help={t("referenceLibrary.readersHelp")}
-        size="long"
-      >
-        <MultiSelect
-          label={t("referenceLibrary.fieldReaders")}
-          data-testid="reflib-domains"
-          data={options}
-          error={optionsError || undefined}
-          value={readers}
-          onChange={(v) => setReaders(scopeChange(readers, v))}
-          searchable
+    <Stack gap="sm">
+      <FormLayout>
+        <FormField
+          docs="admin/#tags-library-sections-and-objects"
+          help={t("referenceLibrary.readersHelp")}
+          size="long"
+        >
+          <MultiSelect
+            label={t("referenceLibrary.fieldReaders")}
+            data-testid="reflib-domains"
+            data={options}
+            error={optionsError || undefined}
+            value={readers}
+            onChange={(v) => setReaders(scopeChange(readers, v))}
+            searchable
+          />
+        </FormField>
+        <FormFooter
+          saving={saving}
+          onSave={save}
+          problem={problem || undefined}
+          saveProps={{
+            "data-testid": "reflib-domains-save",
+            disabled: !changed || readers.length === 0,
+          }}
         />
-      </FormField>
-      <FormFooter
-        saving={saving}
-        onSave={save}
-        problem={problem || undefined}
-        saveProps={{
-          "data-testid": "reflib-domains-save",
-          disabled: !changed || readers.length === 0,
-        }}
-      />
-    </FormLayout>
+      </FormLayout>
+      {request}
+    </Stack>
   );
 }
 
