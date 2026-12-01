@@ -52,10 +52,10 @@ fino a ciascun output.
 
 Anelli aggiuntivi su un nodo:
 
-- **Anello arancione** — una colonna di output finale dell'istruzione.
-- **Bordo doppio** — la relazione della colonna è una vista materializzata (snapshot MV/CTAS).
-- **Anello rosso** — membro di un ciclo classificato come errore.
-- **Anello giallo** — membro di un ciclo classificato come anello di retroazione.
+- **Anello arancione.** Una colonna di output finale dell'istruzione.
+- **Bordo doppio.** La relazione della colonna è una vista materializzata (snapshot MV/CTAS).
+- **Anello rosso.** Membro di un ciclo classificato come errore.
+- **Anello giallo.** Membro di un ciclo classificato come anello di retroazione.
 
 ### Trasformazioni nominate sugli archi {: #named-transforms-on-edges }
 
@@ -101,8 +101,8 @@ Il motore di derivazione rileva ogni ciclo orientato e lo **classifica**. Un cic
 
 | Classificazione | Colore del bordo | Significato |
 | --- | --- | --- |
-| `feedback` | Giallo | Il ciclo attraversa un nodo materializzato — un anello di retroazione legittimo e sfasato nel tempo. Lo snapshot della MV è il confine di versione che lo rende ben definito. |
-| `error` | Rosso | Nessun confine di materializzazione sull'anello — una definizione circolare senza un ordine di valutazione stabile. Probabilmente un errore di progettazione. |
+| `feedback` | Giallo | Il ciclo attraversa un nodo materializzato, il che lo rende un anello di retroazione legittimo e sfasato nel tempo. Lo snapshot della MV è il confine di versione che lo rende ben definito. |
+| `error` | Rosso | Nessun confine di materializzazione sull'anello, quindi è una definizione circolare senza un ordine di valutazione stabile. Probabilmente un errore di progettazione. |
 
 Un ciclo `feedback` è un pattern valido. Una MV di arricchimento che riporta una colonna derivata nella propria relazione sorgente funziona finché un nodo del ciclo è materializzato, perché lo snapshot separa le due metà nel tempo. Un ciclo `error` richiede il giudizio di un operatore. Di solito significa che due viste si riferiscono l'una all'altra senza uno snapshot in mezzo.
 
@@ -182,8 +182,7 @@ Parametri di query:
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | In quale direzione percorrere il grafo a partire da `focus` |
 | `depth` | intero | illimitato | Distanza massima in salti da `focus` |
 
-La risposta ha la stessa forma del grafo di istruzione, con l'aggiunta di un campo `cycles`
-:
+La risposta ha la stessa forma del grafo di istruzione, con l'aggiunta di un campo `cycles`:
 
 ```json
 {
@@ -225,12 +224,12 @@ La vista legge i record di refresh in `"ops"."traces"` e risponde su ogni motore
 
 ## Una vista com'era, e com'era stata registrata {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-Una lettura semplice risponde lo stato attuale. Due argomenti della vista, scritti dove l'istruzione la nomina, ne leggono il passato:
+Una vista che mappa le colonne della sua sorgente come `business_key`, `valid_time` e `recorded_time` conserva ogni versione che ha avuto. Ogni refresh aggiunge, e nessuna versione viene riscritta, su qualsiasi store. Una lettura semplice risponde lo stato attuale. Due argomenti della vista, scritti dove l'istruzione la nomina, ne leggono il passato:
 
 - `as_of` legge la vista in un momento, o su un intervallo: `"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`.
 - `as_recorded` la legge come Provisa l'aveva registrata in un momento. Le versioni registrate dopo quel momento restano fuori, così una correzione registrata più tardi non cambia una riproduzione del passato.
 
-Al 30 settembre e registrata il 1° ottobre dà il dato originale; registrata il 5 ottobre dà la correzione. Il record di audit di ogni istruzione conserva entrambe le date (`as_of`, `as_recorded`), così un report si può riprodurre com'era stato prodotto la prima volta. [Viste con cronologia](configuration.md#views-with-history-time-travel) descrive le tre dichiarazioni, con esempi, e ogni superficie che accetta i due valori.
+Al 30 settembre e registrata il 1° ottobre dà il dato originale; registrata il 5 ottobre dà la correzione. Il record di audit di ogni istruzione conserva le date a cui ha letto (`as_of`, `as_recorded`), così un report si può riprodurre com'era stato prodotto la prima volta. [Viste con cronologia](configuration.md#views-with-history-time-travel) descrive le tre dichiarazioni, con esempi, e ogni superficie che accetta i due valori.
 
 ## Che cosa romperebbe la ridenominazione o la rimozione di una colonna {: #what-a-column-rename-or-drop-would-break }
 

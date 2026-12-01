@@ -4,7 +4,7 @@ Provisa può convertire i metadati Hasura esistenti in un `config.yaml` Provisa,
 
 ## Importazione interattiva (Admin → Importa configurazione Hasura) {: #interactive-import-admin-import-hasura-config }
 
-La superficie di amministrazione esegue gli stessi convertitori, quindi un'importazione non richiede accesso alla shell né un giro di andata e ritorno del file di config. Richiede la capability `org_settings`; l'importazione viene applicata all'organizzazione in cui opera la sessione.
+La superficie di amministrazione esegue gli stessi convertitori, quindi un'importazione non richiede accesso alla shell né un giro di andata e ritorno del file di config. Richiede la capability `org_settings`, e l'importazione viene applicata all'organizzazione in cui opera la sessione.
 
 1. **Caricamento.** Scegli una directory di metadati Hasura v2 compressa in zip, un progetto DDN compresso in zip, un export di metadati consolidato (`.yaml`/`.json`, incluso l'involucro `{resource_version, metadata}` restituito dall'API dei metadati), o un singolo `.hml`. Lascia il formato su *Rileva automaticamente* a meno che il caricamento non sia ambiguo.
 2. **Mappa i domini** (opzionale). Ogni coppia mappa uno schema v2 o un subgraph DDN a un dominio Provisa; ciò che non viene mappato mantiene il nome originale.
@@ -92,11 +92,11 @@ L'anteprima restituisce le tre parti come elenchi. Il convertitore da riga di co
 | Nomi di colonna personalizzati (`column_config`, o il precedente `custom_column_names`) | riportato | `alias` della colonna. |
 | Nomi di campo radice oltre `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | mappato | Segnalati per nome. Provisa serve una tabella come un solo campo: una lettura per chiave è un filtro su di esso, un aggregato il suo campo `_aggregate`, una scrittura la sua mutazione. Verificate che le query dell'app abbiano quella forma. |
 | Relationship di oggetto e di array | riportato | Una relazione approvata (`many-to-one` per oggetto, `one-to-many` per array) il cui campo GraphQL è il nome della relationship Hasura. I casi che differiscono sono sotto. |
-| Autorizzazione di select | riportato | Autorizzazioni di colonna (`visible_to`) e una regola di righe. Un termine con variabile di sessione (`X-Hasura-User-Id`) diventa `current_setting('provisa.hasura_user_id')`, che la richiesta lega al momento della query ai claim dell'identità o agli attributi del membro. Una variabile di sessione Hasura mantiene il proprio nome; `provisa.user_id` resta l'identità autenticata. |
+| Autorizzazione di select | riportato | Restrizioni di colonna (`visible_to`) e una regola di righe. Un termine con variabile di sessione (`X-Hasura-User-Id`) diventa `current_setting('provisa.hasura_user_id')`, che la richiesta lega al momento della query ai claim dell'identità o agli attributi del membro. Una variabile di sessione Hasura mantiene il proprio nome; `provisa.user_id` resta l'identità autenticata. |
 | Regola di righe attraverso una relationship | riportato | Una sottoquery `EXISTS` sulla tabella correlata. |
-| Autorizzazione di insert, update e delete | riportato | Autorizzazioni di scrittura sulla tabella: una per ruolo e operazione. `columns` diventano le colonne dell'autorizzazione, `filter` il suo `rows`, `check` il suo `check` e `set` i suoi preset. |
-| Ruolo ereditato da un ruolo | riportato | Quel ruolo come `parent_role_id`. |
-| Ruolo ereditato da più ruoli | mappato | Un ruolo che detiene l'unione delle loro autorizzazioni, scritta esplicitamente: un ruolo Provisa ha un solo padre. |
+| Autorizzazione di insert, update e delete | riportato | Restrizioni di scrittura sulla tabella, una per ruolo e operazione. `columns` diventano le colonne dell'autorizzazione, `filter` il suo `rows`, `check` il suo `check` e `set` i suoi preset. |
+| Ruolo ereditato da un ruolo | riportato | Quel ruolo in `parents`. |
+| Ruolo ereditato da più ruoli | mappato | Un ruolo che detiene l'unione delle loro autorizzazioni, scritta esplicitamente, perché un ruolo Provisa ha un solo padre. |
 | Computed field | da rifare | Una colonna di una vista sulla tabella. |
 | Funzione tracciata | riportato | Un comando; vedi sotto. Altrimenti, da rifare. |
 | Action | mappato | Un comando che chiama l'handler dell'action. |
@@ -111,7 +111,7 @@ Casi delle relationship:
 - **Più coppie di colonne.** Una relazione Provisa unisce su una coppia di colonne. Una relationship che unisce su più coppie viene segnalata con un avviso e non viene creata, ma le regole di righe che la attraversano sono riportate.
 - **Solo colonna di chiave esterna.** Una relationship di oggetto dichiarata con `foreign_key_constraint_on: artist_id` non nomina alcuna destinazione nell'esportazione. Il convertitore la risolve tramite la relationship di array inversa e avvisa quando non ce n'è nessuna.
 
-Dettagli delle autorizzazioni di scrittura:
+Dettagli delle restrizioni di scrittura:
 
 - Un `filter` o `check` vuoto significa ogni riga, scritto `TRUE`.
 - Un valore di `set` che è una variabile di sessione (`X-Hasura-User-Id`) diventa un preset `session` della variabile di sessione corrispondente (`X-Hasura-User-Id` diventa `hasura_user_id`). Qualsiasi altro valore diventa un preset `literal`. Una colonna con preset non compare anche nelle colonne dell'autorizzazione.
@@ -121,15 +121,15 @@ Dettagli delle autorizzazioni di scrittura:
 Dettagli dei comandi:
 
 - **Funzione tracciata.** L'esportazione nomina la funzione e i ruoli che la chiamano, non i suoi argomenti né ciò che restituisce. L'anteprima legge entrambi dal catalogo del database e registra un comando con la firma trovata. Quando la sorgente non viene raggiunta, non è PostgreSQL, oppure la funzione manca, è sovraccarica o restituisce righe di una tabella che l'importazione non registra, la funzione passa a da rifare. Il convertitore da riga di comando non raggiunge mai un database, quindi ogni funzione tracciata che trova passa a da rifare.
-- **Action.** Il comando chiama l'handler dell'action con un `POST`. Un `{{VAR}}` nell'URL dell'handler si scrive `${env:VAR}` e viene risolto quando il comando viene chiamato. Il comando è visibile ai ruoli che le autorizzazioni dell'action nominano, oppure al solo `org_admin` quando non ne nominano nessuno. Un'action asincrona viene segnalata con un avviso: il suo comando attende la risposta dell'handler. Un tipo di ritorno i cui campi l'esportazione non porta viene segnalato con un avviso.
-- **Event trigger.** Il trigger scatta a ogni modifica della tabella, una volta per lotto di modifiche, e invia la tabella e le righe modificate. Non scatta per riga con valori vecchi e nuovi. Un trigger Hasura su meno di tutte e tre le operazioni viene segnalato, perché il trigger Provisa scatta su tutte. I tentativi ripetuti non sono riportati: un trigger Hasura con `num_retries` viene segnalato, perché un trigger Provisa chiama una volta. Ripetete nell'handler se una chiamata mancata conta.
+- **Action.** Il comando chiama l'handler dell'action con un `POST`. Un `{{VAR}}` nell'URL dell'handler si scrive `${env:VAR}` e viene risolto quando il comando viene chiamato. Il comando è visibile ai ruoli che le autorizzazioni dell'action nominano, oppure al solo `org_admin` quando non ne nominano nessuno. Un'action asincrona viene segnalata con un avviso, perché il suo comando attende la risposta dell'handler. Un tipo di ritorno i cui campi l'esportazione non porta viene segnalato con un avviso.
+- **Event trigger.** Il trigger scatta a ogni modifica della tabella, una volta per lotto di modifiche, e invia la tabella e le righe modificate. Non scatta per riga con valori vecchi e nuovi. Un trigger Hasura su meno di tutte e tre le operazioni viene segnalato, perché il trigger Provisa scatta su tutte. I tentativi ripetuti non sono riportati. Un trigger Hasura con `num_retries` viene segnalato, perché un trigger Provisa chiama una volta. Ripetete nell'handler se una chiamata mancata conta.
 - **Cron trigger.** L'espressione cron, l'URL, il payload e il flag enabled sono riportati. I tentativi ripetuti non sono riportati e vengono segnalati allo stesso modo.
 
 Un documento consolidato contiene anche sezioni per cui il convertitore non ha destinazione: `query_collections`, `allowlist`, `rest_endpoints`, `network` e `opentelemetry`. Quando una è presente, il rapporto la elenca tra le voci da rifare. Il lettore di directory non apre mai i loro file.
 
 ### Connessioni e domini nella scheda di importazione {: #connections-and-domains-on-the-import-tab }
 
-Una connessione che l'esportazione scrive per esteso viene convertita così com'è. Quando l'esportazione legge un URL di database da una variabile d'ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), il valore della variabile non è nell'esportazione, quindi la conversione non ne indovina nessuno. La sorgente viene registrata con i campi di connessione vuoti, e il rapporto dice di rifarla: inserite host, porta, database, utente e password della sorgente nelle impostazioni delle sorgenti dell'importazione e convertite di nuovo. Viaggiano solo i campi che modificate, come override della sorgente. Le righe di dominio coprono ogni schema, sottografo e remote schema che il caricamento porta; ciascuna è un selettore sui domini esistenti dell'organizzazione che accetta anche un nome digitato, contrassegnato come «nuovo dominio» quando non corrisponde ad alcuno. Applica si fonde con ciò che l'organizzazione ha già.
+Una connessione che l'esportazione scrive per esteso viene convertita così com'è. Quando l'esportazione legge un URL di database da una variabile d'ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), il valore della variabile non è nell'esportazione, quindi la conversione non ne indovina nessuno. La sorgente viene registrata con i campi di connessione vuoti, e il rapporto dice di rifarla. Inserite host, porta, database, utente e password della sorgente nelle impostazioni delle sorgenti dell'importazione e convertite di nuovo. Viaggiano solo i campi che modificate, come override della sorgente. Le righe di dominio coprono ogni schema, sottografo e remote schema che il caricamento porta; ciascuna è un selettore sui domini esistenti dell'organizzazione che accetta anche un nome digitato, contrassegnato come «nuovo dominio» quando non corrisponde ad alcuno. Applica si fonde con ciò che l'organizzazione ha già.
 
 ### I tipi provengono dall'origine in anteprima {: #types-come-from-the-source-at-preview }
 
@@ -137,7 +137,7 @@ Un export Hasura nomina le colonne senza tipi, e una tabella tracciata senza per
 
 ### Limitazioni {: #limitations }
 
-- **I computed field** sono da rifare a mano: l'esportazione nomina la funzione del database ma non la definisce. Aggiungetela come colonna di una vista sulla tabella, oppure calcolatela nell'app.
+- **I computed field** sono da rifare a mano, perché l'esportazione nomina la funzione del database ma non la definisce. Aggiungetela come colonna di una vista sulla tabella, oppure calcolatela nell'app.
 - **I remote schema** approdano come tabelle dagli SDL delle autorizzazioni di ruolo. Un remote schema senza autorizzazioni non porta nulla, perché l'esportazione non porta altra dichiarazione della sua forma.
 - **Le funzioni tracciate** richiedono il database in anteprima per leggere la loro firma; offline, sono da rifare nella pagina Commands.
 - **I tentativi ripetuti degli event e cron trigger** non sono riportati.
