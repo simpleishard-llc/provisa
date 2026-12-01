@@ -113,6 +113,38 @@ describe("startLiteBridge", () => {
     const literal = code.split("JSON.parse(")[1].split(")\n")[0];
     expect(JSON.parse(JSON.parse(literal))).toEqual({ ...AUTH, bearer: 'quote"and\\back' });
   });
+
+  it("loads provisa_client's cell magics in the same hand-off, so no setup cell is needed", () => {
+    // REQ-2071 (amended 2026-12-01): %%sql, %%graphql and %%cypher run in any order with no
+    // setup cell. The extension manager loads it once and returns quietly after.
+    const lines = bridgeCode(AUTH).split("\n");
+    expect(lines).toContain("from IPython import get_ipython as _provisa_ipython");
+    expect(lines).toContain(
+      '_provisa_loaded = _provisa_ipython().extension_manager.load_extension("provisa_client")',
+    );
+    expect(lines.indexOf("del _provisa_js")).toBeLessThan(
+      lines.findIndex((line) => line.includes("load_extension")),
+    );
+    expect(lines[lines.length - 1]).toBe("del _provisa_ipython, _provisa_loaded");
+  });
+
+  it("hands a restarted kernel the cell magics again", async () => {
+    vi.useFakeTimers();
+    const { k, sent, status } = kernel();
+    const { lite } = app([k]);
+    const { stop } = startLiteBridge(
+      () => lite,
+      async () => AUTH,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    status("restarting");
+    k.requestExecute({ code: "%%sql\nSELECT 1" });
+    const handed = sent.filter((m) => m.silent).map((m) => m.code);
+    expect(handed).toHaveLength(2);
+    for (const code of handed) expect(code).toContain('load_extension("provisa_client")');
+    expect(sent[sent.length - 1].code).toBe("%%sql\nSELECT 1");
+    stop();
+  });
 });
 
 describe("seedNewNotebooks", () => {
@@ -129,6 +161,8 @@ describe("seedNewNotebooks", () => {
     const { lite, fire } = app([], fresh.widget);
     seedNewNotebooks(lite);
     await vi.waitFor(() => expect(fresh.cells[0].getSource()).toBe(NOTEBOOK_STARTER));
+    // The kernel is handed the cell magics (bridgeCode); the starter loads none itself.
+    expect(NOTEBOOK_STARTER).not.toContain("%load_ext");
     const written = notebook(["print(1)"]);
     lite.shell.currentWidget = written.widget;
     fire();

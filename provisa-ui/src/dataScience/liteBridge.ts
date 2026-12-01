@@ -7,15 +7,17 @@
 // REQ-2071: the Jupyter Notebook tab's kernels read Provisa as the page's user. A notebook kernel
 // is a Web Worker the page cannot reach, so the page reaches it through the embedded JupyterLite
 // app (same origin, exposed by its exposeAppInBrowser setting): each running kernel is handed the
-// signed-in user as silent code setting `provisaAuth`, again whenever that user's identity
-// changes, and a new, empty notebook opens on the starter cell.
+// signed-in user as silent code setting `provisaAuth` and loading provisa_client's %%sql,
+// %%graphql and %%cypher cell magics, again whenever that user's identity changes, and a new,
+// empty notebook opens on the starter cell.
 import type { ProvisaAuth } from "./protocol";
 import { clipped, type RunReport } from "./runReports";
 
 /** The first cell of every new notebook: load the client and say who it reads as. The same cell
- * runs unchanged in a desktop Jupyter once the notebook is downloaded. */
+ * runs unchanged in a desktop Jupyter once the notebook is downloaded. The cell magics need no
+ * line here: every kernel is handed them before its first cell (bridgeCode). */
 export const NOTEBOOK_STARTER =
-  "%pip install provisa-client\n%load_ext provisa_client\nimport provisa_client\n\nprovisa_client.sign_in()";
+  "%pip install provisa-client\nimport provisa_client\n\nprovisa_client.sign_in()";
 
 interface ExecuteContent {
   code: string;
@@ -47,10 +49,21 @@ export interface LiteApp {
   };
 }
 
-/** Python that sets the kernel's `provisaAuth` (provisa_client/browser.py reads it). */
+/** Python that sets the kernel's `provisaAuth` (provisa_client/browser.py reads it) and loads
+ * provisa_client as an IPython extension (REQ-2071, amended 2026-12-01), so a %%sql, %%graphql or
+ * %%cypher cell runs with no setup cell. provisa-client is one of the packages the kernel's
+ * Pyodide loads at start (provisa-notebook's loadPyodideOptions), so it imports before any
+ * %pip install; the extension manager loads it once per kernel and silently skips it after. */
 export function bridgeCode(auth: ProvisaAuth): string {
   const json = JSON.stringify(auth);
-  return `import js as _provisa_js\n_provisa_js.self.provisaAuth = _provisa_js.JSON.parse(${JSON.stringify(json)})\ndel _provisa_js`;
+  return [
+    "import js as _provisa_js",
+    `_provisa_js.self.provisaAuth = _provisa_js.JSON.parse(${JSON.stringify(json)})`,
+    "del _provisa_js",
+    "from IPython import get_ipython as _provisa_ipython",
+    '_provisa_loaded = _provisa_ipython().extension_manager.load_extension("provisa_client")',
+    "del _provisa_ipython, _provisa_loaded",
+  ].join("\n");
 }
 
 const RESTARTED = new Set(["starting", "restarting", "autorestarting"]);

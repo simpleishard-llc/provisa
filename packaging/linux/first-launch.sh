@@ -267,6 +267,54 @@ start_docker() {
 # provisa-core-images-amd64-<version>.sha256 (scripts/ci/package_core_images.sh).
 # Discovery, for the manifest and then each asset it lists: local-first (beside the
 # AppImage / ~/Downloads / cwd) for airgap, else downloaded from the release.
+# A release asset is downloaded through the GitHub REST API, never from its github.com
+# release-download address: github.com's edge caches the 302 of that address to the asset's signed
+# URL, and release-assets.githubusercontent.com answers a stale entry with HTTP 618 (jwt:expired).
+# The asset's API url answers a 302 minted for the request. GITHUB_TOKEN authenticates the API
+# requests when it is set; the asset host never receives it (curl drops it on the redirect).
+_github_api_curl() {
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"
+  else
+    curl "$@"
+  fi
+}
+
+download_release_asset() {
+  # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  local release assets_url listing api_url="" page=1
+  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
+  assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
+    sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
+  if [ -z "$assets_url" ]; then
+    echo "release $2 of $1 names no assets_url" >&2
+    return 1
+  fi
+  while [ -z "$api_url" ]; do
+    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+      "${assets_url}?per_page=100&page=${page}")" || return 1
+    case "$listing" in
+      *'/releases/assets/'*) ;;
+      *) break ;;
+    esac
+    api_url="$(printf '%s\n' "$listing" | tr ',' '\n' | awk -v want="$3" '
+      /"url"[[:space:]]*:[[:space:]]*"[^"]*\/releases\/assets\/[0-9]+"/ {
+        u = $0; sub(/.*"url"[[:space:]]*:[[:space:]]*"/, "", u); sub(/".*/, "", u); next }
+      /"name"[[:space:]]*:/ {
+        n = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", n); sub(/".*/, "", n)
+        if (n == want && u != "" && found == "") found = u }
+      END { print found }')"
+    page=$((page + 1))
+  done
+  if [ -z "$api_url" ]; then
+    echo "release $2 of $1 has no asset $3" >&2
+    return 1
+  fi
+  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+    -o "$4" "$api_url"
+}
+
 _find_core_asset() {
   # $1 release asset name, $2 the AppImage's directory, $3 the download directory. Prints the path
   # of the asset: beside the AppImage, in ~/Downloads or in the cwd (airgap), else downloaded
@@ -278,8 +326,7 @@ _find_core_asset() {
   [ -n "$PROVISA_VERSION" ] || return 1
   mkdir -p "$3"
   info "Downloading $1..." >&2
-  curl -fL --retry 3 --retry-delay 5 -o "$3/$1" \
-    "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/$1" >&2 || return 1
+  download_release_asset simpleishard-llc/provisa "$PROVISA_VERSION" "$1" "$3/$1" >&2 || return 1
   printf '%s\n' "$3/$1"
 }
 
@@ -347,8 +394,7 @@ load_images() {
       done
       if [ -z "$trino_src" ] && [ -n "$PROVISA_VERSION" ]; then
         info "Downloading Trino engine image (${trino})..."
-        if curl -fL --retry 3 --retry-delay 5 -o "${PROVISA_HOME}/${trino}" \
-             "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/${trino}"; then
+        if download_release_asset simpleishard-llc/provisa "$PROVISA_VERSION" "$trino" "${PROVISA_HOME}/${trino}"; then
           trino_src="${PROVISA_HOME}/${trino}"
         fi
       fi
@@ -436,8 +482,7 @@ load_trino_plugins() {
   done
   if [ -z "$src" ] && [ -n "$PROVISA_VERSION" ]; then
     info "Downloading Trino plugins (${tarball})..."
-    if curl -fL --retry 3 --retry-delay 5 -o "${PROVISA_HOME}/${tarball}" \
-         "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/${tarball}"; then
+    if download_release_asset simpleishard-llc/provisa "$PROVISA_VERSION" "$tarball" "${PROVISA_HOME}/${tarball}"; then
       src="${PROVISA_HOME}/${tarball}"
     fi
   fi
@@ -695,6 +740,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       # REQ-972..979: the deployment's federation-engine selection. resolve_deployment writes
       # it to config.yaml (\`engine:\`) for the node tier, but the API process selects its engine
       # from \$PROVISA_ENGINE / \$PROVISA_ENGINE_URL / \$PROVISA_MATERIALIZE_URL
@@ -766,6 +814,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       PROVISA_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_TLS_KEY: "/app/certs/provisa.key"
       PROVISA_MCP_TLS: "1"
@@ -884,6 +935,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       # Cloud SQL over the PSA-peered VPC.
       PG_HOST: "\${CONFIG_DB_HOST:?Cloud SQL private IP}"
       PG_PORT: "\${CONFIG_DB_PORT:-5432}"
@@ -1021,6 +1075,12 @@ services:
       # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
       PROVISA_SANDBOX_PORTS: "18200-18239"
       PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # REQ-2006: the control-plane connections the children hold together, divided over the
+      # processes above (provisa/core/sandbox_pg_budget.py): 12 each, two per pool. Under the
+      # control-db's max_connections (terraform/gcp-saas/main.tf) with room for the coordinator's
+      # API and UI server and the regions tier's nodes
+      # (tests/unit/test_sandbox_supervisor_deploy.py).
+      PROVISA_SANDBOX_PG_CONNECTIONS: "480"
       PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
       PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"
@@ -1350,7 +1410,7 @@ write_env_file() {
   for var in PROVISA_IDP FIREBASE_PROJECT_ID FIREBASE_SERVICE_ACCOUNT_KEY \
              PROVISA_SUPERUSER_USERNAME PROVISA_SUPERUSER_PASSWORD \
              VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID \
-             VITE_ORG_BASE_DOMAIN \
+             VITE_ORG_BASE_DOMAIN PROVISA_PUBLIC_URL \
              KEYCLOAK_URL KEYCLOAK_REALM KEYCLOAK_CLIENT_ID \
              OAUTH_ISSUER OAUTH_CLIENT_ID OAUTH_CLIENT_SECRET \
              PROVISA_PGWIRE_PORT PROVISA_BOLT_PORT PROVISA_MCP_PORT \

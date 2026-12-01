@@ -58,7 +58,7 @@ class ReviewStore:
     """The demo's review store, on a leased port."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self.project = f"cloudpolicy-demo-{os.getpid()}"

@@ -209,6 +209,8 @@ jobs:
 
       - name: Build the PG extension bundle
         env:
+          # The build fetches release assets with gh release download (scripts/ci/build_pg_extensions.sh).
+          GH_TOKEN: ${{ github.token }}
           PG_VERSION: ${{ matrix.pg }}
           PG_DUCKDB_TAG: 'v1.1.1'
           VCPKG_TARGET_TRIPLET: ${{ matrix.triplet }}
@@ -295,7 +297,7 @@ jobs:
   # major's bundle for it, so `provisa[embedded]` gets the FDW binaries through PyPI/Artifactory, never
   # github.com/releases. The runtime (provisa.pg_extensions.staging) stages the running platform's
   # blobs out of the wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
-  # No sdist: it would carry every platform's blobs again.
+  # No sdist: it would carry every platform's blobs again. publish-pypi below uploads them to PyPI.
   wheel:
     name: Build + publish provisa-pg-ext wheels
     needs: [unix, windows]
@@ -304,7 +306,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attaches SBOM/CVE report + upload release assets (workflow default)
-      id-token: write   # PyPI trusted publishing (and its PEP 740 attestations)
     steps:
       - uses: actions/checkout@v4
 
@@ -369,15 +370,6 @@ jobs:
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
 
-      # PyPI trusted publishing: this workflow is provisa-pg-ext's registered publisher
-      # (simpleishard-llc). `pip install provisa` reaches the wheels only through PyPI.
-      - name: Publish provisa-pg-ext to PyPI
-        if: inputs.publish
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: dist-pg-ext/
-          attestations: true
-
       # Kept in the run for the dry run's inspection.
       - name: Upload wheels
         uses: actions/upload-artifact@v4
@@ -427,3 +419,29 @@ jobs:
             --find-links "$RUNNER_TEMP/assets" "provisa-pg-ext==$version"
       - name: Stage it and read through every FDW
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/v/bin/python" scripts/ci/pg_ext_clean_staging.py ${{ matrix.platform }}
+
+  # PyPI: provisa-pg-ext's trusted publisher names this workflow, which is never called as a
+  # reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
+  # proven on each platform; only on publish. skip-existing: the wheel's version is its own
+  # (packaging/pg-ext/pyproject.toml), not the release's, so a release that does not bump it
+  # uploads nothing.
+  publish-pypi:
+    name: Publish provisa-pg-ext to PyPI
+    needs: [wheel, verify-published]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: pg-ext-wheels
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true

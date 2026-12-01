@@ -53,7 +53,7 @@ class _SourceAndEngine:
     """A SOURCE Postgres (database ``shop``) and an ENGINE Postgres (database ``provisa``)."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.source_port, self.engine_port = lease_ports(2)
         self._source = f"provisa-itest-landsrc-{os.getpid()}"

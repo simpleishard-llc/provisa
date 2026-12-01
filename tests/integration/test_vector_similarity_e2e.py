@@ -43,7 +43,7 @@ _ROWS = [(1, "[1, 0, 0]"), (2, "[0, 1, 0]"), (3, "[1, 1, 0]")]
 
 class _PgVector:
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self._name = f"provisa-itest-pgvector-{os.getpid()}"

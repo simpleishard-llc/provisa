@@ -56,7 +56,17 @@ _OPENROUTER_HOST = "openrouter.ai"
 #: run the tier's model (REQ-2006, default anthropic/claude-haiku-5.5 on OpenRouter), which reasons
 #: by default and spent the whole output budget before any text on every NL surface (cloud
 #: 2026-11-30). Their answer is a table list or one query, read off the schema in the prompt.
-_REASONING_OFF_OPERATIONS = frozenset({"table_selection", "sql_generation"})
+#: The catalog roles table_description, column_description and glossary_definition answer a
+#: sentence or two in a 128- or 256-token budget, which the same model's reasoning spends first.
+_REASONING_OFF_OPERATIONS = frozenset(
+    {
+        "table_selection",
+        "sql_generation",
+        "table_description",
+        "column_description",
+        "glossary_definition",
+    }
+)
 
 _T = TypeVar("_T")
 

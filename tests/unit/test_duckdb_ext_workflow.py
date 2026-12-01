@@ -4,9 +4,9 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 """build-duckdb-extensions.yml publishes provisa-duckdb-ext as one platform-tagged wheel per mirrored
-platform, each holding only that platform's extensions (maintainer decision 2026-11-06). Nothing
-goes to PyPI (maintainer 2026-11-21): the wheels are attached to the release draft under the
-publish input and listed by the Pages wheel index."""
+platform, each holding only that platform's extensions (maintainer decision 2026-11-06). The wheels
+are attached to the release draft under the publish input; PyPI gets them from build-dmg.yml's
+publish-pypi (this workflow is also a reusable one, and PyPI refuses a reusable workflow's token)."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def test_each_wheels_size_is_checked_before_attaching():
     )
 
 
-def test_the_wheels_are_attached_to_the_release_not_published_to_pypi():
+def test_the_wheels_are_attached_here_and_published_to_pypi_by_the_orchestrator():
     job = _jobs()["wheel"]
     assert "id-token" not in job["permissions"]
     assert all(
@@ -146,6 +146,12 @@ def test_the_wheels_are_attached_to_the_release_not_published_to_pypi():
     assert attach["if"] == "inputs.publish"
     assert "dist-ext/provisa_duckdb_ext-*.whl" in attach["with"]["files"]
     assert "provisa-duckdb-ext" in (REPO / "packaging/duckdb-ext/pyproject.toml").read_text()
+    # The "Upload wheels" artifact is kept on a release too: the release's run (release-prebuilt
+    # calls this workflow) is where build-dmg.yml's publish-pypi takes the wheels from.
+    upload = _steps("wheel")["Upload wheels"]
+    assert "if" not in upload and upload["with"]["name"] == "provisa-duckdb-ext-wheels"
+    orchestrator = yaml.safe_load((WORKFLOW.parent / "build-dmg.yml").read_text())["jobs"]
+    assert "provisa-duckdb-ext-wheels" in str(orchestrator["publish-pypi"]["steps"][0]["with"])
 
 
 def test_the_mirror_carries_crypto_community_and_the_patched_postgres_scanner():

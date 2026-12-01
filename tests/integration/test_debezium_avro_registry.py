@@ -39,7 +39,7 @@ import pytest
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistryRefusal
 from provisa.subscriptions.debezium_provider import DebeziumNotificationProvider
 from tests.itest_stack import ITEST_PROJECT
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 pytestmark = [
     pytest.mark.integration,

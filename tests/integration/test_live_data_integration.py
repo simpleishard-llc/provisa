@@ -207,7 +207,7 @@ class TestDatasetChangeEvents:
         # failed by it. A real producer, pointed at a port nothing listens on.
         from provisa.kafka import change_events
         from provisa.kafka.producer import Producer
-        from tests.port_lease import lease_port
+        from provisa.core.port_lease import lease_port
 
         producer = Producer(f"127.0.0.1:{lease_port()}", client_id="unreachable-broker-test")
         try:

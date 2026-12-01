@@ -15,6 +15,7 @@ Every name is imported when first used, so ``import provisa_client`` works in th
 client is never loaded.
 """
 
+import sys
 from importlib import import_module
 from typing import Any
 
@@ -63,3 +64,22 @@ def load_ipython_extension(ipython: Any) -> None:
     from provisa_client.magics import load_ipython_extension as load
 
     load(ipython)
+
+
+def _register_magics_in_the_running_shell() -> None:
+    """REQ-2071 (amended 2026-12-01): importing provisa_client in an IPython kernel registers its
+    cell magics, so a notebook needs no ``%load_ext`` cell, in Provisa's Notebook tab and in a
+    desktop Jupyter alike. Plain Python is not a notebook, and nothing is registered there by
+    design: a running IPython shell has always imported IPython already, so IPython absent from
+    ``sys.modules`` means there is no shell, and IPython is not imported to find that out. The
+    extension manager loads the extension once per shell and skips it, silently, after."""
+    ipython = sys.modules.get("IPython")
+    if ipython is None:
+        return
+    shell = ipython.get_ipython()
+    if shell is None:
+        return
+    shell.extension_manager.load_extension("provisa_client")
+
+
+_register_magics_in_the_running_shell()

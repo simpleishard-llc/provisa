@@ -49,9 +49,10 @@ _LEGS = {
     "linux": "release-linux.yml",
     "publish": "release-publish.yml",
 }
-# Nothing in the release goes to PyPI (maintainer 2026-11-21): the server, client and notebook
-# wheels are release assets, and the publish leg lists them in the GitHub Pages index.
-_PYPI: tuple[str, ...] = ()
+# PyPI's own jobs are the orchestrator's: PyPI trusted publishing does not accept a token issued
+# to a reusable workflow (pypa/gh-action-pypi-publish#166), which every leg is. Every Python package
+# goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
+_PYPI = ("publish-pypi", "publish-provisa-pypi")
 #: REQ-2269: legs that run on a dry run alone (every job gated `!inputs.publish`). They build and
 #: publish nothing, and no build or publication waits for one: on a release they are skipped, and a
 #: job that needed one would be skipped with them.
@@ -61,7 +62,8 @@ _DRY_RUN_ONLY = {"install-host": "release-install-host.yml"}
 _IMAGE_PUSH = "publish-connector-image"
 #: Build jobs whose names do not start with build-/package-: the platform connector block.
 _BUILDS_ALSO = frozenset({"platform-connectors"})
-_PYPI_AFTER: dict[str, set[str]] = {}
+#: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
+_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
 
 #: What leaves the run: a PyPI upload, a release attachment or undraft, an image push -- by
 #: docker, oras, skopeo or crane, or by `provisa connector` (`push`, or a `build`/`rebuild`, which
@@ -219,8 +221,14 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     ("release-packages.yml", "provisa-sbom"): ("provisa-sbom.cdx.json", "provisa-cve-report.json"),
 }
 #: Artifacts a release also keeps in the run, because a job of the same run reads them: the PyPI
-#: uploads read the client and notebook wheels.
-_READ_IN_THE_RUN = {"python-client-dist", "provisa-notebook-dist"}
+#: uploads read every Python package's dist.
+_READ_IN_THE_RUN = {
+    "python-client-dist",
+    "provisa-notebook-dist",
+    "sdk-python-dist",
+    "provisa-pyspark-dist",
+    "provisa-wheel-${{ matrix.label }}-dist",
+}
 
 
 def _attach_steps(name: str, job: str) -> list[dict]:
@@ -401,6 +409,8 @@ def test_no_publication_is_reachable_without_every_build():
                 if _publishes(step):
                     where[job] = leg
     assert where == {
+        "publish-pypi": "orchestrator",
+        "publish-provisa-pypi": "orchestrator",
         _IMAGE_PUSH: "orchestrator",
         "publish-release": "publish",
         "publish-wheel-index": "publish",
@@ -470,22 +480,73 @@ def test_an_image_push_is_seen_as_a_publication(step, publishes):
     assert _publishes(step) is publishes
 
 
-def test_no_release_workflow_publishes_to_pypi():
-    """Nothing in the release is uploaded to PyPI (maintainer 2026-11-21): no release workflow
-    uses the PyPI publish action or twine, and the orchestrator has no id-token job."""
-    for path in [_WORKFLOWS / "build-dmg.yml", *sorted(_WORKFLOWS.glob("release-*.yml"))]:
-        text = path.read_text()
-        for line in text.splitlines():
-            if line.lstrip().startswith("#"):
-                continue
-            assert "pypi-publish" not in line and "twine upload" not in line, path.name
+def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
+    """PyPI trusted publishing does not accept a token whose job_workflow_ref is a reusable
+    workflow: alpha.483's PyPI jobs, then in release-publish.yml, failed with invalid-publisher
+    (run 38588660256). Every PyPI upload is a job of a top-level workflow, gated as its other
+    publications are and holding the OIDC token alone; nothing uploads with twine."""
+    uploaders = set()
+    for path in sorted(_WORKFLOWS.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text())
+        reusable = "workflow_call" in (workflow.get(True) or {})
+        for job, body in (workflow.get("jobs") or {}).items():
+            steps = body.get("steps") or []
+            assert not any("twine upload" in str(s.get("run", "")) for s in steps), path.name
+            if any("pypi-publish" in str(step.get("uses", "")) for step in steps):
+                assert not reusable, f"{path.name}:{job} publishes to PyPI from a reusable workflow"
+                assert body["permissions"] == {"id-token": "write"}, f"{path.name}:{job}"
+                uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]
+                for step in uploads:
+                    assert step["uses"] == "pypa/gh-action-pypi-publish@release/v1"
+                    assert step["with"]["attestations"] is True, f"{path.name}:{job}"
+                uploaders.add((path.name, job))
+    assert uploaders == {
+        ("build-dmg.yml", "publish-pypi"),
+        ("build-dmg.yml", "publish-provisa-pypi"),
+        ("build-pg-extensions.yml", "publish-pypi"),
+    }
     orchestrator = _load("build-dmg.yml")["jobs"]
-    assert not any("pypi" in job for job in orchestrator)
+    gate = orchestrator["publish"]["with"]["publish"]
+    for job in _PYPI:
+        assert orchestrator[job]["if"] == gate, job
+        # One pending trusted publisher per repo+workflow+environment: env `pypi` satisfies
+        # provisa-sdk's (any env) and provisa-pyspark's (env pypi).
+        assert orchestrator[job]["environment"] == "pypi", job
+
+
+def test_every_python_package_of_the_release_is_uploaded_to_pypi():
+    """Maintainer 2026-12-01: `pip install provisa` pulls only from PyPI, so every Python package
+    the release builds goes there: the orchestrator's PyPI jobs download each package's dist from
+    the run (the release keeps it there), and provisa-pg-ext goes from the workflow that builds it."""
+    orchestrator = _load("build-dmg.yml")["jobs"]
+
+    def downloaded(job: str) -> str:
+        [step] = [
+            s for s in orchestrator[job]["steps"] if s.get("uses") == "actions/download-artifact@v4"
+        ]
+        assert step["with"]["path"] == "dist/" and step["with"]["merge-multiple"] is True, job
+        return step["with"]["pattern"]
+
+    deps = downloaded("publish-pypi")
+    for artifact in (
+        "python-client-dist",
+        "provisa-notebook-dist",
+        "sdk-python-dist",
+        "provisa-pyspark-dist",
+        "provisa-duckdb-ext-wheels",
+    ):
+        assert artifact in deps, artifact
+    assert downloaded("publish-provisa-pypi") == "provisa-wheel-*-dist"
+    pg = _load("build-pg-extensions.yml")["jobs"]["publish-pypi"]
+    assert pg["if"] == "inputs.publish"
+    assert set(pg["needs"]) == {"wheel", "verify-published"}
+    [step] = [s for s in pg["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+    assert step["with"]["name"] == "provisa-pg-ext-wheels"
 
 
 def test_the_publish_leg_requires_the_client_and_notebook_wheels_as_release_assets():
-    """The wheels that went to PyPI are release assets the undraft verifies, and the Pages index
-    lists them beside the server wheel."""
+    """The client, notebook and SDK wheels are also release assets the undraft verifies, beside
+    their PyPI uploads."""
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
     assert "provisa_client-" in required and "provisa_notebook-" in required
@@ -495,32 +556,28 @@ def test_the_publish_leg_requires_the_client_and_notebook_wheels_as_release_asse
         assert f'"{project}",' in script.split("PROJECTS = (")[1].split(")")[0]
 
 
-def test_the_extension_wheels_are_attached_and_pg_ext_is_published_to_pypi():
-    """provisa-duckdb-ext and provisa-pg-ext are release assets (maintainer 2026-11-21): each
-    workflow attaches its wheels under the publish input, and the publish leg requires the wheels
-    and the index lists them. provisa-pg-ext also goes to PyPI (PyPI back, maintainer 2026-12-01)
-    by trusted publishing from its wheel job, under the publish input; duckdb-ext does not yet."""
-    for name, wheels, pypi in (
-        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl", False),
-        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl", True),
+def test_the_extension_wheels_are_attached_and_published_to_pypi():
+    """provisa-duckdb-ext and provisa-pg-ext are release assets and PyPI packages: each workflow
+    attaches its wheels under the publish input from a job holding no id-token. provisa-pg-ext goes
+    to PyPI from its own workflow; provisa-duckdb-ext's workflow is also a reusable one (the release
+    calls it), so the orchestrator uploads the wheels the release's own run built."""
+    for name, wheels in (
+        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl"),
+        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl"),
     ):
-        text = (_ROOT / ".github" / "workflows" / name).read_text()
-        for line in text.splitlines():
-            if not line.lstrip().startswith("#"):
-                assert "twine upload" not in line, name
         workflow = _load(name)
         assert workflow[True]["workflow_dispatch"]["inputs"]["publish"]["default"] is False
         job = workflow["jobs"]["wheel"]
-        published = [s for s in job["steps"] if "pypi-publish" in str(s.get("uses", ""))]
-        if pypi:
-            assert job["permissions"]["id-token"] == "write"
-            assert len(published) == 1 and published[0]["if"] == "inputs.publish", name
-            assert published[0]["with"]["packages-dir"] == wheels.split("/")[0] + "/"
-        else:
-            assert "pypi-publish" not in text and "id-token" not in job["permissions"], name
+        assert "id-token" not in job["permissions"]
         attach = [s for s in job["steps"] if s.get("uses") == _ATTACH]
         assert len(attach) == 1 and attach[0]["if"] == "inputs.publish", name
         assert wheels in attach[0]["with"]["files"]
+    duckdb = (_ROOT / ".github" / "workflows" / "build-duckdb-extensions.yml").read_text()
+    for line in duckdb.splitlines():
+        if not line.lstrip().startswith("#"):
+            assert "pypi-publish" not in line, line
+    assert "workflow_call" in _load("build-duckdb-extensions.yml")[True]
+    assert "provisa-duckdb-ext-wheels" in str(_load("build-dmg.yml")["jobs"]["publish-pypi"])
     cut = (_WORKFLOWS / "release-cut.yml").read_text()
     for name in ("build-duckdb-extensions.yml", "build-pg-extensions.yml"):
         assert name in cut
@@ -528,30 +585,36 @@ def test_the_extension_wheels_are_attached_and_pg_ext_is_published_to_pypi():
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
     assert "provisa_pg_ext-" in required and required.count("provisa_duckdb_ext-") == 4
-    script = (_ROOT / "scripts" / "release_wheel_index.py").read_text()
-    assert '"provisa-duckdb-ext",' in script and '"provisa-pg-ext",' in script
+
+    pg_ext = _load("build-pg-extensions.yml")["jobs"]
+    uploaded = [
+        s["with"]["name"]
+        for s in pg_ext["wheel"]["steps"]
+        if "upload-artifact" in str(s.get("uses"))
+    ]
+    downloaded = [
+        s["with"]["name"]
+        for s in pg_ext["publish-pypi"]["steps"]
+        if "download-artifact" in str(s.get("uses"))
+    ]
+    assert downloaded and downloaded[0] in uploaded, (downloaded, uploaded)
 
 
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
 
 
-# ── The provisa server off PyPI: release assets through a GitHub Pages index ─────────────────
+# ── The provisa server on PyPI ───────────────────────────────────────────────────────────────
 
 
-def test_the_provisa_server_wheel_is_never_uploaded_to_pypi():
-    """alpha.510's upload failed with PyPI's 10 GB project limit, and the release waited on it.
-    No job downloads the server's wheels for a PyPI upload, and the publish leg needs no such job."""
+def test_the_provisa_server_wheels_go_to_pypi_after_the_notebook():
+    """Maintainer 2026-12-01: the server is on PyPI again. Its platform wheels and sdist go up
+    after provisa-notebook, which it pins at its own version, and before the release is undrafted."""
     orchestrator = _load("build-dmg.yml")["jobs"]
-    assert "publish-provisa-pypi" not in orchestrator
-    assert "publish-provisa-pypi" not in orchestrator["publish"]["needs"]
-    for job, body in orchestrator.items():
-        steps = body.get("steps") or []
-        if not any("pypi-publish" in str(s.get("uses", "")) for s in steps):
-            continue
-        for step in steps:
-            given = step.get("with") or {}
-            assert not str(given.get("pattern", "")).startswith("provisa-wheel-"), job
+    job = orchestrator["publish-provisa-pypi"]
+    assert "publish-pypi" in job["needs"]
+    assert "publish-provisa-pypi" in orchestrator["publish"]["needs"]
+    assert "provisa-notebook-dist" in str(orchestrator["publish-pypi"]["steps"])
 
 
 def test_the_publish_leg_can_be_dispatched_to_publish_a_release_whose_leg_was_skipped():

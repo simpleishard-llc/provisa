@@ -27,6 +27,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.unit.shell_release_double import CURL_STUB, serve_directory
+
 _ROOT = Path(__file__).parents[2]
 _SCRIPT = _ROOT / "scripts" / "install-host.sh"
 _TAG = "v0.1.0-alpha.511"
@@ -322,10 +324,7 @@ def test_an_unsupported_machine_is_refused():
     assert "unsupported machine 'riscv64'" in _refused("wheel_platform_tag riscv64")
 
 
-def test_download_urls_are_the_releases_own():
-    assert _ok(f"release_download_url simpleishard-llc/provisa {_TAG} x.whl").strip() == (
-        f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}/x.whl"
-    )
+def test_the_release_api_url_is_the_releases_own():
     assert _ok(f"release_api_url simpleishard-llc/provisa {_TAG}").strip() == (
         f"https://api.github.com/repos/simpleishard-llc/provisa/releases/tags/{_TAG}"
     )
@@ -1015,42 +1014,27 @@ def test_a_zaychik_asset_that_does_not_match_its_sha256_is_refused(tmp_path):
     assert f"{name} does not match its sha256 in provisa-core-images-amd64-{_TAG}.sha256" in err
 
 
-_CURL_STUB = """
-curl() {
-  local out="" url=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -o) out="$2"; shift ;;
-      -*) ;;
-      *) url="$1" ;;
-    esac
-    shift
-  done
-  printf '%s\\n' "$url" >> "$FETCHED"
-  cp "$SERVED/${url##*/}" "$out"
-}
-"""
-
-
 def test_a_published_aarch64_install_loads_zaychik_from_the_releases_core_images(tmp_path):
     # REQ-2269 (amended 2026-11-26): the release's own Zaychik core image asset, downloaded; no
     # registry pull (the _LOAD_STUBS docker refuses anything but load), and no other image.
     served = _core_assets(tmp_path, "arm64", b"the arm64 zaychik image")
+    serve_directory(tmp_path / "api", "simpleishard-llc/provisa", _TAG, served)
     dest = tmp_path / "dest"
     dest.mkdir()
     loaded, fetched = tmp_path / "loaded", tmp_path / "fetched"
     out = _ok(
         f"export LOADED={shlex.quote(str(loaded))} MACHINE=aarch64 "
-        f"FETCHED={shlex.quote(str(fetched))} SERVED={shlex.quote(str(served))}\n"
-        f"{_LOAD_STUBS}{_CURL_STUB}IH_ASSETS_DIR=''\n"
+        f"FETCHED={shlex.quote(str(fetched))} API_DIR={shlex.quote(str(tmp_path / 'api'))}\n"
+        f"{_LOAD_STUBS}{CURL_STUB}IH_ASSETS_DIR=''\n"
         f'load_zaychik_image {shlex.quote(str(dest))}\nprintf "%s" "$IH_ZAYCHIK_IMAGE"'
     )
     assert out == "provisa/zaychik:local"
     assert loaded.read_bytes() == b"the arm64 zaychik image"
-    base = f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}"
     assert fetched.read_text().splitlines() == [
-        f"{base}/provisa-core-images-arm64-{_TAG}.sha256",
-        f"{base}/provisa-core-image-zaychik-local-arm64-{_TAG}.tar.gz",
+        f"release simpleishard-llc/provisa {_TAG}",
+        f"asset provisa-core-images-arm64-{_TAG}.sha256",
+        f"release simpleishard-llc/provisa {_TAG}",
+        f"asset provisa-core-image-zaychik-local-arm64-{_TAG}.tar.gz",
     ]
     # Downloaded only to be loaded, so nothing is kept.
     assert list(dest.iterdir()) == []

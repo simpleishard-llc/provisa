@@ -26,7 +26,6 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from provisa.core import settings_registry
 from provisa.core.local_install import local_address
-from provisa.core.org_ids import is_sandbox_tier_org
 from provisa.core.request_context import current_org
 from provisa.security.sni import declared_base_domain
 from provisa.gql.translator_types import CypherTranslateError
@@ -63,10 +62,11 @@ def public_address() -> str | None:
     """The address this work's subject IRIs start with, without a trailing '/', or None when the
     deployment sets no server.public_url.
 
-    A sandbox-tier org (REQ-2006) is reached at its own host, ``<org>.<declared base>`` (REQ-1276),
-    so its IRIs start there: the deployment's address, its scheme and port kept, addressed to the
-    org. Every other org, and every org of a deployment that declares no base domain (where no host
-    names an org and the deployment has one address, REQ-1276), uses server.public_url as it is.
+    Under a declared base domain every org is reached at its own host, ``<org>.<declared base>``
+    (REQ-1276), so its IRIs start there: the deployment's address, its scheme and port kept,
+    addressed to the org. Two orgs under one base therefore never share an IRI. Work for no org,
+    and every org of a deployment that declares no base domain (where no host names an org and
+    the deployment has one address, REQ-1276), uses server.public_url as it is.
     """
     base = settings_registry.value("server.public_url")
     if not base:
@@ -74,7 +74,7 @@ def public_address() -> str | None:
     address = str(base).rstrip("/")
     org = current_org.get()
     domain = declared_base_domain()
-    if org is None or domain is None or not is_sandbox_tier_org(org):
+    if org is None or domain is None:
         return address
     parsed = urlsplit(address)
     host = f"{org}.{domain}"

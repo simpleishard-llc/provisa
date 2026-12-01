@@ -22,7 +22,7 @@ import socket
 import threading
 
 from provisa.bolt.server import BoltListener
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 
 def _accepts(port: int) -> bool:

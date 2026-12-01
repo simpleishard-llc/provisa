@@ -38,7 +38,7 @@ from provisa.pgwire.server import ProvisaConnection, ProvisaServer  # noqa: F401
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

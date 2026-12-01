@@ -16,7 +16,7 @@ one-heavy-job lock:
 It provisions, runs and tears down everything inside this one command:
 
 * its OWN compose project (``provisa-benchproof-<pid>``), derived from demo/named/perf/docker-compose.yml
-  with the four sources on leased ports (tests/port_lease.py), stock images, tiny data
+  with the four sources on leased ports (provisa/core/port_lease.py), stock images, tiny data
   (``generate_*.py --orders N``);
 * its OWN isolated Provisa server subprocess (``tests/integration/isolated_server.py``: own org,
   control plane a database of its own on the stack's Postgres, embedded Redis, auth disabled, leased ports), with demo/named/perf/config.yaml
@@ -819,7 +819,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     wait_for_load(args.load_timeout)
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     leased = lease_ports(6)
     ports = {

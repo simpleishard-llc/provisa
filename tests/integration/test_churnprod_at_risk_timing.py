@@ -53,7 +53,7 @@ def stack():
 @pytest.fixture(scope="module")
 def traced(stack, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (receiver_port,) = lease_ports(1)
     receiver = OtlpReceiver(port=receiver_port)

@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 _REPO = Path(__file__).resolve().parents[2]
 _RUN_DEMO_SERVERS = _REPO / "demo" / "run-demo-servers.sh"

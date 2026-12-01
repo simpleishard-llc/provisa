@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 
+import pyarrow as pa
 import pyarrow.flight as flight
 import pytest
 
@@ -127,3 +128,88 @@ def test_an_unexpected_failure_s_message_is_capped():
 
     answered = flight_server._answer_unexpected(RuntimeError("x" * 50_000))
     assert len(str(answered)) <= flight_server._FLIGHT_ERROR_MAX_LEN + len("...(truncated)")
+
+
+def _one_batch_then(failure: Exception):
+    """A lazy result that yields one batch and then fails: the failure is raised after do_get has
+    returned, while pyarrow drains the stream for the client."""
+    yield pa.RecordBatch.from_pylist([{"x": 1}], schema=_SCHEMA)
+    try:
+        _deep_failure(150)
+    except RuntimeError as exc:
+        raise failure from exc
+
+
+_SCHEMA = pa.schema([("x", pa.int64())])
+
+
+class _FailsMidStream(flight.FlightServerBase):
+    """do_get answers through ProvisaFlightServer's own lazy-stream path (_license_stream_gen), as
+    a streamed query does: its rows are pulled only after do_get has returned."""
+
+    def __init__(self, location: str, failure: Exception) -> None:
+        super().__init__(location)
+        self._failure = failure
+
+    @_logs_unexpected
+    def do_get(self, context, ticket):
+        return ProvisaFlightServer._license_stream_gen(
+            _server(), _SCHEMA, _one_batch_then(self._failure), "analyst"
+        )
+
+
+def _read_mid_stream_failure(failure: Exception) -> tuple[Exception, int]:
+    """What a client reading the stream is told, and the rows it read before."""
+    server = _FailsMidStream("grpc://127.0.0.1:0", failure)
+    rows = 0
+    try:
+        client = flight.connect(f"grpc://127.0.0.1:{server.port}")
+        reader = client.do_get(flight.Ticket(b"t"))
+        with pytest.raises((flight.FlightError, pa.ArrowException)) as raised:
+            for chunk in reader:
+                rows += chunk.data.num_rows
+        client.close()
+    finally:
+        server.shutdown()
+    return raised.value, rows
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected", "status"),
+    [
+        (flight.FlightServerError("Query exceeded its deadline of 30s"), True, flight.FlightError),
+        (
+            RuntimeError("engine 'duckdb' cannot reach source type 'derived'"),
+            False,
+            flight.FlightError,
+        ),
+        (ValueError("column 'x' is not a number"), False, pa.ArrowInvalid),
+        (KeyError("orders"), False, pa.ArrowKeyError),
+    ],
+    ids=["flight-error", "unexpected", "value-error", "key-error"],
+)
+def test_a_failure_mid_stream_reaches_the_client_as_its_message(caplog, failure, expected, status):
+    """A failure raised while the client drains a lazy stream (after do_get returned) is answered
+    as do_get's own failures are (_answer_unexpected): its message and its kind's status, none of
+    its traceback. Before, the failure's whole traceback passed gRPC's metadata limit and the
+    client read RESOURCE_EXHAUSTED. An unexpected one is logged once, with its traceback,
+    server-side; a Flight error is the answer and is not logged."""
+    with caplog.at_level(logging.ERROR, logger="provisa.api.flight.server"):
+        said, rows = _read_mid_stream_failure(failure)
+    message = str(said)
+    assert rows == 1
+    assert isinstance(said, status), message[:500]
+    assert str(failure).strip("'") in message, message[:500]
+    assert "metadata size" not in message, message[:500]
+    # None of the failure's own frames: pyarrow adds only the frame it caught the answer in.
+    assert "_deep_failure" not in message and "_one_batch_then" not in message, message[:500]
+    assert "f149" not in message and "RuntimeError" not in message, message[:500]
+    if status is flight.FlightError:
+        assert "Traceback" not in message, message[:500]
+    logged = [r for r in caplog.records if r.name == "provisa.api.flight.server"]
+    if expected:
+        assert logged == []
+    else:
+        (record,) = logged
+        assert "do_get stream" in record.getMessage()
+        assert record.exc_info is not None and record.exc_info[0] is type(failure)

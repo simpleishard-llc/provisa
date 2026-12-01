@@ -152,7 +152,11 @@ esac
 PBS_DIR="$CACHE/pbs-$PBS_PYTHON-$PBS_RELEASE-$PBS_TRIPLE"
 if [ ! -x "$PBS_DIR/python/bin/python3" ]; then
   mkdir -p "$PBS_DIR"
-  curl -fsSL "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_RELEASE/cpython-$PBS_PYTHON+$PBS_RELEASE-$PBS_TRIPLE-install_only.tar.gz" \
+  # Release assets come through the REST API (gh), never their github.com download URL: github.com's
+  # edge caches that URL's redirect, whose signed URL can arrive expired (HTTP 618 jwt:expired; see
+  # provisa/runtime_deps/github_release.py).
+  gh release download "$PBS_RELEASE" --repo astral-sh/python-build-standalone \
+    --pattern "cpython-$PBS_PYTHON+$PBS_RELEASE-$PBS_TRIPLE-install_only.tar.gz" --output - \
     | tar xz -C "$PBS_DIR"
 fi
 # python-build-standalone records the prefix it was BUILT at ("/install") in its sysconfig data, so
@@ -179,8 +183,8 @@ PGCH_TAG="${PGCH_TAG:-v0.10.0}"
 echo "== build pg_clickhouse (clickhouse-c client, live-verified REQ-1870) =="
 PGCH_SRC="$CACHE/pg_clickhouse-${PGCH_TAG#v}"
 if [ ! -d "$PGCH_SRC" ]; then
-  curl -fsSL -o "$CACHE/pg_clickhouse.zip" \
-    "https://github.com/ClickHouse/pg_clickhouse/releases/download/$PGCH_TAG/pg_clickhouse-${PGCH_TAG#v}.zip"
+  gh release download "$PGCH_TAG" --repo ClickHouse/pg_clickhouse \
+    --pattern "pg_clickhouse-${PGCH_TAG#v}.zip" --output "$CACHE/pg_clickhouse.zip" --clobber
   unzip -q -d "$CACHE" "$CACHE/pg_clickhouse.zip"
 fi
 # pg_clickhouse names PostgreSQL's regex type pg_regex_t, the name later 16.x minors gave regex_t;

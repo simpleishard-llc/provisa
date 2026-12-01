@@ -1076,7 +1076,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         finally:
             close_cursor(cur)
 
-    def attach_control_plane(self, dsn: str) -> None:
+    def attach_control_plane(self, dsn: str, max_connections: int | None = None) -> None:
         """Attach the org's control plane (REQ-2014: PostgreSQL) as the ``provisa_admin`` catalog,
         read-only and live, once: DuckDB's postgres extension maps every schema of it -- the org's
         ``org_<id>`` and the meta views it holds -- 1:1 under the catalog, so a row it commits is
@@ -1087,7 +1087,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         postgres_scanner 2.0 keeps the catalog's schemas as it first read them, so a schema made
         since (a later org's ``org_<id>``) is missing until its cache is cleared: a walk that
         finds the control plane attached clears it (postgres_clear_cache), as a store's
-        write is made readable (``_see_store_writes``)."""
+        write is made readable (``_see_store_writes``).
+
+        ``max_connections``: the most connections the extension's pool may hold to it, waiting
+        for a free one past that (REQ-2006: a sandbox process's share of the tier's connections,
+        sandbox_pg_budget); None leaves the pool as the extension builds it."""
         catalog = self._CONTROL_PLANE
         cur = open_cursor(self._con)
         try:
@@ -1106,6 +1110,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             )
         self._ensure_postgres_loaded()
         self._on_instance(f"ATTACH {lit(dsn)} AS {ident(catalog)} (TYPE postgres, READ_ONLY)")
+        if max_connections is not None:
+            self._on_instance(
+                f"FROM postgres_configure_pool(catalog_name={lit(catalog)}, "
+                f"max_connections={int(max_connections)}, acquire_mode='wait')"
+            )
 
     def attach_region_ops(
         self, catalog: str, schema: str, stores: dict[str, str], views: dict[str, str]

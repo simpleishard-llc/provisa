@@ -670,3 +670,82 @@ SELECT DISTINCT ?a ?r ?b WHERE {
     expect(drawn.nodes.size).toBe(3);
   });
 });
+
+describe("a SELECT whose UNION branches write different predicates between its two columns", () => {
+  // Which branch matched a row is not in the row: with no BIND naming the predicate, the row holds
+  // one link between its ends whose type it does not say, so it draws one unnamed edge.
+  const NS = { rel: "https://x/vocab/rel/", ontology: "https://x/vocab/ontology/" };
+  const term = (n: number) => ({ type: "uri", value: `https://x/id/ontology/_terms/${n}` });
+  const rel = (name: string) => ({ type: "uri", value: `https://x/vocab/rel/${name}` });
+  const answer = (vars: string[], bindings: Record<string, unknown>[]) =>
+    new Response(JSON.stringify({ head: { vars }, results: { bindings } }), {
+      headers: { "content-type": "application/sparql-results+json" },
+    });
+  const edgesOf = (drawn: FrameData) =>
+    [...drawn.edges.values()].map((e) => [
+      e.startNode.properties.name,
+      e.type,
+      e.endNode.properties.name,
+    ]);
+  const PREFIXES = `PREFIX rel: <https://x/vocab/rel/>
+PREFIX ontology: <https://x/vocab/ontology/>
+`;
+
+  it("draws one unnamed edge per row, with no BIND", async () => {
+    const query = `${PREFIXES}SELECT ?a ?b WHERE {
+  { ?a rel:KIND_OF ?b . }
+  UNION
+  { ?a rel:SYNONYM_OF ?b . }
+}`;
+    const st = await sparqlStatement(
+      query,
+      answer(["a", "b"], [
+        { a: term(1), b: term(2) },
+        { a: term(3), b: term(4) },
+      ]),
+      NS,
+    );
+    const drawn = sparqlDrawn({ id: "f", ...st } as FrameData, false, true, NS);
+    expect(edgesOf(drawn)).toEqual([
+      ["_terms/1", "", "_terms/2"],
+      ["_terms/3", "", "_terms/4"],
+    ]);
+  });
+
+  it("draws one unnamed edge per row, with no BIND, where a branch holds an OPTIONAL", async () => {
+    const query = `${PREFIXES}SELECT ?a ?b WHERE {
+  { ?a a ontology:_terms . ?a rel:KIND_OF ?b . }
+  UNION
+  { ?a a ontology:_terms . OPTIONAL { ?a ontology:id ?a_id } ?a rel:SYNONYM_OF ?b . }
+}`;
+    const st = await sparqlStatement(
+      query,
+      answer(["a", "b"], [{ a: term(1), b: term(2) }, { a: term(5) }]),
+      NS,
+    );
+    const drawn = sparqlDrawn({ id: "f", ...st } as FrameData, false, true, NS);
+    expect(edgesOf(drawn)).toEqual([["_terms/1", "", "_terms/2"]]);
+    expect(drawn.nodes.size).toBe(3);
+  });
+
+  it("names each row's edge by the predicate a BIND gives it", async () => {
+    const query = `${PREFIXES}SELECT ?a ?r ?b WHERE {
+  { ?a rel:KIND_OF ?b . BIND(rel:KIND_OF AS ?r) }
+  UNION
+  { ?a rel:SYNONYM_OF ?b . BIND(rel:SYNONYM_OF AS ?r) }
+}`;
+    const st = await sparqlStatement(
+      query,
+      answer(["a", "r", "b"], [
+        { a: term(1), r: rel("KIND_OF"), b: term(2) },
+        { a: term(3), r: rel("SYNONYM_OF"), b: term(4) },
+      ]),
+      NS,
+    );
+    const drawn = sparqlDrawn({ id: "f", ...st } as FrameData, false, true, NS);
+    expect(edgesOf(drawn)).toEqual([
+      ["_terms/1", "KIND_OF", "_terms/2"],
+      ["_terms/3", "SYNONYM_OF", "_terms/4"],
+    ]);
+  });
+});

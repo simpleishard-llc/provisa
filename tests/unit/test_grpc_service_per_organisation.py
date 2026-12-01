@@ -29,7 +29,7 @@ from grpc_reflection.v1alpha import reflection_pb2, reflection_pb2_grpc
 from provisa.core.request_context import current_org
 from provisa.grpc import server as grpc_server
 from provisa.grpc.descriptor import OrgDescriptor, bound_descriptor
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 pytestmark = pytest.mark.unit
 
@@ -107,7 +107,7 @@ def deployment(monkeypatch):
     monkeypatch.setattr(grpc_server.ProvisaServicer, "_handle_query_bound", _rows)
     monkeypatch.setattr(grpc_server.ProvisaServicer, "_meter_msg", lambda self, msg: msg)
     # A leased port: below the kernel's ephemeral range, so no other bind(0) or outbound
-    # connection on the machine is handed it (tests/port_lease.py).
+    # connection on the machine is handed it (provisa/core/port_lease.py).
     port = lease_port()
     server = grpc_server.start_grpc_server(port, state)
     channel = grpc.insecure_channel(f"127.0.0.1:{port}")
@@ -428,7 +428,7 @@ def built(monkeypatch):
     monkeypatch.setattr(grpc_server, "_allow_unsecured_reflection", lambda: True)
     monkeypatch.setattr(state, "security_high", False, raising=False)
     # A leased port: below the kernel's ephemeral range, so no other bind(0) or outbound
-    # connection on the machine is handed it (tests/port_lease.py).
+    # connection on the machine is handed it (provisa/core/port_lease.py).
     port = lease_port()
     server = grpc_server.start_grpc_server(port, state)
     channel = grpc.insecure_channel(f"127.0.0.1:{port}")

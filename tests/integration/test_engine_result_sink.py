@@ -37,7 +37,7 @@ def store():
     import boto3
     from botocore.config import Config as BotoConfig
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     name = f"provisa-itest-sink-minio-{os.getpid()}"

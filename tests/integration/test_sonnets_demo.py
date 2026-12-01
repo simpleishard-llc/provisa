@@ -47,7 +47,7 @@ class SonnetsStack:
     """The demo's compose stack, on leased ports."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.pg_port, self.qdrant_port = lease_ports(2)
         self.project = f"sonnets-demo-{os.getpid()}"

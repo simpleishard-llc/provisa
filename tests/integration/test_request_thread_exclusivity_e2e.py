@@ -136,7 +136,7 @@ def _start(
     config: Path | None = None,
 ) -> _Server:
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     cfg_path = config if config is not None else _sqlite_config(work, source_extra or {})
     trace = work / "threads.jsonl"

@@ -307,7 +307,7 @@ def test_an_empty_directory_fetches_each_pinned_requirement_on_its_own(tmp_path)
     assert [p.name for p in target.iterdir() if p.name.startswith(".wheels.")] == []
 
 
-def test_pip_download_adds_the_release_pages_index_to_the_configured_one(monkeypatch, tmp_path):
+def test_pip_download_uses_only_the_configured_index(monkeypatch, tmp_path):
     ran: list[list[str]] = []
     monkeypatch.setattr(
         stage_duckdb_extensions.subprocess,
@@ -317,12 +317,12 @@ def test_pip_download_adds_the_release_pages_index_to_the_configured_one(monkeyp
     stage_duckdb_extensions.pip_download("x==1", tmp_path)
     assert ran[0][1:5] == ["-m", "pip", "download", "--no-deps"]
     assert "--only-binary=:all:" in ran[0] and ran[0][-1] == "x==1"
-    # REQ-294 (2026-11-22): provisa-duckdb-ext comes from the release's Pages index, added as an
-    # extra index; no --index-url, so pip's own configuration still serves the third-party wheels.
-    at = ran[0].index("--extra-index-url")
-    assert ran[0][at + 1] == "https://pkgs.provisa.dev/simple/"
-    assert stage_duckdb_extensions.RELEASE_INDEX == "https://pkgs.provisa.dev/simple/"
-    assert not any(arg.startswith("--index-url") or arg == "-i" for arg in ran[0])
+    # Maintainer 2026-12-01: provisa-duckdb-ext is on PyPI with the third-party extension wheels,
+    # so pip's own configured index (PyPI, or an Artifactory proxy of it) serves every wheel; no
+    # index of the release's is added, and none replaces the configured one.
+    index_flags = ("--index-url", "--extra-index-url", "-i", "--find-links", "-f", "--no-index")
+    assert not any(arg.split("=", 1)[0] in index_flags for arg in ran[0]), ran[0]
+    assert not hasattr(stage_duckdb_extensions, "RELEASE_INDEX")
 
 
 def test_a_failed_pip_download_names_the_requirements_and_the_fix(monkeypatch, tmp_path):

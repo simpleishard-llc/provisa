@@ -56,7 +56,7 @@ class VaultStack:
     """The demo's two databases, on leased ports."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.orders_port, self.crm_port = lease_ports(2)
         self.project = f"datavault-demo-{os.getpid()}"

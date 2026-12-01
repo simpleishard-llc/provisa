@@ -48,6 +48,7 @@ import psutil
 import pytest
 import yaml
 
+from provisa.core.sandbox_pg_budget import child_connections
 from scripts.demo_walk import Walk, all_roles
 from tests.integration.sandbox_rss import (
     CHILD_RSS_BUDGET_MB,
@@ -195,7 +196,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
     from provisa import ui_server
     from tests.integration.demo_registry import DemoRegistry
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     work = tmp_path_factory.mktemp("supervised")
     registry = DemoRegistry()
@@ -234,6 +235,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
                 "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
                 "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
+                "PROVISA_SANDBOX_PG_CONNECTIONS": str(_PROCESSES * child_connections(2)),
                 "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
             },
         )

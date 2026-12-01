@@ -45,7 +45,7 @@ def _shipped_catalog_lines() -> str:
 
 class _Trino:
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.port = lease_ports(1)[0]
         self.name = f"provisa-itest-memory-catalogs-{os.getpid()}"
@@ -146,7 +146,7 @@ def test_a_worker_starts_on_the_shipped_catalog_lines(tmp_path):
     """The coordinator alone stores catalogs. A worker given ``catalog.store`` refused to start
     ("Configuration property 'catalog.store' was not used"), and with no worker the coordinator ran
     no query: the app's boot step timed out under the chart."""
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     config = tmp_path / "config.properties"
     config.write_text(

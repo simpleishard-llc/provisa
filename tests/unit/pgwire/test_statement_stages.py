@@ -205,7 +205,7 @@ def test_starting_the_pgwire_server_installs_no_log_handler_and_changes_no_level
     """An unconditional DEBUG file handler here made every protocol message of every connection
     format a record and take the handler's lock."""
     from provisa.pgwire.server import start_pgwire_server
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     loggers = [logging.getLogger("provisa.pgwire"), logging.getLogger("buenavista")]
     before = [(lg.level, list(lg.handlers)) for lg in loggers]

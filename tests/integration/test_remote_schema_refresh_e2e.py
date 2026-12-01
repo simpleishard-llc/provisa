@@ -35,7 +35,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import ADMIN, REPO, RESTRICTED, Instance
 

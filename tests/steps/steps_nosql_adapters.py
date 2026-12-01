@@ -29,7 +29,7 @@ _MONGO_CONTAINER = "provisa-bdd-nosql-mongo"
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

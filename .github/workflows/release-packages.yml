@@ -253,10 +253,9 @@ jobs:
           "$PY" -m pip wheel --quiet --no-deps --wheel-dir sdist-check dist/provisa-*.tar.gz
           "$PY" scripts/check-provisa-wheel.py sdist-check/provisa-*.whl --import
 
-      # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
-      # to the draft directly, never through an artifact.
+      # Kept in the run: a dry run's only home for it (nothing is attached), and on a release the
+      # orchestrator's publish-provisa-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: provisa-wheel-${{ matrix.label }}-dist
@@ -410,7 +409,7 @@ jobs:
           retention-days: 1
 
   # REQ-1984: the Python SDK (provisa-sdk), at the release's version. Built and tested here, and
-  # attached to the draft release as an asset: nothing goes to PyPI (maintainer 2026-11-21).
+  # attached to the draft release as an asset; the orchestrator's publish-pypi uploads it to PyPI.
   build-sdk-python:
     name: Build provisa-sdk (Python)
     runs-on: ubuntu-latest
@@ -449,9 +448,9 @@ jobs:
               print("missing:", missing); sys.exit(1)
           PY
 
-      # A dry run keeps it in the run; the upload fails when the file is missing.
+      # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
+      # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: sdk-python-dist
@@ -469,8 +468,7 @@ jobs:
             provisa-sdk/python/dist/provisa_sdk-*.tar.gz
 
   # REQ-2270: the Spark data source (provisa-pyspark), at the release's version. Built and tested
-  # here and attached to the draft release; the Pages index lists its wheel beside provisa-duckdb-ext.
-  # Nothing goes to PyPI (REQ-294, REQ-2112).
+  # here and attached to the draft release; the orchestrator's publish-pypi uploads it to PyPI.
   build-provisa-pyspark:
     name: Build provisa-pyspark (Spark data source)
     runs-on: ubuntu-latest
@@ -510,9 +508,9 @@ jobs:
               print("sdist lacks provisa_pyspark/__init__.py"); sys.exit(1)
           PY
 
-      # A dry run keeps it in the run; the upload fails when the file is missing.
+      # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
+      # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: provisa-pyspark-dist

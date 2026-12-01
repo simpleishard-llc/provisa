@@ -18,7 +18,7 @@ import pytest
 from tests import store_credentials
 from tests._noauth_config import pin_no_auth_config
 from tests.itest_stack import E2E_PROJECT, acquire_stack_slot, reap_orphaned_projects
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # MinIO (S3) lives in observability.yml, not core.yml, but Trino's `otel` Iceberg
@@ -105,7 +105,7 @@ _PORT_ENV = [
 def _allocate_stack_ports() -> None:
     """Assign every ${*_PORT} env var to a distinct leased host port.
 
-    Leased (tests/port_lease.py), so nothing else can take a port between this call and
+    Leased (provisa/core/port_lease.py), so nothing else can take a port between this call and
     `docker compose up`. Runs at IMPORT time, so the session `provisa_server` subprocess
     captures the final values in os.environ at Popen and the compose files interpolate the
     same ones.
@@ -173,7 +173,7 @@ def docker_stack():
     # trino, zaychik) reports healthy, so tests never start against a Trino that
     # is up but not yet query-ready. -p isolates the stack in its own project.
     #
-    # One attempt. The host ports are leased (tests/port_lease.py), so a bind conflict here is
+    # One attempt. The host ports are leased (provisa/core/port_lease.py), so a bind conflict here is
     # not a race to retry past — it means something took a port this session owns, and that has
     # to surface.
     _proc = subprocess.run(
