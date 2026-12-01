@@ -9,19 +9,26 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Smoke-test a built PG-extension bundle: install it into a fresh pgserver and CREATE EXTENSION each.
+"""Smoke-test a built PG-extension bundle: install it into a fresh PostgreSQL and CREATE EXTENSION each.
 
 Build-and-prove-load in the same CI job (the discipline used to build these by hand): a bundle that
 compiles but does not LOAD is a failure. Reads <bundle>/manifest.json, copies lib/* + share/extension/*
-into pgserver's pginstall, then loads each extension. Every member must load, and the required
-ones must be present; mysql_fdw's client library ships in the bundle like every other library.
+into the PostgreSQL install, then creates every extension the bundle ships a control file for. Every
+one must load, and the required ones must be present; mysql_fdw's client library ships in the bundle
+like every other library.
 
-Usage: python smoke_pg_extensions.py <bundle-dir>
-Exit non-zero if any REQUIRED extension fails to load.
+The PostgreSQL is pgserver's (the embedded tier's PostgreSQL 16) unless --pginstall names a plain
+install (its bin/, lib/postgresql/, share/postgresql/extension/): another major, or a platform no
+pgserver wheel is published for (linux arm64), is proven on a clean install of the PostgreSQL the
+bundle was built against.
+
+Usage: python smoke_pg_extensions.py <bundle-dir> [--pginstall DIR] [--require NAME ...]
+Exit non-zero if any extension fails to load or a required one is missing.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -30,10 +37,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlparse
-
-import pixeltable_pgserver as pgserver
 
 REQUIRED = {
     "file_fdw",
@@ -47,8 +54,60 @@ REQUIRED = {
 if sys.platform != "win32":
     REQUIRED |= {"plpython3u"}  # REQ-1494: the pg engine's fake functions; not built for Windows
 
+# Libraries preloaded before their extension is created (pg_lake's base among them).
+PRELOAD = ("pg_duckdb", "pg_analytics", "pg_extension_base")
+
 # The repository root: the smoke runs Provisa's own fake functions and interpreter linking.
 _REPO = Path(__file__).resolve().parents[2]
+
+
+class PlainServer:
+    """A PostgreSQL started from a plain install (initdb + pg_ctl on a private socket directory),
+    answering the calls of pgserver's server this smoke makes."""
+
+    def __init__(self, pginstall: Path, base: str) -> None:
+        self.bin = pginstall / "bin"
+        self.base = Path(base)
+        self.data = self.base / "data"
+        self.sock = Path(tempfile.mkdtemp(prefix="pgsock_"))
+        if not self.data.exists():
+            self._run("initdb", "-D", str(self.data), "-U", "postgres", "--auth=trust")
+        self._run(
+            "pg_ctl",
+            "-D",
+            str(self.data),
+            "-w",
+            "-l",
+            str(self.base / "server.log"),
+            "-o",
+            f"-k {self.sock} -c listen_addresses=''",
+            "start",
+        )
+
+    def _run(self, tool: str, *args: str) -> None:
+        done = subprocess.run(  # noqa: S603
+            [str(self.bin / tool), *args], capture_output=True, text=True, check=False
+        )
+        if done.returncode != 0:
+            log = self.base / "server.log"
+            tail = log.read_text()[-4000:] if log.exists() else ""
+            raise RuntimeError(f"{tool} failed: {done.stdout}{done.stderr}{tail}")
+
+    def get_uri(self) -> str:
+        return f"postgresql://postgres@/postgres?host={self.sock}"
+
+    def psql(self, sql: str) -> str:
+        done = subprocess.run(  # noqa: S603
+            [str(self.bin / "psql"), "-X", self.get_uri()],
+            input=sql,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.stdout
+
+    def cleanup(self) -> None:
+        self._run("pg_ctl", "-D", str(self.data), "-w", "-m", "fast", "stop")
 
 
 def _link_plpython(dl: Path) -> str:
@@ -67,7 +126,7 @@ def _link_plpython(dl: Path) -> str:
     return key.hex()
 
 
-def _fake_functions_compute(db, key_hex: str) -> list[str]:
+def _fake_functions_compute(db: Any, key_hex: str) -> list[str]:
     """The fake functions run on the bundle's PL/Python and agree with the embedded engine."""
     from provisa.fakes.digest import definition_hash, digest, fingerprint
     from provisa.fakes.duckdb_functions import fake_method
@@ -89,23 +148,30 @@ def _fake_functions_compute(db, key_hex: str) -> list[str]:
     return ["plpython3u: the fake functions did not compute as the embedded engine does"]
 
 
-def _postgres_fdw_reads(db) -> list[str]:
+def _postgres_fdw_reads(db: Any, pg: Path) -> list[str]:
     """A foreign table over this same server: postgres_fdw opens a libpq connection, so the read
     proves the libpq the bundle ships is the one that loads (the build's own libpq is moved away
     before this runs in CI)."""
-    socket_dir = parse_qs(urlparse(db.get_uri()).query)["host"][0]
+    # A Unix server is reached on its socket directory (?host=), a Windows one over TCP.
+    uri = urlparse(db.get_uri())
+    query = parse_qs(uri.query)
+    if "host" in query:
+        where = f"host '{query['host'][0]}'"
+    else:
+        where = f"host '{uri.hostname}', port '{uri.port}'"
     sql = (
         "CREATE TABLE smoke_src(id int); INSERT INTO smoke_src VALUES (1),(2),(3);"
         f"CREATE SERVER smoke_rem FOREIGN DATA WRAPPER postgres_fdw "
-        f"OPTIONS (host '{socket_dir}', dbname 'postgres');"
+        f"OPTIONS ({where}, dbname 'postgres');"
         "CREATE USER MAPPING FOR CURRENT_USER SERVER smoke_rem OPTIONS (user 'postgres');"
         "CREATE FOREIGN TABLE smoke_ft(id int) SERVER smoke_rem OPTIONS (table_name 'smoke_src');"
         "SELECT 'fdw-sum=' || sum(id) FROM smoke_ft;"
     )
-    # psql directly rather than pgserver's psql(), which drops stderr: a failed read names why.
-    psql = Path(pgserver.__file__).parent / "pginstall" / "bin" / "psql"
+    # The client directly rather than the server's psql(), which drops stderr: a failed read
+    # names why.
+    client = pg / "bin" / ("psql.exe" if sys.platform == "win32" else "psql")
     done = subprocess.run(  # noqa: S603
-        [str(psql), "-v", "ON_ERROR_STOP=1", db.get_uri()],
+        [str(client), "-v", "ON_ERROR_STOP=1", db.get_uri()],
         input=sql,
         capture_output=True,
         text=True,
@@ -119,7 +185,19 @@ def _postgres_fdw_reads(db) -> list[str]:
     return ["postgres_fdw: foreign-table read failed"]
 
 
-def main(bundle: Path) -> int:
+def _install_dirs(pg: Path) -> tuple[Path, Path]:
+    """The module and extension directories of an install: lib/postgresql/ and
+    share/postgresql/extension/ on Unix, lib/ and share/extension/ on Windows."""
+    dl = pg / "lib" / "postgresql"
+    if not dl.is_dir():
+        dl = pg / "lib"
+    de = pg / "share" / "postgresql" / "extension"
+    if not de.is_dir():
+        de = pg / "share" / "extension"
+    return dl, de
+
+
+def main(bundle: Path, pginstall: Path | None, required: set[str]) -> int:
     manifest = json.loads((bundle / "manifest.json").read_text())
     keys = {a["key"] for a in manifest["artifacts"]}
     # The external installer refuses a file whose checksum does not match its row, so a stale row
@@ -133,10 +211,20 @@ def main(bundle: Path) -> int:
         print("SMOKE FAILED: manifest checksums do not match the files:", *stale, sep="\n  ")
         return 1
 
-    pg = Path(pgserver.__file__).parent / "pginstall"
-    dl = pg / "lib" / "postgresql"
-    de = pg / "share" / "postgresql" / "extension"
-    suffix = "dylib" if (dl / "plpgsql.dylib").exists() else "so"
+    get_server: Callable[[str], Any]
+    if pginstall is None:
+        import pixeltable_pgserver as pgserver
+
+        pg = Path(pgserver.__file__).parent / "pginstall"
+        get_server = pgserver.get_server
+    else:
+        pg = pginstall
+
+        def get_server(base: str) -> PlainServer:
+            return PlainServer(pg, base)
+
+    dl, de = _install_dirs(pg)
+    suffix = next(s for s in ("dylib", "dll", "so") if (dl / f"plpgsql.{s}").exists())
 
     for so in (bundle / "lib").glob(f"*.{suffix}"):
         shutil.copy(so, dl / so.name)
@@ -151,20 +239,21 @@ def main(bundle: Path) -> int:
     key_hex = _link_plpython(dl) if "plpython3u" in keys else None
 
     base = tempfile.mkdtemp(prefix="smoke_pg_ext_")
-    db = pgserver.get_server(base)
-    # pg_duckdb requires preloading before CREATE EXTENSION
-    if "pg_duckdb" in keys:
-        db.psql("ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb';")
+    db = get_server(base)
+    # pg_duckdb (and every PRELOAD library the bundle ships) is preloaded before CREATE EXTENSION.
+    preload = [lib for lib in PRELOAD if (bundle / "lib" / f"{lib}.{suffix}").exists()]
+    if preload:
+        db.psql(f"ALTER SYSTEM SET shared_preload_libraries = '{','.join(preload)}';")
         db.cleanup()
-        db = pgserver.get_server(base)
+        db = get_server(base)
 
+    # Every extension the bundle ships a control file for. Support libraries (libduckdb, libpq)
+    # ship in the bundle but are not CREATE-able.
+    created = sorted(f.stem for f in (bundle / "share" / "extension").glob("*.control"))
     failures = []
-    for key in sorted(keys):
-        # Support libraries (libduckdb) ship in the bundle but are not CREATE-able extensions.
-        if not (de / f"{key}.control").exists():
-            continue
-        # pgserver.psql does NOT raise on SQL error — verify the load via pg_extension, not the return.
-        db.psql(f"CREATE EXTENSION IF NOT EXISTS {key};")
+    for key in created:
+        # psql does NOT raise on an SQL error: verify the load via pg_extension, not the return.
+        db.psql(f"CREATE EXTENSION IF NOT EXISTS {key} CASCADE;")
         loaded = key in db.psql(f"SELECT extname FROM pg_extension WHERE extname = '{key}'")
         extra = ""
         if loaded and key == "pg_duckdb":
@@ -189,10 +278,10 @@ def main(bundle: Path) -> int:
     if key_hex is not None and not any(f.startswith("plpython3u") for f in failures):
         failures += _fake_functions_compute(db, key_hex)
 
-    if "postgres_fdw" in keys and not any(f.startswith("postgres_fdw") for f in failures):
-        failures += _postgres_fdw_reads(db)
+    if "postgres_fdw" in created and not any(f.startswith("postgres_fdw") for f in failures):
+        failures += _postgres_fdw_reads(db, pg)
 
-    missing = REQUIRED - keys
+    missing = required - set(created)
     if missing:
         failures.append(f"required members missing from bundle: {sorted(missing)}")
     if failures:
@@ -203,4 +292,15 @@ def main(bundle: Path) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1])))
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("--pginstall", type=Path, help="a plain PostgreSQL install, not pgserver's")
+    parser.add_argument(
+        "--require",
+        action="append",
+        help="an extension that must ship (repeatable; default: the core set)",
+    )
+    args = parser.parse_args()
+    raise SystemExit(
+        main(args.bundle, args.pginstall, set(args.require) if args.require else REQUIRED)
+    )

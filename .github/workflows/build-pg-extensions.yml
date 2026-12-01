@@ -1,16 +1,27 @@
 name: Build PG Extensions
 
-# Builds the embedded-Postgres extension/FDW bundle (file_fdw, postgres_fdw, sqlite_fdw, mysql_fdw,
-# pg_duckdb+iceberg) per platform, smoke-tests each in the same job, and attaches per-platform tarballs
-# + a checksummed manifest to the Release. scripts/ci/build_pg_extensions.sh is the source of truth.
+# Builds the PostgreSQL extension/FDW bundles (REQ-898) per platform and PostgreSQL major, smoke-tests
+# each where it was built, and publishes one provisa-pg-ext wheel per platform to PyPI (and to the
+# release). scripts/ci/build_pg_extensions.sh is the source of truth for the Unix bundles,
+# scripts/ci/build_pg_extensions_windows.ps1 for the Windows one.
+#
+# A bundle is <os>-<arch> for PostgreSQL 16 (pgserver's major, the embedded tier's) and
+# <os>-<arch>-pg<major> for another major (an operator's own PostgreSQL, REQ-1873).
 
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Attach the wheels to the tag's draft release. False on a dry run.
+        description: Attach the bundles and wheels to the tag's draft release and publish the wheels to PyPI. False on a dry run.
         type: boolean
         default: false
+      extras:
+        description: >-
+          The extras to build, each alone on every platform and major (a JSON list of
+          parquet_fdw, parquet_s3_fdw, pg_lake, pg_analytics); each one built merges into its
+          bundle. [] builds none.
+        type: string
+        default: '["parquet_fdw", "parquet_s3_fdw", "pg_lake", "pg_analytics"]'
 
 permissions:
   contents: write   # upload release assets
@@ -20,24 +31,132 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ---- Unix (macOS + Linux): the proven bash/PGXS + vcpkg path -------------------------------------
+  # ---- Extras: one extension, one platform, one major per job ----------------------------------
+  # Each extra is built alone (PG_EXT_ONLY) and smoke-tested alone, so one extra's build error never
+  # hides another's. Its tree is merged into its bundle by the unix job below; an extra whose job
+  # failed is absent from that bundle, and the failed job is this run's record of why.
+  extras:
+    name: extra ${{ matrix.ext }} ${{ matrix.target.bundle }}
+    if: inputs.extras != '[]'
+    runs-on: ${{ matrix.target.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ext: ${{ fromJSON(inputs.extras) }}
+        target:
+          - { runner: macos-15,         os: darwin, arch: arm64, pg: '16.11', bundle: darwin-arm64,      smoke: pgserver, triplet: arm64-osx }
+          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '16.11', bundle: darwin-x64,        smoke: pgserver, triplet: x64-osx }
+          - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '16.11', bundle: linux-x64,         smoke: pgserver, triplet: x64-linux }
+          - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '16.11', bundle: linux-arm64,       smoke: plain,    triplet: arm64-linux }
+          - { runner: macos-15,         os: darwin, arch: arm64, pg: '17.12', bundle: darwin-arm64-pg17, smoke: plain,    triplet: arm64-osx }
+          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '17.12', bundle: darwin-x64-pg17,   smoke: plain,    triplet: x64-osx }
+          - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '17.12', bundle: linux-x64-pg17,    smoke: plain,    triplet: x64-linux }
+          - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '17.12', bundle: linux-arm64-pg17,  smoke: plain,    triplet: arm64-linux }
+    env:
+      # vcpkg ships no prebuilt tool binaries for arm64 Linux; it uses the system cmake and ninja.
+      VCPKG_FORCE_SYSTEM_BINARIES: ${{ matrix.target.os == 'linux' && matrix.target.arch == 'arm64' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps (macOS)
+        if: matrix.target.os == 'darwin'
+        run: |
+          brew install cmake ninja pkgconf autoconf automake libtool jansson snappy xz lz4 zstd openssl@3
+          if brew list openssl@4 >/dev/null 2>&1; then brew unlink openssl@4; fi
+
+      - name: Install build deps (Linux)
+        if: matrix.target.os == 'linux'
+        run: |
+          scripts/ci/apt-update.sh
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git curl zip unzip tar bison flex patchelf pkg-config \
+            autoconf automake libtool libssl-dev liblz4-dev libzstd-dev libcurl4-openssl-dev \
+            uuid-dev libjansson-dev libsnappy-dev liblzma-dev libclang-dev clang
+
+      # pg_lake's vcpkg ports need cmake 3.31 on macOS (its docs/building-from-source.md).
+      - name: cmake 3.31 for pg_lake (macOS)
+        if: matrix.ext == 'pg_lake' && matrix.target.os == 'darwin'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cmake-3.31"
+          "$RUNNER_TEMP/cmake-3.31/bin/pip" install -q cmake==3.31.1
+          mkdir "$RUNNER_TEMP/cmake-bin" && ln -s "$RUNNER_TEMP/cmake-3.31/bin/cmake" "$RUNNER_TEMP/cmake-bin/cmake"
+          echo "$RUNNER_TEMP/cmake-bin" >> "$GITHUB_PATH"
+
+      - name: Rust toolchain (pg_analytics, pgrx)
+        if: matrix.ext == 'pg_analytics'
+        run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+
+      - name: Setup Python 3.12 (smoke test)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: vcpkg cache
+        uses: actions/cache@v4
+        with:
+          path: ~/vcpkg
+          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
+      - name: Ensure vcpkg
+        run: |
+          if [ ! -x "$HOME/vcpkg/vcpkg" ]; then
+            git clone https://github.com/microsoft/vcpkg "$HOME/vcpkg"
+            "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+
+      - name: Cache the PG source build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/provisa-fdw
+          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v1
+
+      - name: Build ${{ matrix.ext }}
+        env:
+          PG_VERSION: ${{ matrix.target.pg }}
+          PG_EXT_ONLY: ${{ matrix.ext }}
+          VCPKG_TARGET_TRIPLET: ${{ matrix.target.triplet }}
+        run: bash scripts/ci/build_pg_extensions.sh
+
+      - name: Smoke-test ${{ matrix.ext }} alone
+        run: >-
+          bash scripts/ci/smoke_pg_ext_bundle.sh
+          "dist/pg-ext-extra/${{ matrix.ext }}-${{ matrix.target.bundle }}"
+          "${{ matrix.target.pg }}" "${{ matrix.target.smoke }}" --require "${{ matrix.ext }}"
+
+      - name: Upload the extra's tree
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-ext-extra-${{ matrix.ext }}-${{ matrix.target.bundle }}
+          path: dist/pg-ext-extra/${{ matrix.ext }}-${{ matrix.target.bundle }}/
+
+  # ---- Unix (macOS + Linux): the bash/PGXS + vcpkg path ---------------------------------------------
   unix:
-    name: pg-ext ${{ matrix.os }}-${{ matrix.arch }}
+    name: pg-ext ${{ matrix.bundle }}
+    needs: extras
+    # The extras that built join their bundle; a failed extra fails its own job, not the bundle.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
-    # Matrix tracks the platforms the embedded PG (pixeltable-pgserver 0.5.1, PostgreSQL 16.11) is
-    #   installed on: macosx arm64 + x86_64, manylinux_2_28_x86_64, win_amd64. Linux arm64 is
-    #   intentionally absent: provisa keeps the embedded plane off linux/aarch64 (pyproject marker).
-    # NOTE (glibc floor): pixeltable-pgserver's Linux wheel is manylinux_2_28 (glibc 2.28). For
-    #   maximum compatibility the Linux .so should be built in a manylinux_2_28 container;
-    #   ubuntu-22.04 (glibc 2.35) is a simpler start that only loads on 2.35+ hosts — tighten before GA.
+    # PostgreSQL 16 is pgserver's (pixeltable-pgserver 0.5.1, 16.11): its bundles load into the
+    #   embedded tier and are smoke-tested in pgserver where a pgserver wheel exists (macOS arm64 and
+    #   x86_64, manylinux x86_64). Linux arm64 has no pgserver wheel (provisa keeps the embedded plane
+    #   off linux/aarch64, pyproject marker), so its bundle serves an operator's own PostgreSQL and is
+    #   smoke-tested on a clean install of the PostgreSQL it was built against, as are the
+    #   PostgreSQL 17 bundles.
+    # NOTE (glibc floor): the Linux bundles are built on ubuntu-22.04 (glibc 2.35) and load on 2.35+
+    #   hosts; the wheel is tagged manylinux_2_35 accordingly (packaging/pg-ext/collect.py).
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15,     os: darwin, arch: arm64 }
-          # darwin-x64 (Intel mac) dropped: unsupported target; the macos-13 hosted runner is being
-          # retired by GitHub and queues indefinitely. Apple Silicon (darwin-arm64) is the Mac target.
-          - { runner: ubuntu-22.04, os: linux,  arch: x64 }
+          - { runner: macos-15,         os: darwin, arch: arm64, pg: '16.11', bundle: darwin-arm64,      smoke: pgserver, triplet: arm64-osx }
+          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '16.11', bundle: darwin-x64,        smoke: pgserver, triplet: x64-osx }
+          - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '16.11', bundle: linux-x64,         smoke: pgserver, triplet: x64-linux }
+          - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '16.11', bundle: linux-arm64,       smoke: plain,    triplet: arm64-linux }
+          - { runner: macos-15,         os: darwin, arch: arm64, pg: '17.12', bundle: darwin-arm64-pg17, smoke: plain,    triplet: arm64-osx }
+          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '17.12', bundle: darwin-x64-pg17,   smoke: plain,    triplet: x64-osx }
+          - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '17.12', bundle: linux-x64-pg17,    smoke: plain,    triplet: x64-linux }
+          - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '17.12', bundle: linux-arm64-pg17,  smoke: plain,    triplet: arm64-linux }
+    env:
+      VCPKG_FORCE_SYSTEM_BINARIES: ${{ matrix.os == 'linux' && matrix.arch == 'arm64' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,11 +173,11 @@ jobs:
         run: |
           scripts/ci/apt-update.sh
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build git curl bison flex patchelf \
+            build-essential cmake ninja-build git curl zip unzip tar bison flex patchelf \
             libssl-dev liblz4-dev libzstd-dev libsqlite3-dev libmariadb-dev pkg-config \
             libcurl4-openssl-dev uuid-dev
 
-      - name: Setup Python 3.12 (pgserver smoke test)
+      - name: Setup Python 3.12 (smoke test)
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -79,36 +198,33 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg16.11-pgduckdb-v1.1.1
+          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.1.1
+
+      - name: Download this bundle's extras
+        if: inputs.extras != '[]'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pg-ext-extra-*-${{ matrix.bundle }}
+          path: pg-ext-extras
 
       - name: Build the PG extension bundle
         env:
-          PG_VERSION: '16.11'
+          PG_VERSION: ${{ matrix.pg }}
           PG_DUCKDB_TAG: 'v1.1.1'
-          VCPKG_TARGET_TRIPLET: ${{ matrix.arch == 'arm64' && (matrix.os == 'darwin' && 'arm64-osx' || 'arm64-linux') || (matrix.os == 'darwin' && 'x64-osx' || 'x64-linux') }}
+          VCPKG_TARGET_TRIPLET: ${{ matrix.triplet }}
+          EXTRA_TREES: ${{ inputs.extras != '[]' && 'pg-ext-extras' || '' }}
         run: bash scripts/ci/build_pg_extensions.sh
 
-      - name: Smoke-test (pgserver load + CREATE EXTENSION)
-        run: |
-          # The build's own PG install (and its libpq) is moved away first: the bundle must load
-          # with nothing from the build tree present, as it does on a user's machine.
-          mv "$HOME/.cache/provisa-fdw/pg1611" "$HOME/.cache/provisa-fdw/pg1611.moved-aside"
-          pip install pixeltable-pgserver==0.5.1 asyncpg pyyaml faker==40.41.0  # faker: the fake functions (REQ-1494), as uv.lock pins it
-          python scripts/ci/smoke_pg_extensions.py "dist/pg-ext/${{ matrix.os }}-${{ matrix.arch }}"
-
-      - name: Put the build tree back (the cache saves it)
-        if: always()
-        run: |
-          d="$HOME/.cache/provisa-fdw"
-          [ ! -d "$d/pg1611.moved-aside" ] || mv "$d/pg1611.moved-aside" "$d/pg1611"
+      - name: Smoke-test the bundle (CREATE EXTENSION each, with nothing of the build tree present)
+        run: bash scripts/ci/smoke_pg_ext_bundle.sh "dist/pg-ext/${{ matrix.bundle }}" "${{ matrix.pg }}" "${{ matrix.smoke }}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: provisa-pg-ext-${{ matrix.os }}-${{ matrix.arch }}
+          name: provisa-pg-ext-${{ matrix.bundle }}
           path: |
-            dist/provisa-pg-ext-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
-            dist/provisa-pg-ext-${{ matrix.os }}-${{ matrix.arch }}.tar.gz.sha256
+            dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz
+            dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz.sha256
 
       - name: Ensure release exists
         if: inputs.publish
@@ -123,45 +239,72 @@ jobs:
         run: |
           set -euo pipefail
           gh release upload "$TAG" \
-            "dist/provisa-pg-ext-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" \
-            "dist/provisa-pg-ext-${{ matrix.os }}-${{ matrix.arch }}.tar.gz.sha256" \
+            "dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz" \
+            "dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz.sha256" \
             --clobber
 
-  # ---- Windows: VIABLE (pixeltable-pgserver ships win_amd64), but a DIFFERENT toolchain — MSVC + .dll, no
-  # PGXS/make. Core contrib + pg_duckdb build with MSVC + vcpkg (x64-windows triplet); sqlite_fdw/
-  # mysql_fdw have no first-class MSVC build (would need bespoke .vcxproj or a MinGW build). This is a
-  # native path in scripts/ci/build_pg_extensions.ps1 + smoke_pg_extensions.py (already OS-agnostic).
-  # Kept green-optional until that PowerShell build exists.
+  # ---- Windows: MSVC + meson, PostgreSQL's own build ------------------------------------------------
+  # file_fdw, postgres_fdw and fuzzystrmatch; the members with no MSVC build upstream are named in
+  # scripts/ci/build_pg_extensions_windows.ps1. Smoke-tested in pgserver's win_amd64 PostgreSQL 16.
   windows:
-    name: pg-ext windows-x64 (experimental)
+    name: pg-ext windows-x64
     runs-on: windows-latest
-    if: inputs.publish
-    continue-on-error: true
+    env:
+      BUNDLE: windows-x64
+      PG_VERSION: '16.11'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install native Windows PostgreSQL 16 (source of the built-in FDW DLLs)
-        run: choco install postgresql16 --params "/Password:Passw0rd1" -y --no-progress
-      - name: pip install pixeltable-pgserver
-        run: python -m pip install pixeltable-pgserver==0.5.1
-      - name: Probe — (Q1) does embedded pgserver boot? (Q2) acquire+load built-in FDW DLLs
+      - name: flex and bison (PostgreSQL's meson build)
+        run: choco install winflexbison3 -y --no-progress
+      - name: Cache the PG source build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/provisa-fdw
+          key: pgext-windows-x64-pg${{ env.PG_VERSION }}-msvc-v1
+      - name: Build the PG extension bundle (MSVC)
+        shell: pwsh
+        run: ./scripts/ci/build_pg_extensions_windows.ps1
+      - name: Smoke-test in pgserver (CREATE EXTENSION each)
+        shell: bash
+        run: |
+          python -m pip install -q pixeltable-pgserver==0.5.1
+          python scripts/ci/smoke_pg_extensions.py dist/pg-ext/windows-x64 \
+            --require file_fdw --require postgres_fdw --require fuzzystrmatch
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-pg-ext-windows-x64
+          path: |
+            dist/provisa-pg-ext-windows-x64.tar.gz
+            dist/provisa-pg-ext-windows-x64.tar.gz.sha256
+      - name: Attach to draft release
+        if: inputs.publish
+        shell: bash
         env:
-          PGDATA_DIR: 'C:/pgd'
-          PG16_HOME: 'C:/Program Files/PostgreSQL/16'
-        run: python scripts/ci/win_pgserver_probe.py
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/provisa-pg-ext-windows-x64.tar.gz \
+            dist/provisa-pg-ext-windows-x64.tar.gz.sha256 --clobber
 
-  # Collect every platform's built bundles into ONE universal py3-none-any wheel (provisa-pg-ext) and
-  # attach it to the release (nothing goes to PyPI, maintainer 2026-11-21) so `provisa[embedded]`
-  # gets the FDW binaries through the release's wheel index. The runtime (provisa.pg_extensions.catalog) stages the
-  # running platform's blobs out of this wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
+  # One provisa-pg-ext wheel per platform (packaging/pg-ext/collect.py PLATFORMS), holding every
+  # major's bundle for it, so `provisa[embedded]` gets the FDW binaries through PyPI/Artifactory, never
+  # github.com/releases. The runtime (provisa.pg_extensions.staging) stages the running platform's
+  # blobs out of the wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
+  # No sdist: it would carry every platform's blobs again.
   wheel:
-    name: Build + attach provisa-pg-ext wheel
-    needs: unix
+    name: Build + publish provisa-pg-ext wheels
+    needs: [unix, windows]
+    # Windows is its own wheel: a red Windows build leaves the Unix wheels to publish.
+    if: ${{ !cancelled() && needs.unix.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attaches SBOM/CVE report + upload release assets (workflow default)
+      id-token: write   # PyPI trusted publishing (and its PEP 740 attestations)
     steps:
       - uses: actions/checkout@v4
 
@@ -172,26 +315,26 @@ jobs:
           path: pg-ext-artifacts
           merge-multiple: true
 
-      - name: Extract tarballs -> raw <os>-<arch> trees
+      - name: Extract tarballs -> raw <bundle> trees
         run: |
           set -euo pipefail
           mkdir -p pg-ext-extracted
           for tb in pg-ext-artifacts/*.tar.gz; do
-            # The tarball name (provisa-pg-ext-<os>-<arch>.tar.gz) carries the platform; its contents
-            # (manifest.json + lib/) are NOT platform-prefixed, so extract each into its own dir.
-            base="$(basename "$tb" .tar.gz)"; plat="${base#provisa-pg-ext-}"
-            mkdir -p "pg-ext-extracted/$plat"
-            tar -xzf "$tb" -C "pg-ext-extracted/$plat"
+            # The tarball name (provisa-pg-ext-<bundle>.tar.gz) carries the bundle; its contents
+            # (manifest.json + lib/) are NOT prefixed, so extract each into its own dir.
+            base="$(basename "$tb" .tar.gz)"; bundle="${base#provisa-pg-ext-}"
+            mkdir -p "pg-ext-extracted/$bundle"
+            tar -xzf "$tb" -C "pg-ext-extracted/$bundle"
           done
           find pg-ext-extracted -name manifest.json | sort
 
-      - name: Collect blobs into the package
-        run: python packaging/pg-ext/collect.py pg-ext-extracted
-
-      - name: Build the universal wheel
+      - name: Build one wheel per platform
         run: |
-          python -m pip install --upgrade build
-          python -m build --wheel --sdist --outdir dist-pg-ext packaging/pg-ext
+          python -m pip install --upgrade build wheel
+          bash scripts/ci/build_pg_ext_wheels.sh pg-ext-extracted dist-pg-ext
+
+      - name: Check each wheel is under PyPI's 100 MB limit
+        run: python packaging/pg-ext/collect.py check-wheels dist-pg-ext
 
       # Same caveat as build-duckdb-extensions.yml's own wheel job: this package bundles
       # THIRD-PARTY BINARY .so/.dylib FDW builds (scripts/ci/build_pg_extensions.sh), not a
@@ -201,7 +344,7 @@ jobs:
       # azure-cli deps, ansible/bcc, …), not this job's build toolchain, and produced a false-positive
       # gate failure in build-duckdb-extensions.yml (an ambient old `certifi`, unrelated to anything
       # the wheel ships). Scope both tools to a clean venv containing only `build`.
-      - name: Generate SBOM + CVE scan of the build toolchain (gates the release attach)
+      - name: Generate SBOM + CVE scan of the build toolchain (gates the publish)
         run: |
           set -o pipefail
           python -m venv /tmp/toolchain-venv
@@ -215,31 +358,39 @@ jobs:
             -o sbom/provisa-pg-ext-sbom.cdx.json
           /tmp/toolchain-venv/bin/pip-audit --timeout 60 -f json | tee sbom/provisa-pg-ext-cve-report.json
 
-      # The wheel is attached to the draft by this job; the publish leg verifies it and the Pages
-      # index (scripts/release_wheel_index.py) links it.
-      - name: Attach the wheel, SBOM and CVE report to the draft release
+      # The wheels are attached to the draft by this job; the publish leg verifies them.
+      - name: Attach the wheels, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets
         with:
           tag: ${{ github.ref_name }}
           files: |
             dist-pg-ext/provisa_pg_ext-*.whl
-            dist-pg-ext/provisa_pg_ext-*.tar.gz
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
+
+      # PyPI trusted publishing: this workflow is provisa-pg-ext's registered publisher
+      # (simpleishard-llc). `pip install provisa` reaches the wheels only through PyPI.
+      - name: Publish provisa-pg-ext to PyPI
+        if: inputs.publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-pg-ext/
+          attestations: true
 
       # Kept in the run for the dry run's inspection.
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
-          name: provisa-pg-ext-wheels
+          name: pg-ext-wheels
           path: dist-pg-ext/
 
-  # The wheel just attached to the draft, downloaded from it and installed into a clean virtualenv on each platform and
-  # proven there (scripts/ci/pg_ext_clean_staging.py): the smoke test above runs where the bundle
-  # was built; this runs where nothing of the build is. It stages through the product's own staging
-  # (which links the venv interpreter's libpython beside plpython3, REQ-1494) and runs the fake
-  # functions in PL/Python: faker and pyyaml are what that product code imports (as uv.lock pins them).
+  # The wheels just attached to the draft, downloaded from it and installed into a clean virtualenv
+  # on each platform with a pgserver wheel, and proven there (scripts/ci/pg_ext_clean_staging.py): the
+  # smoke test above runs where the bundle was built; this runs where nothing of the build is. It
+  # stages through the product's own staging (which links the venv interpreter's libpython beside
+  # plpython3, REQ-1494) and runs the fake functions in PL/Python: faker and pyyaml are what that
+  # product code imports (as uv.lock pins them).
   verify-published:
     name: verify attached ${{ matrix.platform }}
     needs: wheel
@@ -251,6 +402,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-15, platform: darwin-arm64 }
+          - { runner: macos-15-intel, platform: darwin-x64 }
           - { runner: ubuntu-22.04, platform: linux-x64 }
     steps:
       - uses: actions/checkout@v4
@@ -268,7 +420,10 @@ jobs:
           mkdir "$RUNNER_TEMP/assets"
           gh release download "$TAG" --pattern "provisa_pg_ext-$version-*.whl" --dir "$RUNNER_TEMP/assets"
           python -m venv "$RUNNER_TEMP/v"
-          "$RUNNER_TEMP/v/bin/pip" install -q --no-cache-dir "$RUNNER_TEMP"/assets/provisa_pg_ext-"$version"-*.whl \
+          "$RUNNER_TEMP/v/bin/pip" install -q --no-cache-dir \
             pixeltable-pgserver==0.5.1 "psycopg[binary]" faker==40.41.0 pyyaml==6.0.3
+          # pip picks this platform's wheel among the platforms' wheels.
+          "$RUNNER_TEMP/v/bin/pip" install -q --no-cache-dir --no-deps --no-index \
+            --find-links "$RUNNER_TEMP/assets" "provisa-pg-ext==$version"
       - name: Stage it and read through every FDW
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/v/bin/python" scripts/ci/pg_ext_clean_staging.py ${{ matrix.platform }}

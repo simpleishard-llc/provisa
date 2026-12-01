@@ -12,7 +12,7 @@ release assets. Behind an enterprise firewall where only PyPI/Maven/npm/NuGet ar
 (Artifactory), that host is unreachable and the out-of-the-box extension layer breaks.
 
 This package embeds the pinned, per-platform binaries as ordinary wheel data so acquisition flows
-through PyPI instead. One universal wheel carries every platform. Provisa's
+through PyPI instead. Each platform has its own wheel, holding that platform's bundles. Provisa's
 `provisa.pg_extensions.catalog` stages the running platform's blobs from `provisa_pg_ext.ext_root()`
 before pgserver's `CREATE EXTENSION`. Mirrors `provisa-duckdb-ext`.
 

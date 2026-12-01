@@ -2,12 +2,13 @@
 #
 # Why this package exists: the prebuilt PG extension bundles the embedded tier layers onto pgserver
 # (PostgreSQL 16; file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb,
-# pg_clickhouse, plpython3 — REQ-898) are published as GitHub release assets
-# (github.com/simpleishard-llc/provisa/releases/download/v<version>/provisa-pg-ext-<os>-<arch>.tar.gz). Behind an
+# pg_clickhouse, plpython3 — REQ-898) are also GitHub release assets
+# (github.com/simpleishard-llc/provisa/releases/download/v<version>/provisa-pg-ext-<bundle>.tar.gz). Behind an
 # enterprise firewall where only PyPI/Maven/npm/NuGet are proxied (Artifactory), that host is
-# unreachable and the OOTB extension layer breaks. This package embeds the pinned, per-platform
-# binaries as ordinary wheel data so acquisition flows through PyPI instead. One universal wheel
-# carries every platform; provisa.pg_extensions.catalog stages the running platform's blobs from
+# unreachable and the OOTB extension layer breaks. This package embeds the pinned binaries as
+# ordinary wheel data so acquisition flows through PyPI instead. One wheel per platform, tagged for
+# it (packaging/pg-ext/collect.py PLATFORMS), carries every PostgreSQL major's bundle for that
+# platform; provisa.pg_extensions.staging stages the running platform's blobs from
 # provisa_pg_ext.ext_root() before pgserver's CREATE EXTENSION. Mirrors provisa-duckdb-ext (REQ-1142).
 [build-system]
 requires = ["setuptools>=68", "wheel"]
@@ -15,7 +16,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "provisa-pg-ext"
-version = "0.2.0"
+version = "0.3.0"
 description = "Pinned, per-platform PostgreSQL extension/FDW binaries for the Provisa embedded tier (PyPI-delivered, offline)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,5 +25,5 @@ requires-python = ">=3.10"
 packages = ["provisa_pg_ext"]
 
 [tool.setuptools.package-data]
-# The blobs: <os>-<arch>/{manifest.json, lib/<name>.{so,dylib,dll}}, all platforms.
+# The blobs: <bundle>/{manifest.json, lib/<name>.{so,dylib,dll}, share/extension/*}, one platform.
 "provisa_pg_ext" = ["_ext/**/*"]

@@ -4,13 +4,18 @@
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
-"""Merge per-platform PG-extension build outputs into provisa_pg_ext/_ext for the universal wheel.
+"""Merge PG-extension build outputs into provisa_pg_ext/_ext for one platform's wheel.
 
-CI extracts each ``provisa-pg-ext-<os>-<arch>.tar.gz`` (built by scripts/ci/build_pg_extensions.sh)
-into ``<artifacts_root>/<os>-<arch>/`` — each holding ``manifest.json`` + ``lib/<name>.<suf>``. This
-gathers all of them into one tree so a single ``provisa-pg-ext`` wheel carries every platform.
+CI extracts each ``provisa-pg-ext-<bundle>.tar.gz`` (built by scripts/ci/build_pg_extensions.sh)
+into ``<artifacts_root>/<bundle>/``, each holding ``manifest.json`` + ``lib/<name>.<suf>``; a bundle
+is ``<os>-<arch>`` for PostgreSQL 16 and ``<os>-<arch>-pg<major>`` for another major. One wheel per
+platform carries every major's bundle for it: all platforms in one wheel pass PyPI's 100 MB limit.
 
-Usage: python collect.py <artifacts_root>   # dir containing per-platform <os>-<arch>/ subtrees
+Usage:
+  python collect.py <artifacts_root> [<os>-<arch>]   # stage that platform's bundles (all: none named)
+  python collect.py wheel-tag <os>-<arch>            # the platform's wheel tag
+  python collect.py platforms [<artifacts_root>]     # the wheel platforms (with a bundle there)
+  python collect.py check-wheels <dist_dir>          # tagged platform wheels, each under 100 MB
 """
 
 from __future__ import annotations
@@ -22,6 +27,20 @@ import sys
 from pathlib import Path
 
 _DEST = Path(__file__).resolve().parent / "provisa_pg_ext" / "_ext"
+
+#: Bundle platform -> its wheel's platform tag: the oldest OS the bundle's libraries load on. The
+#: Linux bundles are built on ubuntu-22.04 (glibc 2.35); the macOS ones vendor Homebrew's libraries,
+#: whose macos-15 bottles need macOS 15.
+PLATFORMS: dict[str, str] = {
+    "darwin-arm64": "macosx_15_0_arm64",
+    "darwin-x64": "macosx_15_0_x86_64",
+    "linux-x64": "manylinux_2_35_x86_64",
+    "linux-arm64": "manylinux_2_35_aarch64",
+    "windows-x64": "win_amd64",
+}
+
+#: PyPI's per-file limit for the project, in decimal megabytes (the stricter reading).
+MAX_WHEEL_BYTES = 100 * 1000 * 1000
 
 
 def stale_rows(platform_dir: Path) -> list[str]:
@@ -40,11 +59,25 @@ def stale_rows(platform_dir: Path) -> list[str]:
     return stale
 
 
-def main(src_root: Path) -> int:
-    # Each platform tree is identified by its manifest.json at the <os>-<arch>/ root.
+def tree_platform(platform_dir: Path) -> str:
+    """The ``<os>-<arch>`` a bundle tree was built for, from its manifest."""
+    manifest = json.loads((platform_dir / "manifest.json").read_text())
+    return f"{manifest['os']}-{manifest['arch']}"
+
+
+def main(src_root: Path, platform: str | None = None) -> int:
+    # Each bundle tree is identified by its manifest.json at the <bundle>/ root.
     manifests = sorted(src_root.rglob("manifest.json"))
+    if platform is not None:
+        if platform not in PLATFORMS:
+            print(f"[collect] ERROR: unknown platform {platform!r}", file=sys.stderr)
+            return 1
+        manifests = [m for m in manifests if tree_platform(m.parent) == platform]
     if not manifests:
-        print("[collect] ERROR: no manifest.json found — nothing to package", file=sys.stderr)
+        print(
+            f"[collect] ERROR: no manifest.json for {platform or 'any platform'} — nothing to package",
+            file=sys.stderr,
+        )
         return 1
     refused = {m.parent.name: stale_rows(m.parent) for m in manifests}
     refused = {plat: rows for plat, rows in refused.items() if rows}
@@ -52,6 +85,8 @@ def main(src_root: Path) -> int:
         for plat, rows in refused.items():
             print(f"[collect] ERROR: {plat}: " + "; ".join(rows), file=sys.stderr)
         return 1
+    # The previous platform's blobs must never ride along in this platform's wheel.
+    shutil.rmtree(_DEST, ignore_errors=True)
     n = 0
     for manifest in manifests:
         platform_dir = manifest.parent  # <artifacts_root>/.../<os>-<arch>
@@ -65,8 +100,49 @@ def main(src_root: Path) -> int:
     return 0
 
 
+def check_wheels(dist: Path) -> int:
+    """Every wheel is tagged ``py3-none-<a platform's tag>``, one per platform, under PyPI's limit."""
+    failures: list[str] = []
+    wheels = sorted(dist.glob("*.whl"))
+    for platform, tag in PLATFORMS.items():
+        mine = [w for w in wheels if w.name.endswith(f"-py3-none-{tag}.whl")]
+        if len(mine) > 1:
+            failures.append(f"{platform}: {len(mine)} wheels tagged {tag}")
+    for wheel in wheels:
+        size = wheel.stat().st_size
+        print(f"[collect] {wheel.name}: {size / 1e6:.1f} MB")
+        if not any(wheel.name.endswith(f"-py3-none-{t}.whl") for t in PLATFORMS.values()):
+            failures.append(f"{wheel.name}: not a platform wheel")
+        if size >= MAX_WHEEL_BYTES:
+            failures.append(f"{wheel.name} is {size / 1e6:.1f} MB, at or over PyPI's 100 MB limit")
+    if not wheels:
+        failures.append(f"no wheel in {dist}")
+    for failure in failures:
+        print(f"[collect] ERROR: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def _cli(argv: list[str]) -> int:
+    match argv:
+        case ["wheel-tag", platform] if platform in PLATFORMS:
+            print(PLATFORMS[platform])
+            return 0
+        case ["platforms"]:
+            print("\n".join(PLATFORMS))
+            return 0
+        case ["platforms", root]:
+            found = {tree_platform(m.parent) for m in Path(root).rglob("manifest.json")}
+            print("\n".join(p for p in PLATFORMS if p in found))
+            return 0
+        case ["check-wheels", dist]:
+            return check_wheels(Path(dist))
+        case [root]:
+            return main(Path(root).resolve())
+        case [root, platform]:
+            return main(Path(root).resolve(), platform)
+    print(__doc__)
+    return 2
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print(__doc__)
-        sys.exit(2)
-    sys.exit(main(Path(sys.argv[1]).resolve()))
+    sys.exit(_cli(sys.argv[1:]))

@@ -10,9 +10,10 @@
 
 """Stage the bundled extension/FDW binaries into an operator's own Postgres (REQ-1873).
 
-The bundles are the provisa-pg-ext wheel's ``<os>-<arch>/`` trees, each built for one PostgreSQL
-major (manifest.json ``pg_major``). Today they are built for PostgreSQL 16 only, on linux-x64 and
-darwin-arm64; any other major or platform is refused by name.
+The bundles are the provisa-pg-ext wheel's trees, each built for one PostgreSQL major and platform
+(manifest.json ``pg_major``, ``os`` and ``arch``): ``<os>-<arch>/`` for PostgreSQL 16 (pgserver's
+major) and ``<os>-<arch>-pg<major>/`` for another. A major or platform no tree is built for is
+refused by name.
 
 The sequence, and where each step can stop:
 
@@ -43,7 +44,7 @@ from typing import Protocol
 _OS = {"Linux": "linux", "Darwin": "darwin"}
 _ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 # Extensions that load only from shared_preload_libraries.
-PRELOAD = frozenset({"pg_duckdb"})
+PRELOAD = frozenset({"pg_duckdb", "pg_analytics", "pg_extension_base"})
 
 
 class BundleUnavailable(Exception):
@@ -136,9 +137,10 @@ def select_bundle(ext_root: Path, facts: TargetFacts) -> Path:
     the target and every bundle there is."""
     available = []
     for tree in sorted(p for p in Path(ext_root).iterdir() if (p / "manifest.json").is_file()):
-        major = int(_manifest(tree)["pg_major"])
-        available.append(f"PostgreSQL {major} on {tree.name}")
-        if tree.name == facts.platform and major == facts.pg_major:
+        manifest = _manifest(tree)
+        major, platform = int(manifest["pg_major"]), f"{manifest['os']}-{manifest['arch']}"
+        available.append(f"PostgreSQL {major} on {platform}")
+        if platform == facts.platform and major == facts.pg_major:
             return tree
     raise BundleUnavailable(
         f"no extension bundle for PostgreSQL {facts.pg_major} on {facts.platform}; "

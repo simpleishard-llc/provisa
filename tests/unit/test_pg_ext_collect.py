@@ -61,3 +61,56 @@ def test_collect_refuses_to_package_a_stale_tree(tmp_path, monkeypatch, capsys):
     assert collect.main(tmp_path / "artifacts") == 1
     assert "linux-x64: lib/postgres_fdw.so: sha256 does not match" in capsys.readouterr().err
     assert not (tmp_path / "dest").exists()
+
+
+def _bundle(root: Path, name: str, os_: str, arch: str, pg_major: str) -> None:
+    tree = root / name
+    (tree / "lib").mkdir(parents=True)
+    body = f"{name}".encode()
+    (tree / "lib" / "postgres_fdw.so").write_bytes(body)
+    row = {"name": "postgres_fdw", "file": "lib/postgres_fdw.so"}
+    row["sha256"] = hashlib.sha256(body).hexdigest()
+    manifest = {"os": os_, "arch": arch, "pg_major": pg_major, "artifacts": [row]}
+    (tree / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_a_platform_wheel_holds_every_major_of_that_platform_only(tmp_path, monkeypatch):
+    collect = _collect()
+    monkeypatch.setattr(collect, "_DEST", tmp_path / "dest")
+    root = tmp_path / "artifacts"
+    _bundle(root, "linux-x64", "linux", "x64", "16")
+    _bundle(root, "linux-x64-pg17", "linux", "x64", "17")
+    _bundle(root, "linux-arm64", "linux", "arm64", "16")
+    (tmp_path / "dest" / "darwin-arm64").mkdir(parents=True)  # a previous platform's staging
+
+    assert collect.main(root, "linux-x64") == 0
+    assert sorted(p.name for p in (tmp_path / "dest").iterdir()) == ["linux-x64", "linux-x64-pg17"]
+
+
+def test_the_platforms_with_a_bundle_are_listed_in_wheel_order(tmp_path, capsys):
+    collect = _collect()
+    root = tmp_path / "artifacts"
+    _bundle(root, "windows-x64", "windows", "x64", "16")
+    _bundle(root, "darwin-x64-pg17", "darwin", "x64", "17")
+    assert collect._cli(["platforms", str(root)]) == 0
+    assert capsys.readouterr().out.split() == ["darwin-x64", "windows-x64"]
+
+
+def test_an_unknown_platform_is_refused(tmp_path):
+    collect = _collect()
+    _bundle(tmp_path, "linux-x64", "linux", "x64", "16")
+    assert collect.main(tmp_path, "solaris-sparc") == 1
+
+
+def test_every_wheel_is_a_platform_wheel_under_the_limit(tmp_path, monkeypatch):
+    collect = _collect()
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "provisa_pg_ext-0.3.0-py3-none-manylinux_2_35_x86_64.whl").write_bytes(b"w")
+    (dist / "provisa_pg_ext-0.3.0-py3-none-win_amd64.whl").write_bytes(b"w")
+    assert collect.check_wheels(dist) == 0
+    (dist / "provisa_pg_ext-0.3.0-py3-none-any.whl").write_bytes(b"w")
+    assert collect.check_wheels(dist) == 1
+    (dist / "provisa_pg_ext-0.3.0-py3-none-any.whl").unlink()
+    monkeypatch.setattr(collect, "MAX_WHEEL_BYTES", 1)
+    assert collect.check_wheels(dist) == 1

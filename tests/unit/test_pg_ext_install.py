@@ -36,7 +36,8 @@ from provisa.pg_extensions.external_install import (
 
 
 def _bundle(root: Path, os_: str, arch: str, pg_major: str, *, corrupt: bool = False) -> Path:
-    tree = root / f"{os_}-{arch}"
+    # scripts/ci/build_pg_extensions.sh's names: <os>-<arch> for 16, <os>-<arch>-pg<major> otherwise.
+    tree = root / (f"{os_}-{arch}" if pg_major == "16" else f"{os_}-{arch}-pg{pg_major}")
     (tree / "lib").mkdir(parents=True)
     (tree / "share" / "extension").mkdir(parents=True)
     artifacts = []
@@ -121,6 +122,16 @@ class TestSelection:
         assert "PostgreSQL 15 on linux-x64" in str(refused.value)
         assert "PostgreSQL 16 on darwin-arm64" in str(refused.value)
         assert "PostgreSQL 16 on linux-x64" in str(refused.value)
+
+    def test_each_major_on_a_platform_gets_its_own_tree(self, tmp_path):
+        _bundle(tmp_path, "linux", "x64", "16")
+        _bundle(tmp_path, "linux", "x64", "17")
+        assert select_bundle(tmp_path, TargetFacts(17, "linux-x64", "/l", "/s")) == (
+            tmp_path / "linux-x64-pg17"
+        )
+        assert select_bundle(tmp_path, TargetFacts(16, "linux-x64", "/l", "/s")) == (
+            tmp_path / "linux-x64"
+        )
 
     def test_another_platform_is_refused(self, tmp_path):
         _bundle(tmp_path, "linux", "x64", "16")

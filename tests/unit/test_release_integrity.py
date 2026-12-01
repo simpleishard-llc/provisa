@@ -495,22 +495,29 @@ def test_the_publish_leg_requires_the_client_and_notebook_wheels_as_release_asse
         assert f'"{project}",' in script.split("PROJECTS = (")[1].split(")")[0]
 
 
-def test_the_extension_wheels_are_attached_not_published_to_pypi():
+def test_the_extension_wheels_are_attached_and_pg_ext_is_published_to_pypi():
     """provisa-duckdb-ext and provisa-pg-ext are release assets (maintainer 2026-11-21): each
-    workflow attaches its wheels under the publish input, none uses the PyPI publish action or
-    twine, none holds an id-token, and the publish leg requires the wheels and the index lists them."""
-    for name, wheels in (
-        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl"),
-        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl"),
+    workflow attaches its wheels under the publish input, and the publish leg requires the wheels
+    and the index lists them. provisa-pg-ext also goes to PyPI (PyPI back, maintainer 2026-12-01)
+    by trusted publishing from its wheel job, under the publish input; duckdb-ext does not yet."""
+    for name, wheels, pypi in (
+        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl", False),
+        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl", True),
     ):
         text = (_ROOT / ".github" / "workflows" / name).read_text()
         for line in text.splitlines():
             if not line.lstrip().startswith("#"):
-                assert "pypi-publish" not in line and "twine upload" not in line, name
+                assert "twine upload" not in line, name
         workflow = _load(name)
         assert workflow[True]["workflow_dispatch"]["inputs"]["publish"]["default"] is False
         job = workflow["jobs"]["wheel"]
-        assert "id-token" not in job["permissions"]
+        published = [s for s in job["steps"] if "pypi-publish" in str(s.get("uses", ""))]
+        if pypi:
+            assert job["permissions"]["id-token"] == "write"
+            assert len(published) == 1 and published[0]["if"] == "inputs.publish", name
+            assert published[0]["with"]["packages-dir"] == wheels.split("/")[0] + "/"
+        else:
+            assert "pypi-publish" not in text and "id-token" not in job["permissions"], name
         attach = [s for s in job["steps"] if s.get("uses") == _ATTACH]
         assert len(attach) == 1 and attach[0]["if"] == "inputs.publish", name
         assert wheels in attach[0]["with"]["files"]

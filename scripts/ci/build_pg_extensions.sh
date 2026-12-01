@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the embedded-Postgres extension/FDW bundle for ONE platform and emit a checksummed manifest.
 #
-# Produces, into $OUT (default dist/pg-ext/<os>-<arch>):
+# Produces, into $OUT (default dist/pg-ext/<bundle>):
 #   lib/<name>.<so|dylib>            the extension binaries (relocated: @loader_path / $ORIGIN)
 #   share/extension/<name>.control   + <name>--*.sql
 #   manifest.json                    one row per artifact: {name,key,file,sha256,os,arch,pg_major,
@@ -18,15 +18,30 @@
 #                  the bundle does not ship it: staging links the running interpreter's libpython
 #                  beside it (provisa.pg_extensions.staging), so PL/Python runs the interpreter that
 #                  holds provisa and faker -- the pg engine's fake functions (REQ-1494).
+#   extras       : parquet_fdw, parquet_s3_fdw (Arrow/Parquet C++ and aws-sdk-cpp from vcpkg, linked
+#                  static), pg_lake (Snowflake-Labs/pg_lake: its extensions + pgduck_server, the
+#                  DuckDB process it reads through), pg_analytics (paradedb, pgrx). Each is built ALONE
+#                  with PG_EXT_ONLY=<name> (its own CI job, so one extra's build error never hides
+#                  another's) into dist/pg-ext-extra/<name>-<bundle>; a bundle build merges the extra
+#                  trees named in EXTRA_TREES (a directory of them) into the platform bundle.
 #   wrappers     : NOT in the bundle. Supabase's prebuilt .deb needs GLIBCXX_3.4.32 (built for
 #                  Ubuntu 24.04), above every other module's floor, so it never loaded where the
 #                  bundle runs. It returns once built from source (pgrx) inside that floor (REQ-1871).
+#
+# <bundle> is <os>-<arch> for PostgreSQL 16 (pgserver's major: the embedded tier stages it by that
+# name) and <os>-<arch>-pg<major> for any other major (an operator's own PostgreSQL, REQ-1873).
 #
 # macOS path is proven on this repo's dev machine; the Linux path is CI-targeted (patchelf/$ORIGIN,
 # apt-provided client libs) — build it in an OLD-glibc container so the .so loads broadly.
 set -euo pipefail
 
 PG_VERSION="${PG_VERSION:-16.11}"                # pixeltable-pgserver 0.5.1's bundled PG
+PG_MAJOR="${PG_VERSION%%.*}"
+ONLY="${PG_EXT_ONLY:-}"                          # build one extra alone (see "extras" above)
+case "$ONLY" in
+  ""|parquet_fdw|parquet_s3_fdw|pg_lake|pg_analytics) ;;
+  *) echo "unknown PG_EXT_ONLY=$ONLY (parquet_fdw | parquet_s3_fdw | pg_lake | pg_analytics)"; exit 1 ;;
+esac
 PGDUCKDB_TAG="${PG_DUCKDB_TAG:-v1.1.1}"
 CACHE="${PROVISA_FDW_CACHE:-$HOME/.cache/provisa-fdw}"
 PREFIX="$CACHE/pg${PG_VERSION//./}"              # cached PG-from-source install (headers + pg_config)
@@ -42,11 +57,19 @@ case "$(uname -m)" in
   x86_64|amd64)  ARCH=x64 ;;
   *) echo "unsupported arch $(uname -m)"; exit 1 ;;
 esac
-OUT="${OUT:-$ROOT/dist/pg-ext/$OS-$ARCH}"
+BUNDLE="$OS-$ARCH"
+[ "$PG_MAJOR" = 16 ] || BUNDLE="$OS-$ARCH-pg$PG_MAJOR"
+if [ -n "$ONLY" ]; then
+  OUT="${OUT:-$ROOT/dist/pg-ext-extra/$ONLY-$BUNDLE}"
+else
+  OUT="${OUT:-$ROOT/dist/pg-ext/$BUNDLE}"
+fi
 NPROC="$( (command -v nproc >/dev/null && nproc) || sysctl -n hw.ncpu )"
 
 echo "== build PG $PG_VERSION from source (minimal) + core contrib (file_fdw, postgres_fdw) =="
+PREFIX_FRESH=0
 if [ ! -x "$PREFIX/bin/pg_config" ]; then
+  PREFIX_FRESH=1
   mkdir -p "$CACHE"; SRC="$CACHE/postgresql-$PG_VERSION"
   [ -d "$SRC" ] || { curl -fsSL "https://ftp.postgresql.org/pub/source/v$PG_VERSION/postgresql-$PG_VERSION.tar.bz2" | tar xj -C "$CACHE"; }
   ( cd "$SRC"
@@ -63,14 +86,25 @@ if [ ! -e "$PKGLIB/fuzzystrmatch.$SUF" ]; then
   [ -e "$SRC/GNUmakefile" ] || ( cd "$SRC" && ./configure --without-icu --without-readline --without-zlib --without-gssapi --prefix="$PREFIX" >/dev/null )
   make -C "$SRC/contrib/fuzzystrmatch" install >/dev/null
 fi
+# The files of the core install, recorded once: an extra's members are what its build adds beyond
+# them (PG_EXT_ONLY), on a fresh prefix and on a cached one alike.
+BASE_LIST="$PREFIX.core-files"
+if [ ! -e "$BASE_LIST" ]; then
+  # A prefix restored from a cache without its list may already hold an extra's files: no list can
+  # be taken from it.
+  [ -z "$ONLY" ] || [ "$PREFIX_FRESH" = 1 ] \
+    || { echo "FAIL: $PREFIX was restored without $BASE_LIST; clear that cache entry"; exit 1; }
+  ( cd "$PREFIX" && find . \( -type f -o -type l \) | sort ) > "$BASE_LIST"
+fi
 
 build_external_fdw() {  # $1 repo, $2 make-vars...
   local name="$1" repo="$2"; shift 2
-  local src="$CACHE/$name"
+  local src="$CACHE/$name-pg$PG_MAJOR"  # per major: objects built against another's headers never reused
   [ -d "$src/.git" ] || git clone --depth 1 "$repo" "$src"
   make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" "$@" >/dev/null
   make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" install "$@" >/dev/null
 }
+if [ -z "$ONLY" ]; then
 echo "== build sqlite_fdw (system libsqlite3) =="
 SDK="$( (command -v xcrun >/dev/null && xcrun --show-sdk-path) || echo /usr )"
 build_external_fdw sqlite_fdw https://github.com/pgspider/sqlite_fdw "SQLITE_INCLUDE=-I$SDK/usr/include" "SQLITE_LIB=-lsqlite3" || true
@@ -99,7 +133,7 @@ if [ ! -x "$MCC_PREFIX/bin/mariadb_config" ]; then
 fi
 echo "== build mysql_fdw (against that Connector/C) =="
 # A cached tree may hold objects compiled against another client's headers; make cannot tell.
-[ ! -d "$CACHE/mysql_fdw/.git" ] || make -C "$CACHE/mysql_fdw" USE_PGXS=1 PG_CONFIG="$PGC" clean >/dev/null
+[ ! -d "$CACHE/mysql_fdw-pg$PG_MAJOR/.git" ] || make -C "$CACHE/mysql_fdw-pg$PG_MAJOR" USE_PGXS=1 PG_CONFIG="$PGC" clean >/dev/null
 build_external_fdw mysql_fdw https://github.com/EnterpriseDB/mysql_fdw \
   "MYSQL_CONFIG=$MCC_PREFIX/bin/mariadb_config"
 
@@ -110,7 +144,9 @@ PBS_RELEASE="${PBS_RELEASE:-20250612}"
 PBS_PYTHON="${PBS_PYTHON:-3.12.11}"
 case "$OS-$ARCH" in
   darwin-arm64) PBS_TRIPLE=aarch64-apple-darwin ;;
+  darwin-x64)   PBS_TRIPLE=x86_64-apple-darwin ;;
   linux-x64)    PBS_TRIPLE=x86_64-unknown-linux-gnu ;;
+  linux-arm64)  PBS_TRIPLE=aarch64-unknown-linux-gnu ;;
   *) echo "no python-build-standalone build for $OS-$ARCH"; exit 1 ;;
 esac
 PBS_DIR="$CACHE/pbs-$PBS_PYTHON-$PBS_RELEASE-$PBS_TRIPLE"
@@ -137,7 +173,7 @@ if [ ! -e "$PKGLIB/plpython3.$SUF" ]; then
 fi
 
 echo "== build pg_duckdb (vcpkg: csv/parquet/json + httpfs + iceberg) =="
-PG_DUCKDB_TAG="$PGDUCKDB_TAG" PROVISA_FDW_CACHE="$CACHE" bash "$ROOT/scripts/build_pg_duckdb.sh"
+PG_VERSION="$PG_VERSION" PG_DUCKDB_TAG="$PGDUCKDB_TAG" PROVISA_FDW_CACHE="$CACHE" bash "$ROOT/scripts/build_pg_duckdb.sh"
 
 PGCH_TAG="${PGCH_TAG:-v0.10.0}"
 echo "== build pg_clickhouse (clickhouse-c client, live-verified REQ-1870) =="
@@ -160,9 +196,80 @@ if [ "$OS" = darwin ]; then
 fi
 ( cd "$PGCH_SRC" && env "${PGCH_ENV[@]}" make PG_CONFIG="$PGC" COPT="$PGCH_CPP" >/dev/null \
   && env "${PGCH_ENV[@]}" make PG_CONFIG="$PGC" COPT="$PGCH_CPP" install >/dev/null )
+fi  # core members
+
+# ---- extras: one per run (PG_EXT_ONLY) ----------------------------------------------------------
+# Each build installs into the prefix; its members are the files it added beyond $BASE_LIST.
+XLOG="$CACHE/extra-$ONLY-pg$PG_MAJOR.log"
+run_logged() {  # the compiler output is long: print the tail of the log when a step fails
+  "$@" >> "$XLOG" 2>&1 || { rc=$?; echo "FAIL: $* (exit $rc), last 120 lines of $XLOG:"; tail -120 "$XLOG"; exit "$rc"; }
+}
+vcpkg_install() {  # $@ vcpkg ports, for this platform's triplet, into $VCPKG_ROOT/installed
+  [ -n "${VCPKG_TARGET_TRIPLET:-}" ] || { echo "FAIL: VCPKG_TARGET_TRIPLET is not set"; exit 1; }
+  run_logged "$HOME/vcpkg/vcpkg" install --classic --triplet "$VCPKG_TARGET_TRIPLET" "$@"
+}
+arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 pkg-config modules; Arrow and Parquet linked static
+  local name="$1" repo="$2" ref="$3" mods="$4" src="$CACHE/$1-pg$PG_MAJOR"
+  local vi="$HOME/vcpkg/installed/$VCPKG_TARGET_TRIPLET" cxxlib=-lstdc++
+  [ "$OS" = darwin ] && cxxlib=-lc++
+  if [ ! -d "$src/.git" ]; then
+    git clone -q "$repo" "$src" && git -C "$src" checkout -q "$ref"
+  fi
+  local link; link="$(PKG_CONFIG_PATH="$vi/lib/pkgconfig" pkg-config --static --libs $mods)" \
+    || { echo "FAIL: pkg-config --static --libs $mods under $vi/lib/pkgconfig"; exit 1; }
+  echo "  link: $link"
+  # SHLIB_LINK on the command line replaces the Makefile's -larrow -lparquet (shared) with vcpkg's
+  # static archives; CPATH reaches their headers from C and C++ alike.
+  run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
+    SHLIB_LINK="-lm $link $cxxlib"
+  run_logged env CPATH="$vi/include" make -C "$src" USE_PGXS=1 PG_CONFIG="$PGC" \
+    SHLIB_LINK="-lm $link $cxxlib" install
+}
+: > "$XLOG"
+case "$ONLY" in
+  parquet_fdw)
+    echo "== build parquet_fdw (Apache Arrow/Parquet C++ from vcpkg, static) =="
+    vcpkg_install "arrow[core,parquet,snappy,zstd,lz4,brotli,zlib]"
+    arrow_fdw parquet_fdw https://github.com/adjust/parquet_fdw \
+      "${PARQUET_FDW_REF:-d15664ebdcb1cbb759a7bb39fd26fb2fa2fff3ea}" "parquet arrow" ;;
+  parquet_s3_fdw)
+    echo "== build parquet_s3_fdw (Arrow/Parquet + aws-sdk-cpp s3 from vcpkg, static) =="
+    vcpkg_install "arrow[core,parquet,snappy,zstd,lz4,brotli,zlib]" "aws-sdk-cpp[core,s3]"
+    arrow_fdw parquet_s3_fdw https://github.com/pgspider/parquet_s3_fdw \
+      "${PARQUET_S3_FDW_REF:-v1.1.1}" "parquet arrow aws-cpp-sdk-s3 aws-cpp-sdk-core" ;;
+  pg_lake)
+    echo "== build pg_lake (its extensions + pgduck_server) =="
+    # pg_lake's own install.sh installs these from vcpkg; its build finds them through the toolchain.
+    vcpkg_install azure-identity-cpp azure-storage-blobs-cpp azure-storage-files-datalake-cpp openssl
+    src="$CACHE/pg_lake-pg$PG_MAJOR"
+    [ -d "$src/.git" ] || git clone -q --depth 1 --branch "${PG_LAKE_TAG:-v3.7.4}" \
+      --recurse-submodules --shallow-submodules https://github.com/Snowflake-Labs/pg_lake "$src"
+    run_logged env PATH="$PREFIX/bin:$PATH" VCPKG_TOOLCHAIN_PATH="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+      make -C "$src" -j"$NPROC" install PG_CONFIG="$PGC" ;;
+  pg_analytics)
+    echo "== build pg_analytics (pgrx) =="
+    src="$CACHE/pg_analytics-pg$PG_MAJOR"
+    [ -d "$src/.git" ] || git clone -q --depth 1 --branch "${PG_ANALYTICS_TAG:-v0.3.7}" \
+      https://github.com/paradedb/pg_analytics "$src"
+    # cargo-pgrx must be the version of the pgrx the extension pins.
+    pgrx="$(sed -n 's/^pgrx = "=\{0,1\}\([0-9.]*\)".*/\1/p' "$src/Cargo.toml")"
+    [ -n "$pgrx" ] || { echo "FAIL: no pgrx pin in $src/Cargo.toml"; exit 1; }
+    command -v cargo-pgrx >/dev/null && cargo pgrx --version | grep -q " $pgrx\$" \
+      || run_logged cargo install cargo-pgrx --version "$pgrx" --locked
+    run_logged cargo pgrx init "--pg$PG_MAJOR=$PGC"
+    ( cd "$src" && run_logged cargo pgrx install --pg-config "$PGC" --release \
+      --no-default-features --features "pg$PG_MAJOR" ) ;;
+esac
 
 echo "== collect + relocate into $OUT =="
 rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/share/extension"
+# An extra's files: what its build added to the prefix beyond the core install.
+ADDED=()
+if [ -n "$ONLY" ]; then
+  while IFS= read -r f; do ADDED+=("${f#./}"); done < <(
+    comm -13 "$BASE_LIST" <( cd "$PREFIX" && find . \( -type f -o -type l \) | sort ))
+  [ "${#ADDED[@]}" -gt 0 ] || { echo "FAIL: the $ONLY build added nothing to $PREFIX"; exit 1; }
+fi
 rpaths() { otool -l "$1" | awk '/cmd LC_RPATH/ {getline; getline; print $2}'; }
 relocate() {  # make a lib self-contained: @loader_path (macOS) / $ORIGIN (linux) for sibling deps
   local f="$1"
@@ -178,7 +285,7 @@ relocate() {  # make a lib self-contained: @loader_path (macOS) / $ORIGIN (linux
   fi
 }
 # manifest rows: name key redistribution "runtime_deps..."
-declare -a MEMBERS=(
+declare -a CORE_MEMBERS=(
   "file_fdw|file_fdw|bundled|"
   "postgres_fdw|postgres_fdw|bundled|"
   "fuzzystrmatch|fuzzystrmatch|bundled|"
@@ -189,19 +296,71 @@ declare -a MEMBERS=(
   "pg_clickhouse|pg_clickhouse|bundled|libssl/libcrypto; liblz4; libzstd; libcurl; libuuid"
   "plpython3|plpython3u|bundled|libpython3.12 (the Provisa interpreter's, linked at staging)"
 )
-manifest="$OUT/manifest.json"; echo '{"os":"'$OS'","arch":"'$ARCH'","pg_major":"'${PG_VERSION%%.*}'","artifacts":[' > "$manifest"
+declare -a MEMBERS=()
+PKGREL="${PKGLIB#"$PREFIX"/}"; EXTREL="${EXTDIR#"$PREFIX"/}"
+if [ -z "$ONLY" ]; then
+  MEMBERS=("${CORE_MEMBERS[@]}")
+else
+  for f in "${ADDED[@]}"; do
+    case "$f" in
+      "$PKGREL"/*."$SUF") n="$(basename "$f" ".$SUF")"; MEMBERS+=("$n|$n|bundled|$ONLY") ;;
+      "$EXTREL"/*) cp "$PREFIX/$f" "$OUT/share/extension/" ;;
+    esac
+  done
+  [ "${#MEMBERS[@]}" -gt 0 ] || { echo "FAIL: the $ONLY build installed no module into $PKGLIB"; exit 1; }
+fi
+manifest="$OUT/manifest.json"
+extra_field=""; [ -z "$ONLY" ] || extra_field='"extra":"'$ONLY'",'
+echo '{"os":"'$OS'","arch":"'$ARCH'","pg_major":"'$PG_MAJOR'",'"$extra_field"'"artifacts":[' > "$manifest"
 first=1
 for row in "${MEMBERS[@]}"; do
   IFS='|' read -r name key redis deps <<<"$row"
   src="$PKGLIB/$name.$SUF"; [ -e "$src" ] || { echo "  (missing $name.$SUF — skip)"; continue; }
   cp "$src" "$OUT/lib/"; relocate "$OUT/lib/$name.$SUF"
-  [ -e "$EXTDIR/$key.control" ] && cp "$EXTDIR/$key.control" "$OUT/share/extension/" || true
-  for s in "$EXTDIR/$key"--*.sql; do [ -e "$s" ] && cp "$s" "$OUT/share/extension/"; done
+  if [ -z "$ONLY" ]; then
+    [ -e "$EXTDIR/$key.control" ] && cp "$EXTDIR/$key.control" "$OUT/share/extension/" || true
+    for s in "$EXTDIR/$key"--*.sql; do [ -e "$s" ] && cp "$s" "$OUT/share/extension/"; done
+  fi
   sha="$( (command -v sha256sum >/dev/null && sha256sum "$OUT/lib/$name.$SUF" || shasum -a256 "$OUT/lib/$name.$SUF") | awk '{print $1}')"
   [ $first -eq 1 ] || echo ',' >> "$manifest"; first=0
   printf '  {"name":"%s","key":"%s","file":"lib/%s.%s","sha256":"%s","redistribution":"%s","runtime_deps":"%s"}' \
     "$name" "$key" "$name" "$SUF" "$sha" "$redis" "$deps" >> "$manifest"
 done
+add_row() {  # $1 file under $OUT, $2 name
+  local sha; sha="$( (command -v sha256sum >/dev/null && sha256sum "$OUT/$1" || shasum -a256 "$OUT/$1") | awk '{print $1}')"
+  [ $first -eq 1 ] || echo ',' >> "$manifest"; first=0
+  printf '  {"name":"%s","key":"%s","file":"%s","sha256":"%s","redistribution":"bundled","runtime_deps":""}' \
+    "$2" "$2" "$1" "$sha" >> "$manifest"
+}
+if [ -n "$ONLY" ]; then
+  # Libraries the extra put beside PostgreSQL's own (pg_lake's libavro) ship with its modules;
+  # pgduck_server and the DuckDB it links ship apart, in pgduck/, so that DuckDB never meets
+  # pg_duckdb's libduckdb in the module directory.
+  for f in "${ADDED[@]}"; do
+    case "$f" in
+      bin/*|lib/libduckdb*) dst=pgduck ;;
+      lib/*/*|lib/*.a|lib/*.la) continue ;;
+      lib/*) dst=lib ;;
+      *) continue ;;
+    esac
+    mkdir -p "$OUT/$dst"; n="$(basename "$f")"
+    cp -L "$PREFIX/$f" "$OUT/$dst/$n"; chmod u+w "$OUT/$dst/$n"
+    if [ "$OS" = darwin ]; then
+      case "$n" in *.dylib) install_name_tool -id "@rpath/$n" "$OUT/$dst/$n" ;; esac
+      for rp in $(rpaths "$OUT/$dst/$n"); do
+        [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$OUT/$dst/$n"
+      done
+      rpaths "$OUT/$dst/$n" | grep -qx "@loader_path" || install_name_tool -add_rpath "@loader_path" "$OUT/$dst/$n"
+      for d in $(otool -L "$OUT/$dst/$n" | tail -n +2 | awk '{print $1}'); do
+        case "$d" in "$PREFIX"/lib/*) install_name_tool -change "$d" "@rpath/$(basename "$d")" "$OUT/$dst/$n" ;; esac
+      done
+      codesign -f -s - "$OUT/$dst/$n"
+    else
+      patchelf --set-rpath '$ORIGIN' "$OUT/$dst/$n"
+    fi
+    add_row "$dst/$n" "${n%%.*}"
+  done
+fi
 if [ -e "$OUT/lib/plpython3.$SUF" ]; then
   # plpython3 loads libpython by name from beside itself (@rpath + @loader_path / $ORIGIN); staging
   # puts the running interpreter's libpython there. The build interpreter's path never ships.
@@ -260,23 +419,24 @@ if [ "$OS" = darwin ]; then
   changed=1
   while [ "$changed" = 1 ]; do
     changed=0
-    for f in "$OUT"/lib/*.dylib; do
+    for f in "$OUT"/lib/*.dylib "$OUT"/pgduck/*; do
+      [ -e "$f" ] || continue
       for d in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
         case "$d" in /usr/lib/*|/System/*|@rpath/*|@loader_path/*) continue ;; esac
-        name="$(basename "$d")"
-        if [ ! -e "$OUT/lib/$name" ]; then
-          cp -L "$d" "$OUT/lib/$name"; chmod 755 "$OUT/lib/$name"
-          install_name_tool -id "@rpath/$name" "$OUT/lib/$name"
-          for rp in $(rpaths "$OUT/lib/$name"); do  # its own install's run paths mean nothing here
-            [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$OUT/lib/$name"
+        name="$(basename "$d")"; dir="$(dirname "$f")"; rel="${dir#"$OUT"/}"
+        if [ ! -e "$dir/$name" ]; then
+          cp -L "$d" "$dir/$name"; chmod 755 "$dir/$name"
+          install_name_tool -id "@rpath/$name" "$dir/$name"
+          for rp in $(rpaths "$dir/$name"); do  # its own install's run paths mean nothing here
+            [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$dir/$name"
           done
-          rpaths "$OUT/lib/$name" | grep -qx "@loader_path" \
-            || install_name_tool -add_rpath "@loader_path" "$OUT/lib/$name"
-          codesign -f -s - "$OUT/lib/$name"
-          sha="$(shasum -a256 "$OUT/lib/$name" | awk '{print $1}')"
+          rpaths "$dir/$name" | grep -qx "@loader_path" \
+            || install_name_tool -add_rpath "@loader_path" "$dir/$name"
+          codesign -f -s - "$dir/$name"
+          sha="$(shasum -a256 "$dir/$name" | awk '{print $1}')"
           echo ',' >> "$manifest"
-          printf '  {"name":"%s","key":"%s","file":"lib/%s","sha256":"%s","redistribution":"bundled","runtime_deps":""}' \
-            "${name%%.*}" "${name%%.*}" "$name" "$sha" >> "$manifest"
+          printf '  {"name":"%s","key":"%s","file":"%s/%s","sha256":"%s","redistribution":"bundled","runtime_deps":""}' \
+            "${name%%.*}" "${name%%.*}" "$rel" "$name" "$sha" >> "$manifest"
         fi
         install_name_tool -change "$d" "@rpath/$name" "$f"
         rpaths "$f" | grep -qx "@loader_path" || install_name_tool -add_rpath "@loader_path" "$f"
@@ -289,14 +449,15 @@ fi
 echo '' >> "$manifest"; echo ']}' >> "$manifest"
 
 echo "== verify: the bundle loads only the OS's libraries and its own =="
-for f in "$OUT"/lib/*."$SUF"; do
+for f in "$OUT"/lib/*."$SUF" "$OUT"/pgduck/*; do
+  [ -e "$f" ] || continue
   if [ "$OS" = darwin ]; then
     for d in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
       case "$d" in
         /usr/lib/*|/System/*) ;;
         @rpath/libpython3.12.dylib) ;;  # linked at staging: the running interpreter's
         @rpath/*|@loader_path/*)
-          [ -e "$OUT/lib/$(basename "$d")" ] \
+          [ -e "$(dirname "$f")/$(basename "$d")" ] \
             || { echo "FAIL: $(basename "$f") loads $d, which the bundle does not ship"; exit 1; } ;;
         *) echo "FAIL: $(basename "$f") loads $d (not the OS's, not the bundle's)"; exit 1 ;;
       esac
@@ -314,11 +475,39 @@ for f in "$OUT"/lib/*."$SUF"; do
         echo "FAIL: $(basename "$f") references $d (builder path)"; exit 1 ;;
     esac
     # A Linux soname this build produced must ship in the bundle.
-    if [ "$OS" = linux ] && [ -e "$PREFIX/lib/$d" ] && [ ! -e "$OUT/lib/$d" ]; then
+    if [ "$OS" = linux ] && [ -e "$PREFIX/lib/$d" ] && [ ! -e "$(dirname "$f")/$d" ]; then
       echo "FAIL: $(basename "$f") needs $d, which this build made and the bundle does not ship"; exit 1
     fi
   done
 done
+
+echo "== merge the extras built for this bundle (EXTRA_TREES) =="
+# Each <EXTRA_TREES>/<name>/ is one extra's tree (PG_EXT_ONLY), already relocated and smoke-tested
+# by its own job; its files join the bundle beside the core members, and its rows join the manifest.
+[ -z "$ONLY" ] || [ -z "${EXTRA_TREES:-}" ] || { echo "FAIL: EXTRA_TREES is for a bundle build"; exit 1; }
+python3 - "$OUT" "${EXTRA_TREES:-}" <<'PY'
+import filecmp, json, pathlib, shutil, sys
+out, trees = pathlib.Path(sys.argv[1]), sys.argv[2]
+manifest = json.loads((out / "manifest.json").read_text())
+for tree in sorted(pathlib.Path(trees).glob("*/manifest.json")) if trees else []:
+    extra = json.loads(tree.read_text())
+    plat = {k: extra[k] for k in ("os", "arch", "pg_major")}
+    if plat != {k: manifest[k] for k in plat}:
+        sys.exit(f"FAIL: {tree.parent.name} was built for {plat}, not this bundle")
+    for f in tree.parent.rglob("*"):
+        rel = f.relative_to(tree.parent)
+        if f.is_dir() or rel.name == "manifest.json":
+            continue
+        dst = out / rel
+        if dst.exists() and not filecmp.cmp(f, dst, shallow=False):
+            sys.exit(f"FAIL: {extra['extra']} ships {rel}, which the bundle already holds, different")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, dst)
+    manifest["artifacts"] += extra["artifacts"]
+    manifest.setdefault("extras", []).append(extra["extra"])
+    print(f"  merged {extra['extra']} ({len(extra['artifacts'])} files)")
+(out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
+PY
 
 echo "== manifest checksums: of the files as they ship =="
 # Relocation (install_name_tool, patchelf, codesign) rewrites a module after its row was written,
@@ -333,7 +522,11 @@ for artifact in manifest["artifacts"]:
 PY
 
 echo "== package =="
-TARBALL="${TARBALL:-$ROOT/dist/provisa-pg-ext-$OS-$ARCH.tar.gz}"
+if [ -n "$ONLY" ]; then
+  TARBALL="${TARBALL:-$ROOT/dist/provisa-pg-ext-$ONLY-$BUNDLE.tar.gz}"
+else
+  TARBALL="${TARBALL:-$ROOT/dist/provisa-pg-ext-$BUNDLE.tar.gz}"
+fi
 tar -czf "$TARBALL" -C "$OUT" .
 ( cd "$(dirname "$TARBALL")" && { command -v sha256sum >/dev/null && sha256sum "$(basename "$TARBALL")" || shasum -a256 "$(basename "$TARBALL")"; } > "$TARBALL.sha256" )
 echo "BUNDLE: $TARBALL"; cat "$manifest"
