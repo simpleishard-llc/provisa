@@ -1,3 +1,13 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: c51568be-b287-447d-819a-f05db08061e9
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
 // REQ-2281, REQ-2277: Context > Entities lays its page out the way Context > Classification does:
 // the same page gutter on the left and right, and the same header row (title and help at the left,
 // the filter centred, the add button at the right, all on one line) at the same height. The intro and
