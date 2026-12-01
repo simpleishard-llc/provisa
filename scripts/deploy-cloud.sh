@@ -401,6 +401,9 @@ services:
     # interpolated from the node's provisa.env, so the deploy is what puts it in the container.
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
+      # REQ-2135: the deployment's public address. Each org's subject IRIs start with its own
+      # host, this address addressed to the org (<org>.<base>, provisa/gql/iri.py).
+      PROVISA_PUBLIC_URL: "${SITE}"
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
@@ -435,9 +438,8 @@ services:
       - "${SANDBOX_PUBLISH}:8000"
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
-      # REQ-2135: the deployment's public address. A sandbox's subject IRIs start with its own
-      # host, this address addressed to the sandbox (sbx<hex>.<base>, provisa/gql/iri.py); unset,
-      # every sandbox's SPARQL refused for a missing server.public_url.
+      # REQ-2135: as provisa's. A sandbox's subject IRIs start with its own host (sbx<hex>.<base>);
+      # unset, every sandbox's SPARQL refused for a missing server.public_url.
       PROVISA_PUBLIC_URL: "${SITE}"
       # The demos cloud.provisa.dev offers (packaging/linux/demo-stores/sandbox-tier-bundles,
       # the list first-launch.sh and terraform's sandbox VM read).

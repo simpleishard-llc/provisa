@@ -311,6 +311,9 @@ locals {
     export VITE_AZURE_TENANT="${var.azure_tenant_id}"
     # REQ-1276: org subdomains live under the zone the wildcard certificate covers.
     export VITE_ORG_BASE_DOMAIN="${var.tls_domain}"
+    # REQ-2135: the deployment's public address, the control plane cloud.<tls_domain>. Each org's
+    # subject IRIs start with its own host, this address addressed to it (provisa/gql/iri.py).
+    export PROVISA_PUBLIC_URL="https://cloud.${var.tls_domain}"
     ${local.protocol_exports}
     export UI_PORT=${local.protocols.ui.port}
     ${local.node_tls_sync}

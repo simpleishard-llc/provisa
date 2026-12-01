@@ -740,6 +740,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       # REQ-972..979: the deployment's federation-engine selection. resolve_deployment writes
       # it to config.yaml (\`engine:\`) for the node tier, but the API process selects its engine
       # from \$PROVISA_ENGINE / \$PROVISA_ENGINE_URL / \$PROVISA_MATERIALIZE_URL
@@ -811,6 +814,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       PROVISA_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_TLS_KEY: "/app/certs/provisa.key"
       PROVISA_MCP_TLS: "1"
@@ -929,6 +935,9 @@ services:
       # REQ-1276: the base domain org subdomains live under. The API reads an org from a Host
       # only under it (provisa/security/sni.py); unset, no host names an org.
       VITE_ORG_BASE_DOMAIN: "\${VITE_ORG_BASE_DOMAIN:-}"
+      # REQ-2135: the deployment's public address; each org's subject IRIs start with it
+      # addressed to the org's own host (provisa/gql/iri.py). Unset, IRIs are refused.
+      PROVISA_PUBLIC_URL: "\${PROVISA_PUBLIC_URL:-}"
       # Cloud SQL over the PSA-peered VPC.
       PG_HOST: "\${CONFIG_DB_HOST:?Cloud SQL private IP}"
       PG_PORT: "\${CONFIG_DB_PORT:-5432}"
@@ -1395,7 +1404,7 @@ write_env_file() {
   for var in PROVISA_IDP FIREBASE_PROJECT_ID FIREBASE_SERVICE_ACCOUNT_KEY \
              PROVISA_SUPERUSER_USERNAME PROVISA_SUPERUSER_PASSWORD \
              VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID \
-             VITE_ORG_BASE_DOMAIN \
+             VITE_ORG_BASE_DOMAIN PROVISA_PUBLIC_URL \
              KEYCLOAK_URL KEYCLOAK_REALM KEYCLOAK_CLIENT_ID \
              OAUTH_ISSUER OAUTH_CLIENT_ID OAUTH_CLIENT_SECRET \
              PROVISA_PGWIRE_PORT PROVISA_BOLT_PORT PROVISA_MCP_PORT \
