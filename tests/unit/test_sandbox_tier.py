@@ -478,7 +478,7 @@ def test_a_deploy_gives_the_regions_tier_the_deployed_tree_and_its_config():
 
     root = Path(__file__).resolve().parents[2]
     deploy = (root / "scripts" / "deploy-cloud.sh").read_text()
-    overlay = deploy[deploy.index("push_overlay() {") :]
+    overlay = deploy[deploy.index("render_overlay() {") :]
     overlay = overlay[: overlay.index("\nYAML\n")]
     regions = overlay[overlay.index("  provisa-sandbox-regions:\n") :]
     for mount in ("/app/static", "/app/provisa", "/app/config"):

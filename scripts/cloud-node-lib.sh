@@ -25,6 +25,20 @@ API_CONTAINER="${API_CONTAINER:-compose-provisa-1}"
 ssh_node() { gcloud compute ssh "$NODE" --zone "$ZONE" --project "$PROJECT" --command "$1"; }
 scp_node() { gcloud compute scp "$1" "$NODE:$2" --zone "$ZONE" --project "$PROJECT"; }
 
+# A step that changes what the stack is created from (a compose file, provisa.env, the image) does
+# not recreate the stack itself: it records that $NODE's stack must be recreated, and the arm's one
+# restart (deploy-cloud.sh restart) recreates it once, after every package, plugin, dependency and
+# config push. A step that recreated as it went started the sandbox VM's new compose on the code
+# from before it (2026-12-01: `provisa.sandbox_supervisor` not importable, the container
+# restart-looped and provisa.service failed). $1, when given, is a check the restart runs once the
+# stack is recreated. deploy-cloud-release.sh recreates the stack itself (recreate_stack).
+RECREATE=""
+RECREATE_CHECKS=""
+request_recreate() {
+  RECREATE="$NODE"
+  [ -z "${1:-}" ] || RECREATE_CHECKS="$RECREATE_CHECKS $1"
+}
+
 # The engine contract this node must satisfy before anything is pushed. The control plane runs no
 # engine locally: provisioner_settings() (provisa/federation/k8s_provisioner.py:124-141) raises
 # unless every one of these is set, provisioning_available() then reports false, and the node
@@ -138,17 +152,18 @@ push_commerce_env() {
     changed=1
   done
   if [ -n "$changed" ]; then
-    echo "== commerce env: recreating stack"
-    ssh_node "sudo systemctl restart provisa"
+    echo "== commerce env: set; the stack is recreated at the restart"
+    request_recreate
   else
     echo "== commerce env: up to date"
   fi
 }
 
 # REQ-1562, REQ-1564: the eight price ids, the webhook secret, and the secret and publishable key
-# the mode selects. Run AFTER push_cp_compose: the container's environment is what the compose file
-# names, and a node set up before a setting existed forwards nothing until its compose is current.
-# Still before any code is pushed, so a node that cannot bill is refused before it changes.
+# the mode selects. Run AFTER the stack is recreated on the current compose (deploy-cloud.sh's
+# restart, deploy-cloud-release.sh's recreate_stack): the container's environment is what the
+# compose file names, and a node set up before a setting existed forwards nothing until its compose
+# is current and the stack recreated from it.
 # A blank value is a missing value: compose forwards every declared variable, so an unset key
 # reaches the container as "" and the plugin would refuse it on first use. The publishable key is
 # asserted with the secret one because the embedded checkout cannot mount without it. Names and

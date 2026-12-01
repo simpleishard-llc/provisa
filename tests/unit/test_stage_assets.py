@@ -214,8 +214,11 @@ def test_the_steps_inherit_isolation_from_the_command():
 
 def test_the_cloud_deploy_stages_every_bundle_before_recreating_the_stack():
     text = (_REPO / "scripts/deploy-cloud.sh").read_text()
-    stage = text.index('  stage_runtime_deps\n  echo "== host overlay: installing overlay"')
-    assert stage < text.index('echo "== host overlay: recreating stack"')
+    # push_overlay stages them, then asks for the recreate the arm's one restart does after it.
+    overlay = text[text.index("\npush_overlay() {") :]
+    overlay = overlay[: overlay.index("\n}\n")]
+    stage = overlay.index("  stage_runtime_deps\n")
+    assert stage < overlay.index("request_recreate check_overlay_mount")
     assert 'provisa.runtime_deps.stage_pgwire_bundles"' in text  # govdata too
     assert ":/root/.cache/provisa/runtime_deps" not in text
 

@@ -213,15 +213,13 @@ def _target_steps(target: str) -> list[str]:
 def test_the_preflight_reads_the_container_after_the_compose_that_forwards_the_settings(target):
     # The container's environment is what the compose file names. A node set up before a billing
     # setting existed has a compose that does not forward it, so asserting the container before
-    # the current compose is pushed refuses every such node however its provisa.env is set.
+    # the stack is recreated on the current compose refuses every such node however its
+    # provisa.env is set. The arm recreates once, at its restart, after every push.
     steps = _target_steps(target)
     assert "push_cp_compose" in steps, steps
     compose = steps.index("push_cp_compose")
     preflight = steps.index("preflight_commerce")
-    assert steps.index("push_commerce_env") < compose < preflight, steps
-    for code in ("push_api", "push_plugins", "push_cfg"):
-        if code in steps:
-            assert preflight < steps.index(code), (code, steps)
+    assert steps.index("push_commerce_env") < compose < steps.index("restart") < preflight, steps
 
 
 def test_a_container_environment_larger_than_a_pipe_buffer_passes(tmp_path):
@@ -272,7 +270,8 @@ def _push(tmp_path: Path, container: dict[str, str], env_file: Path) -> subproce
             "\n".join(
                 [
                     "set -euo pipefail",
-                    "API_CONTAINER=compose-provisa-1",
+                    "NODE=test-node API_CONTAINER=compose-provisa-1",
+                    'RECREATE="" RECREATE_CHECKS=""',
                     f"REPO_ENV={env_file}",
                     'ssh_node() { case "$1" in *printenv*) bash -c "$1" ;;'
                     f' *) echo "ssh $1" >> {calls} ;; esac; }}',
@@ -280,8 +279,10 @@ def _push(tmp_path: Path, container: dict[str, str], env_file: Path) -> subproce
                     _keys_block("COMMERCE_KEYS"),
                     _keys_block("COMMERCE_CREDENTIAL_KEYS"),
                     _function("repo_env_value"),
+                    _function("request_recreate"),
                     _function("push_commerce_env"),
                     "push_commerce_env",
+                    'echo "RECREATE=$RECREATE"',
                 ]
             ),
         ],
@@ -311,7 +312,9 @@ def test_a_key_the_container_lacks_is_written_from_the_env_file(tmp_path):
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "calls.txt").read_text()
     assert "set STRIPE_TEST_SECRET_KEY" in calls
-    assert "systemctl restart provisa" in calls
+    # Recreated by the arm's one restart, after the pushes, not here.
+    assert "systemctl restart" not in calls
+    assert "RECREATE=test-node" in done.stdout
     assert _TEST["STRIPE_TEST_SECRET_KEY"] not in done.stdout + done.stderr
 
 

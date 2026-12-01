@@ -58,10 +58,13 @@ set -euo pipefail
 REPO={_REPO}
 STAGE={stage}
 CONTROL_PLANE_YML={_NODE_FILE}
+NODE=sandbox-vm RECREATE="" RECREATE_CHECKS=""
 ssh_node() {{ echo "ssh $1" >> {log}; case "$1" in *shasum*) echo "{node_sha}  file" ;; esac; }}
 scp_node() {{ echo "scp $1 $2" >> {log}; }}
+{_function("request_recreate")}
 {_function("push_compose")}
 push_compose
+echo "RECREATE=$RECREATE"
 """
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
     return done, log.read_text(), stage / "compose-control-plane.yml"
@@ -86,7 +89,9 @@ def test_a_compose_that_differs_is_replaced_and_the_stack_recreated(tmp_path):
     assert done.returncode == 0, done.stderr
     assert f"scp {tmp_path}/stage/compose-control-plane.yml /tmp/compose-control-plane.yml" in log
     assert _NODE_FILE in log
-    assert "systemctl restart provisa" in log
+    # The stack is recreated by the arm's one restart, after the pushes: never here, before them.
+    assert "systemctl restart" not in log
+    assert "RECREATE=sandbox-vm" in done.stdout
 
 
 def test_a_node_already_on_this_compose_is_left_running(tmp_path):
@@ -98,6 +103,7 @@ def test_a_node_already_on_this_compose_is_left_running(tmp_path):
     assert done.returncode == 0, done.stderr
     assert "scp " not in log
     assert "systemctl restart" not in log
+    assert "RECREATE=\n" in done.stdout
 
 
 def test_the_deploy_replaces_the_vms_compose_before_its_overlay_and_only_there():
