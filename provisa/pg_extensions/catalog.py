@@ -10,15 +10,17 @@
 
 """Curated, versioned catalog of prebuilt PostgreSQL extensions (REQ-898).
 
-Loads ``config/pg_extension_catalog.yaml`` — a pinned inventory of the OOTB extension/FDW set
-(sqlite_fdw, parquet_fdw, parquet_s3_fdw, pg_lake, pg_duckdb, pg_analytics) — and resolves, for the
-running pgserver's ``(pg_major, platform)``, the exact prebuilt artifact that layers onto the pip-
-installed runtime WITHOUT a build toolchain.
+Loads ``config/pg_extension_catalog.yaml`` — what is built and published: one provisa-pg-ext bundle
+per platform (darwin-arm64, linux-x64; PostgreSQL 16) in each ``v<version>`` release, holding
+file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb, pg_clickhouse and plpython3
+— and resolves, for the running pgserver's ``(pg_major, platform)``, the bundle that layers onto the
+pip-installed runtime WITHOUT a build toolchain.
 
 Resolution FAILS LOUD (project rule, REQ-898): when no prebuilt artifact matches ``(pg_major,
 platform)`` the resolver raises ``ExtensionArtifactUnavailable`` — it never falls back to a source
 build or a different triple. Artifact FILES are located local-first, mirroring the installer add-on
-seam (REQ-977): installer-adjacent dir → the on-disk FDW cache → (last) a published download URL.
+seam (REQ-977): installer-adjacent dir → the on-disk FDW cache → (last) the running version's
+release bundle.
 """
 
 from __future__ import annotations
@@ -27,22 +29,41 @@ import os
 import platform as _platform
 import sys
 from dataclasses import dataclass
+from importlib.metadata import version as _package_version
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-# The two pin axes REQ-898 indexes on.
+from provisa.codesource.wheel_source import release_tag
+
+# The host platform tags ``current_platform`` reports; a catalog bundle is published for a subset.
 PLATFORM_TAGS: frozenset[str] = frozenset(
     {"manylinux_x86_64", "manylinux_aarch64", "macos_arm64", "macos_x86_64", "windows_amd64"}
 )
 
-# The curated OOTB set REQ-898 names — the catalog MUST cover exactly these.
+# The platforms a provisa-pg-ext bundle is built for, and each one's ``<os>-<arch>`` bundle name
+# (scripts/ci/build_pg_extensions.sh's OUT dir, the tarball's suffix).
+BUNDLE_PLATFORMS: dict[str, str] = {
+    "macos_arm64": "darwin-arm64",
+    "manylinux_x86_64": "linux-x64",
+}
+
+# What every bundle holds (REQ-898, amended 2026-12-01) — the catalog MUST cover exactly these.
 NAMED_EXTENSIONS: frozenset[str] = frozenset(
-    {"sqlite_fdw", "parquet_fdw", "parquet_s3_fdw", "pg_lake", "pg_duckdb", "pg_analytics"}
+    {
+        "file_fdw",
+        "postgres_fdw",
+        "fuzzystrmatch",
+        "sqlite_fdw",
+        "mysql_fdw",
+        "pg_duckdb",
+        "pg_clickhouse",
+        "plpython3",
+    }
 )
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 # REQ-1127: prefer the config/ copy embedded in the wheel (provisa/_config/); fall back to the
 # repo-root config/ in the dev tree and Docker image.
 _PACKAGED_CATALOG = Path(__file__).resolve().parents[1] / "_config" / "pg_extension_catalog.yaml"
@@ -50,7 +71,7 @@ _REPO_CATALOG = Path(__file__).resolve().parents[2] / "config" / "pg_extension_c
 _DEFAULT_CATALOG = _PACKAGED_CATALOG if _PACKAGED_CATALOG.exists() else _REPO_CATALOG
 # On-disk cache the build/CI path already uses (scripts/ci/build_pg_extensions.sh).
 _CACHE_ROOT = Path(os.environ.get("PROVISA_FDW_CACHE", str(Path.home() / ".cache" / "provisa-fdw")))
-_RELEASE_BASE = "https://github.com/kenstott/provisa/releases/download"
+_RELEASE_BASE = "https://github.com/simpleishard-llc/provisa/releases/download"
 
 
 class CatalogError(Exception):
@@ -78,7 +99,7 @@ class ExtensionBuild:
     extension: str
     pg_major: int
     platform: str
-    artifact: str  # bundle filename CI publishes for this triple
+    artifact: str  # the platform's bundle file CI publishes (provisa-pg-ext-<os>-<arch>.tar.gz)
 
 
 @dataclass(frozen=True)
@@ -119,49 +140,41 @@ def _require(cond: bool, msg: str) -> None:
         raise CatalogError(msg)
 
 
-def _parse_build(extension: str, raw: Any) -> ExtensionBuild:
-    _require(isinstance(raw, dict), f"{extension}: each build must be a mapping, got {type(raw)}")
+def bundle_artifact(platform: str) -> str:
+    """The bundle file a release publishes for a catalog platform tag."""
+    return f"provisa-pg-ext-{BUNDLE_PLATFORMS[platform]}.tar.gz"
+
+
+def _parse_bundle(raw: Any) -> tuple[int, str]:
+    _require(isinstance(raw, dict), f"each bundle must be a mapping, got {type(raw)}")
     assert isinstance(raw, dict)
     pg_major = raw.get("pg_major")
     platform = raw.get("platform")
-    artifact = raw.get("artifact")
-    _require(isinstance(pg_major, int), f"{extension}: build pg_major must be an int")
+    _require(isinstance(pg_major, int), "bundle pg_major must be an int")
     _require(
-        platform in PLATFORM_TAGS,
-        f"{extension}: build platform {platform!r} not in {sorted(PLATFORM_TAGS)}",
+        platform in BUNDLE_PLATFORMS,
+        f"bundle platform {platform!r} not in {sorted(BUNDLE_PLATFORMS)}",
     )
-    _require(
-        isinstance(artifact, str) and bool(artifact),
-        f"{extension}: build artifact must be non-empty",
-    )
-    assert isinstance(pg_major, int) and isinstance(platform, str) and isinstance(artifact, str)
-    return ExtensionBuild(extension, pg_major, platform, artifact)
+    assert isinstance(pg_major, int) and isinstance(platform, str)
+    return pg_major, platform
 
 
-def _parse_entry(extension: str, raw: Any) -> CatalogEntry:
+def _parse_entry(extension: str, raw: Any, bundles: tuple[tuple[int, str], ...]) -> CatalogEntry:
     _require(isinstance(raw, dict), f"{extension}: entry must be a mapping")
     assert isinstance(raw, dict)
     kind = raw.get("kind")
     source_types = raw.get("source_types")
-    native_deps = raw.get("native_deps", [])
-    builds_raw = raw.get("builds")
+    native_deps = raw.get("native_deps")
     _require(isinstance(kind, str) and bool(kind), f"{extension}: kind must be a non-empty string")
-    _require(
-        isinstance(source_types, list) and bool(source_types),
-        f"{extension}: source_types list required",
-    )
+    _require(isinstance(source_types, list), f"{extension}: source_types must be a list")
     _require(isinstance(native_deps, list), f"{extension}: native_deps must be a list")
-    _require(
-        isinstance(builds_raw, list) and bool(builds_raw), f"{extension}: builds list required"
-    )
     assert isinstance(kind, str) and isinstance(source_types, list)
-    assert isinstance(native_deps, list) and isinstance(builds_raw, list)
-    builds = tuple(_parse_build(extension, b) for b in builds_raw)
-    seen: set[tuple[int, str]] = set()
-    for b in builds:
-        key = (b.pg_major, b.platform)
-        _require(key not in seen, f"{extension}: duplicate build for {key}")
-        seen.add(key)
+    assert isinstance(native_deps, list)
+    # Every bundle holds every extension: one build per bundle.
+    builds = tuple(
+        ExtensionBuild(extension, pg_major, platform, bundle_artifact(platform))
+        for pg_major, platform in bundles
+    )
     return CatalogEntry(
         extension,
         kind,
@@ -232,7 +245,7 @@ class ExtensionCatalog:
             build.pg_major,
             build.platform,
             f"artifact {build.artifact!r} not staged in {[str(r) for r in roots]} "
-            f"(stage it or fetch {self.download_url(build)})",
+            f"(stage it; {_fetch_hint(build)})",
         )
 
     @staticmethod
@@ -246,10 +259,35 @@ class ExtensionCatalog:
         return roots
 
     @staticmethod
-    def download_url(build: ExtensionBuild) -> str:
-        """The published release URL for a build's bundle — the LAST resort, fetched only on explicit
-        opt-in (mirrors the installer add-on gate, REQ-977). Never invoked by resolution itself."""
-        return f"{_RELEASE_BASE}/pg-ext/{build.artifact}"
+    def download_url(build: ExtensionBuild, version: str) -> str:
+        """The release address of a build's bundle for provisa ``version`` (a PEP 440 release
+        version, e.g. ``0.1.0a515``) — the LAST resort, fetched only on explicit opt-in (mirrors the
+        installer add-on gate, REQ-977). Never invoked by resolution itself.
+
+        Raises ``ExtensionArtifactUnavailable`` for a version no release is cut as (a development,
+        post or local version): no release publishes its bundle."""
+        tag = release_tag(version)
+        if tag is None:
+            raise ExtensionArtifactUnavailable(
+                build.extension,
+                build.pg_major,
+                build.platform,
+                f"provisa {version} is not a released version; no release publishes its bundle",
+            )
+        return f"{_RELEASE_BASE}/{tag}/{build.artifact}"
+
+
+def running_version() -> str:
+    """The installed provisa package's version — the release whose bundle matches this runtime."""
+    return _package_version("provisa")
+
+
+def _fetch_hint(build: ExtensionBuild) -> str:
+    """Where the running version's bundle is published, for an unstaged-artifact message."""
+    current = running_version()
+    if release_tag(current) is None:
+        return f"provisa {current} is not a released version, so no release publishes its bundle"
+    return f"or fetch {ExtensionCatalog.download_url(build, current)}"
 
 
 def load_catalog(path: str | Path | None = None) -> ExtensionCatalog:
@@ -264,10 +302,15 @@ def load_catalog(path: str | Path | None = None) -> ExtensionCatalog:
         data.get("schema_version") == _SCHEMA_VERSION,
         f"{src}: schema_version must be {_SCHEMA_VERSION}, got {data.get('schema_version')!r}",
     )
+    bundles_raw = data.get("bundles")
+    _require(isinstance(bundles_raw, list) and bool(bundles_raw), f"{src}: bundles list required")
+    assert isinstance(bundles_raw, list)
+    bundles = tuple(_parse_bundle(b) for b in bundles_raw)
+    _require(len(set(bundles)) == len(bundles), f"{src}: duplicate bundle in {bundles}")
     exts_raw = data.get("extensions")
     _require(isinstance(exts_raw, dict) and bool(exts_raw), f"{src}: extensions mapping required")
     assert isinstance(exts_raw, dict)
-    entries = {str(name): _parse_entry(str(name), body) for name, body in exts_raw.items()}
+    entries = {str(name): _parse_entry(str(name), body, bundles) for name, body in exts_raw.items()}
     covered = frozenset(entries)
     _require(
         covered == NAMED_EXTENSIONS,
