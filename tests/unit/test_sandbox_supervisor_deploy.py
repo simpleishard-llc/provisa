@@ -190,8 +190,9 @@ def test_the_sandbox_tiers_connections_fit_under_the_control_planes_limit(tmp_pa
     pool = child_pool(budget, most)
     assert pool >= 2  # a pool of one would stall a nested checkout on the same engine
     assert most * child_connections(pool) <= budget
-    main_tf = (_REPO / "terraform" / "gcp-saas" / "main.tf").read_text()
-    limits = re.findall(r'"max_connections=(\d+)"', main_tf)
+    # control_db_setup (terraform/gcp-saas/main.tf) writes control-db's compose from this template.
+    compose = (_REPO / "terraform" / "gcp-saas" / "control-db.compose.yml.tftpl").read_text()
+    limits = re.findall(r'"max_connections=(\d+)"', compose)
     assert len(limits) == 1, limits
     others = _OTHER_PROCESSES * _OTHER_PROCESS_CONNECTIONS + 1 + _SUPERUSER_RESERVED
     assert budget + others <= int(limits[0]), (budget, others, limits)
