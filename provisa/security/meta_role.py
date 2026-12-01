@@ -78,9 +78,6 @@ def _member_parts(state: Any, members: list[dict]) -> dict[str, tuple[Any, froze
 
 _LOCK = threading.Lock()
 
-#: REQ-2281: the link table column holding the values drawn from its inputs.
-_LINK_RAW = "raw_value"
-
 
 class RoleNotHeld(PermissionError):  # REQ-2076
     """A request named a role its identity does not hold. Every transport treats it as a detected
@@ -270,6 +267,12 @@ def _link_tables(state: Any) -> frozenset[int]:
     return frozenset(i.link_table_id for i in state.entity_link_inputs)
 
 
+def _read_column(state: Any, table_id: int) -> str:
+    """The column of entity link or edge table ``table_id`` its inputs' masks read through
+    (REQ-2281: ``raw_value`` of a link table, ``source_row`` of an edge table)."""
+    return {i.link_table_id: i.read_column for i in state.entity_link_inputs}[table_id]
+
+
 def _member_rule(ctx: Any, table: dict, links: frozenset[int]) -> Any:
     """A member's own resolved read rule on ``table`` (None: it reads every row).
 
@@ -294,7 +297,7 @@ def _link_treatments(state: Any, members: list[dict], links: frozenset[int]) -> 
     found: dict[int, list[tuple[str, Any, str]]] = {}
     for tid in links:
         for m in members:
-            entry = state.masking_rules.get((tid, m["id"]), {}).get(_LINK_RAW)
+            entry = state.masking_rules.get((tid, m["id"]), {}).get(_read_column(state, tid))
             if entry is not None:
                 found.setdefault(tid, []).append((m["id"], *entry))
     out: dict[tuple[int, str], tuple[int, Any, str]] = {}
@@ -370,7 +373,7 @@ def _member_reads(
                 if not served:
                     treatments.append((HIDDEN, None, dtype))
                     continue
-                if t["id"] in links and name == _LINK_RAW:
+                if t["id"] in links and name == _read_column(state, t["id"]):
                     treatments.append(linked[(t["id"], m["id"])])
                     continue
                 if (t["id"], m["id"], name) in faked:

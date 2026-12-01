@@ -64,20 +64,26 @@ def test_the_refresh_job_runs_on_the_views_scheduler_bound_to_its_org_environmen
 
 
 async def test_a_change_to_a_tagged_table_refreshes_the_entities_it_feeds(monkeypatch):
-    refreshed: list[set[str] | None] = []
+    refreshed: list[tuple[set[str] | None, bool | None]] = []
 
     async def declared() -> list[dict]:
         return _DECLARED
 
-    async def refresh(names=None) -> bool:
-        refreshed.append(names)
+    async def declarations() -> list[dict]:
+        # REQ-2281 (amended 2026-11-30): a table declared to state edges.
+        return [{"id": 4, "source_id": "pg", "schema_name": "gleif", "table_name": "level2"}]
+
+    async def refresh(names=None, *, edges=None) -> bool:
+        refreshed.append((names, edges))
         return False
 
     monkeypatch.setattr(_entity_tables, "_declared", declared)
+    monkeypatch.setattr(_entity_tables, "_declarations", declarations)
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh)
     await _entity_tables.refresh_fed_by(("pg", "public", "customers"))
     await _entity_tables.refresh_fed_by(("pg", "public", "orders"))
-    assert refreshed == [{"party", "product"}]
+    await _entity_tables.refresh_fed_by(("pg", "gleif", "level2"))
+    assert refreshed == [({"party", "product"}, False), (set(), True)]
 
 
 def test_a_reported_table_change_asks_for_the_entity_refresh(monkeypatch):

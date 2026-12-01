@@ -6044,6 +6044,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.entities_router import router as entities_router  # REQ-2281
 
     app.include_router(entities_router)
+    from provisa.api.admin.entity_graph_router import router as entity_graph_router  # REQ-2281
+
+    app.include_router(entity_graph_router)
     from provisa.api.admin.reference_library_router import (  # REQ-2185
         router as reference_library_router,
     )

@@ -45,12 +45,21 @@ from provisa.entities.build import (
     link_select,
     link_store_statements,
 )
-from provisa.entities.plans import EntityPlan, TaggedColumn
+from provisa.entities.graph import (
+    EdgeCycle,
+    edge_pairs_sql,
+    edge_select,
+    edge_store_statements,
+    find_cycle,
+)
+from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, TaggedColumn
 from provisa.entities.references import Link
-from provisa.entities.served import ServedTable, hub_table, link_table
+from provisa.entities.served import ServedTable, edge_table, hub_table, link_table
 
-#: A domain's change signal: its tagged tables' input token, or None when a table has none.
-Signals = Callable[[str, list[TaggedColumn]], Awaitable["str | None"]]
+#: A domain's change signal: the input token of its tagged tables (or, for its edges, of its
+#: declared tables: each names its source_id, schema_name and table_name), or None when a table
+#: has none.
+Signals = Callable[[str, "list[TaggedColumn] | list[DeclaredEdges]"], Awaitable["str | None"]]
 
 
 def _quote(*parts: str) -> str:
@@ -257,6 +266,11 @@ class ScanBook:
     statuses: dict[str, ScanStatus] = field(default_factory=dict)
     tokens: dict[tuple[str, str], str] = field(default_factory=dict)
     fed: dict[str, set[str]] = field(default_factory=dict)
+    #: REQ-2281 (amended 2026-11-30): the entity graph's last refresh, the token each domain's
+    #: edges were last built at, and the domains whose edge tables it wrote.
+    edges: ScanStatus = NEVER
+    edge_tokens: dict[str, str] = field(default_factory=dict)
+    edge_fed: set[str] = field(default_factory=set)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -343,6 +357,109 @@ async def refresh_plan(
         raise
     book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)))
     return RefreshResult(newly_built=newly_built)
+
+
+def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
+    """What the domain's edges are built from, besides its sources' rows."""
+    mine = [d.source for d in plan.declared if d.domain_id == domain_id]
+    ends = sorted(
+        {e for s in mine for t in s.typings for e in (t.type.from_entity, t.type.to_entity)}
+    )
+    parts = (
+        sorted(repr(s) for s in mine),
+        [repr(plan.entities[e]) for e in ends if e in plan.entities],
+        sorted(repr(e) for e in plan.exclusions),
+        sorted(repr(e) for e in plan.hub_exclusions),
+    )
+    return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+
+async def refresh_edges(
+    plan: EdgePlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
+) -> RefreshResult:
+    """REQ-2281 (amended 2026-11-30): refresh each source domain's entity edge table whose signal
+    moved, from its declarations; a domain that declares none any more has its declared edges
+    removed. A hierarchical type whose edges, across every domain's edge table, form a cycle is
+    refused by name: the edges of that type the domains just rebuilt are removed, and the refresh
+    fails with :class:`EdgeCycle`."""
+    book.edges = ScanStatus("running", book.edges.refreshed_at)
+    rebuilt: list[str] = []
+    try:
+        tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
+        newly_built = False
+        for table in tables:
+            newly_built = newly_built or not await store.exists(table)
+        await store.prepare()
+        for domain_id in sorted(plan.domains):
+            mine = [d for d in plan.declared if d.domain_id == domain_id]
+            signal = await signals(domain_id, mine)
+            token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
+            if token is not None and book.edge_tokens.get(domain_id) == token:
+                continue
+            table = edge_table(domain_id)
+            await store.write_links(
+                table,
+                lambda fresh, ref=store.ref(table): edge_store_statements(ref, fresh),
+                edge_select(
+                    plan.sources,
+                    plan.entities,
+                    domain_id,
+                    exclusions=plan.exclusions,
+                    hub_exclusions=plan.hub_exclusions,
+                ),
+            )
+            if token is None:
+                book.edge_tokens.pop(domain_id, None)
+            else:
+                book.edge_tokens[domain_id] = token
+            rebuilt.append(domain_id)
+        for domain_id in sorted(book.edge_fed - plan.domains):
+            table = edge_table(domain_id)
+            if await store.exists(table):
+                await store.write_links(
+                    table,
+                    lambda fresh, ref=store.ref(table): edge_store_statements(ref, fresh),
+                    None,
+                )
+            book.edge_tokens.pop(domain_id, None)
+        book.edge_fed = set(plan.domains)
+        await _refuse_cycles(plan, store, book, rebuilt)
+    except Exception as exc:
+        book.edges = ScanStatus("failed", now, tuple(sorted(rebuilt)), str(exc))
+        raise
+    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    return RefreshResult(newly_built=newly_built)
+
+
+async def _refuse_cycles(
+    plan: EdgePlan, store: EntityStore, book: ScanBook, rebuilt: list[str]
+) -> None:
+    """Refuse the first hierarchical type whose edges form a cycle (see :func:`refresh_edges`)."""
+    stating: dict[str, set[str]] = {}
+    for d in plan.declared:
+        for name in d.source.type_names:
+            stating.setdefault(name, set()).add(d.domain_id)
+    for t in plan.types:
+        if not t.hierarchical or t.name not in stating:
+            continue
+        domains = sorted(stating[t.name])
+        refs = [store.ref(edge_table(d)) for d in domains if await store.exists(edge_table(d))]
+        if not refs:
+            continue
+        cycle = find_cycle(
+            (str(a), str(b)) for a, b in await store.read(edge_pairs_sql(refs, t.name))
+        )
+        if cycle is None:
+            continue
+        undo = [d for d in domains if d in rebuilt] or domains
+        name = t.name.replace("'", "''")
+        for domain_id in undo:
+            await store.run(
+                f"DELETE FROM {store.ref(edge_table(domain_id))} "
+                f"WHERE type = '{name}' AND origin = 'declared'"
+            )
+            book.edge_tokens.pop(domain_id, None)
+        raise EdgeCycle(t.name, cycle)
 
 
 async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -> list[Link]:

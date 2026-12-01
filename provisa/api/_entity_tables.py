@@ -23,7 +23,10 @@ built, refreshed on the serving engine, and the schema rebuilt when a refresh fi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import threading
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +34,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanB
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
-    from provisa.entities.plans import TaggedColumn
+    from provisa.entities.plans import DeclaredEdges, TaggedColumn
     from provisa.entities.references import Link
 
 log = logging.getLogger(__name__)
@@ -39,8 +42,22 @@ log = logging.getLogger(__name__)
 #: Each org environment's refresh record, by (org, env).
 _BOOKS: dict[tuple[str, str], ScanBook] = {}
 #: One refresh of an entity at a time in this process, by (org, env, entity): two would interleave
-#: their link and hub statements (a tag change's refresh and a steward's, say).
-_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+#: their link and hub statements (a tag change's refresh and a steward's, say). A thread lock, not
+#: an asyncio one: the two run on different event loops (a request's, a background worker's).
+_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+
+
+@contextlib.asynccontextmanager
+async def _held(key: tuple[str, str, str]) -> AsyncIterator[None]:
+    """Hold the refresh lock ``key``, waiting without blocking the loop; released on any exit,
+    a cancellation included."""
+    lock = _LOCKS.setdefault(key, threading.Lock())
+    while not lock.acquire(blocking=False):
+        await asyncio.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _bound() -> tuple[str, str]:
@@ -91,18 +108,39 @@ async def register_entity_tables(
     )
     tables.extend(rows)
     relationships.extend(rels)
+    # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
+    # its declarations state.
+    from provisa.entities import graph_store
+
+    declarations = await graph_store.list_declarations(conn)
+    edge_rows, edge_rels = served.edge_build_rows(
+        entities,
+        await graph_store.list_types(conn),
+        declarations,
+        naming_rules=naming_rules,
+        role_ids=role_ids,
+        built=lambda t: t.id in built,
+    )
+    tables.extend(edge_rows)
+    relationships.extend(edge_rels)
+    edges = served.served_edge_candidates(declarations)
     org_id, env = _bound()
-    served.publish(org_id, env, [t for t in [*hubs, *links] if t.id in built])
-    # REQ-2281 GOVERNANCE: the inputs each served link table draws on, which its row rules and
-    # masks are derived from once the build's own are resolved.
-    from provisa.entities.governance import link_inputs
+    served.publish(org_id, env, [t for t in [*hubs, *links, *edges] if t.id in built])
+    # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
+    # rules and masks are derived from once the build's own are resolved.
+    from provisa.entities.governance import edge_inputs, link_inputs
 
-    state.entity_link_inputs = link_inputs(declared, [t.domain_id for t in links if t.id in built])
+    state.entity_link_inputs = [
+        *link_inputs(declared, [t.domain_id for t in links if t.id in built]),
+        *edge_inputs(declarations, [t.domain_id for t in edges if t.id in built]),
+    ]
 
 
-async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> str | None:
-    """The domain's change signal: its tagged tables' input token (``mv.input_signals``), None
-    when one of them offers none."""
+async def _signal(
+    state: Any, domain_id: str, tagged: "list[TaggedColumn] | list[DeclaredEdges]"
+) -> str | None:
+    """The domain's change signal: its tagged (or declared) tables' input token
+    (``mv.input_signals``), None when one of them offers none."""
     from provisa.mv.input_signals import gather_input_signals, input_token
     from provisa.mv.models import TableIdentity
 
@@ -113,23 +151,25 @@ async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> s
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     """The ids of the hubs and link tables standing in the store now."""
-    from provisa.entities import served, store
+    from provisa.entities import graph_store, served, store
 
     hubs, links = served.served_candidates(
         await store.list_entities(conn), await store.declared_columns(conn)
     )
+    edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
     writer = entity_store(state, "built tables")
-    return {t.id for t in [*hubs, *links] if await writer.exists(t)}
+    return {t.id for t in [*hubs, *links, *edges] if await writer.exists(t)}
 
 
-async def refresh_entities(names: "set[str] | None" = None) -> bool:
-    """Refresh every entity in service (or those ``names``) on the bound org environment's engine.
-    Rebuilds the schema when the hubs and link tables standing in the store are no longer those
-    it serves (a refresh built a hub, or a domain's first link table), so it serves them; True
-    then."""
+async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:
+    """Refresh every entity in service (or those ``names``) on the bound org environment's engine,
+    and the entity graph's edge tables when ``edges`` (None: when every entity is refreshed).
+    Rebuilds the schema when the hubs, link and edge tables standing in the store are no longer
+    those it serves (a refresh built a hub, or a domain's first link or edge table), so it serves
+    them; True then."""
     from provisa.api.app import _rebuild_schemas, state
-    from provisa.entities.plans import load_plans
-    from provisa.entities.runner import refresh_plan
+    from provisa.entities.plans import load_edge_plan, load_plans
+    from provisa.entities.runner import refresh_edges, refresh_plan
     from provisa.mv.models import TableIdentity
 
     runtime = state.federation_engine
@@ -140,21 +180,34 @@ async def refresh_entities(names: "set[str] | None" = None) -> bool:
         )
 
     assert state.model_db is not None, "an org's entities are its model"
+    with_edges = names is None if edges is None else edges
     async with state.model_db.acquire() as conn:
         plans = await load_plans(conn, table_ref)
+        edge_plan = await load_edge_plan(conn, table_ref) if with_edges else None
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:
         if names is not None and plan.entity.name not in names:
             continue
         writer = entity_store(state, plan.entity.name)
-        async with _LOCKS.setdefault((*_bound(), plan.entity.name), asyncio.Lock()):
+        async with _held((*_bound(), plan.entity.name)):
             await refresh_plan(
                 plan,
                 writer,
                 book=book,
                 now=now,
                 signals=lambda d, tagged: _signal(state, d, tagged),
+            )
+    if edge_plan is not None:
+        # REQ-2281 (amended 2026-11-30): the edges' keys are the hubs' keys of the values, so
+        # they are refreshed after the hubs, from their own declarations.
+        async with _held((*_bound(), "")):
+            await refresh_edges(
+                edge_plan,
+                entity_store(state, "entity graph"),
+                book=book,
+                now=now,
+                signals=lambda d, declared: _signal(state, d, declared),
             )
     from provisa.entities import served
 
@@ -176,14 +229,30 @@ async def _declared() -> list[dict]:
         return await store.declared_columns(conn)
 
 
+async def _declarations() -> list[dict]:
+    """Every edge declaration, as the bound org environment's model holds it."""
+    from provisa.api.app import state
+    from provisa.entities import graph_store
+
+    assert state.model_db is not None, "an org's entities are its model"
+    async with state.model_db.acquire() as conn:
+        return await graph_store.list_declarations(conn)
+
+
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
     """REQ-2281: the table ``key`` (source, schema, table) changed, as its change signal reported:
-    refresh each entity one of its columns feeds."""
+    refresh each entity one of its columns feeds, and the edges when it states some."""
     from provisa.entities.schedule import entities_fed_by
 
     names = entities_fed_by(await _declared(), key)
-    if names:
-        await refresh_entities(names)
+    stated = bool(entities_fed_by(_as_fed(await _declarations()), key))
+    if names or stated:
+        await refresh_entities(names, edges=stated)
+
+
+def _as_fed(declarations: list[dict]) -> list[dict]:
+    """Declarations in the shape :func:`entities_fed_by` reads (each names an "entity")."""
+    return [{**d, "entity": f"#{d['id']}"} for d in declarations]
 
 
 async def refresh_all() -> None:

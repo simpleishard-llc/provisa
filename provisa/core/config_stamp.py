@@ -112,6 +112,9 @@ TENANT_TABLES: dict[str, str] = {
     "entity_aliases": MODEL,
     "entity_column_rules": MODEL,
     "entity_exclusions": MODEL,
+    "entity_edge_types": MODEL,
+    "entity_edge_declarations": MODEL,
+    "entity_edge_exclusions": MODEL,
 }
 
 PLATFORM_TABLES: dict[str, str] = {"deployment_settings": SETTINGS}

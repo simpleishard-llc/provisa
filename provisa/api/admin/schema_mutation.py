@@ -1709,6 +1709,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         return await carry_out_domains_request(req["payload"])
     if kind == entity_tag_gate.REQUEST_TYPE:  # REQ-2281: the column's stewards approved the tag
         return await entity_tag_gate.carry_out_request(info, req["payload"])
+    if kind == "entity_edge":  # REQ-2281: the table's stewards approved its edge declaration
+        from provisa.api.admin import entity_graph_router
+
+        return await entity_graph_router.carry_out_request(info, req["payload"])
     if kind == "relationship":
         return await save_relationship(
             _rebuild_relationship_input(req["payload"]),
