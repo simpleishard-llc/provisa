@@ -1486,6 +1486,66 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     UNIQUE (source_table_id, source_column, section_id, target_kind, target_key)
 );
 
+-- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
+-- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
+-- the same), its inverse name (parent_of / child_of), and whether it is hierarchical (acyclic,
+-- walked as a tree) and transitive. A name and an inverse name share one namespace.
+CREATE TABLE IF NOT EXISTS entity_edge_types (
+    name          TEXT PRIMARY KEY,
+    from_entity   TEXT NOT NULL REFERENCES entities(name),
+    to_entity     TEXT NOT NULL REFERENCES entities(name),
+    inverse_name  TEXT NOT NULL UNIQUE,
+    hierarchical  BOOLEAN NOT NULL DEFAULT FALSE,
+    transitive    BOOLEAN NOT NULL DEFAULT FALSE,
+    description   TEXT,
+    created_by    TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id     UUID,
+    CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
+);
+
+-- REQ-2281 (amended 2026-11-30): a steward of a source domain declares that one of its tables
+-- states edges: from column X to column Y, of one type (edge_type) or of the type each value of a
+-- kind column maps to (kind_column, kind_map: value -> a type's name or inverse name). The columns
+-- that bound each edge's validity are optional.
+CREATE TABLE IF NOT EXISTS entity_edge_declarations (
+    id                SERIAL PRIMARY KEY,
+    table_id          INTEGER NOT NULL,
+    from_column       TEXT NOT NULL,
+    to_column         TEXT NOT NULL,
+    edge_type         TEXT,
+    kind_column       TEXT,
+    kind_map          JSONB,
+    valid_from_column TEXT,
+    valid_to_column   TEXT,
+    declared_by       TEXT,
+    declared_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id         UUID,
+    CONSTRAINT entity_edge_declarations_one_typing CHECK (
+        (edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)
+        OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)
+    )
+);
+
+-- REQ-2281 EXCLUSION, of an edge: a steward excluded the edge from one hub key to another of a
+-- type (in one domain's edge table, or with domain_id NULL in every domain's), with a reason.
+-- Reversible, never hard-deleted; a refresh never recreates what an active exclusion names.
+CREATE TABLE IF NOT EXISTS entity_edge_exclusions (
+    id              SERIAL PRIMARY KEY,
+    edge_type       TEXT NOT NULL REFERENCES entity_edge_types(name),
+    from_key        TEXT NOT NULL,
+    to_key          TEXT NOT NULL,
+    domain_id       TEXT,
+    reason          TEXT NOT NULL,
+    excluded_by     TEXT,
+    excluded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reversed        BOOLEAN NOT NULL DEFAULT FALSE,
+    reversal_reason TEXT,
+    reversed_by     TEXT,
+    reversed_at     TIMESTAMPTZ,
+    tenant_id       UUID
+);
+
 CREATE TABLE IF NOT EXISTS materialized_views (
     id              TEXT PRIMARY KEY,
     source_tables   JSONB NOT NULL,

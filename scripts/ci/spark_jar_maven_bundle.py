@@ -47,19 +47,19 @@ _POM = """<?xml version="1.0" encoding="UTF-8"?>
   <description>Spark data source for Provisa: read governed Provisa tables as DataFrames over Arrow
     Flight SQL, spark.read.format("provisa"). Spark 4 / Scala 2.13; Arrow Flight, gRPC, Netty,
     protobuf and Guava are shaded into the jar, and Spark supplies the rest.</description>
-  <url>https://github.com/kenstott/provisa</url>
+  <url>https://github.com/simpleishard-llc/provisa</url>
   <licenses>
     <license>
       <name>Business Source License 1.1</name>
-      <url>https://github.com/kenstott/provisa/blob/main/LICENSE</url>
+      <url>https://github.com/simpleishard-llc/provisa/blob/main/LICENSE</url>
     </license>
   </licenses>
   <developers>
     <developer><name>SimpleIsHard LLC</name></developer>
   </developers>
   <scm>
-    <url>https://github.com/kenstott/provisa</url>
-    <connection>scm:git:https://github.com/kenstott/provisa.git</connection>
+    <url>https://github.com/simpleishard-llc/provisa</url>
+    <connection>scm:git:https://github.com/simpleishard-llc/provisa.git</connection>
   </scm>
 </project>
 """

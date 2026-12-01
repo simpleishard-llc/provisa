@@ -1,7 +1,7 @@
 # provisa-pg-ext
 
 Pinned, per-platform PostgreSQL extension/FDW binaries for the
-[Provisa](https://github.com/kenstott/provisa) embedded tier, delivered via PyPI.
+[Provisa](https://github.com/simpleishard-llc/provisa) embedded tier, delivered via PyPI.
 
 ## Why this package exists
 

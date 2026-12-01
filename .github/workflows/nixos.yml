@@ -422,7 +422,7 @@ jobs:
 
   # The repository's root flake, as a Nix user meets it. Its outputs evaluate and its checks
   # pass, and a host flake that imports inputs.provisa.nixosModules.provisa builds, against this
-  # checkout in place of github:kenstott/provisa.
+  # checkout in place of github:simpleishard-llc/provisa.
   flake:
     name: root flake (check + module import)
     runs-on: ubuntu-latest

@@ -102,7 +102,7 @@ These survive an upgrade:
 | `--version TAG` | required | Release tag to install, such as `v0.1.0-alpha.511` |
 | `--ssh USER@HOST` | | Install on that host over SSH |
 | `--assets-dir DIR` | | Take the release assets from `DIR` on the installing machine |
-| `--repo OWNER/NAME` | `kenstott/provisa` | Repository the release belongs to |
+| `--repo OWNER/NAME` | `simpleishard-llc/provisa` | Repository the release belongs to |
 | `--prefix DIR` | `/opt/provisa` | Virtualenvs, uv, Python and plugins |
 | `--data-dir DIR` | `/var/lib/provisa` | Provisa state |
 | `--config-dir DIR` | `/etc/provisa` | Config, service environment, Trino config |

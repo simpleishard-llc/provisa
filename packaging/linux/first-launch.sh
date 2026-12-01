@@ -279,7 +279,7 @@ _find_core_asset() {
   mkdir -p "$3"
   info "Downloading $1..." >&2
   curl -fL --retry 3 --retry-delay 5 -o "$3/$1" \
-    "https://github.com/kenstott/provisa/releases/download/${PROVISA_VERSION}/$1" >&2 || return 1
+    "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/$1" >&2 || return 1
   printf '%s\n' "$3/$1"
 }
 
@@ -348,7 +348,7 @@ load_images() {
       if [ -z "$trino_src" ] && [ -n "$PROVISA_VERSION" ]; then
         info "Downloading Trino engine image (${trino})..."
         if curl -fL --retry 3 --retry-delay 5 -o "${PROVISA_HOME}/${trino}" \
-             "https://github.com/kenstott/provisa/releases/download/${PROVISA_VERSION}/${trino}"; then
+             "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/${trino}"; then
           trino_src="${PROVISA_HOME}/${trino}"
         fi
       fi
@@ -437,7 +437,7 @@ load_trino_plugins() {
   if [ -z "$src" ] && [ -n "$PROVISA_VERSION" ]; then
     info "Downloading Trino plugins (${tarball})..."
     if curl -fL --retry 3 --retry-delay 5 -o "${PROVISA_HOME}/${tarball}" \
-         "https://github.com/kenstott/provisa/releases/download/${PROVISA_VERSION}/${tarball}"; then
+         "https://github.com/simpleishard-llc/provisa/releases/download/${PROVISA_VERSION}/${tarball}"; then
       src="${PROVISA_HOME}/${tarball}"
     fi
   fi

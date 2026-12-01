@@ -1,6 +1,6 @@
 # Provisa on a user's own NixOS host (REQ-1900): the root flake's nixosModules.provisa.
 #
-#   inputs.provisa.url = "github:kenstott/provisa";
+#   inputs.provisa.url = "github:simpleishard-llc/provisa";
 #   modules = [ inputs.provisa.nixosModules.provisa { services.provisa.enable = true; } ];
 #
 # It runs the flake's package -- the Linux release in an FHS environment -- as the unprivileged

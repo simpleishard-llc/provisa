@@ -21,6 +21,7 @@ relationships in the column's own domain; a caller without it raises an ordinary
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -125,12 +126,15 @@ async def carry_out_request(info: "StrawberryInfo", payload: dict) -> MutationRe
     return await Mutation().assign_tag(info, input)  # pyright: ignore[reportCallIssue]
 
 
-_REFRESHES: set["asyncio.Task[None]"] = set()
+#: The entity refreshes tag changes started that have not finished. Each runs on a background
+#: worker (``connection_loop.spawn_background``), never as a task of the request's own loop, which
+#: is cancelled when the request ends.
+_REFRESHES: set["concurrent.futures.Future[None]"] = set()
 
 
-def running_refreshes() -> list["asyncio.Task[None]"]:
-    """The entity refreshes tag changes started that have not finished."""
-    return list(_REFRESHES)
+def running_refreshes() -> list["asyncio.Future[None]"]:
+    """The entity refreshes tag changes started that have not finished, awaitable here."""
+    return [asyncio.wrap_future(f) for f in list(_REFRESHES)]
 
 
 async def _refresh(name: str) -> None:
@@ -151,9 +155,11 @@ async def after_change(model: Any) -> bool:
     if not governs(model):
         return False
     from provisa.api.admin import schema_helpers
+    from provisa.core.connection_loop import spawn_background
 
     await schema_helpers._rebuild_schemas()
-    task = asyncio.create_task(_refresh(model.tag_id.split(":", 1)[1]))
-    _REFRESHES.add(task)
-    task.add_done_callback(_REFRESHES.discard)
+    name = model.tag_id.split(":", 1)[1]
+    future = spawn_background(_refresh(name), name=f"entities:tag-change:{name}")
+    _REFRESHES.add(future)
+    future.add_done_callback(_REFRESHES.discard)
     return True

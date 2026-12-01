@@ -18,7 +18,7 @@
 ## 1. 克隆并设置 {: #1-clone-and-set-up }
 
 ```bash
-git clone https://github.com/kenstott/provisa.git
+git clone https://github.com/simpleishard-llc/provisa.git
 cd provisa
 ./setup.sh
 ```

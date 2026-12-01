@@ -69,7 +69,7 @@ def test_the_sites_go_import_page_maps_the_path_to_the_sdk_directory():
     metas = _Metas()
     metas.feed(PAGE.read_text())
     prefix, vcs, repo, subdir = metas.found["go-import"].split()
-    assert (prefix, vcs, repo) == (MODULE, "git", "https://github.com/kenstott/provisa")
+    assert (prefix, vcs, repo) == (MODULE, "git", "https://github.com/simpleishard-llc/provisa")
     assert REPO / subdir == SDK
 
 

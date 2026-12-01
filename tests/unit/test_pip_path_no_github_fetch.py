@@ -71,7 +71,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     (
         "provisa/runtime_deps/pgwire_bundles.py",
         "https://github.com/",
-    ): "pgwire connector bundles (kenstott/calcite engine release, tarball + .sha256), fetched only "
+    ): "pgwire connector bundles (simpleishard-llc/calcite engine release, tarball + .sha256), fetched only "
     "by `python -m provisa.runtime_deps.stage_pgwire_bundles --github-release`; a running Provisa "
     "fetches no bundle (REQ-294), and the default staging step reads them from the machine's Maven "
     "repository (maven_bundles.py). Move: drop --github-release once every bundle is on Maven "

@@ -145,7 +145,7 @@ def test_the_appimage_downloads_the_manifest_and_every_asset_it_lists(tmp_path):
     appdir_parent.mkdir()
     done = _linux(tmp_path, appdir_parent, served)
     assert done.returncode == 0, done.stderr
-    base = f"https://github.com/kenstott/provisa/releases/download/{_TAG}"
+    base = f"https://github.com/simpleishard-llc/provisa/releases/download/{_TAG}"
     provisa = f"provisa-core-image-provisa-local-amd64-{_TAG}.tar.gz"
     assert (tmp_path / "fetched").read_text().splitlines() == [
         f"{base}/provisa-core-images-amd64-{_TAG}.sha256",

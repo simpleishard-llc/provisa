@@ -52,7 +52,7 @@ Every bug fix starts with a failing test that proves the bug exists. The fix is 
    - If any `.ts`/`.tsx` files were touched: `cd provisa-ui && npx tsc -b 2>&1 | head -50` — include raw output, zero errors required
 
 7. **FILE ISSUE** — After the fix is verified, file a GitHub issue following `.claude/skills/bug-reporter/SKILL.md`:
-   - Call `mcp__github__create_issue(owner="kenstott", repo="provisa", labels=["bug"], title=..., body=...)`
+   - Call `mcp__github__create_issue(owner="simpleishard-llc", repo="provisa", labels=["bug"], title=..., body=...)`
    - Body sections: `## Bug`, `## Root Cause` (include affected file + line), `## Fix`, `## Notes` (caveats, related occurrences)
    - Output the returned issue URL
 

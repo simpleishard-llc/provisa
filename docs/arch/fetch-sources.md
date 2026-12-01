@@ -51,7 +51,7 @@ No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`)
 
 | What | From | When | Registry home |
 |---|---|---|---|
-| pgwire connector bundles (file, SharePoint, Splunk and the rest), tarball and `.sha256` | `github.com/kenstott/calcite/releases/download/engine-v0.128.9/` | a source of that type is first used; pre-stageable per connector through its bundle-dir setting | Maven Central, published by the calcite engine release as per-platform classifier artifacts |
+| pgwire connector bundles (file, SharePoint, Splunk and the rest), tarball and `.sha256` | `github.com/simpleishard-llc/calcite/releases/download/engine-v0.128.9/` | a source of that type is first used; pre-stageable per connector through its bundle-dir setting | Maven Central, published by the calcite engine release as per-platform classifier artifacts |
 | Node | `nodejs.org/dist` | first JavaScript code source on Node | npm per-platform Node packages |
 | Bun | GitHub release | first code source on Bun | npm `@oven/bun-<platform>` |
 | Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` |

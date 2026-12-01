@@ -384,7 +384,7 @@ def test_every_connector_is_fetched_from_the_pin():
         spec = rd.bundle_spec_for(source_type)
         assert spec.version == rd.RELEASE_TAG
         assert rd.BundleSpec(connector, spec.version, variant="linux-x86_64").download_url == (
-            f"https://github.com/kenstott/calcite/releases/download/{rd.RELEASE_TAG}/"
+            f"https://github.com/simpleishard-llc/calcite/releases/download/{rd.RELEASE_TAG}/"
             f"pgwire-{connector}-{pinned}-linux-x86_64.tar.gz"
         )
     # An explicit version still wins for any connector.
@@ -397,7 +397,9 @@ def test_bundle_spec_version_pin():
     assert spec.connector == "splunk"
     assert spec.artifact_name == "pgwire-splunk"
     assert rd.RELEASE_TAG in spec.download_url
-    assert spec.download_url.startswith("https://github.com/kenstott/calcite/releases/download/")
+    assert spec.download_url.startswith(
+        "https://github.com/simpleishard-llc/calcite/releases/download/"
+    )
 
 
 def test_bundle_asset_is_platform_stamped():  # REQ-1690

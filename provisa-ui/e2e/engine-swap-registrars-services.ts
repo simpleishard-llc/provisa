@@ -222,7 +222,7 @@ export async function registerPrometheus(page: Page): Promise<Registration> {
  * registration-timing gap this harness's module doc originally guessed
  * (`reprovisionSourceOnEngine`'s createSource replay runs fine and does create the Trino catalog)
  * — a genuine physical-schema-naming mismatch, fixed upstream: `calcite/splunk`'s `SplunkDriver`
- * now honors a `schema` connection property (kenstott/calcite@28db96ca1), and
+ * now honors a `schema` connection property (simpleishard-llc/calcite@28db96ca1), and
  * `TrinoSplunkConnector.details()` (trino_connectors.py) passes the SAME
  * `pgwire_replica.schema_name()` value Trino sees under both engines. sharepoint has the
  * identical shape (tests/integration/test_sharepoint_source_e2e.py:28, fixed `"sharepoint"`
@@ -269,7 +269,7 @@ export async function registerSplunk(page: Page): Promise<Registration> {
 /** sharepoint: a real live tenant (SP_* in .env), not a container — same cloud-warehouse-class
  * pattern as snowflake/databricks/fabric, just no seed/teardown step needed (reads an existing
  * document library, writes nothing). UI flow copied verbatim from source-to-query.spec.ts's own
- * proven sharepoint case (REQ-1747-adjacent). Unlike splunk (kenstott/calcite@28db96ca1/
+ * proven sharepoint case (REQ-1747-adjacent). Unlike splunk (simpleishard-llc/calcite@28db96ca1/
  * @4a042e872, a genuine upstream bug), the underlying trino-sharepoint plugin ALREADY had a fully
  * working `schema` catalog property (verified by reading SharePointConfig.java/
  * SharePointClientModule.java/SharePointListDriver.java before assuming the same fix was needed —

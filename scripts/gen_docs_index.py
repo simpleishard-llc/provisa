@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GH_BASE = "https://github.com/kenstott/provisa/blob/main/"
+GH_BASE = "https://github.com/simpleishard-llc/provisa/blob/main/"
 
 
 def render(src: str) -> str:

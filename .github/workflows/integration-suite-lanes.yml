@@ -656,7 +656,7 @@ jobs:
         run: |
           mkdir -p lib
           curl -fsSL -o lib/calcite-govdata-all.jar \
-            https://github.com/kenstott/calcite/releases/download/engine-v0.131.1/sih-govdata.jar
+            https://github.com/simpleishard-llc/calcite/releases/download/engine-v0.131.1/sih-govdata.jar
           echo "969343ced98ea1e368672165929b545173dbfa77d0b991910caf3bfa62f97279  lib/calcite-govdata-all.jar" \
             | sha256sum -c -
 

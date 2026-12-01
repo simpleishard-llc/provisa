@@ -26,10 +26,11 @@ other placement of the same :class:`~provisa.entities.text.matcher.Detector`, an
 
 from __future__ import annotations
 
-import asyncio
+import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from provisa.api._entity_tables import held
 from provisa.entities.text.matcher import Detected, Mention, TextScanUnavailable
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import REMOTE, Proposal, TextScanSettings
@@ -41,7 +42,10 @@ if TYPE_CHECKING:
     from provisa.entities.text.patterns import PatternList
 
 _BOOKS: dict[tuple[str, str], TextBook] = {}
-_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+#: One scan of an org environment at a time in this process: the scheduler's cycle and a
+#: steward's scan on demand run on different event loops, so the lock is a thread lock
+#: (``_entity_tables.held``).
+_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 
 
 def _bound() -> tuple[str, str]:
@@ -363,7 +367,7 @@ async def scan_cycle() -> str:
 
     state = _state()
     book = text_book()
-    async with _LOCKS.setdefault(_bound(), asyncio.Lock()):
+    async with held(_LOCKS, _bound()):
         targets, settings, ctx = await _prepare(state)
         if ctx is None:
             book.cursor = 0
@@ -389,7 +393,7 @@ async def scan_now(table_id: int | None = None, column_name: str | None = None) 
 
     state = _state()
     book = text_book()
-    async with _LOCKS.setdefault(_bound(), asyncio.Lock()):
+    async with held(_LOCKS, _bound()):
         targets, settings, ctx = await _prepare(state)
         if ctx is None:
             return status_line(book, targets, placement=settings.placement, budget=settings.budget)

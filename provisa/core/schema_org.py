@@ -1200,6 +1200,66 @@ entity_text_edges = Table(
     ),
 )
 
+# REQ-2281 (amended 2026-11-30): the closed list of entity relationship types (schema.sql).
+entity_edge_types = Table(
+    "entity_edge_types",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("from_entity", Text, ForeignKey("entities.name"), nullable=False),
+    Column("to_entity", Text, ForeignKey("entities.name"), nullable=False),
+    Column("inverse_name", Text, nullable=False, unique=True),
+    Column("hierarchical", Boolean, nullable=False, server_default=false()),
+    Column("transitive", Boolean, nullable=False, server_default=false()),
+    Column("description", Text),
+    Column("created_by", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
+)
+
+# REQ-2281 (amended 2026-11-30): a table declared to state edges of one type, or of the types a
+# kind column's values map to (schema.sql).
+entity_edge_declarations = Table(
+    "entity_edge_declarations",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("table_id", Integer, nullable=False),
+    Column("from_column", Text, nullable=False),
+    Column("to_column", Text, nullable=False),
+    Column("edge_type", Text),
+    Column("kind_column", Text),
+    Column("kind_map", JSON),
+    Column("valid_from_column", Text),
+    Column("valid_to_column", Text),
+    Column("declared_by", Text),
+    Column("declared_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "(edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)"
+        " OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)",
+        name="entity_edge_declarations_one_typing",
+    ),
+)
+
+# REQ-2281 EXCLUSION of an edge, reversible, never hard-deleted (schema.sql).
+entity_edge_exclusions = Table(
+    "entity_edge_exclusions",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("edge_type", Text, ForeignKey("entity_edge_types.name"), nullable=False),
+    Column("from_key", Text, nullable=False),
+    Column("to_key", Text, nullable=False),
+    Column("domain_id", Text),
+    Column("reason", Text, nullable=False),
+    Column("excluded_by", Text),
+    Column("excluded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("reversed", Boolean, nullable=False, server_default=false()),
+    Column("reversal_reason", Text),
+    Column("reversed_by", Text),
+    Column("reversed_at", DateTime(timezone=True)),
+    Column("tenant_id", Uuid),
+)
+
 materialized_views = Table(
     "materialized_views",
     metadata,

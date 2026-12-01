@@ -13,7 +13,7 @@
 The pgwire bundles are NOT bundled with Provisa and a running Provisa never fetches one: AIR-GAPPED
 IS LOCAL FIRST. A bundle is located locally (the folder its connector's setting names, else the
 runtime-deps cache root) and was staged there at build or packaging time, by
-``python -m provisa.runtime_deps.stage_pgwire_bundles``, from the PINNED github.com/kenstott/calcite
+``python -m provisa.runtime_deps.stage_pgwire_bundles``, from the PINNED github.com/simpleishard-llc/calcite
 release (``RELEASE_TAG``), so Provisa release cycles stay decoupled from the connector releases.
 
 Resolution FAILS LOUD (project rule): an unknown source type, or a bundle that is not staged,
@@ -48,7 +48,7 @@ RELEASE_TAG = "engine-v0.131.1"
 # rows of every table on the first pg_catalog query (pg_class.reltuples is 0), which held a first
 # Salesforce connection for minutes over its 1,110 sObjects, so every bundle is at RELEASE_TAG.
 CONNECTOR_RELEASE: dict[str, str] = {}
-GITHUB_REPO = "kenstott/calcite"
+GITHUB_REPO = "simpleishard-llc/calcite"
 
 # The release ships one tarball per OS/arch (REQ-1690): ``pgwire-<connector>-<ver>-<variant>.tar.gz``
 # where ``<ver>`` is the tag without its ``engine-v`` prefix. The variant names are the release
