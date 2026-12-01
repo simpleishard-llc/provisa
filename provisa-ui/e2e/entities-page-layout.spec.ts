@@ -27,6 +27,7 @@ type Layout = {
   add: Box;
   intro: Box;
   list: Box;
+  firstRow: Box;
   overflow: number;
 };
 
@@ -35,29 +36,29 @@ async function measure(page: Page, route: string, addTestId: string, listSelecto
   await page.goto(route);
   await expect(page.getByTestId(addTestId), route).toBeVisible({ timeout: 90_000 });
   await expect(page.locator(listSelector).first(), route).toBeVisible();
-  return page.evaluate(
-    ({ addTestId, listSelector }) => {
-      const box = (selector: string) => {
-        const r = document.querySelector(selector)!.getBoundingClientRect();
-        return {
-          left: r.left,
-          right: r.right,
-          top: r.top,
-          bottom: r.bottom,
-          middle: r.top + r.height / 2,
-        };
-      };
+  return page.evaluate((addTestId) => {
+    const box = (selector: string) => {
+      const r = document.querySelector(selector)!.getBoundingClientRect();
       return {
-        title: box(".page-header [data-testid='page-title']"),
-        filter: box(".page-header .search-wrap"),
-        add: box(`[data-testid='${addTestId}']`),
-        intro: box(".page-sticky-head > .page-header + *"),
-        list: box(listSelector),
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+        middle: r.top + r.height / 2,
       };
-    },
-    { addTestId, listSelector },
-  ) as Promise<Layout>;
+    };
+    return {
+      title: box(".page-header [data-testid='page-title']"),
+      filter: box(".page-header .search-wrap"),
+      add: box(`[data-testid='${addTestId}']`),
+      intro: box(".page-header + *"),
+      // The list's pane: its box, not the table's, which is as wide as its columns need.
+      list: box(".split-pane"),
+      // The list's first line: a row on Classification, "No entities yet." on Entities.
+      firstRow: box(".split-pane tbody tr"),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  }, addTestId) as Promise<Layout>;
 }
 
 for (const width of [1280, 1900]) {
@@ -77,7 +78,7 @@ for (const width of [1280, 1900]) {
       "[data-testid='classification-kinds-list']",
     );
     await testInfo.attach(`classification-${width}.png`, {
-      body: await page.screenshot({ fullPage: false }),
+      body: await page.screenshot({ path: testInfo.outputPath(`classification-${width}.png`) }),
       contentType: "image/png",
     });
     const ent = await measure(
@@ -87,13 +88,14 @@ for (const width of [1280, 1900]) {
       "[data-testid='entities-table']",
     );
     await expect(page.getByTestId("entities-empty")).toHaveText("No entities yet.");
-    const empty = await page.getByTestId("entities-empty").boundingBox();
     await testInfo.attach(`entities-${width}.png`, {
-      body: await page.screenshot({ fullPage: false }),
+      body: await page.screenshot({ path: testInfo.outputPath(`entities-${width}.png`) }),
       contentType: "image/png",
     });
+    const measured = JSON.stringify({ classification: cls, entities: ent }, null, 2);
+    console.log(`measurements at ${width}px: ${measured}`);
     await testInfo.attach(`measurements-${width}.json`, {
-      body: JSON.stringify({ classification: cls, entities: ent }, null, 2),
+      body: measured,
       contentType: "application/json",
     });
 
@@ -132,7 +134,9 @@ for (const width of [1280, 1900]) {
     expect(Math.abs(ent.intro.left - cls.intro.left), "intro left gutter").toBeLessThan(1);
     expect(Math.abs(ent.list.left - cls.list.left), "list left gutter").toBeLessThan(1);
     expect(Math.abs(ent.list.right - cls.list.right), "list right gutter").toBeLessThan(1);
-    // The empty state is the list's own line, on the list's gutter.
-    expect(Math.abs(empty!.x - ent.list.left), "empty state on the list's gutter").toBeLessThan(2);
+    // "No entities yet." starts where Classification's first row does.
+    expect(Math.abs(ent.firstRow.left - cls.firstRow.left), "empty state left gutter").toBeLessThan(
+      1,
+    );
   });
 }
