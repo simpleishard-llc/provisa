@@ -278,6 +278,8 @@ Le rapport **Ontology quality** mesure le glossaire à partir du modèle, par do
 
 Chaque ligne renvoie à son terme, et chaque ligne d'espace réservé aux liens Lié à de ce terme, pour examen. Comme tout rapport, il se lit par le pipeline gouverné sous votre rôle, et vous pouvez l'exporter.
 
+La dérive s'affiche sous le rapport et est calculée à partir de l'historique des versions du modèle plutôt que lue depuis une vue, de sorte qu'elle n'est pas exportée avec les lignes du rapport. La période précédente est le dernier mois calendaire complet : la base de comparaison est le dernier commit de la branche de l'environnement au plus tard le premier du mois dernier (UTC), comparé au modèle actuel. Un terme présent à la base de comparaison qui est passé entre ancré, ancré avec son chemin en attente d'approbation, et non ancré apparaît comme perdu ou gagné, et un terme qui n'existait pas alors apparaît comme nouveau. Les termes sont appariés par nom, de sorte qu'un renommage apparaît comme un terme perdu et un terme nouveau. Si la branche n'a aucun commit aussi ancien, la dérive s'affiche comme sans historique, et non comme zéro. Seuls les termes que vous pouvez lire sont listés, et un terme supprimé depuis n'est listé que si votre accès n'a aucune limite de domaine.
+
 ## Concepts {: #concepts }
 
 Un concept n'a ni colonnes ni tables propres. Utilisez-en un pour une idée métier qui couvre plusieurs termes concrets, puis reliez-le aux termes qui contiennent des données. `revenue`, par exemple, pourrait être un concept, avec des arêtes `PART_OF` depuis `order amount`, `adjustment amount` et `refund amount`.
@@ -343,7 +345,7 @@ Ce qui compte, c'est si le métier emploie le mot. Un identifiant de lot ETL a u
 
 ## Travailler avec l'ontologie {: #working-with-the-ontology }
 
-Ouvrez **Ontologie** dans la barre de navigation. Le panneau de gauche liste chaque terme avec son rôle, son statut sauf s'il est approuvé, et sa puce d'ancrage. Les filtres **Statut** et **Ancrage** restreignent la liste selon chacun, la case **Obsolète** affiche ou masque les termes obsolètes, **À examiner** la restreint aux termes ayant des constats, et **Lié à** la restreint aux termes ayant un lien Lié à. Cliquez sur un terme pour ouvrir son panneau.
+Ouvrez **Contexte** dans la barre de navigation, puis **Ontologie**. Le panneau de gauche liste chaque terme avec son rôle, son statut sauf s'il est approuvé, et sa puce d'ancrage. Les filtres **Statut** et **Ancrage** restreignent la liste selon chacun, la case **Obsolète** affiche ou masque les termes obsolètes, **À examiner** la restreint aux termes ayant des constats, et **Lié à** la restreint aux termes ayant un lien Lié à. Cliquez sur un terme pour ouvrir son panneau.
 
 Le panneau montre côte à côte le rôle, le statut et l'ancrage du terme, et pour une propriété sa marque PII avec le nombre de colonnes qu'elle couvre. Un terme ⏚ atténué nomme les brouillons dont l'approbation l'ancrerait. Un terme obsolète ou retiré montre qui a changé son statut et pourquoi. Un terme ayant des constats s'ouvre sur une section **À examiner** : cliquez sur un constat pour voir ce qui a été trouvé et l'action qui le corrige.
 
@@ -357,8 +359,8 @@ Approuver, retirer et lier un terme changent chacun ce qui atteint les données.
 
 **Modifier** ouvre le terme entier dans un seul formulaire. Enregistrer applique toutes les modifications ensemble.
 
-- **Renommez** le terme pour changer sa formulation sans déplacer ses colonnes.
-- **Ajoutez une définition** en la saisissant, ou cliquez sur le bouton de brouillon IA pour générer un point de départ à partir du nom du terme, de ses colonnes et de ses relations. Le brouillon n'est enregistré que lorsque vous enregistrez le formulaire.
+- **Renommez** le terme pour changer sa formulation sans déplacer ses colonnes. Le nom d'un terme doit être unique dans chacun de ses domaines ; créer ou renommer un terme n'est refusé que si un autre terme du même nom appartient déjà à l'un de ses domaines. Deux termes peuvent porter le même nom quand ils appartiennent à des domaines différents.
+- **Ajoutez une définition** en la saisissant, ou cliquez sur le bouton de brouillon IA pour générer un point de départ. L'assistant reçoit la description et le type de chaque colonne liée, le nom et la description de sa table, et quelques valeurs d'exemple lues en votre nom par le chemin gouverné (masques et expurgation appliqués, aucune pour une colonne sensible). Il reçoit aussi les définitions des termes liés qui en ont une. Le brouillon définit le concept métier, et non la colonne, et il n'est enregistré que lorsque vous enregistrez le formulaire. Lorsque la table d'une colonne liée ne peut pas être lue pour les exemples (sa source est injoignable, ou votre rôle ne peut pas la lire), l'assistant rédige sans les exemples de cette table et nomme les tables qui n'en ont fourni aucun.
 - **Revendiquez des colonnes** pour déplacer des colonnes d'autres termes vers celui-ci, ou choisissez **Déplacer vers un terme** à côté de l'une de ses propres colonnes. Chaque colonne appartient à un terme. Les colonnes de clé suivent leur classe et ne peuvent pas être déplacées.
 - **Ancrez des tables** sur une classe, ou retirez-les.
 - **Marquez les PII** sur une propriété.
@@ -367,9 +369,39 @@ Approuver, retirer et lier un terme changent chacun ce qui atteint les données.
 
 À côté de Modifier, le panneau propose les actions de statut que le terme permet : **Approuver** un brouillon défini, **Marquer obsolète** un terme approuvé, **Retirer** tout terme en service, et **Restaurer** un terme obsolète ou retiré.
 
-Depuis le menu ✨, **Définitions** remplit chaque définition vide en une passe et n'écrase jamais le texte d'une personne. **Relations** ajoute des arêtes typées sur toute la liste des termes ; les propositions qui nomment des termes inconnus, deux fois le même terme ou un type non reconnu sont écartées. Chaque Lié à qu'il ajoute est listé pour examen, comme le décrit [Comment l'assistant de relations choisit](#how-the-relationship-assistant-chooses).
+Depuis le menu ✨, **Définitions** remplit chaque définition vide en une passe et n'écrase jamais le texte d'une personne. **Relations** ajoute des arêtes typées sur toute la liste des termes ; les propositions qui nomment des termes inconnus, deux fois le même terme ou un type non reconnu sont écartées. Chaque Lié à qu'il ajoute est listé pour examen, comme le décrit [Comment l'assistant de relations choisit](#how-the-relationship-assistant-chooses). Les deux assistants travaillent dans les domaines actuellement sélectionnés dans le filtre de domaine : ce qu'ils lisent, proposent et écrivent est limité à ces domaines.
 
-Le bandeau **Brouillon** sur un terme vous dit s'il lui faut encore une définition (donnez un alias à la colonne ou ajoutez-en une) ou seulement votre approbation. Un bandeau distinct indique quand un terme n'atteint aucune donnée : reliez-le à un terme qui a des données.
+Le bandeau **Brouillon** sur un terme vous dit s'il lui faut encore une définition (donnez un alias à la colonne ou ajoutez-en une) ou seulement votre approbation. Un bandeau distinct indique quand un terme n'atteint aucune donnée. Reliez-le à un terme qui a des données.
+
+### Trouver des termes dans des documents et des tables {: #finding-terms-in-documents-and-tables }
+
+**Find terms**, dans le menu ✨, propose de nouveaux termes à partir d'une source dans laquelle votre organisation écrit déjà ses définitions. Chaque proposition arrive dans une file d'examen sous forme de brouillon, avec les passages dont elle provient. Rien ne rejoint l'ontologie tant que vous ne l'avez pas acceptée. Vous avez besoin du droit de curer le glossaire.
+
+Choisissez d'où viennent les termes, puis les domaines dans lesquels vous travaillez. Les nouveaux termes sont placés dans ces domaines.
+
+| Source | Ce qui est lu | Modèle d'IA |
+| --- | --- | --- |
+| **Un document**, de la bibliothèque de référence | Un document déjà dans la bibliothèque | Oui |
+| **Un document**, comme nouveau fichier | PDF, Word (`.docx`), Markdown, HTML, texte brut ou XML eCFR. Il rejoint la bibliothèque de référence comme proposé | Oui |
+| **Un document**, comme URL | Une page ou un fichier servi en `http` ou `https`, récupéré une fois. Il rejoint la bibliothèque de référence comme proposé | Oui |
+| **Une table**, Termes et définitions | Une ligne par terme : une colonne de terme et une colonne de définition | Non |
+| **Une table**, Texte à lire | Un passage par ligne : une colonne d'ID et une colonne de texte | Oui |
+
+**Documents.** Le modèle d'IA lit les passages du document pour y trouver les concepts qu'il définit et utilise, comme des concepts métier, des rôles, des politiques et des réglementations. Il ne propose jamais une personne ou une entreprise nommée. Les variantes d'un même concept deviennent des synonymes d'un seul candidat. La définition d'un candidat porte le badge **Defined in the document** quand un passage la définit explicitement, ou **Synthesized** quand elle est tirée de plusieurs passages. Une réglementation publiée sur eCFR peut être lue directement depuis son API XML, citée par section et par chaque terme défini :
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Une table de termes et de définitions.** Utilisez-la pour un dictionnaire de données, un glossaire métier tenu sous forme de lignes, ou toute table enregistrée qui associe déjà un terme à sa définition. Choisissez son domaine, la table, la colonne de terme et la colonne de définition. Aucun modèle n'est sollicité : il n'est donc pas nécessaire d'en définir un, et rien n'est décompté du budget d'IA de votre rôle. Chaque ligne est proposée comme un terme dont la définition porte le badge **Defined in the table**. Les lignes qui nomment le même terme deviennent un seul candidat : la définition de la première ligne est sa définition, et les autres sont conservées comme passages de soutien. L'analyse se termine dès que vous la lancez.
+
+**Une table de texte.** Utilisez-la pour une documentation tenue sous forme de lignes, comme un texte de politique ou des articles de base de connaissances. Choisissez le domaine, la table, une colonne d'ID et une colonne de texte. Le modèle lit chaque ligne comme un passage, et chaque proposition cite les lignes dont elle provient par leur ID. Laissez de côté le texte transactionnel, comme les tickets de support. Il définit rarement un terme.
+
+Dans les deux cas, une table est lue comme votre rôle d'action la lit : ses règles de lignes et ses masques s'appliquent, et aucun texte que vous ne pouvez pas lire n'atteint le modèle. L'analyse d'une table n'ajoute rien à la bibliothèque de référence. Si une limite de lignes écourte la lecture, l'analyse est refusée et nomme la limite, car l'analyse d'une partie d'une table omettrait des lignes sans le dire.
+
+**Le modèle et son budget.** Une analyse qui lit du texte utilise le modèle d'IA que votre organisation a choisi pour **Find terms** sous **Admin → AI Models**. Tant qu'aucun n'est choisi, l'analyse est refusée et le message indique où le définir. Une analyse de texte est décomptée du budget d'IA de votre rôle, et une table dont les lignes ne tiendraient pas dans le budget est refusée avant le début de l'analyse. Une analyse en cours affiche son modèle et sa progression, et **Cancel scan** l'arrête.
+
+**Examen.** La file d'examen de chaque analyse liste chaque candidat comme un nouveau terme, un doublon d'un terme existant, ou un autre nom pour un terme existant. **Accept** ajoute un nouveau terme, **Merge** fond un candidat dans le terme auquel il correspond, et **Reject** l'écarte. **Accept selected** en décide plusieurs à la fois, comme chacun le propose. **Propose relationships** exécute ensuite l'assistant de relations sur l'ontologie, y compris les termes que vous venez d'accepter. **Scan again** relit le document ou la table. Les décisions antérieures restent valables, et la nouvelle analyse n'affiche que ce que l'ontologie ne contient pas encore et ce qui correspond à ses termes.
 
 ## Interroger l'ontologie {: #querying-the-ontology }
 
