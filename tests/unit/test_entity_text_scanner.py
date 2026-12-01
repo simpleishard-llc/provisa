@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pytest
 
+from provisa.entities.build import LINK_COLUMNS
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.found import aggregate
 from provisa.entities.text.matcher import Mention
@@ -275,8 +276,21 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
         [(note, [Mention(_WIDGET, "Widget Pro", 1.0), Mention(_EMAIL, "customer email", 0.9)])],
         now="2026-12-01 00:00:00",
     )
-    assert [r[:8] for r in rows] == [
-        ("text:entity:product", "k-widget", "t1.body", "t1", "body", note.text, "widget pro", 1.0),
+    assert [r[:12] for r in rows] == [
+        (
+            "text:entity:product",
+            "k-widget",
+            "t1.body",
+            "t1",
+            "body",
+            note.text,
+            "widget pro",
+            "mention",
+            None,
+            None,
+            1.0,
+            "mention",
+        ),
         (
             SCHEMA_MENTION,
             "7.customer_email",
@@ -285,9 +299,14 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
             "body",
             note.text,
             "customer email",
+            "mention",
+            None,
+            None,
             0.9,
+            "mention",
         ),
     ]
+    assert all(len(r) == len(LINK_COLUMNS) for r in rows)
     statements = store_statements('"s"."l"', target, rows)
     assert statements[1] == (
         "DELETE FROM \"s\".\"l\" WHERE source_ref = 't1.body' AND entity LIKE 'text:%'"

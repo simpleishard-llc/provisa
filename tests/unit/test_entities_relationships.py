@@ -4,24 +4,34 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""REQ-2281: each source table's relationship to its entity's hub, through its domain's link table
-as a junction, generated and marked so, with the score as an edge property -- and none where a
-registered relationship already joins the same tables on the same columns."""
+"""REQ-2281: each source table's one relationship to its entity's hub, through its domain's link
+table as a junction and its most decisive grounded column, generated and marked so, with the score
+as an edge property -- and none where a registered relationship already joins the table to the hub
+on one of its grounded columns."""
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
-from provisa.entities.build import LINK_COLUMNS, SourceColumn
-from provisa.entities.plans import TaggedColumn
+from provisa.entities.build import LINK_COLUMNS, Grounding
+from provisa.entities.plans import GroundedColumn
 from provisa.entities.relationships import generated_relationships
 
-CRM = TaggedColumn(7, "pg", "public", SourceColumn("crm", "customers", '"customers"', "email"))
-BILLING = TaggedColumn(
-    9, "pg", "public", SourceColumn("billing", "accounts", '"accounts"', "email")
+CRM = GroundedColumn(
+    7, "pg", "public", Grounding("crm", "customers", '"customers"', "email", "identifier", "email")
+)
+BILLING = GroundedColumn(
+    9,
+    "pg",
+    "public",
+    Grounding("billing", "accounts", '"accounts"', "email", "identifier", "email"),
 )
 HUB = -100
 LINKS = {"crm": -201, "billing": -202}
+
+
+def _gleif(column: str, role: str) -> GroundedColumn:
+    return GroundedColumn(11, "pg", "ref", Grounding("crm", "gleif", '"gleif"', column, role, None))
 
 
 def _gen(registered=()):
@@ -34,7 +44,7 @@ def _gen(registered=()):
     )
 
 
-def test_each_tagged_column_generates_one_relationship_through_its_domains_links():
+def test_each_grounded_column_generates_one_relationship_through_its_domains_links():
     rels = {r.source_table_id: r for r in _gen()}
     assert set(rels) == {7, 9}
     crm = rels[7]
@@ -79,7 +89,7 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
         target_table_name="party", via_table_name="entity_links", naming_rules=[]
     )
     assert row["generated"] is True
-    assert row["id"] == "entity:party:customers.email"
+    assert row["id"] == "entity:party:customers"
     assert (row["source_table_id"], row["target_table_id"], row["via_table_id"]) == (
         7,
         HUB,
@@ -94,10 +104,70 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
     assert row["via_table_name"] == "entity_links"
 
 
-def test_an_untagged_column_generates_nothing():
+def test_no_grounded_column_generates_nothing():
     assert (
         generated_relationships(
             "party", [], hub_table_id=HUB, link_table_id=LINKS.__getitem__, registered=[]
         )
         == []
     )
+
+
+def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
+    # lei as identifier and legal_name as name: one row resolves to one hub row whichever column
+    # resolved it, so the table relates to the entity once, through its identifier.
+    rels = generated_relationships(
+        "lei",
+        [_gleif("legal_name", "name"), _gleif("lei", "identifier"), _gleif("id", "surrogate")],
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
+        registered=[],
+    )
+    assert [(r.id, r.source_column, r.via_type_value) for r in rels] == [
+        ("entity:lei:gleif", "lei", "gleif.lei")
+    ]
+
+
+def test_a_name_joins_before_a_surrogate():
+    rels = generated_relationships(
+        "lei",
+        [_gleif("id", "surrogate"), _gleif("legal_name", "name")],
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
+        registered=[],
+    )
+    assert [r.source_column for r in rels] == ["legal_name"]
+
+
+def test_a_registered_relationship_on_any_grounded_column_suppresses_the_tables_one():
+    registered = {
+        "id": "r1",
+        "source_table_id": 11,
+        "source_column": "legal_name",
+        "target_table_id": HUB,
+        "target_column": "hub_key",
+    }
+    assert (
+        generated_relationships(
+            "lei",
+            [_gleif("lei", "identifier"), _gleif("legal_name", "name")],
+            hub_table_id=HUB,
+            link_table_id=LINKS.__getitem__,
+            registered=[registered],
+        )
+        == []
+    )
+
+
+def test_the_generated_relationships_of_one_table_take_one_graphql_field():
+    rows = [
+        r.as_row(target_table_name="lei", via_table_name="entity_links", naming_rules=[])
+        for r in generated_relationships(
+            "lei",
+            [_gleif("lei", "identifier"), _gleif("legal_name", "name")],
+            hub_table_id=HUB,
+            link_table_id=LINKS.__getitem__,
+            registered=[],
+        )
+    ]
+    assert len({(r["source_table_id"], r["graphql_field"]) for r in rows}) == len(rows) == 1

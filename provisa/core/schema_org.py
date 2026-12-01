@@ -1075,22 +1075,59 @@ entities = Table(
     metadata,
     Column("name", Text, primary_key=True),
     Column("term_id", Integer, ForeignKey("glossary_terms.id"), nullable=False, unique=True),
-    Column("normalization", JSON, nullable=False, server_default="[]"),
+    Column("normalization", JSON, nullable=False, server_default="{}"),
     Column("disclosure", Text, nullable=False, server_default="count"),
-    Column("survivorship", Text, nullable=False, server_default="preferred_source"),
+    Column("survivorship", Text, nullable=False, server_default="most_complete"),
     Column("fuzzy_threshold", Float),
+    # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
+    Column("canonical", JSON, nullable=False, server_default="[]"),
+    Column("closed", Boolean, nullable=False, server_default=false()),
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
-        "survivorship IN ('preferred_source', 'most_complete', 'most_recent')",
+        "survivorship IN ('most_complete', 'most_recent')",
         name="entities_survivorship_check",
     ),
     CheckConstraint(
         "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
         name="entities_fuzzy_threshold_check",
+    ),
+)
+
+# REQ-2281 (amended 2026-12-01): the role of a column grounding of a term that feeds an entity
+# (schema.sql).
+entity_groundings = Table(
+    "entity_groundings",
+    metadata,
+    Column(
+        "table_id",
+        Integer,
+        ForeignKey("registered_tables.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("column_name", Text, primary_key=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column("role", Text, nullable=False),
+    Column("key_space", Text),
+    Column("survivorship", Text),
+    Column("confirmed_by", Text),
+    Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "role IN ('name', 'identifier', 'surrogate', 'attribute')",
+        name="entity_groundings_role_check",
+    ),
+    CheckConstraint(
+        "survivorship IN ('most_complete', 'most_recent')",
+        name="entity_groundings_survivorship_check",
+    ),
+    CheckConstraint("(role = 'name') = (key_space IS NULL)", name="entity_groundings_key_space"),
+    CheckConstraint(
+        "(role = 'attribute') = (survivorship IS NOT NULL)",
+        name="entity_groundings_attribute_rule",
     ),
 )
 
@@ -1217,18 +1254,23 @@ entity_edge_types = Table(
     CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
 )
 
-# REQ-2281 (amended 2026-11-30): a table declared to state edges of one type, or of the types a
-# kind column's values map to (schema.sql).
+# REQ-2281 (amended 2026-12-01): a registered relationship declared to state edges of one type,
+# or of the types a kind column's values map to (schema.sql).
 entity_edge_declarations = Table(
     "entity_edge_declarations",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("table_id", Integer, nullable=False),
-    Column("from_column", Text, nullable=False),
-    Column("to_column", Text, nullable=False),
+    Column(
+        "relationship_id",
+        Text,
+        ForeignKey("relationships.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("edge_type", Text),
     Column("kind_column", Text),
-    Column("kind_map", JSON),
+    # none_as_null: a declaration of one type (no kind map) is SQL NULL, which the typing check
+    # requires, never the JSON value null.
+    Column("kind_map", JSON(none_as_null=True)),
     Column("valid_from_column", Text),
     Column("valid_to_column", Text),
     Column("declared_by", Text),

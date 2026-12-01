@@ -9,10 +9,12 @@
 # permission from the copyright holder.
 
 """REQ-2281 (amended 2026-11-30): entities form a graph -- a closed list of relationship types,
-declarations that a table states edges (of one type, or by a kind column's values), each source
-domain's edge table refreshed incrementally on the serving engine, a hierarchical type refusing a
-cycle by name, exclusions applied to edges, the edge table governed by its inputs, and the
-relationships between hubs generated through each domain's edge table."""
+declarations that a registered relationship states edges (of one type, or by a kind column's
+values; amended 2026-12-01), each end resolving through its grounding role (a surrogate foreign
+key through the row it locates), each source domain's edge table refreshed incrementally on the
+serving engine, a hierarchical type refusing a cycle by name, exclusions applied to edges, the
+edge table governed by its inputs, and the relationships between hubs generated through each
+domain's edge table."""
 
 # Requirements: REQ-2281
 
@@ -24,28 +26,37 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.entities.build import Exclusion, hub_key_sql
+from provisa.entities.build import Exclusion, Grounding, hub_key_sql
 from provisa.entities.graph import (
     ROW_SEPARATOR,
     EdgeCycle,
+    EdgeEnd,
     EdgeExclusion,
     EdgeSource,
     EdgeType,
     check_type,
-    edge_select,
+    edge_observation_select,
     find_cycle,
     typings,
 )
 from provisa.entities.governance import EdgeInput, edge_inputs, with_link_masks, with_link_rules
 from provisa.entities.model import Entity, EntityRefused
-from provisa.entities.plans import DeclaredEdges, EdgePlan
-from provisa.entities.runner import ScanBook, refresh_edges
-from provisa.entities.served import EDGE_TABLE, edge_build_rows, edge_table, edge_table_id
+from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
+from provisa.entities.runner import ScanBook, refresh_edges, refresh_plan
+from provisa.entities.served import (
+    EDGE_TABLE,
+    edge_build_rows,
+    edge_table,
+    edge_table_id,
+    hub_table,
+)
 from provisa.security.masking import MaskingRule, MaskType
 
 PARENT = EdgeType("parent_of", "lei", "lei", "child_of", hierarchical=True, transitive=True)
 EMPLOYS = EdgeType("employs", "company", "person", "employed_by")
-LEI = Entity(name="lei", rules=("trim", "lowercase"))
+SUBSIDIARY = EdgeType("subsidiary_of", "company", "company", "parent_company_of")
+LEI = Entity(name="lei")
+COMPANY = Entity(name="company")
 ENTITIES = {"lei": LEI}
 
 
@@ -147,140 +158,7 @@ def test_a_declaration_the_list_does_not_type_is_refused_by_name(declaration, co
     assert caught.value.code == code
 
 
-# -- the edge build, on DuckDB -------------------------------------------------------------------
-
-
-@pytest.fixture
-def con():
-    c = duckdb.connect()
-    c.execute("CREATE SCHEMA src")
-    c.execute("CREATE TABLE src.level2 (child VARCHAR, parent VARCHAR, kind VARCHAR)")
-    c.execute(
-        "INSERT INTO src.level2 VALUES "
-        "('A1 ', 'b2', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
-        "('B2', 'C3', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
-        "('A1', 'C3', 'IS_ULTIMATELY_CONSOLIDATED_BY'), "
-        "('A1', 'Z9', 'IS_INTERNATIONAL_BRANCH_OF')"
-    )
-    yield c
-    c.close()
-
-
-def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
-    return EdgeSource(
-        id=decl_id,
-        domain_id=domain,
-        table_name="level2",
-        table_ref='"src"."level2"',
-        from_column="child",
-        to_column="parent",
-        kind_column="kind",
-        typings=tuple(
-            typings(
-                edge_type=None,
-                kind_column="kind",
-                kind_map={
-                    "IS_DIRECTLY_CONSOLIDATED_BY": "child_of",
-                    "IS_ULTIMATELY_CONSOLIDATED_BY": "child_of",
-                },
-                types=[PARENT],
-            )
-        ),
-    )
-
-
-def _duck(sql: str) -> str:
-    from provisa.transpiler.transpile import transpile
-
-    return transpile(sql, "duckdb", generated=False)
-
-
-def _key(con, value: str) -> str:
-    return con.execute(f"SELECT {_duck(hub_key_sql('lei', repr(value)))}").fetchone()[0]
-
-
-def _edges(con, select: str) -> set[tuple[str, str, str]]:
-    rows = con.execute(f"SELECT from_key, type, to_key FROM ({_duck(select)}) e").fetchall()
-    return set(rows)
-
-
-def test_a_mapped_kind_states_its_edge_between_the_hub_keys_of_the_normalized_values(con):
-    select = edge_select([_gleif()], ENTITIES, "gleif")
-    assert select is not None
-    k = {v: _key(con, v) for v in ("a1", "b2", "c3")}
-    # "child IS_DIRECTLY_CONSOLIDATED_BY parent" is mapped to child_of: parent parent_of child.
-    assert _edges(con, select) == {
-        (k["b2"], "parent_of", k["a1"]),
-        (k["c3"], "parent_of", k["b2"]),
-        (k["c3"], "parent_of", k["a1"]),
-    }
-
-
-def test_an_edge_carries_its_origin_source_and_row(con):
-    select = edge_select([_gleif()], ENTITIES, "gleif")
-    assert select is not None
-    rows = con.execute(
-        f"SELECT score, origin, source_domain, source_table, source_ref, source_row "
-        f"FROM ({_duck(select)}) e WHERE source_row LIKE 'B2%'"
-    ).fetchall()
-    assert rows == [
-        (
-            1.0,
-            "declared",
-            "gleif",
-            "level2",
-            "level2#4",
-            ROW_SEPARATOR.join(["B2", "C3", "IS_DIRECTLY_CONSOLIDATED_BY"]),
-        )
-    ]
-
-
-def test_a_domain_that_declares_nothing_has_no_edges():
-    assert edge_select([_gleif()], ENTITIES, "crm") is None
-
-
-def test_an_excluded_edge_is_never_written(con):
-    a1, b2 = _key(con, "a1"), _key(con, "b2")
-    select = edge_select(
-        [_gleif()],
-        ENTITIES,
-        "gleif",
-        exclusions=[EdgeExclusion("parent_of", b2, a1, "gleif")],
-    )
-    assert select is not None
-    assert (b2, "parent_of", a1) not in _edges(con, select)
-    other_domain = edge_select(
-        [_gleif()], ENTITIES, "gleif", exclusions=[EdgeExclusion("parent_of", b2, a1, "crm")]
-    )
-    assert other_domain is not None
-    assert (b2, "parent_of", a1) in _edges(con, other_domain)
-
-
-def test_every_edge_of_an_excluded_hub_entity_is_withheld(con):
-    c3 = _key(con, "c3")
-    select = edge_select([_gleif()], ENTITIES, "gleif", hub_exclusions=[Exclusion(hub_key=c3)])
-    assert select is not None
-    assert all(c3 not in (f, t) for f, _, t in _edges(con, select))
-
-
-def test_a_negative_alias_never_matches_an_edge_end(con):
-    entities = {"lei": Entity(name="lei", rules=("trim", "lowercase"), negative_aliases={"b2"})}
-    select = edge_select([_gleif()], entities, "gleif")
-    assert select is not None
-    b2 = _key(con, "b2")
-    assert all(b2 not in (f, t) for f, _, t in _edges(con, select))
-
-
-# -- cycles --------------------------------------------------------------------------------------
-
-
-def test_find_cycle_names_the_keys_a_cycle_walks():
-    assert find_cycle([("a", "b"), ("b", "c")]) is None
-    assert find_cycle([("a", "b"), ("b", "c"), ("c", "a")]) == ["a", "b", "c", "a"]
-    assert find_cycle([("x", "x")]) == ["x", "x"]
-
-
-# -- the refresh, incremental, on the engine store -----------------------------------------------
+# -- the edge build, on DuckDB, through the refresh -----------------------------------------------
 
 
 class _Result:
@@ -324,25 +202,112 @@ class Signals:
         return self.by_domain.get(domain_id)
 
 
+def _duck(sql: str) -> str:
+    from provisa.transpiler.transpile import transpile
+
+    return transpile(sql, "duckdb", generated=False)
+
+
+@pytest.fixture
+def con():
+    c = duckdb.connect()
+    c.execute("CREATE SCHEMA src")
+    c.execute("CREATE TABLE src.level1 (lei VARCHAR, legal_name VARCHAR)")
+    c.execute(
+        "INSERT INTO src.level1 VALUES ('A1', 'Alpha Ltd'), ('B2', 'Beta Holdings'), "
+        "('C3', 'Gamma Group'), ('Z9', 'Zeta Branch')"
+    )
+    c.execute("CREATE TABLE src.level2 (child VARCHAR, parent VARCHAR, kind VARCHAR)")
+    c.execute(
+        "INSERT INTO src.level2 VALUES "
+        "('A1 ', 'b2', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
+        "('B2', 'C3', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
+        "('A1', 'C3', 'IS_ULTIMATELY_CONSOLIDATED_BY'), "
+        "('A1', 'Z9', 'IS_INTERNATIONAL_BRANCH_OF')"
+    )
+    yield c
+    c.close()
+
+
+def _grounded(table: str, column: str, role: str, key_space: str | None, domain="gleif"):
+    return GroundedColumn(
+        3, "pg", "src", Grounding(domain, table, f'"src"."{table}"', column, role, key_space)
+    )
+
+
+#: Level 1's LEIs and names, and level 2's child LEI (the row end of its edges).
+LEI_SOURCES = [
+    _grounded("level1", "lei", "identifier", "lei"),
+    _grounded("level1", "legal_name", "name", None),
+    _grounded("level2", "child", "identifier", "lei"),
+]
+
+
+def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
+    """Level 2's parent column, a foreign key to level 1's LEI, declared to state child_of by
+    its kind column's values."""
+    return EdgeSource(
+        id=decl_id,
+        domain_id=domain,
+        table_name="level2",
+        table_ref='"src"."level2"',
+        fk_column="parent",
+        end=EdgeEnd("level1", "lei", "identifier", "lei"),
+        kind_column="kind",
+        row_columns=("child",),
+        typings=tuple(
+            typings(
+                edge_type=None,
+                kind_column="kind",
+                kind_map={
+                    "IS_DIRECTLY_CONSOLIDATED_BY": "child_of",
+                    "IS_ULTIMATELY_CONSOLIDATED_BY": "child_of",
+                },
+                types=[PARENT],
+            )
+        ),
+    )
+
+
 def _store(con):
     from provisa.entities.runner import EngineStore
 
     return EngineStore(FakeRuntime(con), catalog=None, reason="test")
 
 
-def _plan(sources, exclusions=()) -> EdgePlan:
-    return EdgePlan(
-        declared=[DeclaredEdges(3, "pg", "src", s) for s in sources],
-        types=[PARENT],
-        entities=ENTITIES,
-        exclusions=list(exclusions),
-        hub_exclusions=[],
+def _build(store, entity=LEI, sources=LEI_SOURCES, exclusions=()):
+    asyncio.run(
+        refresh_plan(
+            EntityPlan(5, entity, list(sources), list(exclusions)),
+            store,
+            book=ScanBook(),
+            now="2026-11-30 11:00:00",
+            signals=Signals(),
+        )
     )
 
 
-def _refresh(plan, store, book, signals):
+def _plan(sources, exclusions=(), hub_exclusions=(), entities=None) -> EdgePlan:
+    entities = entities or ENTITIES
+    return EdgePlan(
+        declared=[DeclaredEdges(3, "pg", "src", s) for s in sources],
+        types=[PARENT, SUBSIDIARY],
+        entities=entities,
+        feeding={name: {"gleif"} for name in entities},
+        exclusions=list(exclusions),
+        hub_exclusions=list(hub_exclusions),
+    )
+
+
+def _refresh(plan, store, book=None, signals=None):
     return asyncio.run(
-        refresh_edges(plan, store, book=book, now="2026-11-30 12:00:00", signals=signals)
+        refresh_edges(
+            plan,
+            store,
+            book=book or ScanBook(),
+            now="2026-11-30 12:00:00",
+            signals=signals or Signals(),
+        )
     )
 
 
@@ -354,49 +319,184 @@ def _table_edges(con, store, domain="gleif"):
     )
 
 
-def test_a_refresh_builds_the_domains_edge_table(con):
-    store, book = _store(con), ScanBook()
-    result = _refresh(_plan([_gleif()]), store, book, Signals())
+def _key(con, lei: str) -> str:
+    return con.execute(_duck(f"SELECT {hub_key_sql('lei', repr('i|lei|' + lei))}")).fetchone()[0]
+
+
+@pytest.fixture
+def built(con):
+    store = _store(con)
+    _build(store)
+    return store
+
+
+def test_a_mapped_kind_states_its_edge_between_the_hub_rows_its_ends_resolve_to(con, built):
+    _refresh(_plan([_gleif()]), built)
+    k = {v: _key(con, v) for v in ("A1", "B2", "C3")}
+    # "child IS_DIRECTLY_CONSOLIDATED_BY parent" is mapped to child_of: parent parent_of child.
+    # Each row's child resolves through level 2's identifier grounding, its parent through the
+    # referenced column's (level 1's LEI), normalized as an LEI ('b2' is B2).
+    assert _table_edges(con, built) == {
+        (k["B2"], "parent_of", k["A1"]),
+        (k["C3"], "parent_of", k["B2"]),
+        (k["C3"], "parent_of", k["A1"]),
+    }
+
+
+def test_an_edge_carries_its_origin_source_and_row(con, built):
+    _refresh(_plan([_gleif()]), built)
+    rows = con.execute(
+        "SELECT score, origin, source_domain, source_table, source_ref, source_row "
+        f"FROM {built.ref(edge_table('gleif'))} WHERE source_row LIKE 'C3%'"
+    ).fetchall()
+    assert sorted(rows) == [
+        (
+            1.0,
+            "declared",
+            "gleif",
+            "level2",
+            "level2#4",
+            ROW_SEPARATOR.join(["C3", "IS_DIRECTLY_CONSOLIDATED_BY"]),
+        ),
+        (
+            1.0,
+            "declared",
+            "gleif",
+            "level2",
+            "level2#4",
+            ROW_SEPARATOR.join(["C3", "IS_ULTIMATELY_CONSOLIDATED_BY"]),
+        ),
+    ]
+
+
+def test_a_domain_that_declares_nothing_has_no_edge_observations():
+    assert edge_observation_select([_gleif()], ENTITIES, "crm") is None
+
+
+def test_an_excluded_edge_is_never_written(con, built):
+    a1, b2 = _key(con, "A1"), _key(con, "B2")
+    _refresh(_plan([_gleif()], [EdgeExclusion("parent_of", b2, a1, "gleif")]), built)
+    assert (b2, "parent_of", a1) not in _table_edges(con, built)
+    _refresh(_plan([_gleif()], [EdgeExclusion("parent_of", b2, a1, "crm")]), built)
+    assert (b2, "parent_of", a1) in _table_edges(con, built)
+
+
+def test_every_edge_of_an_excluded_hub_entity_is_withheld(con, built):
+    c3 = _key(con, "C3")
+    _refresh(_plan([_gleif()], hub_exclusions=[Exclusion(hub_key=c3)]), built)
+    assert all(c3 not in (f, t) for f, _, t in _table_edges(con, built))
+
+
+def test_a_negative_alias_never_matches_an_edge_end(con):
+    store = _store(con)
+    entity = Entity(name="lei", negative_aliases=frozenset({"b2"}))
+    _build(store, entity)
+    _refresh(_plan([_gleif()], entities={"lei": entity}), store)
+    b2 = _key(con, "B2")
+    assert all(b2 not in (f, t) for f, _, t in _table_edges(con, store))
+
+
+def test_a_surrogate_foreign_key_resolves_through_the_row_it_locates(con):
+    # REQ-2281 (amended 2026-12-01): customers.sub references customers.id, a surrogate of any
+    # type: the end is the hub row of the customer row it locates, and sub needs no grounding.
+    con.execute("CREATE TABLE src.customers (id INTEGER, name VARCHAR, sub INTEGER)")
+    con.execute("INSERT INTO src.customers VALUES (1, 'Alphabet Inc.', NULL), (2, 'Google LLC', 1)")
+    store = _store(con)
+    customers = [
+        _grounded("customers", "id", "surrogate", "customers.id", domain="crm"),
+        _grounded("customers", "name", "name", None, domain="crm"),
+    ]
+    _build(store, COMPANY, customers)
+    source = EdgeSource(
+        id=7,
+        domain_id="crm",
+        table_name="customers",
+        table_ref='"src"."customers"',
+        fk_column="sub",
+        end=EdgeEnd("customers", "id", "surrogate", "customers.id"),
+        row_columns=("id", "name"),
+        typings=tuple(
+            typings(edge_type="subsidiary_of", kind_column=None, kind_map=None, types=[SUBSIDIARY])
+        ),
+    )
+    plan = EdgePlan(
+        declared=[DeclaredEdges(9, "pg", "src", source)],
+        types=[SUBSIDIARY],
+        entities={"company": COMPANY},
+        feeding={"company": {"crm"}},
+        exclusions=[],
+        hub_exclusions=[],
+    )
+    _refresh(plan, store)
+    hub = dict(
+        con.execute(
+            f"SELECT display_name, hub_key FROM {store.ref(hub_table('company', 5))}"
+        ).fetchall()
+    )
+    rows = con.execute(
+        f"SELECT from_key, type, to_key, score FROM {store.ref(edge_table('crm'))}"
+    ).fetchall()
+    assert rows == [(hub["Google LLC"], "subsidiary_of", hub["Alphabet Inc."], 1.0)]
+
+
+# -- cycles --------------------------------------------------------------------------------------
+
+
+def test_find_cycle_names_the_keys_a_cycle_walks():
+    assert find_cycle([("a", "b"), ("b", "c")]) is None
+    assert find_cycle([("a", "b"), ("b", "c"), ("c", "a")]) == ["a", "b", "c", "a"]
+    assert find_cycle([("x", "x")]) == ["x", "x"]
+
+
+# -- the refresh, incremental, on the engine store -----------------------------------------------
+
+
+def test_a_refresh_builds_the_domains_edge_table(con, built):
+    book = ScanBook()
+    result = _refresh(_plan([_gleif()]), built, book)
     assert result.newly_built is True
-    assert len(_table_edges(con, store)) == 3
+    assert len(_table_edges(con, built)) == 3
     assert book.edges.state == "built" and book.edges.domains == ("gleif",)
 
 
-def test_a_domain_is_rebuilt_only_when_its_signal_moved(con):
-    store, book, signals = _store(con), ScanBook(), Signals()
+def test_a_domains_observations_are_rebuilt_only_when_its_signal_moved(con, built):
+    book, signals = ScanBook(), Signals()
     signals.by_domain["gleif"] = "snap-1"
-    _refresh(_plan([_gleif()]), store, book, signals)
+    _refresh(_plan([_gleif()]), built, book, signals)
+    con.execute("INSERT INTO src.level1 VALUES ('D4', 'Delta')")
     con.execute("INSERT INTO src.level2 VALUES ('D4', 'C3', 'IS_DIRECTLY_CONSOLIDATED_BY')")
-    _refresh(_plan([_gleif()]), store, book, signals)
+    _build(built)
+    _refresh(_plan([_gleif()]), built, book, signals)
     assert book.edges.domains == ()
-    assert len(_table_edges(con, store)) == 3
+    assert len(_table_edges(con, built)) == 3
     signals.by_domain["gleif"] = "snap-2"
-    _refresh(_plan([_gleif()]), store, book, signals)
+    _refresh(_plan([_gleif()]), built, book, signals)
     assert book.edges.domains == ("gleif",)
-    assert len(_table_edges(con, store)) == 4
+    assert len(_table_edges(con, built)) == 4
 
 
-def test_an_exclusion_rebuilds_the_domain_though_its_signal_did_not_move(con):
-    store, book, signals = _store(con), ScanBook(), Signals()
+def test_an_exclusion_applies_though_no_signal_moved(con, built):
+    book, signals = ScanBook(), Signals()
     signals.by_domain["gleif"] = "snap-1"
-    _refresh(_plan([_gleif()]), store, book, signals)
-    b2, a1 = _key(con, "b2"), _key(con, "a1")
-    _refresh(_plan([_gleif()], [EdgeExclusion("parent_of", b2, a1)]), store, book, signals)
-    assert (b2, "parent_of", a1) not in _table_edges(con, store)
+    _refresh(_plan([_gleif()]), built, book, signals)
+    b2, a1 = _key(con, "B2"), _key(con, "A1")
+    _refresh(_plan([_gleif()], [EdgeExclusion("parent_of", b2, a1)]), built, book, signals)
+    assert (b2, "parent_of", a1) not in _table_edges(con, built)
 
 
-def test_a_withdrawn_last_declaration_removes_the_domains_declared_edges(con):
-    store, book = _store(con), ScanBook()
-    _refresh(_plan([_gleif()]), store, book, Signals())
-    _refresh(_plan([]), store, book, Signals())
-    assert _table_edges(con, store) == set()
+def test_a_withdrawn_last_declaration_removes_the_domains_declared_edges(con, built):
+    book = ScanBook()
+    _refresh(_plan([_gleif()]), built, book)
+    _refresh(_plan([]), built, book)
+    assert _table_edges(con, built) == set()
 
 
 def test_a_hierarchical_type_refuses_a_cycle_by_name(con):
     con.execute("INSERT INTO src.level2 VALUES ('C3', 'A1', 'IS_DIRECTLY_CONSOLIDATED_BY')")
     store, book = _store(con), ScanBook()
+    _build(store)
     with pytest.raises(EdgeCycle) as caught:
-        _refresh(_plan([_gleif()]), store, book, Signals())
+        _refresh(_plan([_gleif()]), store, book)
     assert caught.value.code == "entity.edge_cycle"
     assert "'parent_of'" in str(caught.value)
     assert book.edges.state == "failed" and "parent_of" in (book.edges.error or "")
@@ -412,8 +512,7 @@ _DECL = {
     "table_id": 21,
     "domain_id": "gleif",
     "table_name": "level2",
-    "from_column": "child",
-    "to_column": "parent",
+    "source_column": "parent",
     "kind_column": "kind",
 }
 _INPUT = edge_inputs([_DECL], ["gleif"])[0]
@@ -435,7 +534,7 @@ def _tables(readers: list[str], hidden: str | None = None) -> list[dict]:
 
 def test_an_edge_input_names_its_declaration_and_columns():
     assert _INPUT == EdgeInput(
-        edge_table_id("gleif"), 21, "gleif", "level2", "level2#4", ("child", "parent", "kind")
+        edge_table_id("gleif"), 21, "gleif", "level2", "level2#4", ("parent", "kind")
     )
 
 
@@ -455,7 +554,7 @@ def test_a_row_rule_on_the_input_table_is_a_semi_join_on_the_source_row():
     out = with_link_rules(resolved, _tables(["r"]), [_INPUT], ["r"])
     sql = _rule_sql(out, "r")
     assert sql is not None and "source_row IN (SELECT" in sql and "parent <> 'C3'" in sql
-    assert '"child"' in sql and '"parent"' in sql and '"kind"' in sql
+    assert '"parent"' in sql and '"kind"' in sql
 
 
 def test_a_mask_on_an_input_column_hides_the_source_row_whole():
@@ -513,3 +612,15 @@ def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
         built=lambda t: t.table_name == EDGE_TABLE,
     )
     assert len(tables) == 1 and rels == []
+
+
+def test_a_declaration_of_one_type_stores_no_kind_map_as_sql_null():
+    # The typing check requires kind_map IS NULL for a declaration of one type: an absent kind
+    # map is bound as SQL NULL, never the JSON value null (which violates the check).
+    from sqlalchemy.dialects import postgresql
+
+    from provisa.core.schema_org import entity_edge_declarations
+
+    dialect = postgresql.psycopg.dialect()
+    bind = entity_edge_declarations.c.kind_map.type.dialect_impl(dialect).bind_processor(dialect)
+    assert (None if bind is None else bind(None)) is None

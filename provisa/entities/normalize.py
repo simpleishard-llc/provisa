@@ -33,8 +33,10 @@ from collections.abc import Callable, Iterable
 FORMATTING_RULES: frozenset[str] = frozenset(
     {"trim", "collapse_whitespace", "strip_punctuation", "digits_only"}
 )
-#: Meaning rules: the entity's alone.
-MEANING_RULES: frozenset[str] = frozenset({"e164", "lowercase"})
+#: Meaning rules: the entity's alone. ``fold_name`` is what a name means for comparison
+#: (REQ-2281, amended 2026-12-01): case, punctuation and whitespace folded and a trailing legal
+#: suffix such as Inc or LLC dropped.
+MEANING_RULES: frozenset[str] = frozenset({"e164", "lowercase", "uppercase", "fold_name"})
 RULES: frozenset[str] = FORMATTING_RULES | MEANING_RULES
 
 # One order for every declaration: formatting first, then meaning.
@@ -45,6 +47,33 @@ _ORDER: tuple[str, ...] = (
     "digits_only",
     "e164",
     "lowercase",
+    "uppercase",
+    "fold_name",
+)
+
+#: Rules that cannot hold together: each states the case its values compare in.
+_EXCLUSIVE: tuple[frozenset[str], ...] = (frozenset({"lowercase", "uppercase"}),)
+
+#: The legal suffixes a name drops for comparison (REQ-2281, amended 2026-12-01: "legal suffixes
+#: such as Inc and LLC").
+LEGAL_SUFFIXES: tuple[str, ...] = (
+    "inc",
+    "incorporated",
+    "llc",
+    "ltd",
+    "limited",
+    "corp",
+    "corporation",
+    "co",
+    "company",
+    "plc",
+    "gmbh",
+    "ag",
+    "sa",
+    "nv",
+    "bv",
+    "lp",
+    "llp",
 )
 
 
@@ -58,6 +87,13 @@ def _e164(x: str) -> str:
     )
 
 
+def _fold_name(x: str) -> str:
+    folded = f"regexp_replace(lower({x}), '[^a-z0-9 ]', '', 'g')"
+    spaced = f"trim(regexp_replace({folded}, '\\s+', ' ', 'g'))"
+    suffixes = "|".join(LEGAL_SUFFIXES)
+    return f"trim(regexp_replace({spaced}, ' ({suffixes})$', '', 'g'))"
+
+
 _SQL: dict[str, Callable[[str], str]] = {
     "trim": lambda x: f"trim({x})",
     "collapse_whitespace": lambda x: f"regexp_replace({x}, '\\s+', ' ', 'g')",
@@ -65,6 +101,20 @@ _SQL: dict[str, Callable[[str], str]] = {
     "digits_only": lambda x: f"regexp_replace({x}, '[^0-9]', '', 'g')",
     "e164": _e164,
     "lowercase": lambda x: f"lower({x})",
+    "uppercase": lambda x: f"upper({x})",
+    "fold_name": _fold_name,
+}
+
+#: REQ-2281 (amended 2026-12-01): "names folding case, whitespace, punctuation and legal
+#: suffixes such as Inc and LLC for comparison" -- the name role's rules, stated by the
+#: requirement, which an entity's own name rules replace.
+NAME_RULES: tuple[str, ...] = ("trim", "fold_name")
+#: REQ-2281 (amended 2026-12-01): "an LEI uppercased, an email lowercased" -- the identifier kinds
+#: whose rules the requirement states, which an entity's own rules for the kind replace. Every
+#: other kind's rules are the entity's to declare.
+IDENTIFIER_KIND_RULES: dict[str, tuple[str, ...]] = {
+    "lei": ("strip_punctuation", "uppercase"),
+    "email_address": ("trim", "lowercase"),
 }
 
 
@@ -88,7 +138,15 @@ def validate_rules(rules: Iterable[str]) -> tuple[str, ...]:
                 "entity.unknown_rule",
                 rule,
             )
-    return tuple(r for r in _ORDER if r in set(listed))
+    chosen = set(listed)
+    for exclusive in _EXCLUSIVE:
+        if exclusive <= chosen:
+            raise UnknownRule(
+                f"Rules {', '.join(sorted(exclusive))} cannot hold together",
+                "entity.conflicting_rules",
+                sorted(exclusive)[0],
+            )
+    return tuple(r for r in _ORDER if r in chosen)
 
 
 def effective_rules(entity_rules: Iterable[str], column_rules: Iterable[str]) -> tuple[str, ...]:

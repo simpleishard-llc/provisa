@@ -10,47 +10,58 @@
 
 """REQ-2281: what an entity is, and the names every part of the feature shares.
 
-An entity is a glossary term the Entities domain has made a shared key: records across sources
-that carry the same normalized value of a column tagged ``entity:<name>`` are the same thing. Its
-hub (one row per resolved instance, a stable key) is a governed table of the Entities domain; each
-source domain's link table maps that domain's values to hub keys with a score.
+An entity is a glossary term the Entities domain has made a shared key. Its value sources are its
+term's groundings and those of every term that is a kind of it, each with a role (amended
+2026-12-01): a name (text, equal normalized names resolve to one hub row at a lower score than an
+identifier, fuzzy matches are scored candidates), an identifier (a text code of a kind such as an
+LEI or an email, matched exactly across sources), a surrogate (a key of any type, never an entity
+value, which locates a row in its key space so that the row's name or identifier gives the hub
+row), or an attribute (carried for survivorship). Its hub (one row per resolved instance, a stable
+key) is a governed table of the Entities domain; each source domain's link table maps that
+domain's rows to hub keys with a score.
 """
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
+from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
-    "ENTITY_TAG",
+    "MATCHED_ROLES",
+    "NAME_SCORE",
+    "ROLES",
     "SURVIVORSHIP",
     "Entity",
     "EntityRefused",
-    "entity_tag_id",
 ]
-
-#: The system tag that declares a column a source of an entity (``entity:<name>``).
-ENTITY_TAG = "entity"
 
 #: REQ-2281 GOVERNANCE: how references in domains a reader cannot read are shown: as a count with
 #: no names or values, or not at all.
 DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 
-#: REQ-2281: how the hub's canonical value is chosen among the values that resolve to one key: the
-#: value from a record of the entity (a table whose tagged column is unique) first, the most
-#: complete (longest) value, or the most recent: the value whose rows were dated last, where a
-#: source declares the column that dates its rows (amended 2026-11-30); a value from a source that
-#: declares none ranks after every dated one.
-SURVIVORSHIP: frozenset[str] = frozenset({"preferred_source", "most_complete", "most_recent"})
+#: REQ-2281 (amended 2026-12-01): how a hub row's display name is chosen where no canonical source
+#: links to it, and an attribute's value: the most complete (longest) value, or the most recent --
+#: the value whose rows were dated last, where a source declares the column that dates its rows; a
+#: value from a source that declares none ranks after every dated one.
+SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
+#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
+ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
+#: The roles whose values are the entity's own (human-readable text): a term becomes an entity
+#: only with a grounding in one of them.
+MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
-def entity_tag_id(name: str) -> str:
-    return f"{ENTITY_TAG}:{name}"
+#: REQ-2281 (amended 2026-12-01): "equal normalized names resolve to the same hub row with a lower
+#: score than an identifier match". A link that reaches its hub row only through an exact name
+#: match scores this; one reached through an identifier or a surrogate scores 1.
+NAME_SCORE = 0.9
 
 
 class EntityRefused(ValueError):
@@ -64,16 +75,50 @@ class EntityRefused(ValueError):
 
 @dataclass(frozen=True)
 class Entity:
-    """An entity as a build reads it: its name, its rules in canonical order, its aliases
-    (normalized alias -> normalized canonical value), its negative aliases, its disclosure, its
-    survivorship rule and its fuzzy-matching threshold."""
+    """An entity as a build reads it: its name, its normalization rules per role and identifier
+    kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
+    its disclosure, its survivorship rule, its fuzzy-matching threshold, its canonical sources
+    (``<table>.<column>`` in precedence) and whether it is closed."""
 
     name: str
-    rules: tuple[str, ...] = ()
+    #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
+    #: (normalize.NAME_RULES), and an entity may declare its own.
+    name_rules: tuple[str, ...] = NAME_RULES
+    #: The rules the entity declares per identifier kind.
+    identifier_rules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     negative_aliases: frozenset[str] = frozenset()
     disclosure: str = "count"
-    survivorship: str = "preferred_source"
-    #: REQ-2281 MATCHING: the similarity at or above which a value is also written as a scored
-    #: candidate of another hub entity; None: no fuzzy matching. A candidate never merges.
+    survivorship: str = "most_complete"
+    #: REQ-2281 MATCHING: the similarity at or above which a name is also written as a scored
+    #: candidate of another hub row; None: no fuzzy matching. A candidate never merges.
     fuzzy_threshold: float | None = None
+    canonical: tuple[str, ...] = ()
+    closed: bool = False
+
+    def identifier_kind_rules(self, kind: str) -> tuple[str, ...] | None:
+        """The rules identifiers of ``kind`` are normalized by: the entity's, else the ones the
+        requirement states for the kind; None when neither names the kind."""
+        if kind in self.identifier_rules:
+            return tuple(self.identifier_rules[kind])
+        return IDENTIFIER_KIND_RULES.get(kind)
+
+    def rules_for(self, role: str, key_space: str | None) -> tuple[str, ...]:
+        """The rules a value of ``role`` (in ``key_space``) is normalized by. Surrogates and
+        attributes are compared as their text alone: a surrogate is only ever equal to itself,
+        and an attribute is not compared. An identifier kind without rules is refused by name."""
+        if role == "name":
+            return self.name_rules
+        if role == "identifier":
+            assert key_space is not None
+            rules = self.identifier_kind_rules(key_space)
+            if rules is None:
+                raise EntityRefused(
+                    f"Entity {self.name!r} declares no normalization rules for identifiers of "
+                    f"kind {key_space!r}",
+                    "entity.identifier_kind_without_rules",
+                    entity=self.name,
+                    kind=key_space,
+                )
+            return rules
+        return ()

@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "Textscan",
+    "command": "Festlegen, wie die vom statistischen Modell in Texten gefundenen Entitätstypen behandelt werden",
+    "title": "Textscan",
+    "loading": "Textscan-Einstellung wird geladen...",
+    "intro": "Mit natural_language getaggte Spalten werden nach Entitäten, Glossarbegriffen sowie Tabellen- und Spaltennamen durchsucht. Jeder Typ, den das statistische Modell erkennt, kann einer Entität zugeordnet werden: ignorieren, nur mit vorhandenen Werten dieser Entität verknüpfen, neue Werte zur Prüfung anbieten oder sie hinzufügen. Ein Typ ohne Entität wird ignoriert. Datumsangaben, Beträge und Zahlen werden nie verwendet.",
+    "typesTitle": "Entitätstypen",
+    "runTitle": "Ausführungsort",
+    "noEntity": "Keine Entität",
+    "handlingLabel": "Behandlung",
+    "handling": {
+      "ignore": "Ignorieren",
+      "link_only": "Nur verknüpfen",
+      "review": "Prüfen",
+      "add": "Hinzufügen"
+    },
+    "type": {
+      "PERSON": "Person",
+      "NORP": "Nationalität oder Gruppe",
+      "ORG": "Organisation",
+      "GPE": "Land, Stadt oder Bundesland",
+      "LOC": "Ort",
+      "FAC": "Gebäude oder Einrichtung",
+      "PRODUCT": "Produkt",
+      "EVENT": "Ereignis",
+      "WORK_OF_ART": "Kunstwerk",
+      "LAW": "Gesetz",
+      "LANGUAGE": "Sprache"
+    },
+    "placementLabel": "Platzierung",
+    "placementHelp": "Wo das statistische Modell läuft.",
+    "placement": {
+      "server": "Provisa-Server",
+      "remote": "Gekoppelter Remote-Worker"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Pro Zyklus neu gescannte Texte.",
+    "saved": "Textscan-Einstellung gespeichert",
+    "scanNow": "Jetzt scannen"
+  }
+}

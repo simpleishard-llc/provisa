@@ -102,8 +102,10 @@ async def _hub_rows(state: Any, name: str, term_id: int) -> tuple[tuple[str, str
     hub = hub_table(name, term_id)
     if not await writer.exists(hub):
         return ()
+    # A hub row's normalized name and display name (REQ-2281, amended 2026-12-01); a row with no
+    # name grounding linked to it has none and is no pattern.
     rows = await writer.read(
-        "SELECT hub_key, canonical_value, display_value "
+        "SELECT hub_key, norm_name, display_name "
         f"FROM {writer.ref(hub)} WHERE retired = FALSE AND excluded = FALSE"
     )
     return tuple((str(k), str(c), str(d)) for k, c, d in rows if c is not None)
@@ -275,7 +277,8 @@ class EngineTextSource:
             excluded: dict[str, frozenset[str]] = {}
             for name in sorted({p.entity for p in proposals}):
                 built = await store.entity_for_build(conn, name)
-                rules[name] = built.rules
+                # A found value is a name (REQ-2281, amended 2026-12-01: rules per role).
+                rules[name] = built.name_rules
                 negatives[name] = built.negative_aliases
                 excluded[name] = frozenset(
                     e["hub_key"]

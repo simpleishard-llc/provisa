@@ -177,7 +177,7 @@ async def load_targets(conn: "Connection") -> list[ScanTarget]:
 
 
 def link_input_rows(scan_targets: Iterable[ScanTarget]) -> list[dict]:
-    """The targets as ``store.declared_columns``-shaped rows, so each domain with a target has a
+    """The targets as ``groundings.entity_sources``-shaped rows, so each domain with a target has a
     link table and each target is one of its inputs (``entities.governance.link_inputs``): a text
     link is governed by the text it was found in. ``entity`` names no entity."""
     from provisa.entities.text.mentions import TEXT_PREFIX
@@ -195,3 +195,21 @@ def link_input_rows(scan_targets: Iterable[ScanTarget]) -> list[dict]:
         }
         for t in scan_targets
     ]
+
+
+async def column_type(conn: "Connection", table_id: int, column_name: str) -> str | None:
+    """The recorded type of a registered column (None when none is recorded): a
+    ``natural_language`` column must hold text."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import table_columns
+
+    row = (
+        await conn.execute_core(
+            select(table_columns.c.data_type).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    return None if row is None else row.data_type

@@ -8,27 +8,47 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 HUB AND LINKS: the statements that build and refresh an entity's hub and its source
-domains' link tables on the serving engine.
+"""REQ-2281 HUB AND LINKS: the statements that build and refresh an entity's hub, its values and
+its source domains' link tables, written once in PostgreSQL form and transpiled to the serving
+engine's dialect, so they are the same on every engine.
 
-One plan, written once in PostgreSQL form and transpiled to the serving engine's dialect, so the
-hub and links are the same on every engine. Each statement is an ordinary CREATE, DELETE, INSERT
-or UPDATE the materialized-view store already runs.
+SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
+that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is one
+distinct combination of a table's grounded columns, keyed by those values hashed (``row_key``).
 
-LINKS. Each source domain has one link table, holding the links of every entity its columns feed:
-one row per distinct raw value of a tagged column, with the hub key it resolves to and a score
-(an exact match of normalized values scores 1). A domain's rows for an entity are rebuilt whole
-from its sources when a change signal says they changed (``domains``); its rows for other
-entities are left alone. A value an active exclusion names, a value a negative alias names, and
-every value of an excluded hub entity is never written, so no refresh recreates them.
+OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
+per grounded value of each source row, with its role, key space and normalized value. A domain's
+observations of an entity are rebuilt from its sources when a change signal says they changed;
+they read the sources only, so the serving engine runs them wherever the store is. REQ-2282: each
+approved value the statistical model found in scanned text is one more name observation, of no
+domain (:func:`found_observations`).
 
-HUB. One table per entity, one row per resolved instance. The key is the entity's name and the
-normalized value hashed (md5): nothing the engine mints, so it is the same on every refresh and
-every engine. The hub is refreshed in place from the link tables: a key present is kept or added
-(first seen when added, last seen now), a key absent is retired and never deleted, and a whole
-excluded hub entity keeps its row, marked. Survivorship picks the display value among the raw
-values of a key: a record of the entity (a table whose tagged column is unique, detected from the
-data) first, else the most complete; or the most complete first.
+RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
+identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
+surrogate in its key space. Two rows sharing a node are one hub row, and the hub rows are the
+connected components, found by label propagation (:class:`Resolution`): each row takes the least
+node it reaches until no label moves. A component reached only through surrogates is no hub row:
+a surrogate only locates a row, whose name or identifier gives the hub row. A hub key is the
+entity and the component's least name or identifier node hashed, nothing the engine mints, so it
+is the same on every refresh and every engine while that value stands. A closed entity's hub rows
+are the components of its canonical sources' rows alone; every other row links to the hub row it
+shares a node with, or is listed as unmatched with its best candidate and score.
+
+LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
+a score and how it matched: ``exact`` (score 1: an identifier, a surrogate shared with another
+row, or a row alone in its hub row), ``name`` (:data:`~provisa.entities.model.NAME_SCORE`: reached
+through an equal normalized name), ``fuzzy`` (a scored candidate of another hub row, which never
+merges) or ``unmatched``. A link an active exclusion names, and every link of an excluded hub row,
+is never written, so no refresh recreates them.
+
+HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
+present is kept or added (first seen when added, last seen now), a key absent is retired and never
+deleted. Its display name is the name from the highest-ranked canonical source linked to it, else
+the one the entity's survivorship rule picks, and the hub row shows which (``display_reason``).
+Each entity's values table holds, per hub row, its normalized names, one identifier per kind
+(``reference`` where it is the top canonical source's), each attribute's survivor by its own rule
+after the canonical sources, and the broader entities' hub rows a narrower entity's rows resolve
+to. A surrogate is never one of them.
 """
 
 # Requirements: REQ-2281
@@ -38,28 +58,37 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from provisa.entities.model import Entity
+from provisa.entities.model import NAME_SCORE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 
 
 @dataclass(frozen=True)
-class SourceColumn:
-    """A column tagged ``entity:<name>``: its domain, its registered table name (what links
-    record), the SQL reference that reads the table on the serving engine, its column, the
-    formatting rules it adds, and the column that dates its table's rows when the table declares
-    one (its watermark column, REQ-260): what most-recent survivorship ranks by."""
+class Grounding:
+    """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
+    role: its domain, its registered table name (what links record), the SQL reference that reads
+    the table on the serving engine, its column, its role, its key space (an identifier's kind, a
+    surrogate's ``<table>.<column>``, an attribute's name; None for a name), the formatting rules
+    the column adds, the column that dates its table's rows when the table declares one (its
+    watermark column, REQ-260), and an attribute's own survivorship rule."""
 
     domain_id: str
     table_name: str
     table_ref: str
     column_name: str
+    role: str
+    key_space: str | None = None
     column_rules: tuple[str, ...] = ()
     dating_column: str | None = None
+    survivorship: str | None = None
+
+    @property
+    def source_ref(self) -> str:
+        return f"{self.table_name}.{self.column_name}"
 
 
 @dataclass(frozen=True)
 class Exclusion:
-    """An active exclusion: of one link (all four fields set) or of a whole hub entity."""
+    """An active exclusion: of one link (all four fields set) or of a whole hub row."""
 
     hub_key: str
     domain_id: str | None = None
@@ -74,13 +103,29 @@ class Exclusion:
 
 @dataclass(frozen=True)
 class BuildTargets:
-    """Where the hub, the link tables and the hub's staging table live, as SQL references."""
+    """Where the hub, the values table, the observation and link tables and the stage tables live,
+    as SQL references."""
 
     hub_ref: Callable[[str], str]
     link_ref: Callable[[str], str]
     stage_ref: Callable[[str], str]
+    obs_ref: Callable[[str], str]
+    values_ref: Callable[[str], str]
 
 
+OBS_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("row_key", "TEXT"),
+    ("source_ref", "TEXT"),
+    ("source_table", "TEXT"),
+    ("source_column", "TEXT"),
+    ("role", "TEXT"),
+    ("key_space", "TEXT"),
+    ("raw_value", "TEXT"),
+    ("norm_value", "TEXT"),
+    # When the row was dated last, where its table dates its rows; else NULL.
+    ("seen_at", "TIMESTAMP"),
+)
 LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
     ("hub_key", "TEXT"),
@@ -90,20 +135,40 @@ LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("source_column", "TEXT"),
     ("raw_value", "TEXT"),
     ("norm_value", "TEXT"),
+    ("role", "TEXT"),
+    ("key_space", "TEXT"),
+    ("row_key", "TEXT"),
     ("score", "DOUBLE PRECISION"),
-    ("preferred", "BOOLEAN"),
-    # When the value's rows were dated last, where its table dates its rows; else NULL.
+    ("match", "TEXT"),
     ("seen_at", "TIMESTAMP"),
 )
 HUB_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
-    ("canonical_value", "TEXT"),
-    ("display_value", "TEXT"),
+    ("display_name", "TEXT"),
+    # The "<table>.<column>" the display name was taken from, and why: "canonical", or
+    # "survivorship:<rule>" where no canonical source links to the hub row, or "no_name".
+    ("display_source", "TEXT"),
+    ("display_reason", "TEXT"),
+    ("norm_name", "TEXT"),
     ("first_seen", "TIMESTAMP"),
     ("last_seen", "TIMESTAMP"),
     ("retired", "BOOLEAN"),
     ("excluded", "BOOLEAN"),
 )
+VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("hub_key", "TEXT"),
+    # name, identifier, attribute, or broader (a broader entity's hub row, key_space its name).
+    ("role", "TEXT"),
+    ("key_space", "TEXT"),
+    ("value", "TEXT"),
+    ("source_ref", "TEXT"),
+    ("reference", "BOOLEAN"),
+    ("reason", "TEXT"),
+)
+
+#: The most label-propagation rounds a resolution runs: a component whose labels still move after
+#: this many is refused by the entity's name, never left half-resolved.
+MAX_ROUNDS = 200
 
 
 def _lit(value: str) -> str:
@@ -122,253 +187,13 @@ def _key(entity_name: str, value_sql: str) -> str:
     return f"md5({_lit(entity_name + '|')} || {value_sql})"
 
 
-def hub_key_sql(entity_name: str, value_sql: str, *, dialect: str = "postgres") -> str:
-    """The hub key of normalized value ``value_sql`` of entity ``entity_name``."""
-    return _transpile(_key(entity_name, value_sql), dialect)
-
-
-def _alias_case(entity: Entity, n: str) -> str:
-    if not entity.aliases:
-        return n
-    whens = " ".join(
-        f"WHEN {_lit(alias)} THEN {_lit(canonical)}"
-        for alias, canonical in sorted(entity.aliases.items())
-    )
-    return f"CASE {n} {whens} ELSE {n} END"
-
-
-def _link_exclusion(source: SourceColumn, exclusions: list[Exclusion]) -> str:
-    """The rows of ``source`` the exclusions withhold, as a predicate, or '' for none."""
-    parts: list[str] = []
-    whole = [e.hub_key for e in exclusions if e.whole_entity]
-    if whole:
-        parts.append(f"hub_key IN ({_in_list(whole)})")
-    for e in exclusions:
-        if e.whole_entity or (e.domain_id, e.table_name, e.column_name) != (
-            source.domain_id,
-            source.table_name,
-            source.column_name,
-        ):
-            continue
-        assert e.raw_value is not None
-        parts.append(f"(raw_value = {_lit(e.raw_value)} AND hub_key = {_lit(e.hub_key)})")
-    return " OR ".join(parts)
-
-
-def _distinct_values(source: SourceColumn) -> str:
-    """Each distinct value of ``source``'s column as text, with when its rows were dated last."""
-    column = _ident(source.column_name)
-    raw = f"CAST({column} AS TEXT)"
-    if source.dating_column is None:
-        return (
-            f"SELECT DISTINCT {raw} AS raw, CAST(NULL AS TIMESTAMP) AS seen_at "
-            f"FROM {source.table_ref}"
-        )
-    return (
-        f"SELECT {raw} AS raw, CAST(MAX({_ident(source.dating_column)}) AS TIMESTAMP) AS seen_at "
-        f"FROM {source.table_ref} GROUP BY {raw}"
-    )
-
-
-def _source_links(entity: Entity, source: SourceColumn, exclusions: list[Exclusion]) -> str:
-    column = _ident(source.column_name)
-    rules = effective_rules(entity.rules, source.column_rules)
-    negatives = (
-        f" AND n NOT IN ({_in_list(entity.negative_aliases)})" if entity.negative_aliases else ""
-    )
-    link = (
-        f"SELECT {_lit(entity.name)} AS entity, {_key(entity.name, 'k')} AS hub_key, "
-        f"{_lit(source.table_name + '.' + source.column_name)} AS source_ref, "
-        f"{_lit(source.table_name)} AS source_table, {_lit(source.column_name)} AS source_column, "
-        "raw AS raw_value, k AS norm_value, CAST(1.0 AS DOUBLE PRECISION) AS score, "
-        "u.preferred AS preferred, seen_at "
-        f"FROM (SELECT raw, seen_at, {_alias_case(entity, 'n')} AS k "
-        f"FROM (SELECT raw, seen_at, {normalize_sql('raw', rules)} AS n "
-        f"FROM ({_distinct_values(source)}) d0) d1 "
-        f"WHERE n IS NOT NULL{negatives}) v "
-        f"CROSS JOIN (SELECT COUNT(DISTINCT {column}) = COUNT({column}) AS preferred "
-        f"FROM {source.table_ref}) u"
-    )
-    withheld = _link_exclusion(source, exclusions)
-    if not withheld:
-        return link
-    return f"SELECT * FROM ({link}) l WHERE NOT ({withheld})"
-
-
 def _create(ref: str, columns: tuple[tuple[str, str], ...]) -> str:
     cols = ", ".join(f"{name} {kind}" for name, kind in columns)
     return f"CREATE TABLE IF NOT EXISTS {ref} ({cols})"
 
 
-def link_select(
-    entity: Entity, sources: list[SourceColumn], exclusions: list[Exclusion], domain_id: str
-) -> str | None:
-    """The SELECT computing domain ``domain_id``'s links of ``entity`` from its sources, in the
-    link table's columns; None when the domain has no source of the entity. It reads the sources
-    only, so the serving engine runs it wherever the link table is written."""
-    mine = [s for s in sources if s.domain_id == domain_id]
-    if not mine:
-        return None
-    cols = ", ".join(name for name, _ in LINK_COLUMNS)
-    union = " UNION ALL ".join(_source_links(entity, s, exclusions) for s in mine)
-    return f"SELECT {cols} FROM ({union}) x"
-
-
-def link_store_statements(entity: Entity, ref: str, fresh: str | None) -> list[str]:
-    """Replace ``entity``'s rows of link table ``ref`` with the rows ``fresh`` selects (None: none,
-    as when the domain's last tag of the entity is taken off). Its rows of other entities stay."""
-    out = [
-        _create(ref, LINK_COLUMNS),
-        f"DELETE FROM {ref} WHERE entity = {_lit(entity.name)}",
-    ]
-    if fresh is not None:
-        cols = ", ".join(name for name, _ in LINK_COLUMNS)
-        out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({fresh}) f")
-    return out
-
-
-def link_statements(
-    entity: Entity,
-    sources: list[SourceColumn],
-    exclusions: list[Exclusion],
-    targets: BuildTargets,
-    domain_id: str,
-) -> list[str]:
-    """Rebuild domain ``domain_id``'s links of ``entity`` from its sources (none: its links of the
-    entity are removed, as when its last tag is taken off)."""
-    return link_store_statements(
-        entity,
-        targets.link_ref(domain_id),
-        link_select(entity, sources, exclusions, domain_id),
-    )
-
-
-def _ranking(entity: Entity) -> str:
-    if entity.survivorship == "most_recent":
-        return (
-            "seen_at DESC NULLS LAST, CASE WHEN preferred THEN 0 ELSE 1 END, "
-            "length(raw_value) DESC, raw_value"
-        )
-    if entity.survivorship == "most_complete":
-        return "length(raw_value) DESC, CASE WHEN preferred THEN 0 ELSE 1 END, raw_value"
-    return "CASE WHEN preferred THEN 0 ELSE 1 END, length(raw_value) DESC, raw_value"
-
-
-def hub_statements(
-    entity: Entity,
-    link_domains: list[str],
-    exclusions: list[Exclusion],
-    targets: BuildTargets,
-    *,
-    now: str,
-    found: "Iterable[tuple[str, str]]" = (),
-) -> list[str]:
-    """Refresh ``entity``'s hub in place from the link tables of ``link_domains`` and the
-    ``found`` values (REQ-2282: approved values the statistical model found, each normalized and
-    as displayed, never a negative alias)."""
-    hub = targets.hub_ref(entity.name)
-    stage = targets.stage_ref(entity.name)
-    ts = f"CAST({_lit(now)} AS TIMESTAMP)"
-    out = [_create(hub, HUB_COLUMNS), f"DROP TABLE IF EXISTS {stage}"]
-    selects = [
-        f"SELECT hub_key, norm_value, raw_value, preferred, seen_at FROM {targets.link_ref(d)} "
-        # The exact links alone: a fuzzy candidate never merges into the hub.
-        f"WHERE entity = {_lit(entity.name)} AND score = 1"
-        for d in sorted(link_domains)
-    ]
-    selects.extend(
-        f"SELECT {_key(entity.name, _lit(norm))} AS hub_key, {_lit(norm)} AS norm_value, "
-        f"{_lit(display)} AS raw_value, FALSE AS preferred, CAST(NULL AS TIMESTAMP) AS seen_at"
-        for norm, display in sorted(found)
-        if norm not in entity.negative_aliases
-    )
-    if selects:
-        links = " UNION ALL ".join(selects)
-        current = (
-            "SELECT hub_key, canonical_value, display_value FROM ("
-            "SELECT hub_key, norm_value AS canonical_value, raw_value AS display_value, "
-            f"ROW_NUMBER() OVER (PARTITION BY hub_key ORDER BY {_ranking(entity)}) AS rn "
-            f"FROM ({links}) l) r WHERE rn = 1"
-        )
-    else:
-        current = (
-            "SELECT CAST(NULL AS TEXT) AS hub_key, CAST(NULL AS TEXT) AS canonical_value, "
-            "CAST(NULL AS TEXT) AS display_value WHERE 1 = 0"
-        )
-    out.append(f"CREATE TABLE {stage} AS {current}")
-    out.append(
-        f"UPDATE {hub} SET last_seen = {ts}, retired = FALSE, "
-        f"canonical_value = (SELECT s.canonical_value FROM {stage} s WHERE s.hub_key = {hub}.hub_key), "
-        f"display_value = (SELECT s.display_value FROM {stage} s WHERE s.hub_key = {hub}.hub_key) "
-        f"WHERE hub_key IN (SELECT hub_key FROM {stage})"
-    )
-    out.append(
-        f"UPDATE {hub} SET retired = TRUE "
-        f"WHERE retired = FALSE AND hub_key NOT IN (SELECT hub_key FROM {stage})"
-    )
-    cols = ", ".join(name for name, _ in HUB_COLUMNS)
-    out.append(
-        f"INSERT INTO {hub} ({cols}) SELECT s.hub_key, s.canonical_value, s.display_value, "
-        f"{ts}, {ts}, FALSE, FALSE FROM {stage} s "
-        f"WHERE NOT EXISTS (SELECT 1 FROM {hub} h WHERE h.hub_key = s.hub_key)"
-    )
-    whole = [e.hub_key for e in exclusions if e.whole_entity]
-    flag = f"hub_key IN ({_in_list(whole)})" if whole else "FALSE"
-    out.append(f"UPDATE {hub} SET excluded = {flag}")
-    out.append(f"DROP TABLE {stage}")
-    return out
-
-
-def _candidate_exclusion(exclusions: list[Exclusion], domain_id: str) -> str:
-    """The candidates of domain ``domain_id`` the exclusions withhold, as a predicate, or ''."""
-    parts: list[str] = []
-    whole = [e.hub_key for e in exclusions if e.whole_entity]
-    if whole:
-        parts.append(f"hub_key IN ({_in_list(whole)})")
-    for e in exclusions:
-        if e.whole_entity or e.domain_id != domain_id:
-            continue
-        assert e.table_name is not None and e.column_name is not None and e.raw_value is not None
-        parts.append(
-            f"(source_table = {_lit(e.table_name)} AND source_column = {_lit(e.column_name)} "
-            f"AND raw_value = {_lit(e.raw_value)} AND hub_key = {_lit(e.hub_key)})"
-        )
-    return " OR ".join(parts)
-
-
-def candidate_statements(
-    entity: Entity, exclusions: list[Exclusion], targets: BuildTargets, domain_id: str
-) -> list[str]:
-    """REQ-2281 MATCHING: rewrite domain ``domain_id``'s fuzzy candidates of ``entity``: each of
-    its exactly linked values, linked also to every other in-service hub entity whose canonical
-    value is similar enough (``entity.fuzzy_threshold``), scored by that similarity (one less the
-    edit distance over the longer length), below 1. A candidate never merges: the hub is built from
-    the exact links alone, and whoever queries chooses the score that counts as a match. An
-    excluded link is never written as a candidate either. Run after the hub is refreshed."""
-    ref = targets.link_ref(domain_id)
-    name = _lit(entity.name)
-    out = [f"DELETE FROM {ref} WHERE entity = {name} AND score < 1"]
-    if entity.fuzzy_threshold is None:
-        return out
-    hub = targets.hub_ref(entity.name)
-    similarity = (
-        "1.0 - CAST(levenshtein(l.norm_value, h.canonical_value) AS DOUBLE PRECISION) "
-        "/ GREATEST(length(l.norm_value), length(h.canonical_value))"
-    )
-    scored = (
-        "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, l.raw_value, "
-        f"l.norm_value, {similarity} AS score, l.preferred, l.seen_at "
-        f"FROM (SELECT * FROM {ref} WHERE entity = {name} AND score = 1) l "
-        f"JOIN (SELECT hub_key, canonical_value FROM {hub} "
-        "WHERE retired = FALSE AND excluded = FALSE) h ON h.hub_key <> l.hub_key"
-    )
-    where = f"score >= {float(entity.fuzzy_threshold)!r} AND score < 1"
-    withheld = _candidate_exclusion(exclusions, domain_id)
-    if withheld:
-        where += f" AND NOT ({withheld})"
-    cols = ", ".join(n for n, _ in LINK_COLUMNS)
-    out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({scored}) c WHERE {where}")
-    return out
+def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
+    return ", ".join(f"{prefix}{name}" for name, _ in columns)
 
 
 def _transpile(sql: str, dialect: str) -> str:
@@ -380,25 +205,563 @@ def _transpile(sql: str, dialect: str) -> str:
     return transpile(sql, dialect, generated=False)
 
 
-def refresh_statements(
-    entity: Entity,
-    sources: list[SourceColumn],
-    exclusions: list[Exclusion],
+def node_sql(role: str, key_space: str | None, value_sql: str) -> str:
+    """The node a value of ``role`` in ``key_space`` is, as SQL: ``i|<kind>|<v>``, ``n||<v>`` or
+    ``s|<space>|<v>``. Identifiers sort before names and names before surrogates, so a
+    component's least node is a name or identifier whenever it has one."""
+    prefix = {"identifier": "i", "name": "n", "surrogate": "s"}[role]
+    space = key_space or ""
+    return f"{_lit(prefix + '|' + space + '|')} || {value_sql}"
+
+
+def _node_case(alias: str = "") -> str:
+    return (
+        f"CASE {alias}role WHEN 'identifier' THEN 'i|' || {alias}key_space || '|' || "
+        f"{alias}norm_value WHEN 'name' THEN 'n||' || {alias}norm_value "
+        f"WHEN 'surrogate' THEN 's|' || {alias}key_space || '|' || {alias}norm_value END"
+    )
+
+
+def hub_key_sql(entity_name: str, node: str, *, dialect: str = "postgres") -> str:
+    """The hub key of the hub row whose least node is ``node`` (SQL), of entity ``entity_name``."""
+    return _transpile(_key(entity_name, node), dialect)
+
+
+def row_key_sql(entity_name: str, table_name: str, columns: Iterable[str], name_of=_ident) -> str:
+    """The key of a source row of ``table_name``: the entity, the table and the row's grounded
+    ``columns`` (each as ``name_of`` names it) as text, hashed. A grounded edge source reads its
+    rows by the same key (:mod:`provisa.entities.graph`)."""
+    parts = " || '␟' || ".join(
+        f"COALESCE(CAST({name_of(c)} AS TEXT), '')" for c in sorted(set(columns))
+    )
+    return f"md5({_lit(f'{entity_name}|{table_name}|')} || {parts})"
+
+
+def value_sql(entity: Entity, grounding: Grounding, raw: str) -> str:
+    """``raw``'s normalized value as ``grounding``'s role compares it: an alias of a name is
+    matched as the name it stands for."""
+    rules = effective_rules(
+        entity.rules_for(grounding.role, grounding.key_space), grounding.column_rules
+    )
+    n = normalize_sql(raw, rules)
+    if grounding.role != "name" or not entity.aliases:
+        return n
+    whens = " ".join(
+        f"WHEN {_lit(alias)} THEN {_lit(canonical)}"
+        for alias, canonical in sorted(entity.aliases.items())
+    )
+    return f"CASE {n} {whens} ELSE {n} END"
+
+
+def _negative(entity: Entity, grounding: Grounding, raw: str) -> str:
+    """The predicate dropping a name or identifier a negative alias names (as a name folds it)."""
+    if not entity.negative_aliases or grounding.role not in ("name", "identifier"):
+        return ""
+    folded = normalize_sql(raw, effective_rules(entity.name_rules, grounding.column_rules))
+    return f" AND ({folded} IS NULL OR {folded} NOT IN ({_in_list(entity.negative_aliases)}))"
+
+
+def _table_observations(entity: Entity, groundings: list[Grounding]) -> str:
+    """Every observation of one table's grounded columns, in the observation table's columns."""
+    first = groundings[0]
+    columns = sorted({g.column_name for g in groundings})
+    listed = ", ".join(_ident(c) for c in columns)
+    dated = (
+        "CAST(NULL AS TIMESTAMP)"
+        if first.dating_column is None
+        else f"CAST(MAX({_ident(first.dating_column)}) AS TIMESTAMP)"
+    )
+    rows = (
+        f"SELECT {listed}, {dated} AS seen_at, "
+        f"{row_key_sql(entity.name, first.table_name, columns)} AS row_key "
+        f"FROM {first.table_ref} GROUP BY {listed}"
+    )
+    parts: list[str] = []
+    for g in sorted(groundings, key=lambda g: g.column_name):
+        raw = f"CAST({_ident(g.column_name)} AS TEXT)"
+        norm = (
+            "NULLIF(raw_value, '')" if g.role == "attribute" else value_sql(entity, g, "raw_value")
+        )
+        parts.append(
+            f"SELECT {_lit(entity.name)} AS entity, row_key, {_lit(g.source_ref)} AS source_ref, "
+            f"{_lit(g.table_name)} AS source_table, {_lit(g.column_name)} AS source_column, "
+            f"{_lit(g.role)} AS role, "
+            f"{'CAST(NULL AS TEXT)' if g.key_space is None else _lit(g.key_space)} AS key_space, "
+            f"raw_value, norm_value, seen_at FROM (SELECT row_key, seen_at, raw_value, "
+            f"{norm} AS norm_value FROM (SELECT row_key, seen_at, {raw} AS raw_value "
+            f"FROM r) r0) r1 WHERE norm_value IS NOT NULL{_negative(entity, g, 'raw_value')}"
+        )
+    return f"SELECT * FROM (WITH r AS ({rows}) {' UNION ALL '.join(parts)}) t"
+
+
+def observation_select(entity: Entity, groundings: list[Grounding], domain_id: str) -> str | None:
+    """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources;
+    None when the domain grounds none. It reads the sources only."""
+    by_table: dict[tuple[str, str], list[Grounding]] = {}
+    for g in groundings:
+        if g.domain_id == domain_id:
+            by_table.setdefault((g.table_name, g.table_ref), []).append(g)
+    if not by_table:
+        return None
+    union = " UNION ALL ".join(
+        _table_observations(entity, gs) for _, gs in sorted(by_table.items())
+    )
+    return f"SELECT {_cols(OBS_COLUMNS)} FROM ({union}) x"
+
+
+def observation_store_statements(entity: Entity, ref: str, fresh: str | None) -> list[str]:
+    """Replace ``entity``'s rows of observation table ``ref`` with the rows ``fresh`` selects
+    (None: none, as when the domain's last grounding of the entity is gone). Its rows of other
+    entities stay."""
+    out = [_create(ref, OBS_COLUMNS), f"DELETE FROM {ref} WHERE entity = {_lit(entity.name)}"]
+    if fresh is not None:
+        out.append(
+            f"INSERT INTO {ref} ({_cols(OBS_COLUMNS)}) SELECT {_cols(OBS_COLUMNS)} FROM ({fresh}) f"
+        )
+    return out
+
+
+def _canon_rank(entity: Entity, column: str) -> str:
+    """A source table's rank among the canonical sources (the best of its grounded columns), or
+    NULL for a table no canonical source is in."""
+    ranks: dict[str, int] = {}
+    for i, ref in enumerate(entity.canonical):
+        table = ref.rsplit(".", 1)[0]
+        ranks.setdefault(table, i)
+    if not ranks:
+        return "CAST(NULL AS INTEGER)"
+    whens = " ".join(f"WHEN {_lit(t)} THEN {i}" for t, i in sorted(ranks.items()))
+    return f"CASE {column} {whens} END"
+
+
+def _withheld(exclusions: list[Exclusion], alias: str = "") -> str:
+    """The links the exclusions withhold, as a predicate over a link row, or '' for none."""
+    parts: list[str] = []
+    whole = [e.hub_key for e in exclusions if e.whole_entity]
+    if whole:
+        parts.append(f"{alias}hub_key IN ({_in_list(whole)})")
+    for e in exclusions:
+        if e.whole_entity:
+            continue
+        assert e.table_name is not None and e.column_name is not None and e.raw_value is not None
+        parts.append(
+            f"({alias}domain_id = {_lit(e.domain_id or '')} AND {alias}source_table = "
+            f"{_lit(e.table_name)} AND {alias}source_column = {_lit(e.column_name)} AND "
+            f"{alias}raw_value = {_lit(e.raw_value)} AND {alias}hub_key = {_lit(e.hub_key)})"
+        )
+    return " OR ".join(parts)
+
+
+def _ranking(rule: str) -> str:
+    if rule == "most_recent":
+        return "seen_at DESC NULLS LAST, length(raw_value) DESC, raw_value"
+    return "length(raw_value) DESC, raw_value"
+
+
+def attribute_rules(groundings: Iterable[Grounding], entity_name: str) -> dict[str, str]:
+    """Each attribute's own survivorship rule, by attribute name. Two groundings of one attribute
+    stating different rules are refused by name."""
+    out: dict[str, str] = {}
+    for g in groundings:
+        if g.role != "attribute":
+            continue
+        assert g.key_space is not None and g.survivorship is not None
+        held = out.setdefault(g.key_space, g.survivorship)
+        if held != g.survivorship:
+            raise EntityRefused(
+                f"Attribute {g.key_space!r} of entity {entity_name!r} is chosen by {held!r} and "
+                f"by {g.survivorship!r}",
+                "entity.attribute_rule_conflict",
+                entity=entity_name,
+                attribute=g.key_space,
+            )
+    return out
+
+
+#: REQ-2282: the ``source_ref`` of a found value's observation: the statistical model found it in
+#: scanned text, so no source table or column holds it.
+FOUND_SOURCE = "text:found"
+
+
+def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list[str]:
+    """REQ-2282: each approved value the statistical model found (normalized by the entity's
+    rules, and as displayed) as one name observation of its own row, beside the groundings' rows:
+    it resolves into the hub row whose name it shares, or is a hub row of its own. An alias is
+    matched as the name it stands for, and a negative alias is never observed. It has no source
+    domain, so it is written to no domain's link table."""
+    out: list[str] = []
+    for norm, display in sorted(found):
+        if norm in entity.negative_aliases:
+            continue
+        value = _lit(entity.aliases.get(norm, norm))
+        out.append(
+            f"SELECT {_lit(entity.name)} AS entity, "
+            f"{_key(entity.name + '|' + FOUND_SOURCE, value)} AS row_key, "
+            f"{_lit(FOUND_SOURCE)} AS source_ref, CAST(NULL AS TEXT) AS source_table, "
+            "CAST(NULL AS TEXT) AS source_column, 'name' AS role, CAST(NULL AS TEXT) AS key_space, "
+            f"{_lit(display)} AS raw_value, {value} AS norm_value, "
+            "CAST(NULL AS TIMESTAMP) AS seen_at, CAST(NULL AS TEXT) AS domain_id"
+        )
+    return out
+
+
+class Resolution:
+    """The store statements resolving ``entity``'s observations in the observation tables of
+    ``domains`` into hub rows, run as :meth:`setup`, then :meth:`step` and :meth:`advance` while
+    :meth:`changed_sql` counts a moved label, then :meth:`finish`."""
+
+    def __init__(
+        self,
+        entity: Entity,
+        groundings: list[Grounding],
+        exclusions: list[Exclusion],
+        targets: BuildTargets,
+        domains: Iterable[str],
+        *,
+        now: str,
+        found: Iterable[tuple[str, str]] = (),
+    ) -> None:
+        self.entity = entity
+        self.groundings = groundings
+        self.exclusions = exclusions
+        self.targets = targets
+        self.domains = sorted(set(domains))
+        self.now = now
+        self.found = sorted(set(found))
+        self._attributes = attribute_rules(groundings, entity.name)
+
+    def _st(self, part: str) -> str:
+        return self.targets.stage_ref(f"{self.entity.name}__{part}")
+
+    def stages(self) -> list[str]:
+        return [self._st(p) for p in ("obs", "rn", "lab", "lab2", "nl", "row", "link", "hub")]
+
+    def setup(self) -> list[str]:
+        name = _lit(self.entity.name)
+        out = [f"DROP TABLE IF EXISTS {ref}" for ref in self.stages()]
+        selects = [
+            f"SELECT {_cols(OBS_COLUMNS)}, {_lit(d)} AS domain_id "
+            f"FROM {self.targets.obs_ref(d)} WHERE entity = {name}"
+            for d in self.domains
+        ]
+        selects.extend(found_observations(self.entity, self.found))
+        if selects:
+            obs = " UNION ALL ".join(selects)
+        else:
+            obs = (
+                "SELECT "
+                + ", ".join(f"CAST(NULL AS {kind}) AS {col}" for col, kind in OBS_COLUMNS)
+                + ", CAST(NULL AS TEXT) AS domain_id WHERE 1 = 0"
+            )
+        out.append(
+            f"CREATE TABLE {self._st('obs')} AS SELECT o.*, "
+            f"{_canon_rank(self.entity, 'o.source_table')} AS canon_rank FROM ({obs}) o"
+        )
+        minting = " AND canon_rank IS NOT NULL" if self.entity.closed else ""
+        out.append(
+            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT row_key, {_node_case()} AS node "
+            f"FROM {self._st('obs')} WHERE role <> 'attribute'{minting}"
+        )
+        out.append(
+            f"CREATE TABLE {self._st('lab')} AS SELECT row_key, MIN(node) AS label "
+            f"FROM {self._st('rn')} GROUP BY row_key"
+        )
+        return out
+
+    def step(self) -> list[str]:
+        rn, lab, lab2, nl = self._st("rn"), self._st("lab"), self._st("lab2"), self._st("nl")
+        return [
+            f"DROP TABLE IF EXISTS {nl}",
+            f"CREATE TABLE {nl} AS SELECT rn.node, MIN(l.label) AS label FROM {rn} rn "
+            f"JOIN {lab} l ON l.row_key = rn.row_key GROUP BY rn.node",
+            f"DROP TABLE IF EXISTS {lab2}",
+            f"CREATE TABLE {lab2} AS SELECT rn.row_key, MIN(nl.label) AS label FROM {rn} rn "
+            f"JOIN {nl} nl ON nl.node = rn.node GROUP BY rn.row_key",
+        ]
+
+    def changed_sql(self) -> str:
+        return (
+            f"SELECT COUNT(*) FROM {self._st('lab2')} n JOIN {self._st('lab')} o "
+            "ON o.row_key = n.row_key WHERE n.label <> o.label"
+        )
+
+    def advance(self) -> list[str]:
+        lab, lab2 = self._st("lab"), self._st("lab2")
+        return [
+            f"DROP TABLE {lab}",
+            f"CREATE TABLE {lab} AS SELECT row_key, label FROM {lab2}",
+            f"DROP TABLE {lab2}",
+        ]
+
+    def not_converged(self) -> EntityRefused:
+        return EntityRefused(
+            f"Entity {self.entity.name!r} did not resolve within {MAX_ROUNDS} rounds",
+            "entity.resolution_not_converged",
+            entity=self.entity.name,
+        )
+
+    # -- after the labels settle -----------------------------------------------------------------
+
+    def _rows(self) -> str:
+        """Each resolved row's hub key, score and match."""
+        e = self.entity
+        rn, lab, nl = self._st("rn"), self._st("lab"), self._st("nl")
+        strength = (
+            f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
+            f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong "
+            f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
+            "ON c.node = rn.node GROUP BY rn.row_key"
+        )
+        sizes = f"SELECT label, COUNT(*) AS size FROM {lab} GROUP BY label"
+        score = f"CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE {NAME_SCORE!r} END"
+        match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
+        minted = (
+            f"SELECT l.row_key, {_key(e.name, 'l.label')} AS hub_key, "
+            f"CAST({score} AS DOUBLE PRECISION) AS score, {match} AS match "
+            f"FROM {lab} l JOIN ({strength}) s ON s.row_key = l.row_key "
+            f"JOIN ({sizes}) z ON z.label = l.label WHERE l.label NOT LIKE 's|%'"
+        )
+        if not e.closed:
+            return minted
+        # A closed entity's other rows link to the canonical hub row they share a node with,
+        # an identifier or surrogate before a name.
+        obs = self._st("obs")
+        linked = (
+            f"SELECT row_key, {_key(e.name, 'label')} AS hub_key, "
+            f"CAST(CASE WHEN strong = 1 THEN 1.0 ELSE {NAME_SCORE!r} END AS DOUBLE PRECISION) "
+            "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match FROM ("
+            "SELECT row_key, label, strong, ROW_NUMBER() OVER (PARTITION BY row_key "
+            "ORDER BY strong DESC, label) AS rn FROM ("
+            f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
+            f"AS strong FROM {obs} o JOIN {nl} nl ON nl.node = {_node_case('o.')} "
+            f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
+            "AND nl.label NOT LIKE 's|%') c) b WHERE rn = 1"
+        )
+        return f"{minted} UNION ALL {linked}"
+
+    def finish(self) -> list[str]:
+        """Every statement after the labels settle: links, hub, values, then (for a closed entity)
+        the unmatched rows and (with a threshold) the fuzzy candidates."""
+        e = self.entity
+        obs, row, link = self._st("obs"), self._st("row"), self._st("link")
+        out = [f"CREATE TABLE {row} AS {self._rows()}"]
+        linked = (
+            f"SELECT o.entity, r.hub_key, o.source_ref, o.source_table, o.source_column, "
+            "o.raw_value, o.norm_value, o.role, o.key_space, o.row_key, r.score, r.match, "
+            f"o.seen_at, o.domain_id, o.canon_rank FROM {obs} o JOIN {row} r "
+            "ON r.row_key = o.row_key"
+        )
+        withheld = _withheld(self.exclusions)
+        if withheld:
+            linked = f"SELECT * FROM ({linked}) k WHERE NOT ({withheld})"
+        out.append(f"CREATE TABLE {link} AS {linked}")
+        for d in self.domains:
+            ref = self.targets.link_ref(d)
+            out.append(_create(ref, LINK_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            out.append(
+                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT {_cols(LINK_COLUMNS)} "
+                f"FROM {link} WHERE domain_id = {_lit(d)}"
+            )
+        out.extend(self._hub())
+        out.extend(self._values())
+        if e.closed:
+            out.extend(self._unmatched())
+        if e.fuzzy_threshold is not None:
+            out.extend(self._fuzzy())
+        out.extend(f"DROP TABLE IF EXISTS {ref}" for ref in self.stages())
+        return out
+
+    def _hub(self) -> list[str]:
+        e = self.entity
+        hub, stage, link = self.targets.hub_ref(e.name), self._st("hub"), self._st("link")
+        ts = f"CAST({_lit(self.now)} AS TIMESTAMP)"
+        # REQ-2281 (amended 2026-12-01): "a hub row's display name is the value from the
+        # highest-ranked canonical source linked to it ... where no canonical source links to a
+        # hub row, its display name comes from the entity's survivorship rule, and the hub row
+        # shows that reason". A hub row no name grounding links to has none, and says so.
+        named = (
+            "SELECT hub_key, raw_value AS display_name, source_ref AS display_source, "
+            "norm_value AS norm_name, CASE WHEN canon_rank IS NOT NULL THEN 'canonical' "
+            f"ELSE {_lit('survivorship:' + e.survivorship)} END AS display_reason, "
+            "ROW_NUMBER() OVER (PARTITION BY hub_key ORDER BY "
+            "CASE WHEN canon_rank IS NULL THEN 1 ELSE 0 END, canon_rank, "
+            f"{_ranking(e.survivorship)}) AS rn FROM {link} WHERE role = 'name'"
+        )
+        current = (
+            f"SELECT k.hub_key, n.display_name, n.display_source, "
+            "COALESCE(n.display_reason, 'no_name') AS display_reason, n.norm_name "
+            f"FROM (SELECT DISTINCT hub_key FROM {link}) k "
+            f"LEFT JOIN ({named}) n ON n.hub_key = k.hub_key AND n.rn = 1"
+        )
+        out = [_create(hub, HUB_COLUMNS), f"CREATE TABLE {stage} AS {current}"]
+        sets = ", ".join(
+            f"{c} = (SELECT s.{c} FROM {stage} s WHERE s.hub_key = {hub}.hub_key)"
+            for c in ("display_name", "display_source", "display_reason", "norm_name")
+        )
+        out.append(
+            f"UPDATE {hub} SET last_seen = {ts}, retired = FALSE, {sets} "
+            f"WHERE hub_key IN (SELECT hub_key FROM {stage})"
+        )
+        out.append(
+            f"UPDATE {hub} SET retired = TRUE "
+            f"WHERE retired = FALSE AND hub_key NOT IN (SELECT hub_key FROM {stage})"
+        )
+        out.append(
+            f"INSERT INTO {hub} ({_cols(HUB_COLUMNS)}) SELECT s.hub_key, s.display_name, "
+            f"s.display_source, s.display_reason, s.norm_name, {ts}, {ts}, FALSE, FALSE "
+            f"FROM {stage} s WHERE NOT EXISTS (SELECT 1 FROM {hub} h WHERE h.hub_key = s.hub_key)"
+        )
+        whole = [x.hub_key for x in self.exclusions if x.whole_entity]
+        flag = f"hub_key IN ({_in_list(whole)})" if whole else "FALSE"
+        out.append(f"UPDATE {hub} SET excluded = {flag}")
+        return out
+
+    def _values(self) -> list[str]:
+        e = self.entity
+        ref, link = self.targets.values_ref(e.name), self._st("link")
+        top = f"SELECT hub_key, MIN(canon_rank) AS top FROM {link} GROUP BY hub_key"
+        identifiers = (
+            "SELECT hub_key, 'identifier' AS role, key_space, norm_value AS value, source_ref, "
+            "reference, reason FROM (SELECT l.hub_key, l.key_space, l.norm_value, l.source_ref, "
+            "COALESCE(l.canon_rank = t.top, FALSE) AS reference, "
+            "CASE WHEN l.canon_rank IS NOT NULL THEN 'canonical' ELSE 'linked' END AS reason, "
+            "ROW_NUMBER() OVER (PARTITION BY l.hub_key, l.key_space ORDER BY "
+            "CASE WHEN l.canon_rank IS NULL THEN 1 ELSE 0 END, l.canon_rank, l.norm_value) AS rn "
+            f"FROM {link} l JOIN ({top}) t ON t.hub_key = l.hub_key "
+            "WHERE l.role = 'identifier') i WHERE rn = 1"
+        )
+        names = (
+            "SELECT DISTINCT hub_key, 'name' AS role, CAST(NULL AS TEXT) AS key_space, "
+            "norm_value AS value, CAST(NULL AS TEXT) AS source_ref, FALSE AS reference, "
+            f"CAST(NULL AS TEXT) AS reason FROM {link} WHERE role = 'name'"
+        )
+        parts = [identifiers, names]
+        for attribute, rule in sorted(self._attributes.items()):
+            parts.append(
+                "SELECT hub_key, 'attribute' AS role, key_space, raw_value AS value, source_ref, "
+                "FALSE AS reference, reason FROM (SELECT hub_key, key_space, raw_value, "
+                "source_ref, CASE WHEN canon_rank IS NOT NULL THEN 'canonical' "
+                f"ELSE {_lit('survivorship:' + rule)} END AS reason, ROW_NUMBER() OVER "
+                "(PARTITION BY hub_key ORDER BY CASE WHEN canon_rank IS NULL THEN 1 ELSE 0 END, "
+                f"canon_rank, {_ranking(rule)}) AS rn FROM {link} WHERE role = 'attribute' "
+                f"AND key_space = {_lit(attribute)}) a WHERE rn = 1"
+            )
+        return [
+            _create(ref, VALUE_COLUMNS),
+            f"DELETE FROM {ref} WHERE role <> 'broader'",
+            f"INSERT INTO {ref} ({_cols(VALUE_COLUMNS)}) SELECT {_cols(VALUE_COLUMNS)} FROM ("
+            + " UNION ALL ".join(parts)
+            + ") v",
+        ]
+
+    def _similarity(self, a: str, b: str) -> str:
+        return (
+            f"1.0 - CAST(levenshtein({a}, {b}) AS DOUBLE PRECISION) "
+            f"/ GREATEST(length({a}), length({b}))"
+        )
+
+    def _unmatched(self) -> list[str]:
+        """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
+        row, each listed with its best candidate (by name similarity) and that score."""
+        e = self.entity
+        obs, row = self._st("obs"), self._st("row")
+        hub = self.targets.hub_ref(e.name)
+        rows = (
+            f"SELECT o.* FROM {obs} o WHERE o.role <> 'attribute' "
+            f"AND NOT EXISTS (SELECT 1 FROM {row} r WHERE r.row_key = o.row_key)"
+        )
+        best = (
+            "SELECT row_key, hub_key, sim FROM (SELECT u.row_key, h.hub_key, "
+            f"{self._similarity('u.norm_value', 'h.norm_name')} AS sim, ROW_NUMBER() OVER "
+            "(PARTITION BY u.row_key ORDER BY "
+            f"{self._similarity('u.norm_value', 'h.norm_name')} DESC, h.hub_key) AS rn "
+            f"FROM ({rows}) u JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON TRUE "
+            "WHERE u.role = 'name') c WHERE rn = 1"
+        )
+        listed = (
+            "SELECT u.entity, b.hub_key, u.source_ref, u.source_table, u.source_column, "
+            "u.raw_value, u.norm_value, u.role, u.key_space, u.row_key, "
+            f"CAST(b.sim * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
+            f"u.seen_at, u.domain_id FROM ({rows}) u LEFT JOIN ({best}) b ON b.row_key = u.row_key"
+        )
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.link_ref(d)
+            out.append(
+                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT {_cols(LINK_COLUMNS)} "
+                f"FROM ({listed}) x WHERE domain_id = {_lit(d)}"
+            )
+        return out
+
+    def _fuzzy(self) -> list[str]:
+        """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
+        every other in-service hub row whose name is similar enough (``fuzzy_threshold``), scored
+        by that similarity times :data:`NAME_SCORE`. A candidate never merges; an excluded link is
+        never written as one."""
+        e = self.entity
+        assert e.fuzzy_threshold is not None
+        link, hub = self._st("link"), self.targets.hub_ref(e.name)
+        sim = self._similarity("l.norm_value", "h.norm_name")
+        scored = (
+            "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, "
+            "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
+            f"CAST(({sim}) * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
+            f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
+            f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key <> l.hub_key "
+            "WHERE l.role = 'name'"
+        )
+        where = f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1"
+        withheld = _withheld(self.exclusions)
+        if withheld:
+            where += f" AND NOT ({withheld})"
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.link_ref(d)
+            out.append(
+                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT DISTINCT {_cols(LINK_COLUMNS)} "
+                f"FROM ({scored}) c WHERE {where} AND domain_id = {_lit(d)}"
+            )
+        return out
+
+
+def broader_statements(
+    narrower: Entity,
+    broader: Entity,
+    narrower_domains: Iterable[str],
+    broader_domains: Iterable[str],
     targets: BuildTargets,
-    *,
-    now: str,
-    domains: "set[str] | None" = None,
-    link_domains: "set[str] | None" = None,
-    dialect: str = "postgres",
 ) -> list[str]:
-    """Every statement of one refresh of ``entity``, in ``dialect``: the links of ``domains``
-    (None: every domain with a source) rebuilt, then the hub refreshed from the links of
-    ``link_domains`` (None: every domain with a source, and every domain rebuilt)."""
-    feeding = {s.domain_id for s in sources}
-    rebuilt = feeding if domains is None else set(domains)
-    read = (feeding | rebuilt) if link_domains is None else set(link_domains)
-    plan: list[str] = []
-    for domain_id in sorted(rebuilt):
-        plan.extend(link_statements(entity, sources, exclusions, targets, domain_id))
-    plan.extend(hub_statements(entity, sorted(read), exclusions, targets, now=now))
-    return [_transpile(sql, dialect) for sql in plan]
+    """REQ-2281 (amended 2026-12-01): "a narrower term may be an entity of its own, and its hub
+    rows map to the hub rows of the broader entity they resolve to". Each of ``narrower``'s hub
+    rows, in its values table, names the ``broader`` hub rows its linked values resolve to there."""
+    ref = targets.values_ref(narrower.name)
+    out = [
+        _create(ref, VALUE_COLUMNS),
+        f"DELETE FROM {ref} WHERE role = 'broader' AND key_space = {_lit(broader.name)}",
+    ]
+    mine = [
+        f"SELECT hub_key, source_ref, raw_value FROM {targets.link_ref(d)} "
+        f"WHERE entity = {_lit(narrower.name)} AND match IN ('exact', 'name')"
+        for d in sorted(set(narrower_domains))
+    ]
+    theirs = [
+        f"SELECT hub_key, source_ref, raw_value FROM {targets.link_ref(d)} "
+        f"WHERE entity = {_lit(broader.name)} AND match IN ('exact', 'name')"
+        for d in sorted(set(broader_domains))
+    ]
+    if not mine or not theirs:
+        return out
+    out.append(
+        f"INSERT INTO {ref} ({_cols(VALUE_COLUMNS)}) SELECT DISTINCT n.hub_key, 'broader', "
+        f"{_lit(broader.name)}, b.hub_key, CAST(NULL AS TEXT), FALSE, CAST(NULL AS TEXT) "
+        f"FROM ({' UNION ALL '.join(mine)}) n JOIN ({' UNION ALL '.join(theirs)}) b "
+        "ON b.source_ref = n.source_ref AND b.raw_value = n.raw_value"
+    )
+    return out
+
+
+def transpiled(statements: Iterable[str], dialect: str) -> list[str]:
+    return [_transpile(sql, dialect) for sql in statements]
