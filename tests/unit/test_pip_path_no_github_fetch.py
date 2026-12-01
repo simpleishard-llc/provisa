@@ -306,6 +306,9 @@ HOSTS: dict[str, str] = {
     "query.wikidata.org": _USER_SERVICE,
     "quickbooks.api.intuit.com": _USER_SERVICE,
     "sandbox-quickbooks.api.intuit.com": _USER_SERVICE,
+    "sandbox.api.sap.com": "SAP Business Accelerator Hub sandbox, the example system URL of the SAP "
+    "source form (SapSourceFields.tsx, sapSourceFields catalogs); a system the user may point a "
+    "source at, not a dependency. No move.",
     "sheets.googleapis.com": _USER_SERVICE,
     "storage.googleapis.com": _USER_SERVICE,
     "tasks.googleapis.com": _USER_SERVICE,
@@ -337,6 +340,7 @@ HOSTS: dict[str, str] = {
     "specs.apollo.dev": _NAMESPACE,
     "wikiba.se": _NAMESPACE,
     "www.apache.org": _NAMESPACE,
+    "www.sap.com": _NAMESPACE,
     "www.w3.org": _NAMESPACE,
     "www.wikidata.org": _NAMESPACE,
     # --- Links the UI shows, and vendored-bundle provenance. ---
@@ -379,6 +383,7 @@ HOSTS: dict[str, str] = {
     "provisa.example.com": _PLACEHOLDER,
     "pypi.example.com": _PLACEHOLDER,
     "s3": _PLACEHOLDER,
+    "services.example.com": _PLACEHOLDER,
     "svc.internal": _PLACEHOLDER,
     "vault.internal": _PLACEHOLDER,
     "x.example": _PLACEHOLDER,
