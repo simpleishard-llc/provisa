@@ -98842,7 +98842,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     governed table arguments of Spark commands (REQ-2226, REQ-2225), replacing the row-at-a-time pgwire
     read there. The data source ships as a Python package on PyPI and a jar on Maven Central (the
     registries rule of REQ-294). Its tests run against a one-node Spark in CI and locally; no paid
-    cluster is needed. (Amended 2026-11-24 by the maintainer, audit decision 2, per REQ-294 and REQ-2112. provisa-pyspark ships on the release''s GitHub Pages package index, as provisa-duckdb-ext does, not on PyPI; the Spark DataSource jar goes to Maven Central by the existing bundle route, as the REQ-2138 reasoner jar does. This supersedes the earlier text naming PyPI.)'
+    cluster is needed. (Amended 2026-11-24 by the maintainer, audit decision 2, per REQ-294 and REQ-2112. provisa-pyspark ships on the release''s GitHub Pages package index, as provisa-duckdb-ext does, not on PyPI; the Spark DataSource jar goes to Maven Central by the existing bundle route, as the REQ-2138 reasoner jar does. This supersedes the earlier text naming PyPI.) (Amended 2026-12-01, maintainer, supersedes never on PyPI) provisa-pyspark is published to PyPI with each release, by trusted publishing from build-dmg.yml.'
   scenario: 'Given a governed table with a row rule and a masked column, and a principal limited by both
 
     When a one-node Spark reads the table through the Provisa data source as that principal
