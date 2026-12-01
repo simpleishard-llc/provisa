@@ -48,6 +48,7 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
     return (
       <Tip text={label} named>
         <ActionIcon
+          variant="subtle"
           aria-label={label}
           onClick={() => navigate(href)}
           data-testid="term-open-entity"
@@ -62,6 +63,7 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
     <>
       <Tip text={t("termEntity.makeTip", { name: term.name })} named>
         <ActionIcon
+          variant="subtle"
           aria-label={t("termEntity.make")}
           onClick={() => setMaking(true)}
           data-testid="term-make-entity"

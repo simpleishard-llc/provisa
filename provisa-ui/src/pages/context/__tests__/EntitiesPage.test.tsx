@@ -199,6 +199,7 @@ const STAFF: EdgeDeclaration = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.capabilities = ["glossary_read"];
   api.fetchEntityReferences.mockResolvedValue({
     references: {
       crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
@@ -294,6 +295,8 @@ describe("EntitiesPage", () => {
   it("lists the entity's edges read only, each linking to its relationship", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(detail(true));
+    // The relationship links for a reader who opens the Relationships page.
+    auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const edge = await screen.findByTestId("entity-edge-4");
     expect(edge.textContent).toContain("employs");
@@ -343,8 +346,13 @@ describe("EntitiesPage", () => {
     const user = userEvent.setup();
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     await user.click(await screen.findByTestId("entity-edit-party"));
-    await user.click(await screen.findByTestId("entity-edit-role-2.holder"));
-    await user.click(await screen.findByRole("option", { name: "Name", hidden: true }));
+    const role = await screen.findByTestId("entity-edit-role-2.holder");
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    expect(listbox).not.toBeNull();
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: "Name", hidden: true }),
+    );
     await user.click(screen.getByTestId("entity-edit-submit"));
     expect(api.confirmGroundingRole).toHaveBeenCalledWith(2, "holder", {
       role: "name",

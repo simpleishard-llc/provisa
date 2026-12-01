@@ -54,14 +54,16 @@ export function GroundingRolesFields({
         const place = `${g.domain_id}.${g.table_name}.${g.column_name}`;
         return (
           <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
-            <FormField size="medium">
+            <FormField
+              size="medium"
+              hint={t("groundingRoles.columnOf", {
+                term: g.term_name,
+                type: g.data_type ?? t("groundingRoles.typeUnknown"),
+                suggested: t(`groundingRoles.role.${g.suggested.role}`),
+              })}
+            >
               <Select
                 label={place}
-                description={t("groundingRoles.columnOf", {
-                  term: g.term_name,
-                  type: g.data_type ?? t("groundingRoles.typeUnknown"),
-                  suggested: t(`groundingRoles.role.${g.suggested.role}`),
-                })}
                 data={roleOptions}
                 value={choice === null ? NONE : choice.role}
                 allowDeselect={false}

@@ -49,6 +49,7 @@ import {
   FormFooter,
   FormLayout,
 } from "../../components/form/FormLayout";
+import { PanelBody } from "../../components/list/PanelBody";
 import { identifierKinds, placeOf } from "./entityPlaces";
 
 /** REQ-2281: the threshold a fuzzy-threshold field holds; a blank field is no fuzzy matching. */
@@ -161,106 +162,108 @@ export function EntityEditForm({
   };
 
   return (
-    <FormLayout data-testid="entity-edit-form">
-      <FormField hint={t("entitiesPage.nameRulesHelp")} size="long">
-        <MultiSelect
-          label={t("entitiesPage.nameRulesLabel")}
-          ariaLabel={t("entitiesPage.nameRulesLabel")}
-          options={ruleOptions}
-          value={nameRules}
-          onChange={setNameRules}
-        />
-      </FormField>
-      {kinds.map((kind) => (
-        <FormField key={kind} hint={t("entitiesPage.identifierRulesHelp")} size="long">
+    <PanelBody>
+      <FormLayout data-testid="entity-edit-form">
+        <FormField hint={t("entitiesPage.nameRulesHelp")} size="long">
           <MultiSelect
-            label={t("entitiesPage.identifierRulesLabel", { kind })}
-            ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
+            label={t("entitiesPage.nameRulesLabel")}
+            ariaLabel={t("entitiesPage.nameRulesLabel")}
             options={ruleOptions}
-            value={kindRules[kind]}
-            onChange={(v) => setKindRules((all) => ({ ...all, [kind]: v }))}
+            value={nameRules}
+            onChange={setNameRules}
           />
         </FormField>
-      ))}
-      <FieldGroup>
-        <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
-          <Select
-            label={t("entitiesPage.disclosureLabel")}
-            data={ENTITY_DISCLOSURES.map((d) => ({
-              value: d,
-              label: t(`entitiesPage.disclosure.${d}`),
-            }))}
-            value={disclosure}
-            allowDeselect={false}
-            onChange={(v) => v !== null && setDisclosure(v as EntityDisclosure)}
-            data-testid="entity-disclosure"
+        {kinds.map((kind) => (
+          <FormField key={kind} hint={t("entitiesPage.identifierRulesHelp")} size="long">
+            <MultiSelect
+              label={t("entitiesPage.identifierRulesLabel", { kind })}
+              ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
+              options={ruleOptions}
+              value={kindRules[kind]}
+              onChange={(v) => setKindRules((all) => ({ ...all, [kind]: v }))}
+            />
+          </FormField>
+        ))}
+        <FieldGroup>
+          <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
+            <Select
+              label={t("entitiesPage.disclosureLabel")}
+              data={ENTITY_DISCLOSURES.map((d) => ({
+                value: d,
+                label: t(`entitiesPage.disclosure.${d}`),
+              }))}
+              value={disclosure}
+              allowDeselect={false}
+              onChange={(v) => v !== null && setDisclosure(v as EntityDisclosure)}
+              data-testid="entity-disclosure"
+            />
+          </FormField>
+          <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
+            <Select
+              label={t("entitiesPage.survivorshipLabel")}
+              data={ENTITY_SURVIVORSHIP.map((s) => ({
+                value: s,
+                label: t(`entitiesPage.survivorship.${s}`),
+              }))}
+              value={survivorship}
+              allowDeselect={false}
+              onChange={(v) => v !== null && setSurvivorship(v as EntitySurvivorship)}
+              data-testid="entity-survivorship"
+            />
+          </FormField>
+          {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
+          <FormField
+            help={t("entitiesPage.fuzzyThresholdHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.fuzzyThresholdLabel")}
+              placeholder={t("entitiesPage.fuzzyThresholdNone")}
+              min={0}
+              max={1}
+              step={0.05}
+              decimalScale={2}
+              value={fuzzyThreshold}
+              onChange={setFuzzyThreshold}
+              data-testid="entity-fuzzy-threshold"
+            />
+          </FormField>
+        </FieldGroup>
+        <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
+          <MultiSelect
+            label={t("entitiesPage.canonicalTitle")}
+            ariaLabel={t("entitiesPage.canonicalTitle")}
+            options={canonicalOptions}
+            value={canonical}
+            onChange={setCanonical}
           />
         </FormField>
-        <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
-          <Select
-            label={t("entitiesPage.survivorshipLabel")}
-            data={ENTITY_SURVIVORSHIP.map((s) => ({
-              value: s,
-              label: t(`entitiesPage.survivorship.${s}`),
-            }))}
-            value={survivorship}
-            allowDeselect={false}
-            onChange={(v) => v !== null && setSurvivorship(v as EntitySurvivorship)}
-            data-testid="entity-survivorship"
-          />
-        </FormField>
-        {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
-        <FormField
-          help={t("entitiesPage.fuzzyThresholdHelp")}
-          docs="ontology/#the-same-entity-in-several-tables"
-          size="short"
-        >
-          <NumberInput
-            label={t("entitiesPage.fuzzyThresholdLabel")}
-            placeholder={t("entitiesPage.fuzzyThresholdNone")}
-            min={0}
-            max={1}
-            step={0.05}
-            decimalScale={2}
-            value={fuzzyThreshold}
-            onChange={setFuzzyThreshold}
-            data-testid="entity-fuzzy-threshold"
-          />
-        </FormField>
-      </FieldGroup>
-      <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
-        <MultiSelect
-          label={t("entitiesPage.canonicalTitle")}
-          ariaLabel={t("entitiesPage.canonicalTitle")}
-          options={canonicalOptions}
-          value={canonical}
-          onChange={setCanonical}
+        <FormChecks>
+          <FormField size="medium" help={t("entitiesPage.closedHelp")}>
+            <Switch
+              label={t("entitiesPage.closedLabel")}
+              checked={closed}
+              onChange={(e) => setClosed(e.currentTarget.checked)}
+              data-testid="entity-closed"
+            />
+          </FormField>
+        </FormChecks>
+        <GroundingRolesFields
+          groundings={entity.groundings}
+          choices={choices}
+          onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
+          testPrefix="entity-edit"
         />
-      </FormField>
-      <FormChecks>
-        <FormField size="medium" help={t("entitiesPage.closedHelp")}>
-          <Switch
-            label={t("entitiesPage.closedLabel")}
-            checked={closed}
-            onChange={(e) => setClosed(e.currentTarget.checked)}
-            data-testid="entity-closed"
-          />
-        </FormField>
-      </FormChecks>
-      <GroundingRolesFields
-        groundings={entity.groundings}
-        choices={choices}
-        onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
-        testPrefix="entity-edit"
-      />
-      <FormFooter
-        panel
-        onSave={save}
-        saving={saving}
-        onCancel={onCancel}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-edit-submit" }}
-      />
-    </FormLayout>
+        <FormFooter
+          panel
+          onSave={save}
+          saving={saving}
+          onCancel={onCancel}
+          problem={problem ?? undefined}
+          saveProps={{ "data-testid": "entity-edit-submit" }}
+        />
+      </FormLayout>
+    </PanelBody>
   );
 }

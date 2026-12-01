@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Name",
+      "identifier": "Kennung",
+      "surrogate": "Surrogat",
+      "attribute": "Attribut"
+    },
+    "none": "Keine Quelle",
+    "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
+    "typeUnknown": "Typ unbekannt",
+    "keySpace": {
+      "identifier": "Kennungsart",
+      "surrogate": "Schlüsselraum",
+      "attribute": "Attributname"
+    },
+    "keySpaceHelp": {
+      "identifier": "Werte einer Art, etwa lei oder email_address, stimmen quellenübergreifend exakt überein.",
+      "surrogate": "Der Schlüsselraum, in dem dieser Schlüssel Zeilen findet; leer: der seiner eigenen Spalte.",
+      "attribute": "Der Name, unter dem die Hub-Zeile diesen Wert führt."
+    },
+    "survivorshipLabel": "Gewählt nach",
+    "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können."
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Nome",
+      "identifier": "Identificador",
+      "surrogate": "Substituto",
+      "attribute": "Atributo"
+    },
+    "none": "Não é fonte",
+    "columnOf": "Ancora {{term}} · {{type}} · sugerido: {{suggested}}",
+    "typeUnknown": "tipo desconhecido",
+    "keySpace": {
+      "identifier": "Tipo de identificador",
+      "surrogate": "Espaço de chaves",
+      "attribute": "Nome do atributo"
+    },
+    "keySpaceHelp": {
+      "identifier": "Valores de um mesmo tipo, como lei ou email_address, correspondem exatamente entre fontes.",
+      "surrogate": "O espaço de chaves em que esta chave localiza linhas; vazio: o da sua própria coluna.",
+      "attribute": "O nome sob o qual a linha do hub carrega este valor."
+    },
+    "survivorshipLabel": "Escolhido por",
+    "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler."
+  }
+}

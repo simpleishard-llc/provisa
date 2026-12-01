@@ -158,7 +158,9 @@ export function changedAt(entry: GlossaryEntry): number {
 /** A to Z, or newest change first with the name ordering only entries changed at the same time. */
 export function sortEntries(entries: GlossaryEntry[], sort: GlossarySort): GlossaryEntry[] {
   if (sort === "name") return [...entries].sort((a, b) => a.name.localeCompare(b.name));
-  return [...entries].sort((a, b) => changedAt(b) - changedAt(a) || a.name.localeCompare(b.name));
+  return [...entries].sort(
+    (a, b) => changedAt(b) - changedAt(a) || a.name.localeCompare(b.name),
+  );
 }
 
 /** The anchor id of the entry holding term ``id``. */

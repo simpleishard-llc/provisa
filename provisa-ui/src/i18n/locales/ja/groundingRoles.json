@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "名前",
+      "identifier": "識別子",
+      "surrogate": "代理キー",
+      "attribute": "属性"
+    },
+    "none": "ソースではない",
+    "columnOf": "{{term}} に紐付け · {{type}} · 候補：{{suggested}}",
+    "typeUnknown": "型不明",
+    "keySpace": {
+      "identifier": "識別子の種類",
+      "surrogate": "キー空間",
+      "attribute": "属性名"
+    },
+    "keySpaceHelp": {
+      "identifier": "lei や email_address など同じ種類の値は、ソース間で完全一致します。",
+      "surrogate": "このキーが行を特定するキー空間。空欄：自身の列のもの。",
+      "attribute": "ハブ行がこの値を保持する名前。"
+    },
+    "survivorshipLabel": "選択方法",
+    "noGroundings": "この用語は、読み取れる列に紐付いていません。"
+  }
+}

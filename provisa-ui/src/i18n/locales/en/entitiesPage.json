@@ -31,7 +31,7 @@
       "hidden": "Hide entirely"
     },
     "survivorshipLabel": "Hub value comes from",
-    "survivorshipHelp": "How a hub row's display name and attribute values are chosen where no canonical source gives them.",
+    "survivorshipHelp": "How a hub row's display name and attributes are chosen without a canonical source.",
     "survivorship": {
       "most_complete": "The most complete value",
       "most_recent": "The value dated last"
