@@ -33,7 +33,7 @@ import pytest
 
 from provisa.auth import approval_pb2, approval_pb2_grpc
 from tests.integration.worker_boot_harness import WorkerBoot
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 pytestmark = [pytest.mark.integration]
 

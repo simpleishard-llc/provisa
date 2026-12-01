@@ -27,7 +27,7 @@ import pytest
 
 from provisa.api import http_listener
 from provisa.api.http_listener import WorkerHttpListener, configured_address
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 
 def _app(name: str, delay: float = 0.0):

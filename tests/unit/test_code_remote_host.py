@@ -183,7 +183,7 @@ def test_a_host_with_another_certificate_than_the_pin_is_refused(started):
 
 
 def test_a_host_that_is_not_there_is_named():
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     # A leased port: below the ephemeral range, so no bind(0) of another test is given it.
     port = lease_port()

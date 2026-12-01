@@ -342,7 +342,7 @@ def _spawn(python: str, repo: Path, name: str, argv: list[str], log_dir: Path, e
 
 def _lease(n: int) -> list[int]:
     sys.path.insert(0, str(DEFAULT_REPO))
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     return list(lease_ports(n))
 

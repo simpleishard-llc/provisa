@@ -50,7 +50,7 @@ def one_org_deployment():
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     return port

@@ -254,7 +254,7 @@ class TestTheConnectionTest:
         assert isinstance(session_id, bytes) and len(session_id) == 36  # a UUID
 
     async def test_a_cluster_that_does_not_answer_is_named_with_the_reason(self):
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (port,) = lease_ports(1)
         with pytest.raises(SparkClusterRefused) as refused:
@@ -382,7 +382,7 @@ class TestTheReadinessCheck:
         assert dialed == []
 
     async def test_a_server_not_answering_yet_is_unreachable(self):
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (port,) = lease_ports(1)
         with pytest.raises(SparkClusterRefused) as refused:

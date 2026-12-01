@@ -52,7 +52,7 @@ class _Postgres:
     """A throwaway Postgres container that logs every statement it executes."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.port = lease_ports(1)[0]
         self.name = f"provisa-itest-warm-pg-{os.getpid()}"

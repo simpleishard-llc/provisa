@@ -59,7 +59,7 @@ import pytest
 
 from tests.integration import mcp_pin
 from tests.integration.mcp_pin import principal_env, seat_principal
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 from tests.smoke.installed_config import installed_files_dir, write_installed_smoke_config
 
 pytestmark = [pytest.mark.isolated]

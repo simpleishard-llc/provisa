@@ -45,7 +45,7 @@ class WeblogsStack:
     """The demo's compose stack, on leased ports, its logs and data under ``home``."""
 
     def __init__(self, home: Path) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.home = home
         self.pg_port, self.shop_port = lease_ports(2)

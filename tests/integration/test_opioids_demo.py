@@ -75,7 +75,7 @@ class OpioidsStack:
     """The demo's compose stack, on a leased port."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.pg_port,) = lease_ports(1)
         self.project = f"opioids-demo-{os.getpid()}"

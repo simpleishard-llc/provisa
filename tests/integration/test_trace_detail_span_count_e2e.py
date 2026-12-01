@@ -102,7 +102,7 @@ def _start(work: Path, org: str, detail: str | None) -> _Traced:
     """An isolated ``test``-instance server (own ports, own SQLite control plane) exporting OTLP
     to a receiver in this process. ``detail`` None leaves the trace detail at its default."""
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     # Pinned leases, never reissued: the MCP port is bound by the server only once it has started,
     # and a transient lease would be handed out again to one of the server's own listeners.

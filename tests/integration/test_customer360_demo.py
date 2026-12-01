@@ -64,7 +64,7 @@ class RecordingProxy:
     itself (DuckDB's extensions) still arrives."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self.requests: list[str] = []
@@ -158,7 +158,7 @@ class Hub:
     """The demo's customer master hub, on a leased port."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self.project = f"customer360-demo-{os.getpid()}"
@@ -219,7 +219,7 @@ def hub():
 def server(hub, proxy, tmp_path_factory):
     from tests.integration.isolated_server import IsolatedServer
 
-    from tests.port_lease import lease_ports, lease_run
+    from provisa.core.port_lease import lease_ports, lease_run
 
     home = tmp_path_factory.mktemp("customer360_demo")
     # The entity-resolution code source reads its tables over a Flight listener minted for each

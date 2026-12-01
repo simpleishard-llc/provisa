@@ -73,7 +73,7 @@ class _Stack:
     share a database instance"; otherwise each region has a database of its own."""
 
     def __init__(self, *, shared: bool) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.shared = shared
         self.pg = _SourceAndEngine()

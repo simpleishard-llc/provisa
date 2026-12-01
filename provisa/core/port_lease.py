@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Host ports for test stacks and test servers, leased rather than guessed.
+"""Host ports for test stacks, test servers and the demo bundle build's servers, leased rather
+than guessed.
 
 The allocator this replaces bound port 0, read the number, CLOSED the socket and handed the
 number on — to ``docker compose up`` minutes later, or to a server started a few lines below.
@@ -27,8 +28,9 @@ Two properties close that window:
   dies, however it dies, so there is no stale lease to reason about.
 
 What is left is a process that binds one of these numbers EXPLICITLY. One already listening is
-seen by the bind probe and skipped; the range is chosen to contain no port this repository
-configures anywhere.
+seen by the probe (:func:`_bindable`) and skipped -- including a server a process that has since
+exited left running on its leased ports, whose block the kernel has released to the next
+process; the range is chosen to contain no port this repository configures anywhere.
 
 The numbers must be known at conftest import — dozens of test modules read ``PG_PORT`` and
 friends into module-level constants during collection, and Kafka must be told its advertised
@@ -86,13 +88,20 @@ def _assert_outside_ephemeral_range(first: int, last: int) -> None:
 
 
 def _bindable(port: int) -> bool:
-    """True when nothing holds ``port`` on the wildcard address — what a Docker publish binds."""
+    """True when no process holds or listens on ``port``.
+
+    Bound without ``SO_REUSEADDR``/``SO_REUSEPORT`` on the wildcard address (what a Docker publish
+    binds) and on the loopback (where the test servers listen), so a listener on either refuses it
+    on Linux and on macOS alike; then a connect to the loopback, which a listener there accepts
+    whatever options it bound with."""
+    for host in ("", "127.0.0.1"):
+        with socket.socket() as s:
+            try:
+                s.bind((host, port))
+            except OSError:
+                return False
     with socket.socket() as s:
-        try:
-            s.bind(("", port))
-        except OSError:
-            return False
-    return True
+        return s.connect_ex(("127.0.0.1", port)) != 0
 
 
 class PortLease:
@@ -193,14 +202,19 @@ class PortLease:
             raise ValueError(f"a run is 1 to {self._block_size} ports, not {n}")
         with self._mutex:
             self._forked()
-            if not self._lease_block():
-                raise RuntimeError(
-                    f"every test port block in {self._first}-{self._last} is leased by a live "
-                    f"process (see {self._lock_dir})"
-                )
-            first = self._ports[self._cursor]
-            self._pinned.update(range(first, first + n))
-            return first
+            # A block's lock is released when its process exits, but a server that process
+            # started may outlive it on the block's first ports (a supervisor's uvicorn children):
+            # a block whose run is not free is kept, unissued, and the next one is leased.
+            while self._lease_block():
+                first = self._ports[self._cursor]
+                run = range(first, first + n)
+                if all(_bindable(port) for port in run):
+                    self._pinned.update(run)
+                    return first
+            raise RuntimeError(
+                f"every test port block in {self._first}-{self._last} is leased by a live "
+                f"process or has a port of its first {n} in use (see {self._lock_dir})"
+            )
 
     def transient(self) -> int:
         """One port for a server the caller binds right away; reissued once it is free again."""

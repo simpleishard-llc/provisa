@@ -348,7 +348,7 @@ _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD", "PROVISA_HTTP_BASE
 
 @pytest.fixture(scope="module")
 def stack() -> Iterator[Stack]:
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     leased = lease_ports(6)
     ports = {
@@ -1088,7 +1088,7 @@ def test_under_each_governance_knob_every_transport_answers_and_it_is_applied(
 
 
 def test_with_telemetry_on_every_transport_answers_and_spans_arrive(stack):
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     otlp, mcp = lease_ports(2)
     receiver = subprocess.Popen(  # noqa: S603 - the bench's own receiver

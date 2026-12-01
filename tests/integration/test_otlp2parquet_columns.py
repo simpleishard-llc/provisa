@@ -78,7 +78,7 @@ def writer():
     import boto3
     from botocore.config import Config as BotoConfig
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     service = _service()
     minio_port, otlp_port = lease_ports(2)

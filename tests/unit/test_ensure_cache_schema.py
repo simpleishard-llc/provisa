@@ -107,7 +107,7 @@ def test_not_supported_schema_missing_and_direct_create_fails_raises_clear_error
     # while nothing happened to be listening on PG_PORT, and created the schema for real — in
     # whatever Postgres was there — when something was.
     from provisa.api.app import state
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     monkeypatch.setattr(
         state.federation_engine.engine,

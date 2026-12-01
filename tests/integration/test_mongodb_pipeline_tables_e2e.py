@@ -114,7 +114,7 @@ class _Atlas:
     """A MongoDB Atlas local deployment (mongod and mongot) on a leased port."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self._name = f"provisa-itest-atlas-{os.getpid()}"

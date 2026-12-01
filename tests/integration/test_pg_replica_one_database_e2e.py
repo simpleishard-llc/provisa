@@ -39,7 +39,7 @@ class _Postgres:
     """One server holding a platform database and an engine database."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.port = lease_ports(1)[0]
         self._name = f"provisa-itest-onedb-{os.getpid()}"

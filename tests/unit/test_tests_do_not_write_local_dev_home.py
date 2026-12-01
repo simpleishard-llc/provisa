@@ -190,7 +190,7 @@ def test_an_app_built_in_the_test_process_exports_to_the_sessions_receiver(monke
 
     from provisa.api.otel_setup import exporter_settings
     from provisa.core import settings_registry
-    from tests.port_lease import LEASE_FIRST, LEASE_LAST
+    from provisa.core.port_lease import LEASE_FIRST, LEASE_LAST
 
     repo = Path(__file__).resolve().parents[2]
     dev_config = yaml.safe_load((repo / "config" / "provisa.yaml").read_text())
@@ -323,11 +323,11 @@ def test_every_e2e_backend_names_pgwire_ports_of_its_own():
 
 
 def test_the_e2e_pgwire_ports_are_outside_the_pytest_lease_range():
-    """A pytest session on the same machine leases ports from tests/port_lease.py's range; an e2e
+    """A pytest session on the same machine leases ports from provisa/core/port_lease.py's range; an e2e
     backend's pgwire block inside it could be handed to a test stack while the backend uses it."""
     import re
 
-    from tests.port_lease import LEASE_LAST
+    from provisa.core.port_lease import LEASE_LAST
 
     playwright = _playwright_config()
     base = int(re.search(r"PROVISA_E2E_PGWIRE_PORTS_BASE \?\? (\d+)\)", playwright).group(1))

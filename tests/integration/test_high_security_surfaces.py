@@ -50,7 +50,7 @@ _KMS_KEY = "arn:aws:kms:us-east-1:000000000000:key/high-security-surfaces"
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

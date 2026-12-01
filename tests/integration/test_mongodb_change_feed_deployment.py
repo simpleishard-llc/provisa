@@ -52,7 +52,7 @@ def _answering(port: int) -> None:
 def servers():
     import pymongo
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     standalone_port, replica_port, closed_port = lease_ports(3)
     standalone = f"provisa-itest-cf-standalone-{os.getpid()}"

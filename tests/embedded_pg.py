@@ -363,7 +363,7 @@ def start_local_postgres(
     ``settings`` over the session's defaults. With ``fdws``, it runs from a private install with
     the product's FDW bundle staged, and with ``mongo_fdw`` mongo_fdw too
     (:func:`private_pginstall`)."""
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     _stop_orphans()
     root = Path(tempfile.mkdtemp(prefix=_PREFIX, dir=RUN_ROOT))

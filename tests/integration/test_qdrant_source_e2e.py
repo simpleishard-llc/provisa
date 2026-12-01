@@ -57,7 +57,7 @@ _EMBEDDINGS = {"dogs": [1.0, 0.05, 0.0, 0.0], "cats": [0.0, 1.0, 0.0, 0.0]}
 
 class _Qdrant:
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self._name = f"provisa-itest-qdrant-{os.getpid()}"
@@ -107,7 +107,7 @@ class _Embeddings:
     """An OpenAI-compatible ``POST /v1/embeddings`` answering a fixed vector per word."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
 

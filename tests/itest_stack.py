@@ -241,7 +241,7 @@ def reap_orphaned_server_processes() -> list[int]:
     teardown leaves all of them running, and a supervisor that is itself killed leaves its workers
     — a worker does not exit when its supervisor dies. Each of those workers then retries its
     control-plane Postgres for ever, at the port its own (long gone) session's stack published:
-    the FIRST port of a lease block (tests/port_lease.py). The next session to lease that block
+    the FIRST port of a lease block (provisa/core/port_lease.py). The next session to lease that block
     publishes its own Postgres there, and whatever a session is given at the first port of a
     second block — a server's pgwire listener, say — receives those connections instead. Seen as
     hundreds of pgwire connections a minute to a server no test was talking to.

@@ -70,10 +70,10 @@ TEMPLATE, SANDBOX_A, SANDBOX_B = "sbxtplweblogs", "sbx0123456789ab", "sbxba98765
 
 
 def _free_ports(count: int) -> range:
-    """``count`` consecutive ports leased to this process (tests/port_lease.py): a range only
+    """``count`` consecutive ports leased to this process (provisa/core/port_lease.py): a range only
     found free was found free by a parallel worker too, whose child then answered this test's
     probe."""
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     first = lease_run(count)
     return range(first, first + count)

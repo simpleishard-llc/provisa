@@ -57,7 +57,7 @@ def test_the_sweep_removes_the_projects_of_runs_that_are_gone_and_no_others():
 
 
 def test_the_earlier_schemes_ports_are_the_harnesss_leased_range():
-    from tests import port_lease
+    from provisa.core import port_lease
 
     assert unit_postgres._OLD_PORTS == range(port_lease.LEASE_FIRST, port_lease.LEASE_LAST + 1)  # noqa: SLF001
 

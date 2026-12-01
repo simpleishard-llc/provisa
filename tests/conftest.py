@@ -34,7 +34,7 @@ from tests.itest_stack import (
 )
 from tests.compose_pull_retry import pull_images_with_retry
 from tests.otlp_receiver import start_discarding_receiver
-from tests.port_lease import lease_port, lease_ports
+from provisa.core.port_lease import lease_port, lease_ports
 
 # The test instance's store credentials, before any compose command runs (tests/store_credentials.py).
 store_credentials.apply()
@@ -445,7 +445,7 @@ def _allocate_itest_ports() -> None:
     # Leased, not probed-and-released: these numbers are bound by `docker compose up` minutes
     # from now (a heavy engine's only when its test runs), and a port found with bind(0) and
     # closed is anyone's in between — a parallel session took one and the stack failed to start
-    # with "bind: address already in use". See tests/port_lease.py. One extra for the isolated
+    # with "bind: address already in use". See provisa/core/port_lease.py. One extra for the isolated
     # Provisa server (PROVISA_URL).
     _ports = lease_ports(len(_ITEST_PORT_ENV) + 1)
     for name, port in zip(_ITEST_PORT_ENV, _ports):

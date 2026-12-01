@@ -195,7 +195,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
     from provisa import ui_server
     from tests.integration.demo_registry import DemoRegistry
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     work = tmp_path_factory.mktemp("supervised")
     registry = DemoRegistry()

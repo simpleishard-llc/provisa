@@ -11,7 +11,7 @@
 """Boot ``uvicorn main:app --workers N`` against a FRESH control plane and measure it (REQ-1900).
 
 The test instance only: its own database on the Postgres it is pointed at, its own org, its own
-data directory, and every port leased from ``tests/port_lease.py``. Used two ways:
+data directory, and every port leased from ``provisa/core/port_lease.py``. Used two ways:
 
 * by the multi-worker boot tests, as :class:`WorkerBoot`;
 * as a script — the reproducer for boot time and listener behaviour::
@@ -45,7 +45,7 @@ import sqlalchemy as sa
 import yaml
 
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 _REPO_ROOT = Path(__file__).parents[2]
 

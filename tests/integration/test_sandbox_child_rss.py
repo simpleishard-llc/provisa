@@ -47,7 +47,7 @@ _READY_S = 300
 def tier(tmp_path, monkeypatch) -> Iterator[object]:
     from provisa import ui_server
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     demos = tmp_path / "named"
     _demo(demos, _DEMO, published=True)

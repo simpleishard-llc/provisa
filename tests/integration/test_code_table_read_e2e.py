@@ -29,7 +29,7 @@ import yaml
 
 from tests.helpers import registered_id
 from tests.integration.test_code_sources_e2e import _ROLE, _admin, _archive, _config
-from tests.port_lease import lease_ports, lease_run
+from provisa.core.port_lease import lease_ports, lease_run
 
 pytestmark = [pytest.mark.integration]
 

@@ -53,7 +53,7 @@ class StorefrontStack:
     """The demo's compose stack, on leased ports."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.pg_port, self.mongo_port, self.shipping_port = lease_ports(3)
         self.project = f"storefront-demo-{os.getpid()}"

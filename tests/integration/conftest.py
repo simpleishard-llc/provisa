@@ -442,7 +442,7 @@ def _pgw_params() -> dict:
 
 
 def _pgw_free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

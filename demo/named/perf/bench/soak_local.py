@@ -53,7 +53,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     lp.wait_for_load(3600)
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     leased = lease_ports(7)
     ports = {
