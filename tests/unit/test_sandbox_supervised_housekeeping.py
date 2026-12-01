@@ -37,7 +37,7 @@ from provisa.api import app_startup, demo_sandbox, demo_templates, sandbox_proce
 from provisa.api.errors import ApiError
 from provisa.core import deployment_settings, settings_registry
 from provisa.core.database import Database, create_engine_from_url
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa import sandbox_supervisor
 from provisa.sandbox_supervisor import OPEN_KEY_ENV, Supervisor
 
@@ -246,7 +246,7 @@ async def supervisor(tmp_path):
         admit=lambda _org: None,
         max_children=5,
         telemetry_root=tmp_path / "telemetry",
-        pg_connections=5 * child_connections(1),
+        pg_connections=5 * child_connections(CHILD_POOL_FLOOR),
         ready_timeout_s=20.0,
         env=dict(os.environ),
         clock=clock,
@@ -683,7 +683,9 @@ async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "47000-47003")
     monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "47100-47163")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "4")
-    monkeypatch.setenv("PROVISA_SANDBOX_PG_CONNECTIONS", str(4 * child_connections(1)))
+    monkeypatch.setenv(
+        "PROVISA_SANDBOX_PG_CONNECTIONS", str(4 * child_connections(CHILD_POOL_FLOOR))
+    )
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
     seen: dict[str, Any] = {}
     made = sandbox_supervisor.housekeeping

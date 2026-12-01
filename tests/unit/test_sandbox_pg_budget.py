@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.pool import QueuePool
 
 from provisa.core.config_loader import load_control_plane
@@ -28,10 +31,13 @@ from provisa.core.database import create_engine_from_url
 from provisa.core.sandbox_pg_budget import (
     BUDGET_ENV,
     CHILD_POOL_ENV,
+    CHILD_POOL_FLOOR,
+    CHILD_POOL_USERS,
     CHILD_POOLS,
     CHILD_SESSIONS,
     child_connections,
     child_pool,
+    least_budget,
 )
 from provisa.sandbox_supervisor import (
     MAX_RESTARTS,
@@ -59,21 +65,37 @@ def _capacity(pool: QueuePool) -> int:
 
 @pytest.mark.parametrize(
     ("budget", "children"),
-    [(480, 40), (360, 40), (500, 31), (9, 1), (100, 7), (1000, 40), (12 * 40 - 1, 40)],
+    [(1440, 40), (1500, 40), (1200, 31), (36, 1), (300, 7), (2000, 40), (37 * 40 - 1, 40)],
 )
 def test_the_children_together_hold_no_more_than_the_tiers_budget(budget, children):
     pool = child_pool(budget, children)
-    assert pool >= 1
+    assert pool >= CHILD_POOL_FLOOR
     assert children * child_connections(pool) <= budget
     # The share is used: one more connection per pool would pass the budget.
     assert children * child_connections(pool + 1) > budget
 
 
-def test_a_budget_too_small_for_one_connection_a_pool_refuses_the_tier():
-    least = 40 * (CHILD_SESSIONS + CHILD_POOLS)
+def test_the_floor_is_every_user_of_a_childs_pool_at_once():
+    """An open (its connection and one under it), the process's background loops, the tier's
+    housekeeping and a request served meanwhile (and one under it)."""
+    assert CHILD_POOL_USERS == {"open": 2, "loops": 5, "housekeep": 1, "requests": 2}
+    assert CHILD_POOL_FLOOR == 10
+    assert least_budget(40) == 40 * (CHILD_SESSIONS + CHILD_POOLS * CHILD_POOL_FLOOR) == 1440
+
+
+def test_a_budget_below_the_floor_refuses_the_tier_by_name():
+    least = least_budget(40)
     with pytest.raises(ValueError, match=f"set it to {least} or more"):
         child_pool(least - 1, 40)
-    assert child_pool(least, 40) == 1
+    assert child_pool(least, 40) == CHILD_POOL_FLOOR
+
+
+def test_the_budget_that_gave_cloud_children_a_pool_of_two_is_refused():
+    """480 over 40 processes gave each handle 2 connections: a retail open waited on one the
+    graph-session sweep held and answered 500 (QueuePool limit of size 2 overflow 0)."""
+    with pytest.raises(ValueError, match=r"a pool of 2; each needs at least 36") as refused:
+        child_pool(480, 40)
+    assert "open 2, loops 5, housekeep 1, requests 2" in str(refused.value)
 
 
 def test_the_supervisor_refuses_a_budget_its_children_would_exceed(tmp_path):
@@ -93,8 +115,10 @@ def test_the_supervisor_refuses_a_budget_its_children_would_exceed(tmp_path):
         )
 
     with pytest.raises(ValueError, match=BUDGET_ENV):
-        _made(40 * child_connections(1) - 1)
-    assert _made(480).pg_pool == 2
+        _made(least_budget(40) - 1)
+    with pytest.raises(ValueError, match=BUDGET_ENV):
+        _made(480)
+    assert _made(least_budget(40)).pg_pool == CHILD_POOL_FLOOR
 
 
 def test_a_childs_control_plane_pools_are_its_share_with_no_overflow(tmp_path, monkeypatch):
@@ -102,18 +126,80 @@ def test_a_childs_control_plane_pools_are_its_share_with_no_overflow(tmp_path, m
     config.write_text(_CONFIG)
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
-    monkeypatch.setenv(CHILD_POOL_ENV, "2")
+    monkeypatch.setenv(CHILD_POOL_ENV, str(CHILD_POOL_FLOOR))
     cp = load_control_plane(str(config))
-    assert (cp.pool_min, cp.pool_max, cp.max_overflow) == (2, 2, 0)
+    assert (cp.pool_min, cp.pool_max, cp.max_overflow) == (CHILD_POOL_FLOOR, CHILD_POOL_FLOOR, 0)
     # The planes' engines are built from these (startup_seed._init_control_planes).
     engine = create_engine_from_url(
         cp.resolved_tenant_url(), pool_size=cp.pool_max, max_overflow=cp.max_overflow
     )
     try:
         assert isinstance(engine.pool, QueuePool)
-        assert _capacity(engine.pool) == 2
+        assert _capacity(engine.pool) == CHILD_POOL_FLOOR
     finally:
         engine.dispose()
+
+
+def test_a_child_given_a_pool_below_the_floor_is_refused(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
+    monkeypatch.setenv(CHILD_POOL_ENV, "2")
+    with pytest.raises(ValueError, match=f"{CHILD_POOL_ENV}=2 is below the {CHILD_POOL_FLOOR}"):
+        load_control_plane(str(config))
+
+
+def _hold_at_once(pool_size: int, users: dict[str, int], tmp_path) -> dict[str, BaseException]:
+    """Each user, on a thread of its own, checks out its count of connections one under the other
+    from one engine of ``pool_size`` with no overflow, as a child's handle is built, and holds them
+    until every user holds its own. What each user that could not get its connections raised."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'cp.db'}",
+        poolclass=QueuePool,
+        pool_size=pool_size,
+        max_overflow=0,
+        pool_timeout=0.5,
+    )
+    holding = threading.Barrier(len(users), timeout=5)
+    failed: dict[str, BaseException] = {}
+
+    def _use(name: str, count: int) -> None:
+        held = []
+        try:
+            for _ in range(count):
+                held.append(engine.connect())
+            holding.wait()
+        except (PoolTimeout, threading.BrokenBarrierError) as exc:
+            failed[name] = exc
+            holding.abort()
+        finally:
+            for conn in held:
+                conn.close()
+
+    threads = [threading.Thread(target=_use, args=item) for item in users.items()]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+    finally:
+        engine.dispose()
+    return failed
+
+
+def test_an_open_and_a_sweep_at_once_both_get_connections_at_the_floor(tmp_path):
+    """REQ-2006: a child's pool at the floor serves its open (its connection and one under it),
+    every background loop (the graph-session sweep among them), the housekeeping pass and a
+    request, all holding at the same moment."""
+    assert _hold_at_once(CHILD_POOL_FLOOR, CHILD_POOL_USERS, tmp_path) == {}
+
+
+def test_a_pool_of_two_leaves_the_open_waiting_on_the_sweeps_connection(tmp_path):
+    """The cloud failure, at the share 480 over 40 gave: the sweep holds one, the open holds the
+    other, and the open's second times out."""
+    failed = _hold_at_once(2, {"open": 2, "graph-session sweep": 1}, tmp_path)
+    assert failed  # one of them gave up waiting
+    assert any(isinstance(exc, PoolTimeout) for exc in failed.values())
 
 
 def test_any_other_process_keeps_the_configs_pools(tmp_path, monkeypatch):
@@ -197,7 +283,7 @@ async def test_a_process_failing_at_startup_is_started_again_only_after_a_growin
         admit=lambda _org: None,
         max_children=2,
         telemetry_root=tmp_path / "telemetry",
-        pg_connections=2 * child_connections(1),
+        pg_connections=least_budget(2),
         ready_timeout_s=60.0,
         restart_backoff_s=base,
         env=dict(os.environ),

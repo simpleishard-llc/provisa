@@ -451,6 +451,10 @@ services:
       # child (first-launch.sh's): a VM whose compose was written by a release from before it
       # has none, and its supervisor would not start.
       PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      # REQ-2006: the control-plane connections the children hold together (first-launch.sh's):
+      # a VM whose compose was written before the pool floor (sandbox_pg_budget.CHILD_POOL_FLOOR)
+      # holds a budget its supervisor refuses.
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
       # REQ-2006: Polly and every AI role in a sandbox, through OpenRouter (provisa/core/sandbox_ai.py;
       # the model is sandbox.ai_model's, a Claude Haiku). The key is the node's own
       # OPENROUTER_API_KEY (provisa.env, preflight_sandbox_ai), named here, never written here.
