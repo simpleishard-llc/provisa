@@ -1204,6 +1204,9 @@ services:
     restart: unless-stopped
     # REQ-2185: a region's store holds org schemas, whose reference library needs pgvector.
     image: pgvector/pgvector:pg16-trixie
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     environment:
       POSTGRES_USER: provisa
       POSTGRES_PASSWORD: "\${PROVISA_PG_PASSWORD:?the deployment database password}"
