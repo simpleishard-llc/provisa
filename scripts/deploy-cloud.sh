@@ -447,6 +447,10 @@ services:
       # The SQLite sample data of the deployment's demo config, which this tier also builds at
       # startup (first-launch.sh writes the same on a node set up since).
       PROVISA_DEMO_DIR: "/app/config/demo/files"
+      # REQ-2006: the children's connector-server range, carved by the supervisor into a block per
+      # child (first-launch.sh's): a VM whose compose was written by a release from before it
+      # has none, and its supervisor would not start.
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
       # REQ-2006: Polly and every AI role in a sandbox, through OpenRouter (provisa/core/sandbox_ai.py;
       # the model is sandbox.ai_model's, a Claude Haiku). The key is the node's own
       # OPENROUTER_API_KEY (provisa.env, preflight_sandbox_ai), named here, never written here.

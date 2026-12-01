@@ -53,6 +53,7 @@ def tier_env(empty_plane, tmp_path, monkeypatch):
     monkeypatch.setenv("PLATFORM_DATABASE_URL", empty_plane)
     monkeypatch.setenv("ORG_ID", "default")
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "42100-42101")
+    monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "42200-42231")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "2")
     monkeypatch.setenv("PROVISA_SANDBOX_PG_CONNECTIONS", str(2 * child_connections(1)))
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))

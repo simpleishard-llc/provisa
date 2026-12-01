@@ -54,6 +54,14 @@ that one process.
   under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
   servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
   (``DELETE /children/<org>``); a process stopped idle keeps it.
+- **Connector servers.** A child's pgwire servers -- a dev-mode code source's sidecar
+  (provisa/codesource/pgwire_sidecar.py), a connector's Calcite server
+  (provisa/federation/pgwire_replica.py) -- listen on ports of its own block: the deployment's
+  ``PROVISA_SANDBOX_PGWIRE_PORTS`` range is carved into equal blocks, one per child port, and a
+  child is given its port's block as its ``PROVISA_PGWIRE_PORTS``, so two children starting at
+  once never pick the same port. The deployment's range gives each block
+  :data:`CHILD_PGWIRE_PORTS`. A child whose block is used up refuses
+  the next server by name (``PortAllocationError``).
 - **Protocols.** A child is reached over HTTP only, through the UI server: it starts no gRPC,
   Arrow Flight, pgwire, Bolt, MCP or airport listener (provisa/api/app_startup.py,
   ``_start_protocol_listeners``), so the children of one machine never contend for those ports.
@@ -115,6 +123,19 @@ STOP_GRACE_S = 20.0
 #: supervisor at its start and given to every child it starts, so no request from outside the
 #: sandbox machine carries it.
 OPEN_KEY_ENV = "PROVISA_SANDBOX_OPEN_KEY"
+
+#: The pgwire servers one child may run at once (each takes two ports, its pgwire endpoint and
+#: its Calcite child): the most any published demo's template runs is 4 (customer360: Jira,
+#: Salesforce, ServiceNow and a code source; worldcup: three file sources and a code source), and
+#: a visitor's sandbox may add its own beside them -- twice that
+#: (tests/unit/test_sandbox_supervisor_deploy.py).
+CHILD_PGWIRE_SERVERS = 8
+#: The ports the deployment's range gives each child's block (first-launch.sh).
+CHILD_PGWIRE_PORTS = 2 * CHILD_PGWIRE_SERVERS
+#: The fewest ports a block may have: one server's two.
+_MIN_BLOCK = 2
+#: The tier's range of connector-server ports (``first-last``, inclusive), carved into the blocks.
+PGWIRE_RANGE_ENV = "PROVISA_SANDBOX_PGWIRE_PORTS"
 
 #: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
 CHILD_MALLOC_ARENAS = 2
@@ -178,12 +199,24 @@ class Supervisor:
         restart_backoff_s: float = RESTART_BACKOFF_S,
         env: dict[str, str] | None = None,
         clock: Callable[[], float] = time.time,
+        pgwire_ports: range | None = None,
     ) -> None:
         """``pg_connections``: the control-plane connections the children may hold together
-        (provisa/core/sandbox_pg_budget.py), divided over ``max_children``."""
+        (provisa/core/sandbox_pg_budget.py), divided over ``max_children``. ``pgwire_ports``: the
+        tier's connector-server range (:data:`PGWIRE_RANGE_ENV`), divided into equal blocks, one
+        per port of ``ports``; the deployment always gives it
+        (:func:`deployment_app`), and a supervisor built without it (a test of the children's
+        lifecycle alone) gives its children no block."""
         if max_children > len(ports):
             raise ValueError(
                 f"{max_children} children need {max_children} ports; the range has {len(ports)}"
+            )
+        self._pgwire_ports = pgwire_ports
+        self._block = 0 if pgwire_ports is None else len(pgwire_ports) // len(ports)
+        if pgwire_ports is not None and self._block < _MIN_BLOCK:
+            raise ValueError(
+                f"{len(ports)} child ports need at least {len(ports) * _MIN_BLOCK} connector-server "
+                f"ports ({_MIN_BLOCK} each); {PGWIRE_RANGE_ENV} has {len(pgwire_ports)}"
             )
         #: Each child's pool on the control-plane server: its share of ``pg_connections``.
         self.pg_pool = child_pool(pg_connections, max_children)
@@ -263,6 +296,16 @@ class Supervisor:
             f"Every port of the sandbox processes' range {self._ports.start}-"
             f"{self._ports.stop - 1} is in use; try again shortly",
         )
+
+    def pgwire_block(self, port: int) -> range:
+        """The connector-server ports of the child on ``port``: the block at its port's place in
+        the range. Disjoint from every other port's, and the same each time a child is started
+        there."""
+        if self._pgwire_ports is None:
+            raise ValueError("this supervisor was given no connector-server range")
+        slot = self._ports.index(port)
+        first = self._pgwire_ports.start + slot * self._block
+        return range(first, first + self._block)
 
     def note_use(self, org: str) -> None:
         """A request from outside the supervisor asked for ``org``'s child: a visitor's request
@@ -357,6 +400,12 @@ class Supervisor:
             "PROVISA_TELEMETRY_DIR": str(folder),
             CHILD_POOL_ENV: str(self.pg_pool),
         }
+        if self._pgwire_ports is not None:
+            # Here, not at the module's top: the supervisor never runs a connector server, and
+            # its process keeps out of the federation package's imports.
+            from provisa.federation.pgwire_replica import PORTS_ENV
+
+            env[PORTS_ENV] = ",".join(str(p) for p in self.pgwire_block(child.port))
         child.ready.clear()
         child.process = await asyncio.create_subprocess_exec(
             *self._command(child.org, child.port), env=env
@@ -528,11 +577,15 @@ class Housekeeping:
 # ── the deployment's supervisor ───────────────────────────────────────────────
 
 
-def _ports_from_env() -> range:
-    """``PROVISA_SANDBOX_PORTS``: ``first-last``, inclusive, published by the sandbox compose."""
-    raw = os.environ["PROVISA_SANDBOX_PORTS"]
-    first, last = (int(part) for part in raw.split("-", 1))
+def _range_from_env(name: str) -> range:
+    """``name``: ``first-last``, inclusive."""
+    first, last = (int(part) for part in os.environ[name].split("-", 1))
     return range(first, last + 1)
+
+
+def _ports_from_env() -> range:
+    """``PROVISA_SANDBOX_PORTS``, published by the sandbox compose."""
+    return _range_from_env("PROVISA_SANDBOX_PORTS")
 
 
 def _tls() -> tuple[str, str] | None:
@@ -764,6 +817,7 @@ def deployment_app() -> Starlette:
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
         telemetry_root=Path(os.environ["PROVISA_TELEMETRY_DIR"]),
         pg_connections=int(os.environ[BUDGET_ENV]),
+        pgwire_ports=_range_from_env(PGWIRE_RANGE_ENV),
     )
 
     async def tier() -> tuple[TemplateOrder, Housekeeping]:

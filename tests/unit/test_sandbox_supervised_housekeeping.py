@@ -681,6 +681,7 @@ async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings
     )
     monkeypatch.setattr(demo_templates, "published_demos", lambda: {})
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "47000-47003")
+    monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "47100-47163")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "4")
     monkeypatch.setenv("PROVISA_SANDBOX_PG_CONNECTIONS", str(4 * child_connections(1)))
     monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
