@@ -2346,6 +2346,7 @@ class _Made:
                 }
                 await conn.execute_core(
                     insert(so.relationships).values(
+                        relation_kind="identity",  # REQ-2371
                         id=input.id,
                         source_table_id=ids[input.source_table_id],
                         source_column=input.source_column,
@@ -2657,7 +2658,10 @@ async def test_a_junction_suggestion_marked_not_again_is_left_out_of_later_runs(
 async def _register(db: Database, *rows: dict) -> None:
     async with db.acquire() as conn:
         for row in rows:
-            await conn.execute_core(insert(so.relationships).values(**row))
+            # REQ-2371: every relationship has a kind; these are registered as identity.
+            await conn.execute_core(
+                insert(so.relationships).values(**{"relation_kind": "identity", **row})
+            )
 
 
 def _direct(rel_id: str, source: tuple[int, str], target: tuple[int, str]) -> dict:

@@ -173,6 +173,7 @@ async def _store(tmp_path) -> Database:
         for hop in (_TAGGED_PRODUCT, _TAGGED_TAG, _STORE_REGION, _CUSTOMER_REGION):
             await conn.execute_core(
                 insert(so.relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=hop.rel_id,
                     source_table_id=hop.source_table_id,
                     source_column=hop.source_column,
@@ -206,6 +207,7 @@ class _Saved:
                 }
                 await conn.execute_core(
                     insert(so.relationships).values(
+                        relation_kind="identity",  # REQ-2371
                         id=input.id,
                         source_table_id=ids[input.source_table_id],
                         source_column=input.source_column,
@@ -325,6 +327,7 @@ async def test_a_generated_name_that_is_taken_is_told_apart(tmp_path):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="products-tags-via-product_tags",
                 source_table_id=_TAGS,
                 source_column="id",

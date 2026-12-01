@@ -108,6 +108,7 @@ async def _model(db, *, junction: bool = False) -> dict[str, int]:
             ids[name] = n
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders_customer",
                 source_table_id=ids["orders"],
                 target_table_id=ids["customers"],
@@ -119,6 +120,7 @@ async def _model(db, *, junction: bool = False) -> dict[str, int]:
         if junction:
             await conn.execute_core(
                 insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id="bought",
                     source_table_id=ids["customers"],
                     target_table_id=ids["products"],
@@ -425,6 +427,7 @@ async def test_a_relationship_added_after_a_landing_is_indexed_by_the_next(contr
         before = await ri.join_columns(conn, ORDERS, ["id"])
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders_product",
                 source_table_id=ids["orders"],
                 target_table_id=ids["products"],

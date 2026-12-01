@@ -93,6 +93,7 @@ async def _seed(
     for rid, src, tgt, alias in links:
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=rid,
                 source_table_id=src,
                 target_table_id=tgt,
@@ -310,6 +311,7 @@ async def test_the_cost_grows_with_the_model_not_with_the_routes(control_plane):
                 insert(relationships).values(
                     [
                         dict(
+                            relation_kind="identity",  # REQ-2371
                             id=f"r{k}",
                             source_table_id=a,
                             target_table_id=b,

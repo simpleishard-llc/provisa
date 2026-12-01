@@ -90,6 +90,7 @@ async def _seed(conn) -> None:
         )
     await conn.execute_core(
         insert(relationships).values(
+            relation_kind="identity",  # REQ-2371
             id="orders-customer",
             source_table_id=22,
             target_table_id=21,
