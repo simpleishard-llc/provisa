@@ -10,7 +10,7 @@
   # The workflow drives the guest over ssh.
   services.openssh = {
     enable = true;
-    extraConfig = "AcceptEnv SPLUNKBASE_USERNAME SPLUNKBASE_PASSWORD FREE_ASKAMERICA_KEY";
+    extraConfig = "AcceptEnv SPLUNKBASE_USERNAME SPLUNKBASE_PASSWORD FREE_ASKAMERICA_KEY GITHUB_TOKEN";
   };
 
   # The swap an Ubuntu runner has (4 GB beside its 16 GB), and the 4 GB of memory the guest leaves

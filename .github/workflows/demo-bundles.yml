@@ -118,6 +118,8 @@ jobs:
       SF_LOGIN_URL: ${{ secrets.SF_LOGIN_URL }}
       SF_CONSUMER_KEY: ${{ secrets.SF_CONSUMER_KEY }}
       SF_CONSUMER_SECRET: ${{ secrets.SF_CONSUMER_SECRET }}
+      # The build and the walk stage release assets through the REST API, anonymous at 60 an hour.
+      GITHUB_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:

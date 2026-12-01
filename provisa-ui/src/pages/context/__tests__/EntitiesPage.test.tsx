@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary } from "../../../api/entities";
+import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -210,6 +211,27 @@ describe("EntitiesPage", () => {
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     await userEvent.click(await screen.findByTestId("entity-refresh-party"));
     expect(api.refreshEntity).toHaveBeenCalledWith("party");
+  });
+
+  it("finds each entity by every text its row shows", async () => {
+    const vessel = {
+      ...PARTY,
+      name: "vessel",
+      definition: "A ship we charter",
+      owner: "fleet@acme",
+      sources: [
+        { domain_id: "ops", table_id: 4, table_name: "ships", column_name: "imo" },
+        { domain_id: "trade", table_id: 5, table_name: "voyages", column_name: "imo" },
+      ],
+      hidden_sources: 0,
+      scan: { state: "failed", refreshed_at: "2026-11-29 08:15:00", domains: [], error: "boom" },
+    } satisfies EntitySummary;
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY, vessel] });
+    render(<EntitiesPage />);
+    await screen.findByTestId("entity-row-vessel");
+    await expectFilterFindsEveryCell(screen.getByTestId("entities-filter"), () =>
+      screen.getByTestId("entities-table"),
+    );
   });
 
   it("offers most-recent survivorship", async () => {

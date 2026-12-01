@@ -93,7 +93,10 @@ describe("the OData fields", () => {
   it("Detect ticks what passed per table and says why each failed check failed", async () => {
     detect.mockResolvedValue(DETECTION);
     renderInForm(<Harness />);
-    expect(screen.getByTestId("odata-source-detect")).toBeDisabled();
+    // REQ-1968: Detect without a service URL marks the field and sends nothing.
+    fireEvent.click(screen.getByTestId("odata-source-detect"));
+    expect(detect).not.toHaveBeenCalled();
+    expect(screen.getByTestId("odata-source-uri-input")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByTestId("odata-source-no-tables")).toBeTruthy();
     fireEvent.change(screen.getByTestId("odata-source-uri-input"), {
       target: { value: "https://svc.example.com/odata" },

@@ -21,6 +21,7 @@ import { TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { useRequiredFields } from "../form/useRequiredFields";
 import type { RowEdit } from "./useRunProposals";
 
 const CARDINALITIES = ["many-to-one", "one-to-many", "one-to-one"] as const;
@@ -59,9 +60,15 @@ export function ProposalEditDialog({
   const [sourceColumn, setSourceColumn] = useState<string | null>(edit?.source_column ?? null);
   const [targetColumn, setTargetColumn] = useState<string | null>(edit?.target_column ?? null);
   const trimmed = nameValue.trim();
-  const columnsMissing = columns !== null && (sourceColumn === null || targetColumn === null);
+  // REQ-1968: the name, and the two columns where the reviewer supplies them, are required; Save
+  // marks what is missing instead of being disabled.
+  const required = useRequiredFields({
+    name: nameValue,
+    ...(columns !== null ? { sourceColumn, targetColumn } : {}),
+  });
 
   const save = () => {
+    if (!required.validate()) return;
     const next: RowEdit = {};
     if (trimmed !== name) next.name = trimmed;
     if (cardinality !== null && cardinalityValue !== null && cardinalityValue !== cardinality) {
@@ -84,6 +91,7 @@ export function ProposalEditDialog({
             data-testid="proposal-edit-name"
             value={nameValue}
             onChange={(e) => setNameValue(e.currentTarget.value)}
+            {...required.field("name")}
           />
         </FormField>
         {columns !== null && (
@@ -96,7 +104,7 @@ export function ProposalEditDialog({
                 value={sourceColumn}
                 onChange={setSourceColumn}
                 searchable
-                required
+                {...required.field("sourceColumn")}
               />
             </FormField>
             <FormField size="medium">
@@ -107,7 +115,7 @@ export function ProposalEditDialog({
                 value={targetColumn}
                 onChange={setTargetColumn}
                 searchable
-                required
+                {...required.field("targetColumn")}
               />
             </FormField>
           </>
@@ -127,10 +135,7 @@ export function ProposalEditDialog({
         <FormFooter
           onSave={save}
           onCancel={onClose}
-          saveProps={{
-            disabled: trimmed === "" || columnsMissing,
-            "data-testid": "proposal-edit-save",
-          }}
+          saveProps={{ "data-testid": "proposal-edit-save" }}
           cancelProps={{ "data-testid": "proposal-edit-cancel" }}
         />
       </FormLayout>

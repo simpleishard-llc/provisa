@@ -664,6 +664,8 @@ jobs:
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
 
       - name: Stack slots on this runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/lanes/suite-prepare.sh warehouse
 
       # Maintainer 2026-11-10 ("Paid cloud resources") and 2026-11-21 (per-run workspace): the
@@ -833,6 +835,8 @@ jobs:
 
       # REQ-294: a running Provisa never fetches a bundle; this one is staged here, for the lane.
       - name: Stage the salesforce pgwire bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce --github-release
 
       - name: Restore Trino plugins
@@ -875,6 +879,8 @@ jobs:
           restore-keys: salesforce-describe-${{ steps.org.outputs.digest }}-
 
       - name: Stack slots on this runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/lanes/suite-prepare.sh
 
       - name: Run lane
@@ -951,6 +957,8 @@ jobs:
           fi
 
       - name: Stack slots on this runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/lanes/suite-prepare.sh
 
       - name: Run lane
@@ -1018,9 +1026,13 @@ jobs:
       # (provisa/runtime_deps/pgwire_bundles.py RELEASE_TAG). REQ-294: a running Provisa never
       # fetches a bundle; this one is staged here, for the lane.
       - name: Stage the servicenow pgwire bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow --github-release
 
       - name: Stack slots on this runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/lanes/suite-prepare.sh
 
       - name: Run lane
@@ -1085,6 +1097,8 @@ jobs:
       # REQ-294: a running Provisa never fetches a bundle; the OneDrive live test reads a folder
       # through the pgwire-file bundle, staged here for the lane.
       - name: Stage the file pgwire bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
 
       - name: Run lane
@@ -1149,6 +1163,8 @@ jobs:
       # REQ-294: a running Provisa never fetches a bundle; the Drive live test reads a folder
       # through the pgwire-file bundle, staged here for the lane.
       - name: Stage the file pgwire bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
 
       - name: Run lane
