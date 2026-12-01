@@ -14,11 +14,11 @@
 
 ---
 
-## pgwire — מנהל התקן PostgreSQL native {: #pgwire-native-postgresql-driver }
+## pgwire: מנהל התקן PostgreSQL native {: #pgwire-native-postgresql-driver }
 
 Provisa מיישמת את פרוטוקול ה-wire של PostgreSQL (גרסת פרוטוקול 3.0). כל לקוח שדובר PostgreSQL מתחבר ללא מנהל התקן מותאם.
 
-הפעילו על ידי הגדרת `PROVISA_PGWIRE_PORT` (לדוגמה `5433`) לפני הפעלת Provisa. מושבת כאשר לא מוגדר או `0`.
+הפעילו אותו על ידי הגדרת `PROVISA_PGWIRE_PORT` (לדוגמה `5433`) לפני הפעלת Provisa. הוא מושבת כאשר אינו מוגדר או `0`.
 
 ### מדוע pgwire ולא JDBC? {: #why-pgwire-instead-of-jdbc }
 
@@ -63,7 +63,7 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 ### מגבלות {: #limitations }
 
 - SQL בלבד. GraphQL ו-Cypher אינם מתקבלים דרך pgwire.
-- לא לקריאה בלבד. שורות של טבלאות רשומות נכתבות עם `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` ו-`COPY ... FROM STDIN`, כל אחת מתקבלת לפי זכות ה-`write` של התפקיד, הענקות העמודות שלו ומסנן השורות שלו; ראו [כתיבת נתונים](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
+- לא לקריאה בלבד. שורות של טבלאות רשומות נכתבות עם `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` ו-`COPY ... FROM STDIN`, כל אחת מתקבלת לפי זכות ה-`write` של התפקיד, הגבלות הכתיבה שלו ומסנן השורות שלו; ראו [כתיבת נתונים](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
 - ללא הגדרות: `CREATE`, `ALTER` ו-`DROP` נדחים עם SQLSTATE 0A000, למעט טבלה זמנית של הסשן עצמו; ראו [הגדרות](pgwire.md#definitions-create-alter-drop). `COPY ... TO STDOUT` מייצא ב-`text`, `csv` ו-`binary`; `COPY ... FROM STDIN` קורא `text` ו-`csv`.
 - שאילתות `information_schema` ו-`pg_catalog` מיורטות ונענות מ-shim קטלוג DuckDB, ולכן כלי גילוי סכמה עובדים כראוי.
 
@@ -73,9 +73,9 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 
 מנהל ההתקן JDBC של Provisa משתמש ב-Arrow Flight כתעבורת הבסיס שלו. זהו הנתיב המומלץ עבור כלי BI בעלי אשף חיבור JDBC.
 
-שאילתות עוברות דרך Arrow Flight כשפורט ה-Flight עונה בפתיחת החיבור, והתוצאות מגיעות אצווה אחר אצווה עם סוגי העמודות שלהן. פורט ה-Flight נחשב לפורט שליד פורט ה-HTTP (8815 ליד 8001); הגדירו את המאפיין `flight_port` כשזה לא המצב. כשפורט ה-Flight אינו נגיש בזמן ההתחברות, החיבור משתמש ב-API של HTTP לשאילתות שלו ורושם זאת ביומן ברמת INFO. כשחיבור כבר פועל דרך Flight, שגיאת שרת — אישורים שנדחו, תפקיד שאין למשתמש, הצהרה שנכשלה — מגיעה לקורא עם ההודעה של השרת; היא אינה מורצת שוב דרך HTTP.
+שאילתות עוברות דרך Arrow Flight כשפורט ה-Flight עונה בפתיחת החיבור, והתוצאות מגיעות אצווה אחר אצווה עם סוגי העמודות שלהן. פורט ה-Flight נחשב לפורט שליד פורט ה-HTTP (8815 ליד 8001); הגדירו את המאפיין `flight_port` כשזה לא המצב. כשפורט ה-Flight אינו נגיש בזמן ההתחברות, החיבור משתמש ב-API של HTTP לשאילתות שלו ורושם זאת ביומן ברמת INFO. כשחיבור כבר פועל דרך Flight, שגיאת שרת, כמו אישורים שנדחו, תפקיד שאין למשתמש או הצהרה שנכשלה, מגיעה לקורא עם ההודעה של השרת; היא אינה מורצת שוב דרך HTTP.
 
-עיון בסכמה (`getTables`, `getColumns`, מפתחות ראשיים וזרים) נקרא דרך אותו פורט Flight עם אישורי הכניסה: הדרייבר מפרט את הקטלוג של התפקיד שבשמו הוא פועל, ולכן טבלה או עמודה שלא הוענקו לתפקיד זה אינן מופיעות. מפתח שמפנה לטבלה או עמודה שלא הוענקו לתפקיד גם הוא אינו מפורט. בחיבור שבו פורט ה-Flight לא היה נגיש בהתחברות, הדרייבר קורא את אותו קטלוג דרך HTTP (`GET /data/catalog`): השרת בונה את שתי הרשימות באותה פונקציה, ולכן הטבלאות, שמות העמודות, הסוגים והמפתחות אינם תלויים בפורט שענה.
+עיון בסכמה (`getTables`, `getColumns`, מפתחות ראשיים וזרים) נקרא דרך אותו פורט Flight עם אישורי הכניסה. הדרייבר מפרט את הקטלוג של התפקיד שבשמו הוא פועל, ולכן טבלה או עמודה שלא הוענקו לתפקיד זה אינן מופיעות. מפתח שמפנה לטבלה או עמודה שלא הוענקו לתפקיד גם הוא אינו מפורט. בחיבור שבו פורט ה-Flight לא היה נגיש בהתחברות, הדרייבר קורא את אותו קטלוג דרך HTTP (`GET /data/catalog`). השרת בונה את שתי הרשימות באותה פונקציה, ולכן הטבלאות, שמות העמודות, הסוגים והמפתחות אינם תלויים בפורט שענה.
 
 ### חיבור {: #connection }
 
@@ -105,7 +105,7 @@ jdbc:provisa://<host>:8815
 3. URL: `jdbc:provisa://localhost:8815`
 4. הזינו את שם המשתמש והסיסמה בלשונית Authentication
 
-**Power BI** — השתמשו בשער ODBC עם הגשר Provisa JDBC-ODBC (כלול במתקין).
+**Power BI.** השתמשו בשער ODBC עם הגשר Provisa JDBC-ODBC (כלול במתקין).
 
 ---
 
@@ -208,7 +208,7 @@ spark = SparkSession.builder \
 
 ## Protobuf gRPC (פורט 50051) {: #protobuf-grpc-port-50051 }
 
-נתיב משירות לשירות. Provisa מייצרת `.proto` לכל תפקיד ומייצרת אותו מחדש בכל שינוי במודל או בתפקיד, וכל תפקיד רואה רק את הטבלאות והעמודות שיש לו גישה אליהן. בשירות יש RPC לכל טבלה בשורש הסכמה של התפקיד; טבלאות מקושרות נגישות דרך הקשרים שלהן, כמו ב-GraphQL.
+זהו נתיב משירות לשירות. Provisa מייצרת `.proto` לכל תפקיד ומייצרת אותו מחדש בכל שינוי במודל או בתפקיד, וכל תפקיד רואה רק את הטבלאות והעמודות שיש לו גישה אליהן. בשירות יש RPC לכל טבלה בשורש הסכמה של התפקיד; טבלאות מקושרות נגישות דרך הקשרים שלהן, כמו ב-GraphQL.
 
 הורידו את ה-proto עבור התפקיד שלכם:
 
@@ -222,7 +222,7 @@ curl http://localhost:8001/data/proto/analyst > provisa_analyst.proto
 grpcurl -plaintext -H 'x-provisa-role: analyst' localhost:50051 list
 ```
 
-כל RPC חייב לשאת אישור במפתח metadata `authorization`, אסימון ספק או אסימון גישה אישי. `x-provisa-role` מבקש תפקיד מתוך הקבוצה המורשית של הזהות; זה אינו אישור ולעולם לא היה. תעודות לקוח נתמכות. ראו [Security Model](security.md#surfaces-and-credentials).
+כל RPC חייב לשאת אישור במפתח metadata `authorization`, אסימון ספק או אסימון גישה אישי. `x-provisa-role` מבקש תפקיד מתוך הקבוצה המורשית של הזהות; זה אינו אישור. תעודות לקוח נתמכות. ראו [Security Model](security.md#surfaces-and-credentials).
 
 שאילתות בזרימה (streaming) מנפיקות הודעה אחת לכל שורה; mutations הן unary.
 
@@ -251,7 +251,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' localhost:50051 list
 | GraphQL | `kind=query` → שדה Query; `kind=mutation` → שדה Mutation; עם קידומת דומיין כאשר `domain_prefix: true` | `{ ps__random_grpc_set { id region amount } }` |
 | pgwire / Arrow Flight / MCP `run_sql` | `SELECT * FROM fn(args)` או `SELECT fn(args)` | `SELECT * FROM random_grpc_set()` |
 | Cypher HTTP (`POST /data/cypher`) | `CALL fn(args) YIELD cols` | `CALL random_grpc_set() YIELD id, region, amount` |
-| Bolt (Neo4j Browser / driver) | `CALL fn(args)` — ארגומנטים לפי מיקום ממופים לשמות הארגומנטים המוצהרים | `CALL random_grpc_set()` |
+| Bolt (Neo4j Browser / driver) | `CALL fn(args)`; ארגומנטים לפי מיקום ממופים לשמות הארגומנטים המוצהרים | `CALL random_grpc_set()` |
 | Provisa gRPC (פורט 50051) | Unary `CallCommand(CommandRequest{name, args_json})` → `CommandResponse{rows_json}` | `grpcurl -d '{"name":"random_grpc_set","args_json":"{}"}' ... ProvisaService/CallCommand` |
 
 שדה ה-`kind` שולט במיקום GraphQL בלבד. משטחי SQL, Cypher, Bolt, ו-gRPC מקבלים commands מסוג `query` ו-`mutation` באופן זהה.
@@ -264,13 +264,16 @@ Provisa יכולה לפעול כ-subgraph של Federation v2, וחושפת את 
 
 ### הגדרה {: #setup }
 
-הפעילו federation ב-`config.yaml`:
+הפעילו federation ב-`config.yaml`, או לכל ארגון ב-**Admin → Domains → Settings**:
 
 ```yaml
 federation:
   enabled: true
   subgraph_name: provisa-data
+  role: partner
 ```
+
+supergraph אינו יכול להעביר את זהות הקורא שלו ל-subgraph, ולכן ה-subgraph משרת כתפקיד מוצהר אחד. `role` נוקב בו ונדרש כש-`enabled` הוא true. הנתב מתחבר כלקוח רגיל הפועל בתפקיד הזה, ו-`_service` ו-`_entities` מוצעים רק בסכמה של אותו תפקיד. כל ישות שהנתב שולף נקראת דרך אותו נתיב מנוהל כמו כל שאילתה אחרת של התפקיד, ולכן כללי השורות, המסכות ונראות העמודות שלו חלים.
 
 Provisa מייצרת דירקטיבות `@key` על עמודות מפתח ראשי ו-`@external`/`@provides` על קשרים חוצי-subgraph באופן אוטומטי.
 
@@ -286,11 +289,23 @@ subgraphs:
       subgraph_url: http://provisa:8001/data/graphql
 ```
 
+הבקשות של הנתב אל Provisa נושאות את אישורי התפקיד המוצהר. כשהאימות מושבת, הכותרת `X-Provisa-Role` בוחרת אותו; ב-`router.yaml` של הנתב:
+
+```yaml
+headers:
+  subgraphs:
+    provisa-data:
+      request:
+        - insert:
+            name: x-provisa-role
+            value: partner
+```
+
 הריצו `rover supergraph compose --config supergraph.yaml` לייצור סכמת ה-supergraph.
 
 ### ישויות (Entities) {: #entities }
 
-Provisa מגיבה לשאילתות `_entities` עבור joins חוצי-subgraph. כל טבלה עם מפתח ראשי ניתנת לפתירה אוטומטית כישות Federation.
+Provisa מגיבה לשאילתות `_entities` עבור joins חוצי-subgraph. כל טבלה עם מפתח ראשי ייעודי שהתפקיד המוצהר רואה את עמודות המפתח שלה ניתנת לפתירה כישות Federation. ייצוג ששורתו אינה קריאה לתפקיד נפתר ל-`null`.
 
 ---
 
@@ -308,9 +323,9 @@ Provisa מגיבה לשאילתות `_entities` עבור joins חוצי-subgraph
 
 ## בודקי איכות נתונים (Data Quality Checkers) {: #data-quality-checkers }
 
-Soda Core ו-Great Expectations מתחברים ל-Provisa דרך pgwire, כמו כל לקוח postgres אחר. זו כל האינטגרציה: הבודק מחזיק מנהל התקן postgres אחד וסורק את התצוגה הפדרטיבית, כך שטבלת Snowflake, טבלת Iceberg, ואוסף Mongo נבדקים כולם על ידי אותו dialect חוזה, ללא בודק פר-מערכת.
+Soda Core ו-Great Expectations מתחברים ל-Provisa דרך pgwire, כמו כל לקוח postgres אחר. זו כל האינטגרציה. הבודק מחזיק מנהל התקן postgres אחד וסורק את התצוגה הפדרטיבית, כך שטבלת Snowflake, טבלת Iceberg, ואוסף Mongo נבדקים כולם על ידי אותו dialect חוזה, ללא בודק פר-מערכת.
 
-הסריקה רצה בפרשן (interpreter) ילד — `python -m provisa.dq.worker` — שהוא המקום היחיד שבו `soda_core` או `great_expectations` מיובאים. שום דבר לא מקושר לתהליך השרת, וקריסת בודק מפילה תת-תהליך ולא את לולאת האירועים.
+הסריקה רצה בפרשן (interpreter) ילד, `python -m provisa.dq.worker`, שהוא המקום היחיד שבו `soda_core` או `great_expectations` מיובאים. שום דבר לא מקושר לתהליך השרת, וקריסת בודק מפילה תת-תהליך ולא את לולאת האירועים.
 
 תוצאות הסריקה נוחתות כשורות מקור רגילות, כך שקצב (cadence), טריות (freshness), אירועים, lineage, ממשל, RLS, ה-grid והייצוא — כולם חלים ללא מנגנון שני. כתיבת חוזים, מעטפת התוצאה, והרישום הנגזר מכוסים ב-[docs/sources.md](sources.md#data-quality-checkers).
 
@@ -363,7 +378,7 @@ Interchange, ושניהם מובילים לאותה נקודת קצה.
 | `modeling_role` / `modeling_history` | `custom_extensions[].vendor_name="provisa"` | להלוך-ושוב בלבד; כלים אחרים רשאים להתעלם |
 
 קשר על פני כמה עמודות מפרט כל עמודה ב-`from_columns` וב-`to_columns`.
-מודל ללא טבלאות נדחה עם `422`: במסמך Ossie יש לפחות dataset אחד.
+מודל ללא טבלאות נדחה עם `422`, כי במסמך Ossie יש לפחות dataset אחד.
 
 ממשל, RLS, lineage וסמנטיקת הגרף אינם מיוצאים. הם יכולים לעבור בחריץ האופציונלי
 `provisa` ב-custom_extensions לשם נאמנות בהלוך-ושוב, אך החילופים לעולם אינם תלויים בכך שכלים אחרים
@@ -513,7 +528,7 @@ GET /admin/dbt/sources?role=<role id>
 
 ## מדדים (Metrics) על פני פרוטוקולים {: #metrics-across-protocols }
 
-ההגדרה של מדד מנוהל — הביטוי, התיאור, ו-`ai_context` שלו — נוסעת עם הערך לתוך כל משטח שאילתה
+ההגדרה של מדד מנוהל, כלומר הביטוי, התיאור ו-`ai_context` שלו, נוסעת עם הערך לתוך כל משטח שאילתה
 דרך הרחבת מהדר (compiler) אחת. אין עותקים. המהדר שומר את הסכמה `metrics` עבור גישת SQL; כל
 פרוטוקול מוסיף אז ערוץ metadata משלו.
 
@@ -552,9 +567,9 @@ GROUP BY region, month;
 
 שני כלים חושפים מדדים ללקוחות MCP:
 
-- **`list_metrics`** — מחזיר את כל המדדים המנוהלים הגלויים לסשן, עם `name`,
+- **`list_metrics`.** מחזיר את כל המדדים המנוהלים הגלויים לסשן, עם `name`,
   `description`, ו-`ai_context`.
-- **`query_metric`** — מקבל שם מדד ורשימת ממדים וקורא לנתיב ה-SQL הסמנטי של המהדר,
+- **`query_metric`.** מקבל שם מדד ורשימת ממדים וקורא לנתיב ה-SQL הסמנטי של המהדר,
   ומחזיר את תוצאת הצירוף.
 
 סוכנים שקוראים ל-`list_metrics` לפני בניית שאילתה בוחרים מדד מנוהל לפי שם במקום לכתוב SQL
