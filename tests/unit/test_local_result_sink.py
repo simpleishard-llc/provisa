@@ -343,3 +343,50 @@ def test_the_timer_removes_the_result_at_its_ttl(org_folder, monkeypatch):
     assert [(d, n) for d, _, n in scheduled] == [(45, f"result-file-cleanup:{result.name}")]
     asyncio.run(scheduled[0][1])  # type: ignore[arg-type]
     assert not result.exists() and not (path / (result.name + ".owner")).exists()
+
+
+# -- the host a link names under a declared base domain (REQ-1191, REQ-2135, REQ-1276) ---------
+
+
+def _public_url(monkeypatch, url: str) -> None:
+    from provisa.core import settings_registry
+
+    real = settings_registry.value
+    monkeypatch.setattr(
+        settings_registry, "value", lambda k: url if k == "server.public_url" else real(k)
+    )
+
+
+def _store_for(org_id: str) -> dict:
+    """A result stored for ``org_id`` over pgwire (no HTTP base), its folder ready as the org's
+    runtime makes it."""
+    from provisa.core import org_files
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    org_files.folder(org_id).mkdir(parents=True, exist_ok=True)
+    token = set_current_org(org_id)
+    try:
+        with audit_identity_scope("ada@example.com", "pgwire"):
+            return local_results.store_bytes(b"id\n1\n", "csv", 1, 60)
+    finally:
+        reset_current_org(token)
+
+
+def test_two_orgs_under_one_base_get_links_on_their_own_hosts(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("VITE_ORG_BASE_DOMAIN", "provisa.test")
+    _public_url(monkeypatch, "https://cloud.provisa.test:8443/")
+    acme = _store_for("acme")["redirect_url"]
+    globex = _store_for("globex")["redirect_url"]
+    assert acme.startswith("https://acme.provisa.test:8443" + local_results.SERVE_PATH)
+    assert globex.startswith("https://globex.provisa.test:8443" + local_results.SERVE_PATH)
+
+
+def test_with_no_declared_base_a_link_names_the_public_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("VITE_ORG_BASE_DOMAIN", raising=False)
+    _public_url(monkeypatch, "https://provisa.example.com/")
+    handle = _store_for("acme")
+    assert handle["redirect_url"].startswith(
+        "https://provisa.example.com" + local_results.SERVE_PATH
+    )
