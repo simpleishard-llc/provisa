@@ -279,6 +279,23 @@ async def test_the_visitors_token_reaches_the_visitor_through_the_templates_proc
 
 
 @pytest.mark.asyncio
+async def test_the_templates_process_forgets_the_sandbox_once_its_own_process_has_it(
+    tier, monkeypatch
+):
+    from provisa.core import env_repo
+
+    # What the template's process held for the sandbox while it prepared it, beside its own.
+    monkeypatch.setattr(
+        env_repo,
+        "_rendered",
+        {(SANDBOX, "prod"): {}, (SANDBOX, "test"): {}, (TEMPLATE, "prod"): {}},
+    )
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+
+    assert list(env_repo._rendered) == [(TEMPLATE, "prod")]
+
+
+@pytest.mark.asyncio
 async def test_an_open_its_process_could_not_finish_stops_the_process_before_it_is_reaped(tier):
     events, seen, _demo = tier
     seen["fail_finish"] = True
