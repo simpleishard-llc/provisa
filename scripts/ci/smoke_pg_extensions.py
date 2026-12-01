@@ -35,7 +35,15 @@ from urllib.parse import parse_qs, urlparse
 
 import pixeltable_pgserver as pgserver
 
-REQUIRED = {"file_fdw", "postgres_fdw", "sqlite_fdw", "pg_duckdb", "pg_clickhouse", "mysql_fdw"}
+REQUIRED = {
+    "file_fdw",
+    "postgres_fdw",
+    "sqlite_fdw",
+    "pg_duckdb",
+    "pg_clickhouse",
+    "mysql_fdw",
+    "fuzzystrmatch",  # REQ-2281: the pg engine's fuzzy entity matching (levenshtein)
+}
 if sys.platform != "win32":
     REQUIRED |= {"plpython3u"}  # REQ-1494: the pg engine's fake functions; not built for Windows
 

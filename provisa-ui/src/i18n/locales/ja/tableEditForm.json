@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "マスキング",
     "sparqlQueryUse_grant": "書き込み制限",
     "sparqlQueryUse_relationship": "リレーションシップ",
-    "sparqlQueryDropAgree": "これらのカラムを削除"
+    "sparqlQueryDropAgree": "これらのカラムを削除",
+    "entityBadge": "エンティティ: {{entity}}"
   }
 }

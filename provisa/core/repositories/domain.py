@@ -145,7 +145,7 @@ async def delete(  # REQ-021, REQ-1917, REQ-1918, REQ-2248
     async with conn.transaction():
         if await get(conn, domain_id) is None:
             return False
-        if domain_id in domain_policy.system_domain_ids():
+        if domain_id in domain_policy.kept_domain_ids():
             raise DomainDeleteRefused(domain_id, "system")
         blocking = await guard(conn, ref)
         if blocking:

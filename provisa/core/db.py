@@ -63,6 +63,7 @@ _SEED_DOMAINS: tuple[tuple[str, str], ...] = (
     ("meta", "System metadata"),
     ("ops", "Operational telemetry"),
     ("ontology", "System ontology"),  # REQ-2163
+    ("entities", "Entities"),  # REQ-2281: ordinary rights, no capability (rights.SYSTEM_DOMAINS)
 )
 
 # REQ-2155: Provisa's standard roles, as provisa/core/standard_roles.yaml defines them (the one

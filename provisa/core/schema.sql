@@ -171,6 +171,12 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO domains (id, description, graphql_alias) VALUES ('ontology', 'System ontology', 'ont')
 ON CONFLICT (id) DO NOTHING;
 
+-- REQ-2281: the Entities domain, in every org. Owned like any domain and held by ordinary rights
+-- (no capability opens it): an org that does not want entities grants nobody rights there. Each
+-- entity's hub is a governed table of this domain.
+INSERT INTO domains (id, description) VALUES ('entities', 'Entities')
+ON CONFLICT (id) DO NOTHING;
+
 
 -- REQ-1634: a data product groups tables within a single domain for governed publication.
 -- REQ-1634: fields aligned to the ODPS (Open Data Product Standard) metamodel where Provisa
@@ -1356,6 +1362,82 @@ CREATE TABLE IF NOT EXISTS glossary_tag_losses (
 );
 
 -- Materialized Views (Phase P)
+-- REQ-2281: an entity, created from a glossary term whose name and definition it shares (every
+-- entity is a term; not every term is an entity). Entity names are org-wide, so the name is the
+-- key; the term is one entity at most. Its normalization rules (provisa.entities.normalize), the
+-- disclosure of references a reader cannot read ('count': as a count, 'hidden': not even that)
+-- and the survivorship rule that picks the hub's canonical value are its own, as is the similarity
+-- at or above which a value is written as a scored candidate of another hub entity (NULL: no fuzzy
+-- matching; a candidate never merges).
+CREATE TABLE IF NOT EXISTS entities (
+    name          TEXT PRIMARY KEY,
+    term_id       INTEGER NOT NULL UNIQUE REFERENCES glossary_terms(id),
+    normalization JSONB NOT NULL DEFAULT '[]',
+    disclosure    TEXT NOT NULL DEFAULT 'count' CHECK (disclosure IN ('count', 'hidden')),
+    survivorship  TEXT NOT NULL DEFAULT 'preferred_source'
+                  CHECK (survivorship IN ('preferred_source', 'most_complete', 'most_recent')),
+    fuzzy_threshold DOUBLE PRECISION
+                  CHECK (fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)),
+    created_by    TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    retired       BOOLEAN NOT NULL DEFAULT FALSE,
+    status_reason TEXT,
+    status_by     TEXT,
+    status_at     TIMESTAMPTZ,
+    tenant_id     UUID
+);
+
+-- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
+-- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    entity     TEXT NOT NULL REFERENCES entities(name) ON DELETE CASCADE,
+    alias      TEXT NOT NULL,
+    canonical  TEXT,
+    negative   BOOLEAN NOT NULL DEFAULT FALSE,
+    reason     TEXT,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id  UUID,
+    PRIMARY KEY (entity, alias),
+    CONSTRAINT entity_aliases_negative_has_no_canonical CHECK ((canonical IS NULL) = negative)
+);
+
+-- REQ-2281: the formatting rules a column adds to its entity's (never a meaning rule), by the
+-- column's registered table name.
+CREATE TABLE IF NOT EXISTS entity_column_rules (
+    table_name  TEXT NOT NULL,
+    column_name TEXT NOT NULL,
+    rules       JSONB NOT NULL DEFAULT '[]',
+    tenant_id   UUID,
+    PRIMARY KEY (table_name, column_name)
+);
+
+-- REQ-2281 EXCLUSION: a steward excluded a link (domain, table, column and raw value to a hub key)
+-- or, with those four NULL, a whole hub entity, with a reason. Reversible, never hard-deleted: a
+-- reversal is recorded on the row. A refresh never recreates what an active exclusion names.
+CREATE TABLE IF NOT EXISTS entity_exclusions (
+    id              SERIAL PRIMARY KEY,
+    entity          TEXT NOT NULL REFERENCES entities(name),
+    hub_key         TEXT NOT NULL,
+    domain_id       TEXT,
+    table_name      TEXT,
+    column_name     TEXT,
+    raw_value       TEXT,
+    reason          TEXT NOT NULL,
+    excluded_by     TEXT,
+    excluded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reversed        BOOLEAN NOT NULL DEFAULT FALSE,
+    reversal_reason TEXT,
+    reversed_by     TEXT,
+    reversed_at     TIMESTAMPTZ,
+    tenant_id       UUID,
+    CONSTRAINT entity_exclusions_link_complete CHECK (
+        (domain_id IS NULL AND table_name IS NULL AND column_name IS NULL AND raw_value IS NULL)
+        OR (domain_id IS NOT NULL AND table_name IS NOT NULL AND column_name IS NOT NULL
+            AND raw_value IS NOT NULL)
+    )
+);
+
 CREATE TABLE IF NOT EXISTS materialized_views (
     id              TEXT PRIMARY KEY,
     source_tables   JSONB NOT NULL,

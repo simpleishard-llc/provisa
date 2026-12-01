@@ -2462,7 +2462,7 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
         for role_id in leaves:
             await role_repo.discard(conn, role_id)
             del remaining[role_id]
-    keep_domains = sorted(SEEDED_DOMAIN_IDS | set(domain_policy.system_domain_ids()))
+    keep_domains = sorted(SEEDED_DOMAIN_IDS | set(domain_policy.kept_domain_ids()))
     for domain_id in await _ids(select(domains.c.id).where(domains.c.id.not_in(keep_domains))):
         await domain_repo.discard(conn, domain_id)
     for region_id in await _ids(select(org_regions.c.id)):

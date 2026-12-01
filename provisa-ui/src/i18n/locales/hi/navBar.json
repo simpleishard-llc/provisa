@@ -85,6 +85,7 @@
     "itemOntology": "ऑन्टोलॉजी",
     "itemContextHealth": "संदर्भ स्वास्थ्य",
     "itemDocuments": "दस्तावेज़",
-    "itemContextSync": "संदर्भ सिंक"
+    "itemContextSync": "संदर्भ सिंक",
+    "itemEntities": "एंटिटी"
   }
 }

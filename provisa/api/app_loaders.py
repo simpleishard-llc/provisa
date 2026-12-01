@@ -1548,7 +1548,12 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
     # The meta-roles requests are acting as keep their masks through the rebuild: they are
     # published here, in the same assignment as their members'.
     state.masked_columns = masked
-    state.masking_rules = with_meta_masks(state, rules, masked, chains)
+    # REQ-2281 GOVERNANCE: an entity link table's raw values masked as their input columns are.
+    from provisa.entities.governance import with_link_masks
+
+    state.masking_rules = with_link_masks(
+        with_meta_masks(state, rules, masked, chains), state.entity_link_inputs
+    )
 
 
 def _with_ruled_masks(  # REQ-2278

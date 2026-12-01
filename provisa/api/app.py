@@ -1302,6 +1302,14 @@ class AppState:
         self._active_runtime().ruled_columns = value
 
     @property
+    def entity_link_inputs(self) -> list[Any]:  # REQ-2281
+        return self._active_runtime().entity_link_inputs
+
+    @entity_link_inputs.setter
+    def entity_link_inputs(self, value: list[Any]) -> None:
+        self._active_runtime().entity_link_inputs = value
+
+    @property
     def masked_columns(self) -> list[tuple[int, str, list[dict], str]]:
         return self._active_runtime().masked_columns
 
@@ -3371,6 +3379,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.masking_rules = prod_rt.masking_rules
     _rt.masked_columns = prod_rt.masked_columns
     _rt.ruled_columns = prod_rt.ruled_columns  # REQ-2278
+    _rt.entity_link_inputs = prod_rt.entity_link_inputs  # REQ-2281
     if _rt.data_mode == TEST_FAKE:
         async with state.model_db.acquire() as conn:
             await _load_masking_rules(
@@ -3953,6 +3962,13 @@ async def _rebuild_schemas_impl(
         from provisa.api._ontology_classes import register_class_tables
 
         await register_class_tables(conn, tables)
+        # REQ-2281: each built entity hub and link table, and the relationships the entity tags
+        # generate, before the routes that read them from the store are published below.
+        from provisa.api._entity_tables import register_entity_tables
+
+        await register_entity_tables(
+            conn, tables, relationships, naming_rules, [r["id"] for r in roles]
+        )
 
         # Schema-currency reconcile (REQ-846/932): converge this environment's own landing tables
         # to the registered shape before introspection reads them. Boot and post-mutation registration
@@ -4067,6 +4083,12 @@ async def _rebuild_schemas_impl(
             role_chains_by_id,
             await _tag_repo.list_assignments(conn),
             _domain_parents,
+        )
+        # REQ-2281 GOVERNANCE: each entity link table's read rules, derived from its inputs'.
+        from provisa.entities.governance import with_link_rules
+
+        rls_rules = with_link_rules(
+            rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
         )
 
         _build.phase(rebuild_trace.WRITE_CAPABILITY)
@@ -5996,6 +6018,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.glossary_router import router as glossary_router  # REQ-1387
 
     app.include_router(glossary_router)
+    from provisa.api.admin.entities_router import router as entities_router  # REQ-2281
+
+    app.include_router(entities_router)
     from provisa.api.admin.reference_library_router import (  # REQ-2185
         router as reference_library_router,
     )

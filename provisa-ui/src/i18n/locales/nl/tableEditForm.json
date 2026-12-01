@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "een maskering",
     "sparqlQueryUse_grant": "een schrijfbeperking",
     "sparqlQueryUse_relationship": "een relatie",
-    "sparqlQueryDropAgree": "Deze kolommen verwijderen"
+    "sparqlQueryDropAgree": "Deze kolommen verwijderen",
+    "entityBadge": "entiteit: {{entity}}"
   }
 }

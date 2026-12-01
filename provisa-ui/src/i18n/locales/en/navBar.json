@@ -85,6 +85,7 @@
     "itemOntology": "Ontology",
     "itemContextHealth": "Context Health",
     "itemDocuments": "Documents",
-    "itemContextSync": "Context Sync"
+    "itemContextSync": "Context Sync",
+    "itemEntities": "Entities"
   }
 }

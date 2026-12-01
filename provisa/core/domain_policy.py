@@ -41,6 +41,10 @@ from typing import Callable
 #: Provisa's own domains, which hold its catalog, operations and ontology rather than a model's
 #: data (provisa-ui/src/lib/internalDomains.ts names the same).
 INTERNAL_DOMAIN_IDS = ("meta", "ops", "ontology")
+#: REQ-2281: the Entities domain, in every org. Kept like the system domains (never deleted, kept
+#: across a replace-mode load) but a business domain held by ordinary domain rights, unlike them: no
+#: capability opens it and its hubs are business tables (:func:`kept_domain_ids`).
+ENTITIES_DOMAIN_ID = "entities"
 _SYSTEM_DOMAIN_IDS = ["", *INTERNAL_DOMAIN_IDS]
 
 
@@ -291,3 +295,9 @@ def system_domain_ids() -> list[str]:  # REQ-471
     if policy.use_domains is False:
         ids.append(policy.default_domain)
     return ids
+
+
+def kept_domain_ids() -> list[str]:  # REQ-471, REQ-2281
+    """Domain ids never deleted and always preserved across replace-mode reloads: the system
+    domains and the Entities domain, which every org holds."""
+    return [*system_domain_ids(), ENTITIES_DOMAIN_ID]

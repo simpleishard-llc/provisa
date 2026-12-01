@@ -1069,6 +1069,85 @@ glossary_tag_losses = Table(
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# REQ-2281: an entity, created from a glossary term (schema.sql). Entity names are org-wide.
+entities = Table(
+    "entities",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id"), nullable=False, unique=True),
+    Column("normalization", JSON, nullable=False, server_default="[]"),
+    Column("disclosure", Text, nullable=False, server_default="count"),
+    Column("survivorship", Text, nullable=False, server_default="preferred_source"),
+    Column("fuzzy_threshold", Float),
+    Column("created_by", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    *_retirement(),
+    Column("tenant_id", Uuid),
+    CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
+    CheckConstraint(
+        "survivorship IN ('preferred_source', 'most_complete', 'most_recent')",
+        name="entities_survivorship_check",
+    ),
+    CheckConstraint(
+        "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
+        name="entities_fuzzy_threshold_check",
+    ),
+)
+
+# REQ-2281: an entity's aliases and negative aliases, normalized (schema.sql).
+entity_aliases = Table(
+    "entity_aliases",
+    metadata,
+    Column("entity", Text, ForeignKey("entities.name", ondelete="CASCADE"), primary_key=True),
+    Column("alias", Text, primary_key=True),
+    Column("canonical", Text),
+    Column("negative", Boolean, nullable=False, server_default=false()),
+    Column("reason", Text),
+    Column("created_by", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "(canonical IS NULL) = negative", name="entity_aliases_negative_has_no_canonical"
+    ),
+)
+
+# REQ-2281: the formatting rules a column adds to its entity's (schema.sql).
+entity_column_rules = Table(
+    "entity_column_rules",
+    metadata,
+    Column("table_name", Text, primary_key=True),
+    Column("column_name", Text, primary_key=True),
+    Column("rules", JSON, nullable=False, server_default="[]"),
+    Column("tenant_id", Uuid),
+)
+
+# REQ-2281 EXCLUSION: an excluded link or hub entity, reversible, never hard-deleted (schema.sql).
+entity_exclusions = Table(
+    "entity_exclusions",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("entity", Text, ForeignKey("entities.name"), nullable=False),
+    Column("hub_key", Text, nullable=False),
+    Column("domain_id", Text),
+    Column("table_name", Text),
+    Column("column_name", Text),
+    Column("raw_value", Text),
+    Column("reason", Text, nullable=False),
+    Column("excluded_by", Text),
+    Column("excluded_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("reversed", Boolean, nullable=False, server_default=false()),
+    Column("reversal_reason", Text),
+    Column("reversed_by", Text),
+    Column("reversed_at", DateTime(timezone=True)),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "(domain_id IS NULL AND table_name IS NULL AND column_name IS NULL AND raw_value IS NULL)"
+        " OR (domain_id IS NOT NULL AND table_name IS NOT NULL AND column_name IS NOT NULL"
+        " AND raw_value IS NOT NULL)",
+        name="entity_exclusions_link_complete",
+    ),
+)
+
 materialized_views = Table(
     "materialized_views",
     metadata,

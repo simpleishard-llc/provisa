@@ -106,6 +106,12 @@ TENANT_TABLES: dict[str, str] = {
     # REQ-1939: a dataset's tables decide what this environment's tables read.
     "synthetic_datasets": MODEL,
     "synthetic_dataset_tables": MODEL,
+    # REQ-2281: entities and what they declare are read into the runtime build (hub, link tables
+    # and generated relationships), so every worker reloads.
+    "entities": MODEL,
+    "entity_aliases": MODEL,
+    "entity_column_rules": MODEL,
+    "entity_exclusions": MODEL,
 }
 
 PLATFORM_TABLES: dict[str, str] = {"deployment_settings": SETTINGS}

@@ -63,7 +63,8 @@
       "orgSecrets": "Conserva i segreti dell'organizzazione per nome. Un valore entra e non esce mai più.",
       "mySecrets": "Conserva i segreti personali per nome, per le origini e le chiavi che colleghi.",
       "import": "Importa una configurazione Hasura v2 o Hasura DDN nel modello.",
-      "tags": "Definisci i tag che indicano che cos'è un oggetto, che cosa lo governa e a che punto si trova nel suo workflow e nel suo ciclo di vita."
+      "tags": "Definisci i tag che indicano che cos'è un oggetto, che cosa lo governa e a che punto si trova nel suo workflow e nel suo ciclo di vita.",
+      "contextEntities": "Vedi le entità costruite dalle colonne etichettate e creane una da un termine del glossario."
     }
   }
 }

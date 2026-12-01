@@ -335,6 +335,7 @@ describe("admin surface capabilities", () => {
       "/context/metrics",
       "/context/tags",
       "/context/classification",
+      "/context/entities", // REQ-2281
       "/context/documents",
       "/context/sync",
     ]);
@@ -355,6 +356,8 @@ describe("admin surface capabilities", () => {
       "/context/metrics": "glossary_read",
       "/context/tags": "glossary_read",
       "/context/classification": "glossary_read",
+      // REQ-2281: Entities; its data answers only a caller reaching the Entities domain.
+      "/context/entities": "glossary_read",
       "/context/documents": "glossary_read",
       "/context/sync": "org_settings",
     });

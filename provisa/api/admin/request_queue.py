@@ -59,6 +59,9 @@ DECIDING_RIGHT: dict[str, str] = {
     "webhook": "webhook_registration",  # REQ-209
     "source": "source_registration",  # REQ-1792
     "table": "table_registration",  # REQ-1792
+    # REQ-2281: an entity tag on a column, decided by those who may create relationships (in the
+    # column's domain, which carrying it out checks).
+    "entity_tag": "create_relationship",
 }
 
 

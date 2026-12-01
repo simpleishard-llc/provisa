@@ -1,0 +1,316 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: deb0bf44-4429-444d-95e9-bff116c442c7
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2281 HUB AND LINKS, served: the hubs and link tables as ordinary governed tables.
+
+Each entity's hub is a table of the Entities domain; each source domain's link table is a table of
+that domain. Both are tables of the derived source (defined by Provisa, scanned from no system),
+added to every schema build once built, and read from the materialize store, where the refresh
+writes them (:mod:`provisa.entities.runner`): each is a replica-store table of the derived source,
+under the one replica name (``replica_address.replica_table_name``), and the engine's read of its
+registered name is routed there (``replica_routing.replica_routes``).
+
+A table's id is negative, as a Class table's is (it is no registered table's), and below every
+Class table id (``ontology_classes.CLASS_TABLE_ID_FLOOR``), so neither is read as the other.
+
+The relationships the entity tags generate are added to the same build, between the tagged tables
+and the hubs, through each domain's link table as the junction
+(:mod:`provisa.entities.relationships`). A table whose store table is not built yet is not served,
+and generates no relationship; the refresh that first builds it rebuilds the schema.
+"""
+
+# Requirements: REQ-2281
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
+from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS
+from provisa.entities.model import ENTITIES_DOMAIN_ID
+
+#: The schema every hub is registered under; a link table is registered under its domain's id.
+ENTITY_SCHEMA = ENTITIES_DOMAIN_ID
+#: The name of each domain's link table.
+LINK_TABLE = "entity_links"
+
+_HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
+_LINK_ID_BASE = _HUB_ID_BASE << 10
+_DIGEST_HEX = 10  # 40 bits: a link id stays below every hub id and within a 64-bit integer
+
+#: A build column's registered type, by the type the build writes it as.
+_REGISTERED_TYPE = {
+    "TEXT": "varchar",
+    "DOUBLE PRECISION": "double",
+    "BOOLEAN": "boolean",
+    "TIMESTAMP": "timestamp",
+}
+
+
+def hub_table_id(term_id: int) -> int:
+    return -(_HUB_ID_BASE + term_id)
+
+
+def link_table_id(domain_id: str) -> int:
+    digest = int(hashlib.sha256(domain_id.encode()).hexdigest()[:_DIGEST_HEX], 16)
+    return -(_LINK_ID_BASE + digest)
+
+
+def is_entity_table_id(table_id: int) -> bool:
+    """Whether ``table_id`` is a hub's or a link table's."""
+    return table_id <= -_HUB_ID_BASE
+
+
+def _column(name: str, kind: str, *, key: bool, visible_to: list[str]) -> dict[str, Any]:
+    """A served column, in the shape a registered table's column takes (``fetch_tables``)."""
+    return {
+        "column_name": name,
+        "data_type": _REGISTERED_TYPE[kind],
+        "visible_to": list(visible_to),
+        "masks": [],
+        "alias": None,
+        "description": None,
+        "path": None,
+        "is_primary_key": key,
+        "object_fields": [],
+        "native_filter_type": None,
+        "native_filter_required": None,
+        "required_by_steward": False,
+        "scope": "domain",
+        "gql_selection": None,
+        "epoch_unit": None,
+        "array_depth": 0,
+        "element_type": None,
+        "native_type": None,
+        "native_platform": None,
+        "subtype": None,
+        "fake": None,
+        "fake_stable": False,
+        "fake_stable_version": None,
+        "synthetic_rule": None,
+        "fake_why": None,
+        "embedding": False,
+        "embedding_model": None,
+    }
+
+
+@dataclass(frozen=True)
+class ServedTable:
+    """A hub or a link table, as the build serves it."""
+
+    id: int
+    domain_id: str
+    schema_name: str
+    table_name: str
+    columns: tuple[tuple[str, str], ...]
+    key: str | None
+    description: str
+
+    def row(self, role_ids: list[str]) -> dict[str, Any]:
+        """The table in the shape a registered table's row takes (``fetch_tables``). Each column
+        is granted to every role of ``role_ids``: who reads it is who reaches its domain, as for
+        any domain-scoped column (``rights.column_served``)."""
+        return {
+            "id": self.id,
+            "source_id": DERIVED_SOURCE_ID,
+            "domain_id": self.domain_id,
+            "schema_name": self.schema_name,
+            "table_name": self.table_name,
+            "alias": None,
+            "description": self.description,
+            "unique_constraints": [],
+            "l1_cluster": None,
+            "l2_cluster": None,
+            "l3_cluster": None,
+            "enable_aggregates": True,
+            "enable_group_by": True,
+            "view_sql": None,
+            "dq_contract": None,
+            "profiler_source_id": None,
+            "live": {},
+            "push_debounce_quiet": 0.0,
+            "push_debounce_max_delay": 5.0,
+            "cache_ttl": None,
+            "row_materialize": False,
+            "role_ttl": {},
+            "replicate": None,
+            "load_protected": None,
+            "region": None,
+            "root_fields": {},
+            "withdrawn": False,
+            "source_withdrawn": False,
+            "off_peak_window": None,
+            "off_peak_tz": None,
+            "file_glob": None,
+            "source_file_column": None,
+            "delta": None,
+            "table_format": None,
+            "change_signal": None,
+            "watermark_column": None,
+            "probe_type": None,
+            "pagination": None,
+            "landing_filter": None,
+            "read_wait": None,
+            "query_template": None,
+            "business_key": None,
+            "valid_time": None,
+            "recorded_time": None,
+            "mv_refresh_interval": None,
+            "mv_allowed_lateness": None,
+            "write_grants": [],
+            "columns": [
+                _column(n, k, key=n == self.key, visible_to=role_ids) for n, k in self.columns
+            ],
+        }
+
+
+def hub_table(entity_name: str, term_id: int) -> ServedTable:
+    return ServedTable(
+        id=hub_table_id(term_id),
+        domain_id=ENTITIES_DOMAIN_ID,
+        schema_name=ENTITY_SCHEMA,
+        table_name=entity_name,
+        columns=HUB_COLUMNS,
+        key="hub_key",
+        description=f"The {entity_name} hub: one row per resolved {entity_name} (REQ-2281)",
+    )
+
+
+def link_table(domain_id: str) -> ServedTable:
+    return ServedTable(
+        id=link_table_id(domain_id),
+        domain_id=domain_id,
+        schema_name=domain_id,
+        table_name=LINK_TABLE,
+        columns=LINK_COLUMNS,
+        key=None,
+        description=(
+            f"Domain {domain_id}'s entity links: each value of its entity columns and the hub "
+            "key it resolves to, with a score (REQ-2281)"
+        ),
+    )
+
+
+def served_candidates(
+    entities: Iterable[dict], declared: Iterable[dict]
+) -> tuple[list[ServedTable], list[ServedTable]]:
+    """Every hub of ``entities`` (rows with ``name`` and ``term_id``) and every link table of a
+    domain one of their ``declared`` columns is in, built or not."""
+    named = {e["name"] for e in entities}
+    hubs = [hub_table(e["name"], e["term_id"]) for e in entities]
+    domains = sorted({c["domain_id"] for c in declared if c["entity"] in named})
+    return hubs, [link_table(d) for d in domains]
+
+
+@dataclass(frozen=True)
+class _Declared:
+    """A declared column as its generated relationship names it."""
+
+    table_id: int
+    domain_id: str
+    table_name: str
+    column_name: str
+
+
+def build_rows(
+    entities: Iterable[dict],
+    declared: Iterable[dict],
+    *,
+    registered: Iterable[dict],
+    naming_rules: list[dict],
+    role_ids: list[str],
+    built: Callable[[ServedTable], bool],
+) -> tuple[list[dict], list[dict]]:
+    """The table rows and relationship rows a schema build adds: each built hub, each built link
+    table, and a relationship from each tagged column to its built hub through its domain's built
+    link table. ``declared`` are the ``store.declared_columns`` rows; ``registered`` the build's
+    registered relationships, which suppress a generated one on the same columns."""
+    from provisa.entities.relationships import generated_relationships
+
+    listed = list(entities)
+    columns = list(declared)
+    hubs, links = served_candidates(listed, columns)
+    served_hubs = {h.table_name: h for h in hubs if built(h)}
+    served_links = {t.domain_id: t for t in links if built(t)}
+    held = list(registered)
+    rels: list[dict] = []
+    for entity in listed:
+        hub = served_hubs.get(entity["name"])
+        if hub is None:
+            continue
+        tagged = [
+            _Declared(c["table_id"], c["domain_id"], c["table_name"], c["column_name"])
+            for c in columns
+            if c["entity"] == entity["name"] and c["domain_id"] in served_links
+        ]
+        for rel in generated_relationships(
+            entity["name"],
+            tagged,
+            hub_table_id=hub.id,
+            link_table_id=lambda d: served_links[d].id,
+            registered=held,
+        ):
+            rels.append(
+                rel.as_row(
+                    target_table_name=hub.table_name,
+                    via_table_name=LINK_TABLE,
+                    naming_rules=naming_rules,
+                )
+            )
+    tables = [*served_hubs.values(), *served_links.values()]
+    return [t.row(role_ids) for t in tables], rels
+
+
+# -- the tables each org environment serves, as the last schema build published them -------------
+
+_SERVED: dict[tuple[str, str], tuple[ServedTable, ...]] = {}
+
+
+def publish(org_id: str, env: str, tables: Iterable[ServedTable]) -> None:
+    """Record the hubs and link tables ``org_id``'s environment ``env`` serves: what the replica
+    routes address to the store (``replica_routing.replica_routes``)."""
+    _SERVED[(org_id, env)] = tuple(tables)
+
+
+def served(org_id: str, env: str) -> tuple[ServedTable, ...]:
+    """The hubs and link tables ``org_id``'s environment ``env`` serves (none before its first
+    build)."""
+    return _SERVED.get((org_id, env), ())
+
+
+def entity_routes(
+    engine: Any, backend: Any, state: Any, *, read_catalog: str | None
+) -> dict[Any, Any]:
+    """The replica routes of the hubs and link tables the bound org environment serves: each read
+    of a served table's registered name is addressed to the store table the refresh writes."""
+    from provisa.core.request_context import active_env, require_current_org
+    from provisa.federation.replica_address import ReplicaRoute, engine_table_keys
+
+    catalog = state.source_catalogs[DERIVED_SOURCE_ID]
+    routes: dict[Any, Any] = {}
+    for table in served(require_current_org(), active_env()):
+        address = backend.replica_address(
+            state,
+            source_id=DERIVED_SOURCE_ID,
+            schema_name=table.schema_name,
+            table_name=table.table_name,
+        )
+        route = ReplicaRoute(
+            source_id=DERIVED_SOURCE_ID,
+            table_name=table.table_name,
+            target=(read_catalog, address.schema, address.table),
+        )
+        for key in engine_table_keys(engine, catalog, table.schema_name, table.table_name):
+            routes[key] = route
+    return routes

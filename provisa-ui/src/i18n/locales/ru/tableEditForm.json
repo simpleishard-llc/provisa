@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "маскирование",
     "sparqlQueryUse_grant": "ограничение записи",
     "sparqlQueryUse_relationship": "связь",
-    "sparqlQueryDropAgree": "Удалить эти столбцы"
+    "sparqlQueryDropAgree": "Удалить эти столбцы",
+    "entityBadge": "сущность: {{entity}}"
   }
 }

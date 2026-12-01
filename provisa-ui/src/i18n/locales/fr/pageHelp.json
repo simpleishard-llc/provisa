@@ -63,7 +63,8 @@
       "orgSecrets": "Stockez les secrets de l'organisation par nom. Une valeur entre et n'en ressort jamais.",
       "mySecrets": "Stockez vos propres secrets par nom, pour les sources et les clés que vous connectez.",
       "import": "Importez une configuration Hasura v2 ou Hasura DDN dans le modèle.",
-      "tags": "Définissez les étiquettes qui indiquent ce qu'est un objet, ce qui le régit et où il en est dans son workflow et son cycle de vie."
+      "tags": "Définissez les étiquettes qui indiquent ce qu'est un objet, ce qui le régit et où il en est dans son workflow et son cycle de vie.",
+      "contextEntities": "Consultez les entités construites à partir des colonnes étiquetées et créez-en une à partir d'un terme du glossaire."
     }
   }
 }

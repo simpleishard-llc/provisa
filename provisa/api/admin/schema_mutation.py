@@ -63,6 +63,7 @@ from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
+from provisa.api.admin import entity_tag_gate  # REQ-2281
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
@@ -1702,6 +1703,8 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
+    if kind == entity_tag_gate.REQUEST_TYPE:  # REQ-2281: the column's stewards approved the tag
+        return await entity_tag_gate.carry_out_request(info, req["payload"])
     if kind == "relationship":
         return await save_relationship(
             _rebuild_relationship_input(req["payload"]),
@@ -4747,17 +4750,24 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         code="schema.tag_filter_misfit",
                         params={"tag": input.tag_id, "reason": misfit},
                     )
-            await _require_tag_assignment_right(
-                info,
-                cast("Connection", conn),
-                tag_row,
-                model.object_type,
-                model.table_id,
-                model.term_id,
-                model.product_id,
-                await _rule_domains_of(cast("Connection", conn), model),
-                model,
-            )
+            if entity_tag_gate.governs(model):  # REQ-2281: varchar, and the column's domain
+                answer = await entity_tag_gate.assign_gate(
+                    info, cast("Connection", conn), model, input
+                )
+                if answer is not None:
+                    return answer
+            else:
+                await _require_tag_assignment_right(
+                    info,
+                    cast("Connection", conn),
+                    tag_row,
+                    model.object_type,
+                    model.table_id,
+                    model.term_id,
+                    model.product_id,
+                    await _rule_domains_of(cast("Connection", conn), model),
+                    model,
+                )
             for citation in citations or []:  # REQ-2208: a document the caller reads
                 refused = await _unread_document(
                     info, cast("Connection", conn), citation.document_id
@@ -4771,7 +4781,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return refused
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
-        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        if not await entity_tag_gate.after_change(model):  # REQ-2281: the relationship, the links
+            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4820,7 +4831,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_capability(
                     info, _CURATING_RIGHT.get(model.object_type, "table_registration")
                 )
-            else:
+            elif not entity_tag_gate.governs(model):
                 # REQ-1943: removing a sensitive tag from a column stops it being sensitive.
                 await _require_tag_assignment_right(
                     info,
@@ -4833,6 +4844,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await _rule_domains_of(cast("Connection", conn), model),
                     model,
                 )
+            if entity_tag_gate.governs(model):  # REQ-2281: removing it retires the relationship
+                await entity_tag_gate.require_unassign(info, cast("Connection", conn), model)
             if model.object_type == "column":  # REQ-2145
                 from provisa.core.term_tags import inherited_from
 
@@ -4868,7 +4881,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 params={"tag": input.tag_id, "objectKey": model.object_key()},
             )
         await _refresh_config_tags()
-        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        if not await entity_tag_gate.after_change(model):  # REQ-2281: retires the relationship
+            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",

@@ -184,6 +184,13 @@ class PgBackend(NativeEngineBackend):
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.computes_fakes
 
+    @property
+    def matches_fuzzy(self) -> bool:  # type: ignore[override]
+        """REQ-2281: the engine's Postgres holds fuzzystrmatch, proven when its runtime came up;
+        until then, and where it cannot, a fuzzy entity's refresh is refused by name."""
+        runtime = getattr(self, "_runtime", None)
+        return runtime is not None and runtime.matches_fuzzy
+
     def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:  # REQ-902
         """Postgres physical SQL, then collapse JSON_OBJECT colon syntax into flat json_build_object so
         nested-relationship queries survive pg_duckdb's transparent DuckDB execution path (REQ-902).

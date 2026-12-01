@@ -304,6 +304,7 @@
     "sparqlQueryUse_mask": "一項遮罩",
     "sparqlQueryUse_grant": "一項寫入限制",
     "sparqlQueryUse_relationship": "一個關係",
-    "sparqlQueryDropAgree": "刪除這些欄位"
+    "sparqlQueryDropAgree": "刪除這些欄位",
+    "entityBadge": "實體：{{entity}}"
   }
 }
