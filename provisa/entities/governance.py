@@ -33,6 +33,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
@@ -59,6 +60,78 @@ class LinkInput:
         """The link's ``source_ref`` for a value drawn from this column (``build`` writes it)."""
         return f"{self.table_name}.{self.column_name}"
 
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """The input columns its rows are drawn from."""
+        return (self.column_name,)
+
+    #: The link table's column that carries the input's value, masked as the input is.
+    read_column = _RAW
+
+    def row_expr(self) -> exp.Expr:
+        """The input row's value a link's :attr:`read_column` holds, as its table names it."""
+        from provisa.compiler.naming import apply_sql_name
+
+        return exp.column(apply_sql_name(self.column_name), quoted=True)
+
+    def masked_read(self, rule: MaskingRule) -> MaskingRule:
+        """How the input column's mask ``rule`` reads in its links."""
+        return _FAKED_IN_LINKS if rule.mask_type == MaskType.fake else rule
+
+
+@dataclass(frozen=True)
+class EdgeInput:
+    """REQ-2281 (amended 2026-11-30): a declaration a domain's edge table draws on. Its edges are
+    governed as its table is: a role not served one of its columns reads none of them, a row rule
+    on its table is a semi-join on the source row, and a mask on one of its columns masks the
+    source row whole."""
+
+    link_table_id: int
+    table_id: int
+    domain_id: str
+    table_name: str
+    source_ref: str
+    columns: tuple[str, ...]
+
+    #: The edge table's column that carries the source row.
+    read_column = "source_row"
+
+    def row_expr(self) -> exp.Expr:
+        from provisa.compiler.naming import apply_sql_name
+        from provisa.entities.graph import row_sql
+
+        return sqlglot.parse_one(row_sql(self.columns, apply_sql_name), read="postgres")
+
+    def masked_read(self, rule: MaskingRule) -> MaskingRule:
+        del rule  # the source row joins several columns: any mask on one hides it whole
+        return _FAKED_IN_LINKS
+
+
+def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
+    """The inputs of each served edge table: every declaration (``graph_store.list_declarations``
+    rows) of a domain in ``served_domains``."""
+    from provisa.entities.served import edge_table_id
+
+    domains = set(served_domains)
+    out: list[EdgeInput] = []
+    for d in declarations:
+        if d["domain_id"] not in domains:
+            continue
+        columns = (d["from_column"], d["to_column"])
+        if d["kind_column"] is not None:
+            columns = (*columns, d["kind_column"])
+        out.append(
+            EdgeInput(
+                edge_table_id(d["domain_id"]),
+                d["table_id"],
+                d["domain_id"],
+                d["table_name"],
+                f"{d['table_name']}#{d['id']}",
+                columns,
+            )
+        )
+    return out
+
 
 def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` column (``store.declared_columns``
@@ -81,27 +154,29 @@ def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list
     return list(seen.values())
 
 
-def _served(tables: Mapping[int, dict], inp: LinkInput, role_id: str) -> bool:
+def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:
     table = tables.get(inp.table_id)
     if table is None:
         return False  # not served by this build: its links are no role's
-    return any(
-        c["column_name"] == inp.column_name and role_id in (c.get("visible_to") or ())
+    visible = {
+        c["column_name"]
         for c in table.get("columns") or []
-    )
+        if role_id in (c.get("visible_to") or ())
+    }
+    return set(inp.columns) <= visible
 
 
-def _not_from(inp: LinkInput) -> exp.Expr:
+def _not_from(inp: Any) -> exp.Expr:
     return exp.NEQ(this=exp.column(_SOURCE), expression=exp.Literal.string(inp.source_ref))
 
 
-def _semi_join(inp: LinkInput, rule: exp.Expr) -> exp.Expr:
-    """``raw_value`` is the input column's value on a row ``rule`` admits. Governance puts no
+def _semi_join(inp: Any, rule: exp.Expr) -> exp.Expr:
+    """The link's read column is the input's value on a row ``rule`` admits. Governance puts no
     relation of its own round a table inside a rule (stage2), so the rule is applied here."""
     from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
 
     rows = (
-        exp.select(exp.column(apply_sql_name(inp.column_name), quoted=True))
+        exp.select(inp.row_expr())
         .from_(
             exp.table_(
                 apply_sql_name(inp.table_name), db=domain_to_sql_name(inp.domain_id), quoted=True
@@ -109,11 +184,11 @@ def _semi_join(inp: LinkInput, rule: exp.Expr) -> exp.Expr:
         )
         .where(rule.copy())
     )
-    return exp.In(this=exp.column(_RAW), query=exp.Subquery(this=rows))
+    return exp.In(this=exp.column(inp.read_column), query=exp.Subquery(this=rows))
 
 
 def _role_rule(
-    inputs: list[LinkInput], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: str
+    inputs: list[Any], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: str
 ) -> exp.Expr | None:
     terms: list[exp.Expr | None] = []
     for inp in inputs:
@@ -127,12 +202,12 @@ def _role_rule(
 
 
 def with_link_rules(
-    resolved: list[dict], tables: Iterable[dict], inputs: Iterable[LinkInput], role_ids: list[str]
+    resolved: list[dict], tables: Iterable[dict], inputs: Iterable[Any], role_ids: list[str]
 ) -> list[dict]:
     """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link table's rules
     derived from its ``inputs`` for every role of ``role_ids``, in place of any resolved for it.
     ``tables`` are the build's tables, their column grants folded."""
-    by_link: dict[int, list[LinkInput]] = {}
+    by_link: dict[int, list[Any]] = {}
     for inp in inputs:
         by_link.setdefault(inp.link_table_id, []).append(inp)
     out = [r for r in resolved if r.get("table_id") not in by_link]
@@ -166,24 +241,27 @@ def with_link_rules(
 _FAKED_IN_LINKS = MaskingRule(mask_type=MaskType.constant, value=FULL_MASK_TEXT)
 
 
-def with_link_masks(rules: dict, inputs: Iterable[LinkInput]) -> dict:
+def with_link_masks(rules: dict, inputs: Iterable[Any]) -> dict:
     """``rules`` (``state.masking_rules``: {(table id, reader): {column: (rule, data type)}}) with
-    each reader's ``raw_value`` mask on every link table one of its masked inputs feeds."""
-    by_column: dict[tuple[int, str], list[LinkInput]] = {}
+    each reader's mask of the read column (``raw_value`` of a link table, ``source_row`` of an
+    edge table) on every table one of its masked inputs feeds."""
+    by_column: dict[tuple[int, str], list[Any]] = {}
     for inp in inputs:
-        by_column.setdefault((inp.table_id, inp.column_name), []).append(inp)
-    branches: dict[tuple[int, str], list[tuple[str, MaskingRule]]] = {}
+        for column in inp.columns:
+            by_column.setdefault((inp.table_id, column), []).append(inp)
+    branches: dict[tuple[int, str, str], dict[str, MaskingRule]] = {}
     for (table_id, reader), columns in rules.items():
         for column, (rule, _dtype) in columns.items():
             for inp in by_column.get((table_id, column), ()):
-                read = _FAKED_IN_LINKS if rule.mask_type == MaskType.fake else rule
-                branches.setdefault((inp.link_table_id, reader), []).append((inp.source_ref, read))
+                cases = branches.setdefault((inp.link_table_id, reader, inp.read_column), {})
+                cases.setdefault(inp.source_ref, inp.masked_read(rule))
     out = dict(rules)
-    for key, cases in branches.items():
+    for (table_id, reader, read_column), cases in branches.items():
         masked = MaskingRule(
             mask_type=MaskType.by_source,
             source_column=_SOURCE,
-            by_source=tuple(sorted(cases, key=lambda c: c[0])),
+            by_source=tuple(sorted(cases.items(), key=lambda c: c[0])),
         )
-        out[key] = {**out.get(key, {}), _RAW: (masked, "varchar")}
+        key = (table_id, reader)
+        out[key] = {**out.get(key, {}), read_column: (masked, "varchar")}
     return out

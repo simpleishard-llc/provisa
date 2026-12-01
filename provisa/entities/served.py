@@ -44,10 +44,15 @@ from provisa.entities.model import ENTITIES_DOMAIN_ID
 ENTITY_SCHEMA = ENTITIES_DOMAIN_ID
 #: The name of each domain's link table.
 LINK_TABLE = "entity_links"
+#: The name of each domain's entity edge table (REQ-2281, amended 2026-11-30).
+EDGE_TABLE = "entity_edges"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 _LINK_ID_BASE = _HUB_ID_BASE << 10
-_DIGEST_HEX = 10  # 40 bits: a link id stays below every hub id and within a 64-bit integer
+_EDGE_ID_BASE = _HUB_ID_BASE << 11
+# 40 bits: a link id stays below every hub id, an edge table id below every link id, and both
+# within a 64-bit integer.
+_DIGEST_HEX = 10
 
 #: A build column's registered type, by the type the build writes it as.
 _REGISTERED_TYPE = {
@@ -67,8 +72,13 @@ def link_table_id(domain_id: str) -> int:
     return -(_LINK_ID_BASE + digest)
 
 
+def edge_table_id(domain_id: str) -> int:
+    digest = int(hashlib.sha256(domain_id.encode()).hexdigest()[:_DIGEST_HEX], 16)
+    return -(_EDGE_ID_BASE + digest)
+
+
 def is_entity_table_id(table_id: int) -> bool:
-    """Whether ``table_id`` is a hub's or a link table's."""
+    """Whether ``table_id`` is a hub's, a link table's or an edge table's."""
     return table_id <= -_HUB_ID_BASE
 
 
@@ -200,6 +210,91 @@ def link_table(domain_id: str) -> ServedTable:
             "key it resolves to, with a score (REQ-2281)"
         ),
     )
+
+
+def edge_table(domain_id: str) -> ServedTable:
+    from provisa.entities.graph import EDGE_COLUMNS
+
+    return ServedTable(
+        id=edge_table_id(domain_id),
+        domain_id=domain_id,
+        schema_name=domain_id,
+        table_name=EDGE_TABLE,
+        columns=EDGE_COLUMNS,
+        key=None,
+        description=(
+            f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
+            "hub rows, typed from the closed list, with a score and its source row (REQ-2281)"
+        ),
+    )
+
+
+def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
+    """The edge table of every domain one of ``declarations`` (``graph_store.list_declarations``
+    rows) is in, built or not."""
+    return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
+
+
+def edge_relationship_id(type_name: str, domain_id: str) -> str:
+    return f"entity-edge:{type_name}:{domain_id}"
+
+
+def edge_build_rows(
+    entities: Iterable[dict],
+    types: Iterable[Any],
+    declarations: Iterable[dict],
+    *,
+    naming_rules: list[dict],
+    role_ids: list[str],
+    built: Callable[[ServedTable], bool],
+) -> tuple[list[dict], list[dict]]:
+    """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
+    built edge table, and per domain and type it states, a relationship from the type's from hub
+    to its to hub through the domain's edge table, discriminated by ``type``. A reader walks an
+    edge only by reading that domain's edge table."""
+    from provisa.entities.relationships import GeneratedRelationship
+
+    listed = {t.name: t for t in types}
+    by_inverse = {t.inverse_name: t.name for t in listed.values()}
+    hubs = {e["name"]: hub_table(e["name"], e["term_id"]) for e in entities}
+    served_edges = {t.domain_id: t for t in served_edge_candidates(declarations) if built(t)}
+    stated: dict[str, set[str]] = {}
+    for d in declarations:
+        named = [d["edge_type"]] if d["edge_type"] is not None else (d["kind_map"] or {}).values()
+        for n in named:
+            name = n if n in listed else by_inverse.get(n)
+            if name is not None:
+                stated.setdefault(d["domain_id"], set()).add(name)
+    rels: list[dict] = []
+    for domain_id, table in sorted(served_edges.items()):
+        for name in sorted(stated.get(domain_id, ())):
+            t = listed[name]
+            source, target = hubs.get(t.from_entity), hubs.get(t.to_entity)
+            if source is None or target is None or not (built(source) and built(target)):
+                continue
+            rel = GeneratedRelationship(
+                id=edge_relationship_id(name, domain_id),
+                source_table_id=source.id,
+                source_column="hub_key",
+                target_table_id=target.id,
+                target_column="hub_key",
+                via_table_id=table.id,
+                via_source_column="from_key",
+                via_target_column="to_key",
+                via_type_column="type",
+                via_type_value=name,
+                alias=name,
+                cardinality="one-to-many",
+                via_label_source="column",
+            )
+            rels.append(
+                rel.as_row(
+                    target_table_name=target.table_name,
+                    via_table_name=EDGE_TABLE,
+                    naming_rules=naming_rules,
+                )
+            )
+    return [t.row(role_ids) for t in served_edges.values()], rels
 
 
 def served_candidates(

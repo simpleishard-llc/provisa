@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from provisa.entities import store
 from provisa.entities.build import Exclusion, SourceColumn
+from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
 from provisa.entities.model import Entity
 
 if TYPE_CHECKING:
@@ -108,3 +109,103 @@ async def load_plans(
             EntityPlan(row["term_id"], await store.entity_for_build(conn, name), tagged, exclusions)
         )
     return plans
+
+
+@dataclass(frozen=True)
+class DeclaredEdges:
+    """A declaration as an edge build reads it, with its registered table (id, source and schema:
+    what its change signal names)."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    source: EdgeSource
+
+    @property
+    def domain_id(self) -> str:
+        return self.source.domain_id
+
+    @property
+    def table_name(self) -> str:
+        return self.source.table_name
+
+
+@dataclass(frozen=True)
+class EdgePlan:
+    """What one refresh of the entity graph reads: every declaration, the list of types, the
+    entities their ends are (by name), and the active edge and whole-hub exclusions."""
+
+    declared: list[DeclaredEdges]
+    types: list[EdgeType]
+    entities: dict[str, Entity]
+    exclusions: list[EdgeExclusion]
+    hub_exclusions: list[Exclusion]
+
+    @property
+    def sources(self) -> list[EdgeSource]:
+        return [d.source for d in self.declared]
+
+    @property
+    def domains(self) -> set[str]:
+        return {d.domain_id for d in self.declared}
+
+
+async def load_edge_plan(
+    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+) -> EdgePlan:
+    """The entity graph as a refresh reads it. A declaration whose typing no longer holds (a type
+    taken off the list) is refused by name: the refresh fails, never narrowed."""
+    from provisa.entities import graph_store
+    from provisa.entities.graph import typings
+
+    types = await graph_store.list_types(conn)
+    rules = await store.column_rules(conn)
+    named = {row["name"] for row in await store.list_entities(conn)}
+    entities = {n: await store.entity_for_build(conn, n) for n in sorted(named)}
+    declared: list[DeclaredEdges] = []
+    for d in await graph_store.list_declarations(conn):
+        columns = (d["from_column"], d["to_column"])
+        declared.append(
+            DeclaredEdges(
+                table_id=d["table_id"],
+                source_id=d["source_id"],
+                schema_name=d["schema_name"],
+                source=EdgeSource(
+                    id=d["id"],
+                    domain_id=d["domain_id"],
+                    table_name=d["table_name"],
+                    table_ref=await table_ref(d),
+                    from_column=d["from_column"],
+                    to_column=d["to_column"],
+                    typings=tuple(
+                        typings(
+                            edge_type=d["edge_type"],
+                            kind_column=d["kind_column"],
+                            kind_map=d["kind_map"],
+                            types=types,
+                        )
+                    ),
+                    kind_column=d["kind_column"],
+                    valid_from_column=d["valid_from_column"],
+                    valid_to_column=d["valid_to_column"],
+                    column_rules={
+                        c: tuple(rules[(d["table_name"], c)])
+                        for c in columns
+                        if (d["table_name"], c) in rules
+                    },
+                ),
+            )
+        )
+    hub_exclusions = [
+        Exclusion(hub_key=e["hub_key"])
+        for n in sorted(named)
+        for e in await store.active_exclusions(conn, n)
+        if e["domain_id"] is None
+    ]
+    return EdgePlan(
+        declared=declared,
+        types=types,
+        entities=entities,
+        exclusions=await graph_store.active_edge_exclusions(conn),
+        hub_exclusions=hub_exclusions,
+    )

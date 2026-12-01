@@ -62,6 +62,9 @@ DECIDING_RIGHT: dict[str, str] = {
     # REQ-2281: an entity tag on a column, decided by those who may create relationships (in the
     # column's domain, which carrying it out checks).
     "entity_tag": "create_relationship",
+    # REQ-2281 (amended 2026-11-30): a table declared to state entity edges, decided as an entity
+    # tag is (in the table's domain, which carrying it out checks).
+    "entity_edge": "create_relationship",
 }
 
 
