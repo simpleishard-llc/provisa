@@ -227,10 +227,13 @@ async def test_a_reader_of_one_domain_reads_the_document_there_only(server):
 
 
 async def test_a_row_rule_on_a_domains_sections_table_applies(server):
+    from provisa.compiler.naming import library_table_alias
+
     srv, _document = server
     await _admin(
         srv,
-        f'upsertRlsRule(input: {{tableId: "{dt.table_name(dt.SECTIONS, "la")}", '
+        # A rule names its table by its model name, the alias (repositories.table.find_by_table_name).
+        f'upsertRlsRule(input: {{tableId: "{library_table_alias(dt.SECTIONS, "la")}", '
         'roleId: "a_reader", filterExpr: "heading = \'Payments\'", '
         'description: "a_reader reads the payments section alone."})',
     )

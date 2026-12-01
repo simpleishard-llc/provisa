@@ -25,9 +25,12 @@ tables: []
 roles:
   - id: a_reader
     description: Reads domain la.
-    capabilities: [catalog_read]
+    capabilities: [glossary_read]
     domain_access: [la]
+    # Viewer is the org's default read role (REQ-2365): a new table's columns are granted to it.
+    parents: [viewer]
   - id: b_reader
     description: Reads domain lb.
-    capabilities: [catalog_read]
+    capabilities: [glossary_read]
     domain_access: [lb]
+    parents: [viewer]
