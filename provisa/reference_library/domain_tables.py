@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.compiler.naming import library_table_alias
 from provisa.compiler.sql_literals import sql_literal
 from provisa.core.models import DERIVED_SOURCE_ID
 
@@ -57,7 +58,7 @@ log = logging.getLogger(__name__)
 WHOLE_ORG = "*"
 #: The schema a view of the derived source is registered under (``config_loader``).
 VIEW_SCHEMA = "views"
-#: Each domain's tables, by the name a reader calls them in their domain.
+#: The kinds of table each related domain owns; its model name is ``naming.library_table_alias``.
 DOCUMENTS = "library_documents"
 SECTIONS = "library_sections"
 #: A kept document is in its domains' tables; a proposed one waits for a steward.
@@ -239,7 +240,7 @@ def _table(kind: str, domain_id: str) -> Any:
         domain_id=domain_id,
         schema_name=VIEW_SCHEMA,
         table_name=table_name(kind, domain_id),
-        alias=kind,
+        alias=library_table_alias(kind, domain_id),
         description=_DESCRIPTIONS[kind],
         columns=[
             Column(

@@ -236,6 +236,13 @@ def domain_to_sql_name(domain_id: str) -> str:  # REQ-471
     return re.sub(r"[^a-zA-Z0-9]", "_", domain_id).strip("_")
 
 
+def library_table_alias(kind: str, domain_id: str) -> str:  # REQ-2282
+    """The model name of a domain's library documents or sections table (``kind``): named for its
+    domain, so the tables every related domain owns never share a GraphQL name, whether domains
+    prefix their names or not (``schema_gen._refuse_served_name_clashes``)."""
+    return f"{domain_to_sql_name(domain_id).lower()}_{kind}"
+
+
 def semantic_relation_names(domain_id: str, semantic: str) -> tuple[str, str]:  # REQ-641
     """The names a statement gives a registered table through its semantic name: qualified by
     its domain's SQL name, and bare."""

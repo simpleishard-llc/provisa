@@ -3680,6 +3680,12 @@ async def _rebuild_schemas_impl(
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:
         _pg = cast("Connection", conn)
+        # REQ-2282: each domain a kept library document relates to owns its documents and
+        # sections tables, and no other does -- converged here, so a domain created, retired or
+        # reached by a whole-org document is served as the library now stands.
+        from provisa.reference_library.domain_tables import sync as _sync_library_tables
+
+        await _sync_library_tables(_pg)
         tables = await _fetch_tables(_pg)
         # REQ-1942: a table generated into a synthetic store is read as an ordinary table.
         from provisa.synthetic.datasets import as_generated, synthetic_sources

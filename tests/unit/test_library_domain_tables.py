@@ -338,8 +338,8 @@ async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, mo
             )
         ).all()
     assert sorted((r.domain_id, r.alias) for r in rows) == [
-        ("b", "library_documents"),
-        ("b", "library_sections"),
+        ("b", "b_library_documents"),
+        ("b", "b_library_sections"),
     ]
 
 

@@ -1,0 +1,32 @@
+# REQ-2282: three domains with no table of their own, and a reader of each of the first two. A
+# library document related to la and lb is added once the server is up; each of its domains owns a
+# documents and a sections table of it, read through SQL and GraphQL under that domain's rules.
+auth:
+  provider: none
+  assignments_source: provisa
+  default_assignments:
+    - domain_id: '*'
+      role_id: org_admin
+naming:
+  domain_prefix: false
+  rules: []
+cache:
+  enabled: false
+domains:
+  - id: la
+    description: Library domain a
+  - id: lb
+    description: Library domain b
+  - id: lc
+    description: Library domain c
+roles:
+  - id: a_reader
+    description: Reads domain la.
+    capabilities: [catalog_read]
+    domain_access: [la]
+    parents: [viewer]
+  - id: b_reader
+    description: Reads domain lb.
+    capabilities: [catalog_read]
+    domain_access: [lb]
+    parents: [viewer]
