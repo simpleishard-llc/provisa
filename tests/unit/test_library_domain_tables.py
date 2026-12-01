@@ -342,6 +342,31 @@ async def test_each_related_domain_owns_a_documents_and_a_sections_table(api, mo
     ]
 
 
+async def test_each_sections_table_body_carries_natural_language_applied_by_the_system(
+    api, monkeypatch
+):
+    """REQ-2282 (amended 2026-12-01): documents are scanned by the same rule as any prose column,
+    so each domain's sections table carries natural_language on its body, applied by the system."""
+    from provisa.core.schema_org import tag_assignments
+
+    await _add(api, "policy.md", POLICY, ["a", "b"], monkeypatch)
+    async with api.db.acquire() as conn:
+        assert await domain_tables.sync(conn)
+        held = await domain_tables._registered(conn)
+        rows = (
+            await conn.execute_core(
+                select(
+                    tag_assignments.c.tag_id,
+                    tag_assignments.c.table_id,
+                    tag_assignments.c.column_name,
+                ).where(tag_assignments.c.base_tag_id == "natural_language")
+            )
+        ).all()
+    assert sorted((r.tag_id, r.table_id, r.column_name) for r in rows) == sorted(
+        ("natural_language", held[(domain_tables.SECTIONS, d)], "body") for d in ("a", "b")
+    )
+
+
 async def test_a_domain_whose_last_document_leaves_keeps_its_tables_and_their_rules(
     api, monkeypatch
 ):

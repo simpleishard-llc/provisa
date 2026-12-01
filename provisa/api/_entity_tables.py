@@ -35,6 +35,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanB
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.plans import DeclaredEdges, TaggedColumn
+    from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
 
 log = logging.getLogger(__name__)
@@ -48,10 +49,11 @@ _LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
 
 
 @contextlib.asynccontextmanager
-async def _held(key: tuple[str, str, str]) -> AsyncIterator[None]:
-    """Hold the refresh lock ``key``, waiting without blocking the loop; released on any exit,
-    a cancellation included."""
-    lock = _LOCKS.setdefault(key, threading.Lock())
+async def held(locks: dict[Any, threading.Lock], key: Any) -> AsyncIterator[None]:
+    """Hold ``locks``' lock ``key``, waiting without blocking the loop; released on any exit, a
+    cancellation included. A thread lock, so holders on different event loops (a request's, a
+    background worker's, the scheduler's) exclude one another."""
+    lock = locks.setdefault(key, threading.Lock())
     while not lock.acquire(blocking=False):
         await asyncio.sleep(0.05)
     try:
@@ -96,7 +98,7 @@ async def register_entity_tables(
 
     entities = await store.list_entities(conn)
     declared = await store.declared_columns(conn)
-    hubs, links = served.served_candidates(entities, declared)
+    hubs, links = await _candidates(conn, entities, declared)
     built = await _built_ids(state, conn)
     rows, rels = served.build_rows(
         entities,
@@ -106,6 +108,9 @@ async def register_entity_tables(
         role_ids=role_ids,
         built=lambda t: t.id in built,
     )
+    # REQ-2282: a domain whose only inputs are scanned text columns has a link table too.
+    listed = {r["id"] for r in rows}
+    rows.extend(t.row(role_ids) for t in links if t.id in built and t.id not in listed)
     tables.extend(rows)
     relationships.extend(rels)
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
@@ -127,13 +132,32 @@ async def register_entity_tables(
     org_id, env = _bound()
     served.publish(org_id, env, [t for t in [*hubs, *links, *edges] if t.id in built])
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
-    # rules and masks are derived from once the build's own are resolved.
+    # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
+    # text column is an input of its domain's link table, so its mentions are governed by the text.
     from provisa.entities.governance import edge_inputs, link_inputs
+    from provisa.entities.text.scope import link_input_rows, load_targets
 
     state.entity_link_inputs = [
-        *link_inputs(declared, [t.domain_id for t in links if t.id in built]),
+        *link_inputs(
+            [*declared, *link_input_rows(await load_targets(conn))],
+            [t.domain_id for t in links if t.id in built],
+        ),
         *edge_inputs(declarations, [t.domain_id for t in edges if t.id in built]),
     ]
+
+
+async def _candidates(
+    conn: "Connection", entities: list[dict], declared: list[dict]
+) -> "tuple[list[ServedTable], list[ServedTable]]":
+    """Every hub, and the link table of every domain with a declared entity column or (REQ-2282)
+    a scanned text column, built or not."""
+    from provisa.entities import served
+    from provisa.entities.text.scope import load_targets
+
+    hubs, links = served.served_candidates(entities, declared)
+    held = {t.domain_id for t in links}
+    text_domains = sorted({t.domain_id for t in await load_targets(conn)} - held)
+    return hubs, [*links, *(served.link_table(d) for d in text_domains)]
 
 
 async def _signal(
@@ -153,8 +177,8 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     """The ids of the hubs and link tables standing in the store now."""
     from provisa.entities import graph_store, served, store
 
-    hubs, links = served.served_candidates(
-        await store.list_entities(conn), await store.declared_columns(conn)
+    hubs, links = await _candidates(
+        conn, await store.list_entities(conn), await store.declared_columns(conn)
     )
     edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
     writer = entity_store(state, "built tables")
@@ -190,7 +214,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         if names is not None and plan.entity.name not in names:
             continue
         writer = entity_store(state, plan.entity.name)
-        async with _held((*_bound(), plan.entity.name)):
+        async with held(_LOCKS, (*_bound(), plan.entity.name)):
             await refresh_plan(
                 plan,
                 writer,
@@ -201,7 +225,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if edge_plan is not None:
         # REQ-2281 (amended 2026-11-30): the edges' keys are the hubs' keys of the values, so
         # they are refreshed after the hubs, from their own declarations.
-        async with _held((*_bound(), "")):
+        async with held(_LOCKS, (*_bound(), "")):
             await refresh_edges(
                 edge_plan,
                 entity_store(state, "entity graph"),

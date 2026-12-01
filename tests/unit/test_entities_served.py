@@ -15,9 +15,11 @@ from __future__ import annotations
 from provisa.compiler.ontology_classes import class_table_id, is_class_table_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import (
+    EDGE_TABLE,
     ENTITY_SCHEMA,
     LINK_TABLE,
     build_rows,
+    edge_table,
     hub_table,
     is_entity_table_id,
     link_table,
@@ -73,6 +75,19 @@ def test_each_domains_link_table_is_its_own_domains_table():
     assert cols["score"] == "double"
     assert cols["preferred"] == "boolean"
     assert link_table("billing").id != crm.id
+
+
+def test_each_domains_link_and_edge_tables_are_served_under_its_domains_name():
+    # Two domains' link and edge tables never share a GraphQL name (REQ-2281).
+    assert link_table("crm").row([])["alias"] == "crm_entity_links"
+    assert link_table("catalog").row([])["alias"] == "catalog_entity_links"
+    assert edge_table("crm").row([])["alias"] == "crm_entity_edges"
+    assert edge_table("gleif").row([])["alias"] == "gleif_entity_edges"
+    # The stored name stays the one the refresh writes.
+    assert link_table("crm").table_name == LINK_TABLE
+    assert edge_table("crm").table_name == EDGE_TABLE
+    # A hub is served under its entity's name.
+    assert hub_table("party", 3).row([])["alias"] is None
 
 
 def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
@@ -131,3 +146,17 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     )
     links = [t for t in tables if t["table_name"] == LINK_TABLE]
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
+
+
+def test_stored_names_table_holds_every_served_table_id():
+    """A served hub's, link table's and edge table's id is below -(2^40); the stored names table
+    (model_names) keeps each table row's id, so its column is 64-bit, as a 32-bit one refused the
+    build's write of a built link table and ended the build's after-answer pass."""
+    from sqlalchemy import BigInteger
+
+    from provisa.core.schema_org import model_names
+    from provisa.entities.served import edge_table_id, hub_table_id, link_table_id
+
+    assert isinstance(model_names.c.table_id.type, BigInteger)
+    ids = [hub_table_id(1), link_table_id("catalog"), edge_table_id("catalog")]
+    assert all(-(2**63) <= i < -(2**31) for i in ids), ids

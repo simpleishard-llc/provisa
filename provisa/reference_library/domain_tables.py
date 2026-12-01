@@ -21,7 +21,8 @@ carried from the system tables (``mv.view_read``: an owned view is read from its
 alone, its definition judged for no reader).
 
 * :func:`sync` -- the registrations: a documents and a sections table for each domain a kept
-  document relates to; True when it added one (a schema build then serves the change). A domain
+  document relates to, the sections table's body tagged ``natural_language``; True when it added
+  one (a schema build then serves the change). A domain
   whose last document leaves keeps its tables, empty, with its stewards' grant, masks and row
   rules.
 * :func:`first_builds` -- the one full build of a table, run once, when it is first created: each
@@ -95,6 +96,11 @@ SECTION_COLUMNS: tuple[tuple[str, str], ...] = (
     # per content, however many domains hold a copy.
     ("content_sha256", "varchar"),
 )
+#: A sections table's prose column, and the system tag the system puts on it there: each domain's
+#: sections are scanned for entities by the same rule as any prose column (REQ-2282, amended
+#: 2026-12-01).
+SECTION_BODY = "body"
+SECTION_BODY_TAG = "natural_language"
 _DESCRIPTIONS = {
     DOCUMENTS: "The reference library's kept documents related to this domain (REQ-2282)",
     SECTIONS: "The sections of the reference library's documents related to this domain: each "
@@ -276,9 +282,29 @@ async def sync(conn: "Connection") -> bool:
     for domain_id in sorted(wanted):
         for kind in (DOCUMENTS, SECTIONS):
             if (kind, domain_id) not in held:
-                await table_repo.upsert(conn, _table(kind, domain_id))
+                table_id = await table_repo.upsert(conn, _table(kind, domain_id))
+                if kind == SECTIONS:
+                    await _tag_body(conn, table_id)
                 changed = True
     return changed
+
+
+async def _tag_body(conn: "Connection", table_id: int | None) -> None:
+    """Put :data:`SECTION_BODY_TAG` on a new sections table's body column (REQ-2282, amended
+    2026-12-01: applied by the system). A steward may remove it as any tag."""
+    from provisa.core.models import TagAssignment
+    from provisa.core.repositories import tag as tag_repo
+
+    assert table_id is not None, "a registered table has an id"
+    await tag_repo.assign(
+        conn,
+        TagAssignment(
+            tag_id=SECTION_BODY_TAG,
+            object_type="column",
+            table_id=table_id,
+            column_name=SECTION_BODY,
+        ),
+    )
 
 
 # -- the refresh of one document -----------------------------------------------------------------

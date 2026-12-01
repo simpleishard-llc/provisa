@@ -1,0 +1,263 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1039b74d-2097-4507-ae6f-ee4a1d4a9aef
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282 PATTERNS: the custom pattern list, rebuilt each scan cycle. Three kinds, each keyed
+to what a mention of it links to:
+
+* ENTITY -- every in-service hub row's canonical and display value and every alias of the entity,
+  keyed to the hub key (``md5('<entity>|' || <normalized value>)``, as the build mints it). A
+  negative alias is never a pattern.
+* TERM -- every glossary term's name and its synonyms' names (``SYNONYM_OF`` edges, either way),
+  keyed to the term's id.
+* SCHEMA -- every registered table's and column's name and served alias, split at snake and camel
+  case into words, lowercased, in singular and plural form, keyed to the table (its id) or the
+  column (``<table id>.<column>``). A column name that is one word after that normalization
+  matches only where its table's name appears in the same sentence (:attr:`PatternKey.one_word`).
+
+A phrase is its lowercased words joined by single spaces; matching is on token boundaries
+(:mod:`.matcher`), so a phrase never matches inside a longer word.
+"""
+
+# Requirements: REQ-2282
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+ENTITY = "entity"
+TERM = "term"
+TABLE = "table"
+COLUMN = "column"
+KINDS: tuple[str, ...] = (ENTITY, TERM, TABLE, COLUMN)
+
+#: How sure a phrase match is: the name or value as written, or a singular/plural form of it.
+EXACT_SCORE = 1.0
+INFLECTED_SCORE = 0.9
+#: A one-word column name, matched because its table's name is in the same sentence.
+CO_OCCURRENCE_SCORE = 0.8
+
+
+@dataclass(frozen=True)
+class PatternKey:
+    """What a mention links to: its kind, its key (hub key, term id, table id or
+    ``<table id>.<column>``), the entity it is a value of (an ENTITY key's), the table a COLUMN
+    key's column is in, and whether a COLUMN key's name is one word."""
+
+    kind: str
+    key: str
+    entity: str | None = None
+    table_id: int | None = None
+    one_word: bool = False
+
+
+@dataclass(frozen=True)
+class Pattern:
+    phrase: str
+    key: PatternKey
+    score: float = EXACT_SCORE
+
+
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_NON_WORD = re.compile(r"[^0-9A-Za-z]+")
+_SPACE = re.compile(r"\s+")
+
+
+def phrase_of(text: str) -> str:
+    """``text`` as a phrase: lowercased, its whitespace collapsed to single spaces."""
+    return _SPACE.sub(" ", text.strip()).lower()
+
+
+def split_name(name: str) -> list[str]:
+    """A table or column name as lowercased words: split at snake case, camel case and every
+    other non-alphanumeric character (``customerEmail``, ``customer_email`` -> customer email)."""
+    words: list[str] = []
+    for part in _NON_WORD.split(name):
+        if part:
+            words.extend(w.lower() for w in _CAMEL.split(part) if w)
+    return words
+
+
+def _plural(word: str) -> str:
+    if re.search(r"[^aeiou]y$", word):
+        return word[:-1] + "ies"
+    if re.search(r"(s|x|z|ch|sh)$", word):
+        return word + "es"
+    return word + "s"
+
+
+def _singular(word: str) -> str:
+    if word.endswith("ies") and len(word) > 3:
+        return word[:-3] + "y"
+    if re.search(r"(s|x|z|ch|sh)es$", word):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss") and len(word) > 1:
+        return word[:-1]
+    return word
+
+
+def forms(words: list[str]) -> dict[str, float]:
+    """The phrases of a name's ``words``: as written, and with its last word singular and
+    plural, each with its score (a form other than the one written scores less)."""
+    if not words:
+        return {}
+    written = " ".join(words)
+    out = {written: EXACT_SCORE}
+    head, last = words[:-1], words[-1]
+    for variant in (_singular(last), _plural(_singular(last))):
+        phrase = " ".join([*head, variant])
+        out.setdefault(phrase, INFLECTED_SCORE)
+    return out
+
+
+def hub_key(entity_name: str, normalized: str) -> str:
+    """The hub key the build mints for ``normalized`` (``build.hub_key_sql``): md5 of the
+    entity's name, a bar and the value."""
+    return hashlib.md5(f"{entity_name}|{normalized}".encode(), usedforsecurity=False).hexdigest()
+
+
+@dataclass(frozen=True)
+class EntityValues:
+    """An entity as the pattern list reads it: its in-service hub rows (hub key, canonical value,
+    display value), its aliases (normalized alias -> normalized canonical value) and its negative
+    aliases."""
+
+    name: str
+    rows: tuple[tuple[str, str, str], ...] = ()
+    aliases: dict[str, str] = field(default_factory=dict)
+    negative_aliases: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class GlossaryTerm:
+    id: int
+    name: str
+    synonyms: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SchemaTable:
+    """A registered table: its id, name and alias, and its columns (name, alias)."""
+
+    table_id: int
+    name: str
+    alias: str | None = None
+    columns: tuple[tuple[str, str | None], ...] = ()
+
+
+def entity_patterns(entity: EntityValues) -> list[Pattern]:
+    negatives = {phrase_of(n) for n in entity.negative_aliases}
+    out: list[Pattern] = []
+    keys: dict[str, str] = {}
+    for key, canonical, display in entity.rows:
+        keys[canonical] = key
+        for value in (canonical, display):
+            out.append(Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name)))
+    for alias, canonical in entity.aliases.items():
+        key = keys.get(canonical, hub_key(entity.name, canonical))
+        out.append(Pattern(phrase_of(alias), PatternKey(ENTITY, key, entity=entity.name)))
+    return [p for p in out if p.phrase and p.phrase not in negatives]
+
+
+def term_patterns(term: GlossaryTerm) -> list[Pattern]:
+    key = PatternKey(TERM, str(term.id))
+    return [Pattern(phrase_of(n), key) for n in (term.name, *term.synonyms) if phrase_of(n)]
+
+
+def schema_patterns(table: SchemaTable) -> list[Pattern]:
+    out: list[Pattern] = []
+    table_key = PatternKey(TABLE, str(table.table_id))
+    for name in (table.name, table.alias):
+        if name:
+            out.extend(Pattern(p, table_key, s) for p, s in forms(split_name(name)).items())
+    for column, alias in table.columns:
+        words = split_name(column)
+        key = PatternKey(
+            COLUMN, f"{table.table_id}.{column}", table_id=table.table_id, one_word=len(words) == 1
+        )
+        out.extend(Pattern(p, key, s) for p, s in forms(words).items())
+        if alias:
+            alias_words = split_name(alias)
+            alias_key = PatternKey(
+                COLUMN,
+                key.key,
+                table_id=table.table_id,
+                one_word=len(alias_words) == 1,
+            )
+            out.extend(Pattern(p, alias_key, s) for p, s in forms(alias_words).items())
+    return out
+
+
+@dataclass(frozen=True)
+class PatternList:
+    """One cycle's patterns, and the names each entity and term goes by (what a narrowed tag
+    names)."""
+
+    patterns: tuple[Pattern, ...]
+    entity_names: frozenset[str] = frozenset()
+    term_names: dict[str, str] = field(default_factory=dict)  # term id -> name
+
+    @property
+    def fingerprint(self) -> str:
+        """Changes when any pattern does: part of every item's scan fingerprint."""
+        listed = sorted(
+            (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score)
+            for p in self.patterns
+        )
+        return hashlib.sha256(repr(listed).encode()).hexdigest()
+
+    def table_phrases(self, table_id: int) -> frozenset[str]:
+        """The phrases a table goes by: what a one-word column name of it needs in its sentence."""
+        key = str(table_id)
+        return frozenset(
+            p.phrase for p in self.patterns if p.key.kind == TABLE and p.key.key == key
+        )
+
+    def narrowed(self, names: frozenset[str] | None) -> "PatternList":
+        """The patterns a tag narrowed to ``names`` searches: those of the entities and terms
+        named, and no schema pattern; every pattern for the bare tag."""
+        if names is None:
+            return self
+        kept = tuple(
+            p
+            for p in self.patterns
+            if (p.key.kind == ENTITY and p.key.entity in names)
+            or (p.key.kind == TERM and self.term_names.get(p.key.key) in names)
+        )
+        return PatternList(kept, self.entity_names, self.term_names)
+
+
+def build(
+    entities: Iterable[EntityValues],
+    terms: Iterable[GlossaryTerm],
+    tables: Iterable[SchemaTable],
+) -> PatternList:
+    listed_entities = list(entities)
+    listed_terms = list(terms)
+    patterns: list[Pattern] = []
+    for e in listed_entities:
+        patterns.extend(entity_patterns(e))
+    for t in listed_terms:
+        patterns.extend(term_patterns(t))
+    for table in tables:
+        patterns.extend(schema_patterns(table))
+    # One pattern per phrase and key: the highest-scoring form of it.
+    best: dict[tuple[str, PatternKey], Pattern] = {}
+    for p in patterns:
+        held = best.get((p.phrase, p.key))
+        if held is None or p.score > held.score:
+            best[(p.phrase, p.key)] = p
+    return PatternList(
+        tuple(best[k] for k in sorted(best, key=lambda k: (k[0], k[1].kind, k[1].key))),
+        frozenset(e.name for e in listed_entities),
+        {str(t.id): t.name for t in listed_terms},
+    )

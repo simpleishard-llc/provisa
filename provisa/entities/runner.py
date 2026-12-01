@@ -344,7 +344,9 @@ async def refresh_plan(
             link_ref=lambda d: store.ref(link_table(d)),
             stage_ref=store.stage_ref,
         )
-        for sql in hub_statements(entity, sorted(feeding), plan.exclusions, targets, now=now):
+        for sql in hub_statements(
+            entity, sorted(feeding), plan.exclusions, targets, now=now, found=plan.found
+        ):
             await store.run(sql)
         # Fuzzy candidates are scored against the hub just refreshed, in every feeding domain.
         if entity.fuzzy_threshold is not None and not store.matches_fuzzy:

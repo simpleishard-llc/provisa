@@ -261,19 +261,29 @@ def hub_statements(
     targets: BuildTargets,
     *,
     now: str,
+    found: "Iterable[tuple[str, str]]" = (),
 ) -> list[str]:
-    """Refresh ``entity``'s hub in place from the link tables of ``link_domains``."""
+    """Refresh ``entity``'s hub in place from the link tables of ``link_domains`` and the
+    ``found`` values (REQ-2282: approved values the statistical model found, each normalized and
+    as displayed, never a negative alias)."""
     hub = targets.hub_ref(entity.name)
     stage = targets.stage_ref(entity.name)
     ts = f"CAST({_lit(now)} AS TIMESTAMP)"
     out = [_create(hub, HUB_COLUMNS), f"DROP TABLE IF EXISTS {stage}"]
-    if link_domains:
-        links = " UNION ALL ".join(
-            f"SELECT hub_key, norm_value, raw_value, preferred, seen_at FROM {targets.link_ref(d)} "
-            # The exact links alone: a fuzzy candidate never merges into the hub.
-            f"WHERE entity = {_lit(entity.name)} AND score = 1"
-            for d in sorted(link_domains)
-        )
+    selects = [
+        f"SELECT hub_key, norm_value, raw_value, preferred, seen_at FROM {targets.link_ref(d)} "
+        # The exact links alone: a fuzzy candidate never merges into the hub.
+        f"WHERE entity = {_lit(entity.name)} AND score = 1"
+        for d in sorted(link_domains)
+    ]
+    selects.extend(
+        f"SELECT {_key(entity.name, _lit(norm))} AS hub_key, {_lit(norm)} AS norm_value, "
+        f"{_lit(display)} AS raw_value, FALSE AS preferred, CAST(NULL AS TIMESTAMP) AS seen_at"
+        for norm, display in sorted(found)
+        if norm not in entity.negative_aliases
+    )
+    if selects:
+        links = " UNION ALL ".join(selects)
         current = (
             "SELECT hub_key, canonical_value, display_value FROM ("
             "SELECT hub_key, norm_value AS canonical_value, raw_value AS display_value, "
