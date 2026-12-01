@@ -68,6 +68,7 @@ import { PanelActions, SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../../components/list/leftOut";
 import { useUrlFilter } from "../../components/list/useUrlFilter";
+import { EntityGraphSection } from "./EntityGraphSection";
 
 /** The domains feeding an entity, each once, in name order. */
 function feedingDomains(sources: EntitySource[]): string[] {
@@ -327,6 +328,7 @@ export function EntitiesPage() {
         >
           {panelBody}
         </SplitPane>
+        <EntityGraphSection />
       </Stack>
     </>
   );
