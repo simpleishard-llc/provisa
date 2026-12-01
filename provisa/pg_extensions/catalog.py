@@ -35,8 +35,6 @@ from typing import Any
 
 import yaml
 
-from provisa.codesource.wheel_source import release_tag
-
 # The host platform tags ``current_platform`` reports; a catalog bundle is published for a subset.
 PLATFORM_TAGS: frozenset[str] = frozenset(
     {"manylinux_x86_64", "manylinux_aarch64", "macos_arm64", "macos_x86_64", "windows_amd64"}
@@ -275,6 +273,16 @@ class ExtensionCatalog:
                 f"provisa {version} is not a released version; no release publishes its bundle",
             )
         return f"{_RELEASE_BASE}/{tag}/{build.artifact}"
+
+
+def release_tag(version: str) -> str | None:
+    """provisa.codesource.wheel_source.release_tag, imported on call: that module's imports reach
+    SQLAlchemy (provisa.core.package_registries), and this package is imported where only the
+    bundle's own runtime is installed (scripts/ci/smoke_pg_extensions.py, the clean staging
+    check)."""
+    from provisa.codesource.wheel_source import release_tag as _release_tag
+
+    return _release_tag(version)
 
 
 def running_version() -> str:
