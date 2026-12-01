@@ -1039,7 +1039,7 @@ _LEAVES_THE_RUN = re.compile(
 #: The orchestrator's own jobs, not legs: PyPI trusted publishing does not accept a token issued
 #: to a reusable workflow (pypa/gh-action-pypi-publish#166). Every Python package of the release
 #: goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
-_RELEASE_PYPI = ("publish-pypi", "publish-provisa-pypi")
+_RELEASE_PYPI = ("publish-pypi", "publish-python-runtime-pypi", "publish-provisa-pypi")
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
 _RELEASE_IMAGE_PUSH = "publish-connector-image"
