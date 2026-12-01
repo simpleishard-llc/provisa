@@ -26,7 +26,6 @@ never a download, a fallback to an unpinned version, a partial bundle, or an emp
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import platform
 import shutil
@@ -35,9 +34,10 @@ import tarfile
 import tempfile
 import threading
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from typing import Callable, Iterable
+
+from provisa.runtime_deps import github_release
 
 # The pinned upstream release the whole bundle set is fetched from (REQ-956). One version knob — a
 # bundle path is always namespaced by this tag, so a version bump caches side by side, never in place.
@@ -166,10 +166,21 @@ class BundleSpec:  # REQ-956 — a pinned (connector, version) coordinate in the
 
     @property
     def download_url(self) -> str:
-        """The pinned GitHub release-asset URL this bundle is fetched from (REQ-956)."""
+        """The pinned GitHub release-asset URL of this bundle (REQ-956), for messages: the bundle is
+        fetched through github_release, never from this address."""
         return (
             f"https://github.com/{self.repo}/releases/download/{self.version}/{self.asset_filename}"
         )
+
+    @property
+    def tarball_asset(self) -> github_release.ReleaseAsset:
+        """The tarball as the release asset it is downloaded as (github_release)."""
+        return github_release.ReleaseAsset(self.repo, self.version, self.asset_filename)
+
+    @property
+    def checksum_asset(self) -> github_release.ReleaseAsset:
+        """The tarball's ``.sha256`` as the release asset it is downloaded as."""
+        return github_release.ReleaseAsset(self.repo, self.version, self.checksum_filename)
 
     @property
     def checksum_filename(self) -> str:
@@ -263,7 +274,7 @@ def download_release_asset(spec: BundleSpec, dest: Path) -> None:
     try:
         expected = _expected_sha256(spec)
         tarball = staging / spec.asset_filename
-        found = _download_to(spec.download_url, tarball, spec)
+        found = _download_to(tarball, spec)
         if found != expected:
             raise BundleUnavailable(
                 f"pgwire bundle {spec.asset_filename} from {spec.download_url} has SHA-256 "
@@ -300,17 +311,21 @@ def download_release_asset(spec: BundleSpec, dest: Path) -> None:
 def _expected_sha256(spec: BundleSpec) -> str:
     """The SHA-256 the release publishes for ``spec``'s tarball, from its ``.sha256`` asset (the
     hex digest, optionally followed by the filename). A missing or malformed asset is refused by
-    name: a bundle is never installed unverified."""
-    import httpx
-
-    with httpx.stream("GET", spec.checksum_url, follow_redirects=True, timeout=120.0) as resp:
-        if resp.status_code != HTTPStatus.OK:
-            raise BundleUnavailable(
-                f"pgwire bundle {spec.asset_filename} has no checksum asset "
-                f"{spec.checksum_filename} in release {spec.version} ({spec.checksum_url}: "
-                f"HTTP {resp.status_code}); refusing to install it unverified"
-            )
-        text = b"".join(resp.iter_bytes()).decode("ascii", errors="replace")
+    name: a bundle is never installed unverified. Any other failure is reported as itself."""
+    try:
+        data = github_release.fetch_bytes(spec.checksum_asset)
+    except github_release.ReleaseAssetMissing as exc:
+        raise BundleUnavailable(
+            f"pgwire bundle {spec.asset_filename} has no checksum asset "
+            f"{spec.checksum_filename} in release {spec.version} ({exc}); refusing to install "
+            "it unverified"
+        ) from exc
+    except github_release.ReleaseAssetError as exc:
+        raise BundleUnavailable(
+            f"the checksum asset {spec.checksum_filename} of pgwire bundle {spec.asset_filename} "
+            f"in release {spec.version} could not be downloaded: {exc}"
+        ) from exc
+    text = data.decode("ascii", errors="replace")
     return sha256_digest(text, f"checksum asset {spec.checksum_filename} in release {spec.version}")
 
 
@@ -324,22 +339,14 @@ def sha256_digest(text: str, where: str) -> str:
     return digest
 
 
-def _download_to(url: str, path: Path, spec: BundleSpec) -> str:
-    """Stream ``url`` into ``path`` and return the SHA-256 hex digest of what arrived."""
-    import httpx
-
-    digest = hashlib.sha256()
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-        if resp.status_code != HTTPStatus.OK:
-            raise BundleUnavailable(
-                f"failed to download pgwire bundle {spec.artifact_name} from {url}: "
-                f"HTTP {resp.status_code}"
-            )
-        with path.open("wb") as out:
-            for chunk in resp.iter_bytes():
-                digest.update(chunk)
-                out.write(chunk)
-    return digest.hexdigest()
+def _download_to(path: Path, spec: BundleSpec) -> str:
+    """Download ``spec``'s tarball into ``path`` and return the SHA-256 hex digest of what arrived."""
+    try:
+        return github_release.download(spec.tarball_asset, path)
+    except github_release.ReleaseAssetError as exc:
+        raise BundleUnavailable(
+            f"failed to download pgwire bundle {spec.artifact_name} from {spec.download_url}: {exc}"
+        ) from exc
 
 
 _SHA256_HEX_LEN = 64
