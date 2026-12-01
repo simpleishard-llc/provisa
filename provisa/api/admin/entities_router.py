@@ -38,6 +38,7 @@ from provisa.api.admin.capabilities import (
     right_domain_refusal,
 )
 from provisa.api.errors import ApiError
+from provisa.compiler.context import ModelNotServable
 from provisa.entities import groundings, store
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
@@ -74,6 +75,23 @@ def _refused(exc: Exception) -> ApiError:
         return error
     assert isinstance(exc, UnknownRule)
     return ApiError(400, exc.code, str(exc), rule=exc.rule)
+
+
+async def _servable(conn: "Connection") -> None:
+    """REQ-2281: judge the model as ``conn``'s transaction holds it by the schema build's own
+    refusals (``apply_dry_run.check_model_build``) before the change is committed. A change that
+    would leave the model unservable raises the build's ``ModelNotServable`` inside the
+    transaction, so nothing of it is stored."""
+    from provisa.api.apply_dry_run import check_model_build
+
+    await check_model_build(conn, None)
+
+
+def _unservable(exc: ModelNotServable) -> ApiError:
+    """The build's refusal of a change, answered 409 with its code and params."""
+    error = ApiError(409, exc.code, str(exc))
+    error.params = dict(exc.params)
+    return error
 
 
 def _require_reader(request: Request) -> None:
@@ -310,8 +328,11 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
         try:
             async with c.transaction():
                 fed = await _confirm(c, table_id, column_name, payload, by)
+                await _servable(c)
         except EntityRefused as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change(set(fed))
     return {"table_id": table_id, "column_name": column_name, "entities": fed}
 
@@ -333,9 +354,13 @@ async def withdraw_grounding_role(request: Request, table_id: int, column_name: 
         term_id = await groundings._grounded_term(c, table_id, column_name)
         fed = [] if term_id is None else await groundings.entities_fed_by_term(c, term_id)
         try:
-            removed = await groundings.remove_role(c, table_id, column_name)
+            async with c.transaction():
+                removed = await groundings.remove_role(c, table_id, column_name)
+                await _servable(c)
         except EntityRefused as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     if not removed:
         raise ApiError(
             404,
@@ -382,9 +407,17 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
                     )
                 if payload.get("role") is not None:
                     fed |= set(await _confirm(c, table_id, column_name, _role_payload(payload), by))
+                await _servable(c)
         except EntityRefused as exc:
             return MutationResult(
                 success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+            )
+        except ModelNotServable as exc:
+            return MutationResult(
+                success=False,
+                message=str(exc),
+                code=exc.code,
+                params=dict(exc.params),
             )
     await _entity_tables.after_grounding_change(fed)
     return MutationResult(
@@ -576,8 +609,11 @@ async def create_entity(request: Request) -> dict:
                     fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
                     by=by,
                 )
+                await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     await _entity_tables.after_grounding_change({name})
     return {"name": name}
 
@@ -588,20 +624,25 @@ async def update_entity(request: Request, name: str) -> dict:
     body = await request.json()
     pool = await _pool()
     async with pool.acquire() as conn:
+        c = cast("Connection", conn)
         try:
-            await store.update_entity(
-                cast("Connection", conn),
-                name,
-                normalization=body.get("normalization"),
-                disclosure=body.get("disclosure"),
-                survivorship=body.get("survivorship"),
-                fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
-                no_fuzzy="fuzzy_threshold" in body and body["fuzzy_threshold"] is None,
-                canonical=body.get("canonical"),
-                closed=body.get("closed"),
-            )
+            async with c.transaction():
+                await store.update_entity(
+                    c,
+                    name,
+                    normalization=body.get("normalization"),
+                    disclosure=body.get("disclosure"),
+                    survivorship=body.get("survivorship"),
+                    fuzzy_threshold=_threshold(body.get("fuzzy_threshold")),
+                    no_fuzzy="fuzzy_threshold" in body and body["fuzzy_threshold"] is None,
+                    canonical=body.get("canonical"),
+                    closed=body.get("closed"),
+                )
+                await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     return {"name": name}
 
 

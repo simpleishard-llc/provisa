@@ -58,10 +58,13 @@ class _TrialState:
         return getattr(self._base, name)
 
 
-async def check_model_build(conn: "Connection", config: "ProvisaConfig") -> None:
+async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") -> None:
     """Judge the store as ``conn``'s transaction holds it by the refusals of the schema build
     (``app._rebuild_schemas_impl``): effective names, one name per domain, the domain tree, faked
-    columns, commands, the names table (REQ-194) and data-quality contracts. Raises what the
+    columns, commands, the entities' tables and generated relationships (REQ-2281), the names
+    table (REQ-194), the whole model's context and wire descriptor (a relationship field clash,
+    ``ModelNotServable``) and data-quality contracts. ``config`` is the configuration an apply lays
+    over the store; None judges the store alone (an entity change, REQ-2281). Raises what the
     build raises; publishes nothing."""
     from provisa.api.admin.db_queries import fetch_relationships, fetch_tables
     from provisa.api.app import _load_build_domains, state
@@ -111,7 +114,8 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig") -> None
         raise ValueError(problem)
 
     allowed = {**state.source_allowed_domains}
-    allowed.update({s.id: list(s.allowed_domains) for s in config.sources if s.allowed_domains})
+    laid_over = [] if config is None else config.sources
+    allowed.update({s.id: list(s.allowed_domains) for s in laid_over if s.allowed_domains})
     tables = _filter_tables_by_schema_cfg(
         tables,
         (state.raw_config or {}).get("schema", {}),
@@ -127,6 +131,14 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig") -> None
             )
         ).fetchall()
     ]
+    # REQ-2281: every hub, link and edge table the entities declare, and the relationships their
+    # groundings generate, as the build serves them once their refresh has built them: a change
+    # that only a refresh would bring into the schema is judged now, not after it is stored.
+    from provisa.api._entity_tables import entity_rows
+
+    found = await entity_rows(conn, relationships, naming_rules, [], lambda _t: True)
+    tables.extend(found.tables)
+    relationships.extend(found.relationships)
     domains = await _load_build_domains(conn)
     sources = await registered_source_rows(conn)
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}
@@ -135,7 +147,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig") -> None
         **{sid: catalog_name_for_source(state, kind, sid) for sid, kind in source_types.items()},
     }
     hints = {**state.source_federation_hints}
-    hints.update({s.id: dict(s.federation_hints) for s in config.sources if s.federation_hints})
+    hints.update({s.id: dict(s.federation_hints) for s in laid_over if s.federation_hints})
     for sid, row in sources.items():
         if row.get("type") == "postgresql":
             sources[sid] = {**row, "database": source_to_catalog(sid)}
@@ -218,6 +230,11 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig") -> None
     )
     model_input, context = whole_model_context(trial, tables, metrics)
     build_model_names(context, model_input, clash_policy(state.settings_overrides))
+    # The served wire descriptor is the whole model's (app_loaders._build_and_register_schemas):
+    # two names of one type that translate to one gRPC field refuse it (ProtoFieldCollision).
+    from provisa.grpc.proto_gen import generate_proto
+
+    generate_proto(model_input)
     trial.view_context = context
     checker_contract_targets(trial, tables)
 

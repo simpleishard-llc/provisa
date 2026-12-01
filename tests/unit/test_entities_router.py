@@ -25,6 +25,7 @@ import provisa.api.app as appmod
 from provisa.api.admin import entities_router
 from provisa.api.errors import ApiError
 from provisa.core import domain_policy
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
@@ -74,6 +75,8 @@ async def plane(monkeypatch, control_plane):
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+        # Seeded in every org: the source the entities' hubs and link tables are tables of.
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         for domain_id in ("crm", "billing"):
             await conn.execute_core(insert(domains).values(id=domain_id))
         ids = {}
@@ -533,3 +536,209 @@ async def test_grounding_a_column_to_an_entitys_term_needs_the_right_or_asks(pla
                 conn, _request("crm_steward"), away, "billing", term_id
             )
     assert (refused.value.status_code, refused.value.code) == (409, "entity.last_grounding")
+
+
+# -- REQ-2281: a change the schema build would refuse is refused before it is stored -------------
+
+
+def _clashing_column(ids: dict) -> Any:
+    """A column of customers whose GraphQL field is the one party's generated relationship takes
+    (``IS_PARTY`` is ``isParty``): the build refuses the relationship hiding it."""
+    return insert(table_columns).values(
+        table_id=ids["customers"], domain_id="crm", column_name="is_party", data_type="boolean"
+    )
+
+
+@pytest.fixture
+def build_check(monkeypatch):
+    """The schema build's dry run, as the change's own transaction holds the model: refuses
+    (``RelationshipHidesColumn``) once party is an entity whose grounding relates customers,
+    which has a column named for the relationship's field. Records what it saw."""
+    from provisa.api import apply_dry_run
+    from provisa.compiler.context import RelationshipHidesColumn
+    from provisa.core.schema_org import entities as entities_t
+    from provisa.core.schema_org import entity_groundings
+
+    seen: list[tuple[list[str], list[tuple]]] = []
+
+    async def check_model_build(conn, config) -> None:
+        assert config is None, "an entity change judges the store alone"
+        names = [r[0] for r in (await conn.execute_core(select(entities_t.c.name))).fetchall()]
+        roles = [
+            tuple(r)
+            for r in (
+                await conn.execute_core(
+                    select(
+                        entity_groundings.c.table_id,
+                        entity_groundings.c.column_name,
+                        entity_groundings.c.role,
+                    ).order_by(entity_groundings.c.table_id)
+                )
+            ).fetchall()
+        ]
+        seen.append((names, roles))
+        clash = (
+            await conn.execute_core(
+                select(table_columns.c.table_id).where(table_columns.c.column_name == "is_party")
+            )
+        ).first()
+        if "party" in names and clash is not None:
+            raise RelationshipHidesColumn("Customers", "isParty", "entity:party:customers")
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    return seen
+
+
+async def _stored(ids: dict) -> tuple[list[str], list[tuple]]:
+    from provisa.core.schema_org import entities as entities_t
+    from provisa.core.schema_org import entity_groundings
+
+    async with appmod.state.model_db.acquire() as conn:
+        names = [r[0] for r in (await conn.execute_core(select(entities_t.c.name))).fetchall()]
+        roles = [
+            tuple(r)
+            for r in (
+                await conn.execute_core(
+                    select(
+                        entity_groundings.c.table_id,
+                        entity_groundings.c.column_name,
+                        entity_groundings.c.role,
+                    ).order_by(entity_groundings.c.table_id)
+                )
+            ).fetchall()
+        ]
+    return names, roles
+
+
+async def test_an_entity_the_build_would_refuse_is_answered_409_and_not_stored(plane, build_check):
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    body = {
+        "term_id": term_id,
+        "sources": [{"table_id": ids["customers"], "column_name": "email", "role": "name"}],
+    }
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params == {
+        "type": "Customers",
+        "field": "isParty",
+        "refused": "entity:party:customers",
+    }
+    # The build judged the change as its transaction held it: the entity and its confirmed role.
+    [(names, roles)] = build_check
+    assert names == ["party"]
+    assert (ids["customers"], "email", "name") in roles
+    # Rolled back: neither the entity nor the role it confirmed is stored.
+    assert await _stored(ids) == before
+    assert before[0] == []
+
+
+async def test_a_servable_entity_is_stored_after_the_build_judges_it(plane, build_check):
+    term_id, ids = plane
+    assert await _create(term_id) == {"name": "party"}
+    assert build_check == [(["party"], (await _stored(ids))[1])]
+    assert (await _stored(ids))[0] == ["party"]
+
+
+async def test_a_grounding_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.confirm_grounding(
+            _request("crm_steward", {"role": "name"}),  # type: ignore[arg-type]
+            ids["customers"],
+            "email",
+        )
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params["field"] == "isParty"
+    # The build saw the role the change confirmed; the store kept the one before it.
+    assert (ids["customers"], "email", "name") in build_check[-1][1]
+    assert await _stored(ids) == before
+    assert (ids["customers"], "email", "identifier") in before[1]
+
+
+async def test_an_approved_grounding_request_the_build_would_refuse_is_not_carried_out(
+    plane, build_check, monkeypatch
+):
+    from provisa.api.admin import capabilities
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    monkeypatch.setattr(capabilities, "holds_right_in_domains", lambda info, right, domains: True)
+    monkeypatch.setattr(
+        capabilities,
+        "_identity_from_info",
+        lambda info: types.SimpleNamespace(user_id="u-crm_steward"),
+    )
+    payload = {"table_id": ids["customers"], "column_name": "email", "role": "name"}
+    out = await entities_router.carry_out_request(object(), payload)
+    assert (out.success, out.code) == (False, "model.relationship_hides_column")
+    assert out.params == {
+        "type": "Customers",
+        "field": "isParty",
+        "refused": "entity:party:customers",
+    }
+    assert await _stored(ids) == before
+
+
+async def test_an_entity_update_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    with pytest.raises(ApiError) as refused:
+        await entities_router.update_entity(
+            _request("entity_steward", {"disclosure": "hidden"}),  # type: ignore[arg-type]
+            "party",
+        )
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    async with appmod.state.model_db.acquire() as conn:
+        disclosure = (
+            await conn.execute_core(
+                select(entities_t.c.disclosure).where(entities_t.c.name == "party")
+            )
+        ).scalar_one()
+    assert disclosure == "count"
+
+
+async def test_the_real_build_refuses_a_grounding_whose_relationship_hides_a_column(plane):
+    # The symptom (alpha, 2026-12-01): an entity's generated relationship (``IS_<ENTITY>``, the
+    # field ``is<Entity>``) took a field a column of the grounded table already was. The build
+    # refused it only after the change was stored, and every request answered 500. The schema
+    # build's own dry run (apply_dry_run.check_model_build, entities included) refuses it first.
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    with pytest.raises(ApiError) as refused:
+        await _create(term_id)
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params["field"] == "isParty"
+    assert refused.value.params["refused"] == "entity:party:customers"
+    assert (await _stored(ids))[0] == []
