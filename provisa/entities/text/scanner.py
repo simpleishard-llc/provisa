@@ -229,7 +229,7 @@ async def run_cycle(
 def status_line(book: TextBook, targets: list[ScanTarget], *, placement: str, budget: int) -> str:
     """The scanner's progress as one line."""
     if not targets:
-        return "Text scan: nothing is tagged entity-search"
+        return "Text scan: nothing is tagged natural_language"
     current = sum(1 for t in targets if t.item_id in book.done and t.item_id not in book.pending)
     nxt = targets[book.cursor % len(targets)]
     parts = [

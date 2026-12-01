@@ -217,7 +217,7 @@ async def test_a_failing_item_is_recorded_the_cycle_goes_on_and_the_failure_is_r
 
 def test_the_status_line_says_when_nothing_is_tagged():
     assert status_line(TextBook(), [], placement="server", budget=1) == (
-        "Text scan: nothing is tagged entity-search"
+        "Text scan: nothing is tagged natural_language"
     )
 
 
@@ -225,13 +225,15 @@ def test_the_status_line_says_when_nothing_is_tagged():
 
 
 def test_the_bare_tag_searches_everything_and_a_parameter_narrows_it():
-    assert narrowing("entity-search") is None
-    assert narrowing("entity-search:product, person") == frozenset({"product", "person"})
+    assert narrowing("natural_language") is None
+    assert narrowing("natural_language:product, person") == frozenset({"product", "person"})
     with pytest.raises(ScopeRefused):
-        narrowing("entity-search:product,,person")
+        narrowing("natural_language:product,,person")
+    with pytest.raises(ScopeRefused):
+        narrowing("entity-search:product")
 
 
-def test_a_table_tag_searches_its_varchar_columns_a_sections_table_its_body_a_column_tag_wins():
+def test_each_natural_language_column_is_a_target_a_sections_body_marked_as_sections():
     tables = {
         1: {
             "source_id": "pg",
@@ -248,31 +250,13 @@ def test_a_table_tag_searches_its_varchar_columns_a_sections_table_its_body_a_co
             "sections": True,
         },
     }
-    columns = {
-        1: [
-            {"column_name": "body", "data_type": "varchar"},
-            {"column_name": "id", "data_type": "integer"},
-            {"column_name": "title", "data_type": "text"},
-        ],
-        2: [
-            {"column_name": "body", "data_type": "varchar"},
-            {"column_name": "heading", "data_type": "varchar"},
-        ],
-    }
     assigned = [
-        {
-            "tag_id": "entity-search:product",
-            "object_type": "table",
-            "table_id": 1,
-            "column_name": None,
-        },
-        {"tag_id": "entity-search", "object_type": "column", "table_id": 1, "column_name": "title"},
-        {"tag_id": "entity-search", "object_type": "table", "table_id": 2, "column_name": None},
+        {"tag_id": "natural_language:product", "table_id": 1, "column_name": "body"},
+        {"tag_id": "natural_language", "table_id": 1, "column_name": "title"},
+        {"tag_id": "natural_language", "table_id": 2, "column_name": "body"},
+        {"tag_id": "natural_language", "table_id": 3, "column_name": "gone"},
     ]
-    found = {
-        (t.table_id, t.column_name): (t.names, t.sections)
-        for t in targets(assigned, tables, columns)
-    }
+    found = {(t.table_id, t.column_name): (t.names, t.sections) for t in targets(assigned, tables)}
     assert found == {
         (1, "body"): (frozenset({"product"}), False),
         (1, "title"): (None, False),

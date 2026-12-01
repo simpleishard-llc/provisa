@@ -10,12 +10,12 @@
 
 """REQ-2282 SCOPE: nothing is searched unless tagged.
 
-``entity-search`` on a table searches its varchar columns, on a column only that column, and on a
-domain's library sections table its ``body`` column (the sections table is an ordinary table of
-the domain, and its other text columns are ids and fingerprints, not prose). With no parameter it
-searches for every entity, glossary term and registered table and column name;
-``entity-search:<name>[,<name>...]`` narrows it to the entities and terms named. A column's own
-tag decides for that column over its table's.
+The ``natural_language`` system tag on a column marks it as prose and as scanned (amended
+2026-12-01: there is no separate search tag and no table-level scan tag). Bare, the column is
+searched for every entity, glossary term and registered table and column name;
+``natural_language:<name>[,<name>...]`` narrows it to the entities and terms named. Each domain's
+library sections table carries the tag on its ``body`` column, applied by the system
+(``reference_library.domain_tables.sync``), so documents are scanned by the same rule.
 """
 
 # Requirements: REQ-2282
@@ -31,18 +31,17 @@ from provisa.core.models import split_tag_id
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
-#: The system tag that puts a table's or a column's text in the scanner's scope.
-ENTITY_SEARCH_TAG = "entity-search"
-#: Between the names of a narrowed ``entity-search:<name>,<name>`` tag.
+#: The system tag that puts a column's text in the scanner's scope.
+SCAN_TAG = "natural_language"
+#: Between the names of a narrowed ``natural_language:<name>,<name>`` tag.
 NAME_SEPARATOR = ","
-#: The column of a library sections table that holds its text, and its content fingerprint.
-SECTION_BODY = "body"
+#: A library sections table's content fingerprint and row id columns.
 SECTION_CONTENT_KEY = "content_sha256"
 SECTION_ID = "id"
 
 
 class ScopeRefused(ValueError):
-    """An ``entity-search`` assignment refused, with the API code that names why."""
+    """A ``natural_language`` assignment refused, with the API code that names why."""
 
     def __init__(self, message: str, code: str, **params: str | None) -> None:
         super().__init__(message)
@@ -51,20 +50,19 @@ class ScopeRefused(ValueError):
 
 
 def narrowing(tag_id: str) -> frozenset[str] | None:
-    """The names an assigned ``entity-search`` tag narrows to; None for the bare tag (every
-    entity). An empty name (``entity-search:``, ``entity-search:a,,b``) is refused by name."""
+    """The names an assigned ``natural_language`` tag narrows its scan to; None for the bare tag
+    (every entity). An empty name (``natural_language:``, ``natural_language:a,,b``) is refused
+    by name."""
     base, param = split_tag_id(tag_id)
-    if base != ENTITY_SEARCH_TAG:
-        raise ScopeRefused(
-            f"{tag_id!r} is not an {ENTITY_SEARCH_TAG} tag", "entity_search.not_search_tag"
-        )
+    if base != SCAN_TAG:
+        raise ScopeRefused(f"{tag_id!r} is not a {SCAN_TAG} tag", "text_scan.not_scan_tag")
     if param is None:
         return None
     names = [n.strip() for n in param.split(NAME_SEPARATOR)]
     if any(not n for n in names):
         raise ScopeRefused(
-            f"{tag_id!r} names an empty entity: write {ENTITY_SEARCH_TAG}:<name>[,<name>...]",
-            "entity_search.empty_name",
+            f"{tag_id!r} names an empty entity: write {SCAN_TAG}:<name>[,<name>...]",
+            "text_scan.empty_name",
             tag=tag_id,
         )
     return frozenset(names)
@@ -108,36 +106,12 @@ class ScanTarget:
         return "*" if self.names is None else NAME_SEPARATOR.join(sorted(self.names))
 
 
-def targets(
-    assignments: Iterable[dict], tables: dict[int, dict], columns: dict[int, list[dict]]
-) -> list[ScanTarget]:
-    """The scan targets of the ``entity-search`` ``assignments`` (``tag_assignments`` rows: their
-    ``tag_id``, ``object_type``, ``table_id`` and ``column_name``). ``tables`` are the registered
-    tables by id (``source_id``, ``schema_name``, ``table_name``, ``domain_id`` and whether it is a
-    sections table, ``sections``); ``columns`` their columns by table id (``column_name``,
-    ``data_type``). Targets come in table id and column order."""
-    from provisa.security.masking import is_text_type
-
-    by_table: dict[int, frozenset[str] | None] = {}
-    by_column: dict[tuple[int, str], frozenset[str] | None] = {}
-    for a in assignments:
-        names = narrowing(a["tag_id"])
-        if a["object_type"] == "table":
-            by_table[a["table_id"]] = names
-        elif a["object_type"] == "column":
-            by_column[(a["table_id"], a["column_name"])] = names
-    chosen: dict[tuple[int, str], frozenset[str] | None] = {}
-    for table_id, names in by_table.items():
-        table = tables.get(table_id)
-        if table is None:
-            continue
-        if table["sections"]:
-            chosen[(table_id, SECTION_BODY)] = names
-            continue
-        for c in columns.get(table_id, []):
-            if c["data_type"] is not None and is_text_type(c["data_type"]):
-                chosen[(table_id, c["column_name"])] = names
-    chosen.update(by_column)  # a column's own tag decides for it
+def targets(assignments: Iterable[dict], tables: dict[int, dict]) -> list[ScanTarget]:
+    """The scan targets of the ``natural_language`` column ``assignments`` (``tag_assignments``
+    rows: their ``tag_id``, ``table_id`` and ``column_name``). ``tables`` are the registered tables
+    by id (``source_id``, ``schema_name``, ``table_name``, ``domain_id`` and whether it is a
+    sections table, ``sections``). Targets come in table id and column order."""
+    chosen = {(a["table_id"], a["column_name"]): narrowing(a["tag_id"]) for a in assignments}
     out: list[ScanTarget] = []
     for (table_id, column_name), names in sorted(chosen.items()):
         table = tables.get(table_id)
@@ -159,10 +133,10 @@ def targets(
 
 
 async def load_targets(conn: "Connection") -> list[ScanTarget]:
-    """Every scan target the model's ``entity-search`` tags name."""
+    """Every scan target: each column the model's ``natural_language`` tags name."""
     from sqlalchemy import select
 
-    from provisa.core.schema_org import registered_tables, table_columns, tag_assignments
+    from provisa.core.schema_org import registered_tables, tag_assignments
     from provisa.reference_library.domain_tables import SECTIONS, owned_kind
 
     assigned = [
@@ -171,12 +145,11 @@ async def load_targets(conn: "Connection") -> list[ScanTarget]:
             await conn.execute_core(
                 select(
                     tag_assignments.c.tag_id,
-                    tag_assignments.c.object_type,
                     tag_assignments.c.table_id,
                     tag_assignments.c.column_name,
                 ).where(
-                    (tag_assignments.c.base_tag_id == ENTITY_SEARCH_TAG)
-                    & tag_assignments.c.object_type.in_(("table", "column"))
+                    (tag_assignments.c.base_tag_id == SCAN_TAG)
+                    & (tag_assignments.c.object_type == "column")
                 )
             )
         ).fetchall()
@@ -200,16 +173,7 @@ async def load_targets(conn: "Connection") -> list[ScanTarget]:
         row = dict(r._mapping)
         row["sections"] = owned_kind(row) == SECTIONS
         tables[row["id"]] = row
-    columns: dict[int, list[dict]] = {}
-    for r in (
-        await conn.execute_core(
-            select(table_columns.c.table_id, table_columns.c.column_name, table_columns.c.data_type)
-            .where(table_columns.c.table_id.in_(ids))
-            .order_by(table_columns.c.table_id, table_columns.c.column_name)
-        )
-    ).fetchall():
-        columns.setdefault(r.table_id, []).append(dict(r._mapping))
-    return targets(assigned, tables, columns)
+    return targets(assigned, tables)
 
 
 def link_input_rows(scan_targets: Iterable[ScanTarget]) -> list[dict]:

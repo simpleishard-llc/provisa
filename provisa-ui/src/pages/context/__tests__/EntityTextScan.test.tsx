@@ -114,7 +114,7 @@ describe("TextScanLine", () => {
 
   it("offers no scan to a reader", async () => {
     api.fetchTextScanStatus.mockResolvedValue({
-      line: "Text scan: nothing is tagged entity-search",
+      line: "Text scan: nothing is tagged natural_language",
       items: [],
       can_scan: false,
     });

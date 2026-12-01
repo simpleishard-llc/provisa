@@ -2288,8 +2288,8 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
                 params={"tag": model.base_tag_id(), "value": param},
             )
     elif tag_row["param_policy"] == "optional":
-        # REQ-2282: entity-search's names are entities and glossary terms, not a value list.
-        refused = await _entity_search_refusal(cast("Connection", conn), model)
+        # REQ-2282: natural_language's names are entities and glossary terms, not a value list.
+        refused = await _scan_tag_refusal(cast("Connection", conn), model)
         if refused is not None:
             return refused
     elif param is not None:
@@ -2310,10 +2310,9 @@ async def store_tag_assignment(  # REQ-1375, REQ-1377, REQ-1443, REQ-1467
     return None
 
 
-async def _entity_search_refusal(conn: "Connection", model: Any) -> "MutationResult | None":
-    """Why an ``entity-search`` assignment may not be made (REQ-2282), or None: each name it
-    narrows to is an entity or a glossary term in service, and on a column the column holds
-    text."""
+async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult | None":
+    """Why a ``natural_language`` assignment may not be made (REQ-2282), or None: each name it
+    narrows its scan to is an entity or a glossary term in service, and the column holds text."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import glossary_terms
@@ -2342,10 +2341,10 @@ async def _entity_search_refusal(conn: "Connection", model: Any) -> "MutationRes
         return MutationResult(
             success=False,
             message=(
-                f"{', '.join(unknown)} is no entity or glossary term: entity-search narrows to "
-                "entities and terms by name"
+                f"{', '.join(unknown)} is no entity or glossary term: natural_language narrows "
+                "its scan to entities and terms by name"
             ),
-            code="entity_search.unknown_name",
+            code="text_scan.unknown_name",
             params={"tag": model.base_tag_id(), "value": ", ".join(unknown)},
         )
     if model.object_type == "column":
@@ -2354,10 +2353,10 @@ async def _entity_search_refusal(conn: "Connection", model: Any) -> "MutationRes
             return MutationResult(
                 success=False,
                 message=(
-                    f"entity-search searches text; column {model.column_name!r} is "
+                    f"natural_language marks prose; column {model.column_name!r} is "
                     f"{data_type or 'of no recorded type'}"
                 ),
-                code="entity_search.not_text",
+                code="text_scan.not_text",
                 params={"tag": model.base_tag_id(), "column": model.column_name},
             )
     return None

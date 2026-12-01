@@ -11,7 +11,7 @@
 """REQ-2282 Entities found in text: sales notes link to the products they mention, and a policy
 links to the tables it governs.
 
-* :mod:`.scope` -- what is searched: the columns an ``entity-search`` tag names.
+* :mod:`.scope` -- what is searched: the columns a ``natural_language`` tag names.
 * :mod:`.patterns` -- the pattern list, rebuilt each cycle: entity values and aliases, glossary
   term names and synonyms, and the registered table and column names.
 * :mod:`.matcher` -- spaCy phrase matching (EntityRuler) with token boundaries, and the statistical

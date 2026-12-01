@@ -101,13 +101,14 @@ def test_there_is_no_optional_parameter_policy():
 def test_entity_is_the_parameterized_system_tag():
     by_id = {tag.id: tag for tag in SYSTEM_TAGS}
     assert by_id["entity"].param_policy == "required"
-    # REQ-2282: entity-search's bare form has its own reading (every entity), and its names are
-    # entities and terms, not a starter value list.
-    assert by_id["entity-search"].param_policy == "optional"
+    # REQ-2282: natural_language's bare form has its own reading (scanned for every entity), and
+    # its names are entities and terms, not a starter value list. There is no entity-search tag.
+    assert by_id["natural_language"].param_policy == "optional"
+    assert "entity-search" not in by_id
     assert all(
         tag.param_policy == "none"
         for tag in SYSTEM_TAGS
-        if tag.id not in ("entity", "entity-search")
+        if tag.id not in ("entity", "natural_language")
     ), "a second parameterized system tag needs its own starter values"
 
 

@@ -1032,7 +1032,7 @@ TAG_FIELD_POLICIES = ("hidden", "optional", "required")
 # entity type — the failure this design exists to prevent.
 TAG_PARAM_POLICIES = ("none", "required")
 #: REQ-2282: a system tag alone may take its parameter optionally, where its bare form has a
-#: reading of its own (``entity-search``: every entity). A stored tag never does.
+#: reading of its own (``natural_language``: scanned for every entity). A stored tag never does.
 SYSTEM_TAG_PARAM_POLICIES = (*TAG_PARAM_POLICIES, "optional")
 
 TAG_PARAM_SEPARATOR = ":"
@@ -1191,33 +1191,25 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         # the column while entity-type filters keep returning rows.
         param_policy="required",
     ),
-    # REQ-2282: what the text scanner searches. On a table its varchar columns (on a domain's
-    # library sections table its body), on a column that column. Bare, it searches for every
-    # entity, term and table and column name; entity-search:<name>[,<name>...] narrows it to the
-    # entities and terms named. The one tag whose parameter is optional: the bare form has its
-    # own reading (every entity), so nothing is guessed.
-    Tag(
-        id="entity-search",
-        description=(
-            "Text to search for entities, glossary terms and table and column names; "
-            "entity-search:<name>,... narrows it to the entities and terms named"
-        ),
-        applies_to=["table", "column"],
-        is_system=True,
-        reason_policy="hidden",  # the tag states its own purpose
-        expires_policy="hidden",  # a declaration about the text, not a countdown
-        param_policy="optional",
-    ),
+    # REQ-2282 (amended 2026-12-01): a prose column is also what the text scanner searches.
+    # Bare, it is searched for every entity, glossary term and table and column name;
+    # natural_language:<name>[,<name>...] narrows the scan to the entities and terms named. Its
+    # parameter is optional: the bare form has its own reading (every entity), so nothing is
+    # guessed. Each domain's library sections table carries it on its body column, applied by
+    # the system (reference_library.domain_tables.sync).
     Tag(
         id="natural_language",
         description=(
             "Column holds prose — extract information with regex, LIKE, ILIKE or "
-            "cosine_similarity rather than equality or range predicates"
+            "cosine_similarity rather than equality or range predicates. Its text is scanned "
+            "for entities, glossary terms and table and column names; "
+            "natural_language:<name>,... narrows the scan to the entities and terms named"
         ),
         applies_to=["column"],
         is_system=True,
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
+        param_policy="optional",
     ),
 )
 

@@ -11,10 +11,11 @@
 """REQ-2282's scenario, on one real server (DuckDB engine, a SQLite source, a control plane of its
 own, a DuckDB-file entities store).
 
-A product entity has the value Widget Pro (a catalog column tagged ``entity:product``). A
-sales_notes table is tagged ``entity-search:product``; its note reads "Ordered two Widget Pro
-units on 2026-01-05". A policy document related to the policy domain says customer email must be
-encrypted, and the domain's sections table is tagged ``entity-search``. When the scanner runs:
+A product entity has the value Widget Pro (a catalog column tagged ``entity:product``). The body
+column of a sales_notes table is tagged ``natural_language:product``; its note reads "Ordered two
+Widget Pro units on 2026-01-05". A policy document related to the policy domain says customer
+email must be encrypted; the domain's sections table carries ``natural_language`` on its body,
+applied by the system. When the scanner runs:
 
 * a scored link from the note to the Widget Pro hub row stands in the sales domain's link table;
 * the policy section links to the customers.customer_email column, with a found ontology edge;
@@ -244,8 +245,7 @@ async def scanned(tmp_path_factory):
         )
         await _sections_built(srv, document)
         ids = await _table_ids(srv)
-        await _tag(srv, "entity-search:product", ids["sales_notes"])
-        await _tag(srv, "entity-search", ids[dt.table_name(dt.SECTIONS, "policy")])
+        await _tag(srv, "natural_language:product", ids["sales_notes"], "body")
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
         yield srv, ids
