@@ -355,7 +355,10 @@ locals {
       control-db:
         image: pgvector/pgvector:pg16-trixie@sha256:9cf8b511f0e9a2c209b61430fc139f1ab9c75edbb31fb1751db6617b246a897a
         restart: unless-stopped
-        command: ["postgres", "-c", "max_connections=200"]
+        # REQ-2006: the sandbox tier's processes hold up to PROVISA_SANDBOX_PG_CONNECTIONS
+        # (packaging/linux/first-launch.sh), the coordinator's processes and the regions tier's the
+        # rest; tests/unit/test_sandbox_supervisor_deploy.py checks the sum fits.
+        command: ["postgres", "-c", "max_connections=800"]
         environment:
           POSTGRES_DB: "$${CONFIG_DB_NAME:?}"
           POSTGRES_USER: "$${CONFIG_DB_USER:?}"

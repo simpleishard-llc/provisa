@@ -165,3 +165,33 @@ def test_a_demo_bundles_dispatch_runs_the_supervised_walk_when_it_names_it():
     from scripts.ci.run_lane import LANES
 
     assert "tests/integration/test_sandbox_supervised.py" in LANES["demo_walk"].paths
+
+
+#: What the processes outside the sandbox tier's children may hold on the control-plane server:
+#: the coordinator's API and UI server, and the regions tier's two nodes, each a process whose
+#: pools are the config's (tenant and platform engines at pool_max 10 with overflow 8, the
+#: engine's attach of the control plane at the extension's 18, its sessions), plus the supervisor's
+#: own one and the superuser reserve.
+_OTHER_PROCESSES = 4
+_OTHER_PROCESS_CONNECTIONS = 18 + 18 + 18 + 6
+_SUPERUSER_RESERVED = 3
+
+
+def test_the_sandbox_tiers_connections_fit_under_the_control_planes_limit(tmp_path):
+    """REQ-2006: the children's budget, divided over the most processes the tier runs, leaves
+    each a pool, and together with every other process the server's limit is not reached."""
+    import re
+
+    from provisa.core.sandbox_pg_budget import BUDGET_ENV, child_connections, child_pool
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    budget = int(env[BUDGET_ENV])
+    most = int(env["PROVISA_SANDBOX_MAX_PROCESSES"])
+    pool = child_pool(budget, most)
+    assert pool >= 2  # a pool of one would stall a nested checkout on the same engine
+    assert most * child_connections(pool) <= budget
+    main_tf = (_REPO / "terraform" / "gcp-saas" / "main.tf").read_text()
+    limits = re.findall(r'"max_connections=(\d+)"', main_tf)
+    assert len(limits) == 1, limits
+    others = _OTHER_PROCESSES * _OTHER_PROCESS_CONNECTIONS + 1 + _SUPERUSER_RESERVED
+    assert budget + others <= int(limits[0]), (budget, others, limits)

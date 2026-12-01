@@ -1,0 +1,210 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006: the sandbox tier's processes together never hold more control-plane connections than
+the tier's budget, so a template's startup is not refused with ``too many clients already``, and
+a process that fails at startup is started again only after a wait that grows."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+import pytest
+from sqlalchemy.pool import QueuePool
+
+from provisa.core.config_loader import load_control_plane
+from provisa.core.database import create_engine_from_url
+from provisa.core.sandbox_pg_budget import (
+    BUDGET_ENV,
+    CHILD_POOL_ENV,
+    CHILD_POOLS,
+    CHILD_SESSIONS,
+    child_connections,
+    child_pool,
+)
+from provisa.sandbox_supervisor import (
+    MAX_RESTARTS,
+    RESTART_BACKOFF_MAX_S,
+    Supervisor,
+    SupervisorError,
+    restart_delay,
+)
+
+pytestmark = pytest.mark.unit
+
+_CONFIG = """
+control_plane:
+  tenant_url: postgresql+psycopg://u:p@cp.invalid:5432/provisa
+  platform_url: postgresql+psycopg://u:p@cp.invalid:5432/provisa
+  pool_min: 2
+  pool_max: 10
+"""
+
+
+def _capacity(pool: QueuePool) -> int:
+    """The most connections ``pool`` opens at once."""
+    return pool.size() + max(pool._max_overflow, 0)
+
+
+@pytest.mark.parametrize(
+    ("budget", "children"),
+    [(480, 40), (360, 40), (500, 31), (9, 1), (100, 7), (1000, 40), (12 * 40 - 1, 40)],
+)
+def test_the_children_together_hold_no_more_than_the_tiers_budget(budget, children):
+    pool = child_pool(budget, children)
+    assert pool >= 1
+    assert children * child_connections(pool) <= budget
+    # The share is used: one more connection per pool would pass the budget.
+    assert children * child_connections(pool + 1) > budget
+
+
+def test_a_budget_too_small_for_one_connection_a_pool_refuses_the_tier():
+    least = 40 * (CHILD_SESSIONS + CHILD_POOLS)
+    with pytest.raises(ValueError, match=f"set it to {least} or more"):
+        child_pool(least - 1, 40)
+    assert child_pool(least, 40) == 1
+
+
+def test_the_supervisor_refuses_a_budget_its_children_would_exceed(tmp_path):
+    async def _probe(_port: int) -> bool:
+        return True
+
+    def _made(budget: int) -> Supervisor:
+        return Supervisor(
+            lambda _org, _port: ["true"],
+            range(9500, 9540),
+            _probe,
+            admit=lambda _org: None,
+            max_children=40,
+            telemetry_root=tmp_path / "telemetry",
+            pg_connections=budget,
+            env={},
+        )
+
+    with pytest.raises(ValueError, match=BUDGET_ENV):
+        _made(40 * child_connections(1) - 1)
+    assert _made(480).pg_pool == 2
+
+
+def test_a_childs_control_plane_pools_are_its_share_with_no_overflow(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
+    monkeypatch.setenv(CHILD_POOL_ENV, "2")
+    cp = load_control_plane(str(config))
+    assert (cp.pool_min, cp.pool_max, cp.max_overflow) == (2, 2, 0)
+    # The planes' engines are built from these (startup_seed._init_control_planes).
+    engine = create_engine_from_url(
+        cp.resolved_tenant_url(), pool_size=cp.pool_max, max_overflow=cp.max_overflow
+    )
+    try:
+        assert isinstance(engine.pool, QueuePool)
+        assert _capacity(engine.pool) == 2
+    finally:
+        engine.dispose()
+
+
+def test_any_other_process_keeps_the_configs_pools(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.delenv("PROVISA_SANDBOX_ORG", raising=False)
+    monkeypatch.delenv(CHILD_POOL_ENV, raising=False)
+    cp = load_control_plane(str(config))
+    assert (cp.pool_min, cp.pool_max) == (2, 10)
+
+
+def test_a_child_started_without_its_share_is_refused(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
+    monkeypatch.delenv(CHILD_POOL_ENV, raising=False)
+    with pytest.raises(RuntimeError, match=CHILD_POOL_ENV):
+        load_control_plane(str(config))
+
+
+def test_a_childs_engine_attach_of_the_control_plane_is_capped_to_its_share(monkeypatch):
+    """The engine's live attach (``provisa_admin``) is the child's third pool: DuckDB's postgres
+    extension keeps up to 18 connections unless configured."""
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    statements: list[str] = []
+    runtime = DuckDBFederationRuntime.__new__(DuckDBFederationRuntime)
+    monkeypatch.setattr(runtime, "_on_instance", statements.append, raising=False)
+    monkeypatch.setattr(runtime, "_ensure_postgres_loaded", lambda: None, raising=False)
+
+    class _Cursor:
+        def execute(self, *_args):
+            return self
+
+        def fetchall(self):
+            return []
+
+    import provisa.federation.duckdb_runtime as duckdb_runtime
+
+    monkeypatch.setattr(duckdb_runtime, "open_cursor", lambda _con: _Cursor())
+    monkeypatch.setattr(duckdb_runtime, "close_cursor", lambda _cur: None)
+    runtime._con = None
+    runtime.attach_control_plane("host=cp.invalid dbname=provisa", max_connections=2)
+    assert statements[-1] == (
+        "FROM postgres_configure_pool(catalog_name='provisa_admin', max_connections=2, "
+        "acquire_mode='wait')"
+    )
+    statements.clear()
+    runtime.attach_control_plane("host=cp.invalid dbname=provisa")
+    assert not any("postgres_configure_pool" in s for s in statements)
+
+
+def test_the_restart_wait_doubles_and_is_capped():
+    assert restart_delay(0, 2.0) == 0.0
+    assert [restart_delay(n, 2.0) for n in range(1, 5)] == [2.0, 4.0, 8.0, 16.0]
+    assert restart_delay(20, 2.0) == RESTART_BACKOFF_MAX_S
+
+
+_EXITING = "import sys; sys.exit(3)"
+
+
+async def test_a_process_failing_at_startup_is_started_again_only_after_a_growing_wait(tmp_path):
+    """A child refused by the control plane at startup exits with 3 (Application startup failed):
+    it is not started again at once, adding to the shortage, but after a wait that doubles."""
+    script = tmp_path / "child.py"
+    script.write_text(_EXITING)
+    started: list[float] = []
+    base = 0.2
+
+    def _command(_org: str, _port: int) -> list[str]:
+        started.append(time.monotonic())
+        return [sys.executable, str(script)]
+
+    async def _probe(_port: int) -> bool:
+        return False
+
+    supervisor = Supervisor(
+        _command,
+        range(9600, 9602),
+        _probe,
+        admit=lambda _org: None,
+        max_children=2,
+        telemetry_root=tmp_path / "telemetry",
+        pg_connections=2 * child_connections(1),
+        ready_timeout_s=60.0,
+        restart_backoff_s=base,
+        env=dict(os.environ),
+    )
+    with pytest.raises(SupervisorError) as refused:
+        await supervisor.ensure("sbx0123456789ab")
+    assert refused.value.code == "sandbox.process_failed"
+    assert len(started) == MAX_RESTARTS
+    gaps = [later - earlier for earlier, later in zip(started, started[1:])]
+    for failures, gap in enumerate(gaps, start=1):
+        assert gap >= restart_delay(failures, base), (failures, gaps)

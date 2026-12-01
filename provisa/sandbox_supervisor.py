@@ -25,9 +25,17 @@ that one process.
   Concurrent calls for one org wait on the same start: never two processes for one org.
 - **Stop.** ``DELETE /children/<org>``: on a sandbox's close or reap, before its folder and file are
   deleted.
-- **Crash.** A child that exits without being stopped is started again on its port; one that exits
+- **Crash.** A child that exits without being stopped is started again on its port, after a wait
+  that doubles with each exit in a row before it was ready (:func:`restart_delay`): a child that
+  failed at startup because something it needs is short (the control plane's connections) is not
+  started again at once, adding to the shortage with every other such child. One that exits
   ``MAX_RESTARTS`` times in a row without becoming ready is left stopped, and the next call for it
   is refused with its exit code.
+- **Control-plane connections.** The tier's children together hold at most the deployment's
+  ``PROVISA_SANDBOX_PG_CONNECTIONS`` on the control-plane server: each child is given its share,
+  the connections of each of its pools (``PROVISA_SANDBOX_CHILD_PG_POOL``,
+  provisa/core/sandbox_pg_budget.py), and a share too small to start a child refuses the
+  supervisor's start.
 - **Templates.** The demos' templates are prepared in the tier's order,
   ``sandbox.template_builds_at_once`` at a time, each by its own process, which this supervisor
   starts when its turn comes (provisa/sandbox_template_order.py).
@@ -84,12 +92,17 @@ from starlette.routing import Route
 from datetime import UTC, datetime
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
+from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
 from provisa.sandbox_template_order import TemplateOrder
 
 log = logging.getLogger(__name__)
 
 #: Consecutive exits before a child is ready, after which it is left stopped.
 MAX_RESTARTS = 5
+#: The wait before a child that exited before it was ready is started again, doubled with each
+#: exit in a row (:func:`restart_delay`), up to :data:`RESTART_BACKOFF_MAX_S`.
+RESTART_BACKOFF_S = 2.0
+RESTART_BACKOFF_MAX_S = 60.0
 #: How long a child may take from its start to its ``/live`` answering: a template's first build
 #: starts its demo's stores and lands nothing yet, so its startup is the API's own (~60 s on the
 #: sandbox VM, cold).
@@ -160,14 +173,21 @@ class Supervisor:
         admit: Admit,
         max_children: int,
         telemetry_root: Path,
+        pg_connections: int,
         ready_timeout_s: float = READY_TIMEOUT_S,
+        restart_backoff_s: float = RESTART_BACKOFF_S,
         env: dict[str, str] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
+        """``pg_connections``: the control-plane connections the children may hold together
+        (provisa/core/sandbox_pg_budget.py), divided over ``max_children``."""
         if max_children > len(ports):
             raise ValueError(
                 f"{max_children} children need {max_children} ports; the range has {len(ports)}"
             )
+        #: Each child's pool on the control-plane server: its share of ``pg_connections``.
+        self.pg_pool = child_pool(pg_connections, max_children)
+        self._restart_backoff = restart_backoff_s
         self._command = command
         self._ports = ports
         self._probe = probe
@@ -335,6 +355,7 @@ class Supervisor:
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_SANDBOX_ORG": child.org,
             "PROVISA_TELEMETRY_DIR": str(folder),
+            CHILD_POOL_ENV: str(self.pg_pool),
         }
         child.ready.clear()
         child.process = await asyncio.create_subprocess_exec(
@@ -368,8 +389,8 @@ class Supervisor:
             await asyncio.sleep(_READY_POLL_S)
 
     async def _watch(self, child: Child) -> None:
-        """Start ``child`` again when it exits unasked, until it has failed ``MAX_RESTARTS``
-        times in a row without becoming ready."""
+        """Start ``child`` again when it exits unasked, after :func:`restart_delay`, until it has
+        failed ``MAX_RESTARTS`` times in a row without becoming ready."""
         assert child.process is not None
         code = await child.process.wait()
         if child.stopping:
@@ -384,6 +405,11 @@ class Supervisor:
             code,
             child.failures,
         )
+        if 0 < child.failures < MAX_RESTARTS:
+            # Outside the lock: the other children are started and stopped meanwhile.
+            await asyncio.sleep(restart_delay(child.failures, self._restart_backoff))
+            if child.stopping:
+                return
         async with self._lock:
             if self._children.get(child.org) is not child:
                 return
@@ -396,6 +422,16 @@ class Supervisor:
                 )
                 return
             await self._spawn(child)
+
+
+def restart_delay(failures: int, base_s: float) -> float:
+    """The wait before a child that has exited ``failures`` times in a row before it was ready is
+    started again: ``base_s`` doubled with each exit after the first, up to
+    :data:`RESTART_BACKOFF_MAX_S`. A child that exited once it was ready (``failures`` 0) is
+    started again at once."""
+    if failures == 0:
+        return 0.0
+    return min(base_s * 2 ** (failures - 1), RESTART_BACKOFF_MAX_S)
 
 
 def _gave_up(child: Child) -> SupervisorError:
@@ -727,6 +763,7 @@ def deployment_app() -> Starlette:
         admit=admit_org,
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
         telemetry_root=Path(os.environ["PROVISA_TELEMETRY_DIR"]),
+        pg_connections=int(os.environ[BUDGET_ENV]),
     )
 
     async def tier() -> tuple[TemplateOrder, Housekeeping]:
