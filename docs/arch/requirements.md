@@ -28451,3 +28451,43 @@ Maintainer 2026-12-01. Every registered relationship has a kind, identity or ass
 **Code:** —
 
 **Tests:** —
+
+### REQ-2372 · Entity Resolution {#REQ-2372}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-01. Name matches are weighted by how common the value is, as probabilistic record linkage (Fellegi-Sunter) weights agreement. An exact match of normalized names scores by the value's frequency among the entity's sources, so a rare name is strong evidence and a common one weak, and a name whose frequency passes the entity's threshold becomes a scored candidate instead of merging. The threshold is a setting of the entity with a UI, and the hub row's explanation shows the frequency used.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2373 · Entity Resolution {#REQ-2373}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-01. Conflicting identifiers veto a merge within a domain, since an identifier is stable only within the domain that holds it. Two rows of one domain that carry different values of the same identifier kind (an LEI, an email, a tax id) never resolve to one hub row, whatever their name or other scores, and a candidate between them is not proposed. Rows of different domains are not vetoed by their identifiers. A hub row that would join rows a veto separates is listed on the Context Health page with the identifiers in conflict.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2374 · Entity Resolution {#REQ-2374}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-01. Fuzzy matching compares rows only within blocks, so that resolution scales to many millions of rows. Each entity declares its blocking keys (a normalized prefix, a phonetic key, a shared token, an identifier's prefix), with defaults by grounding role, and a pair of rows sharing no block is never compared. A block grown past the entity's size limit is split by its next key or reported on the Context Health page, never compared whole. Exact matches need no blocking.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2375 · Entity Resolution {#REQ-2375}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row explains itself. Exact merges chain (A with B and B with C joins A with C), so a hub row that would grow past the entity's size limit, or would gather two values of one identifier kind from one domain, is held for a steward instead of merged and listed on the Context Health page. Every hub row explains why each row belongs to it, naming the rule (identifier, name, identity relationship, alias, surrogate), the evidence (the values and their sources) and the score, in the UI, through the MCP entity tools and in the metadata exports.
+
+**Code:** —
+
+**Tests:** —
