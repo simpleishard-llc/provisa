@@ -10,9 +10,8 @@
 
 """Where a build image's Linux provisa wheel comes from (REQ-2194): an ordered set of sources.
 
-The maintainer decided the order (2026-11-26): the wheelhouse cache, then the GitHub release of
-the running Provisa's version (never PyPI: every package ships as a GitHub release asset), then a
-build from source. Each source either puts the wheel in the wheelhouse and returns its path, or
+The order: the wheelhouse cache, then PyPI at the running Provisa's version (pinned: the release
+publishes its wheels there, REQ-294 amended 2026-12-01), then a build from source. Each source either puts the wheel in the wheelhouse and returns its path, or
 returns a :class:`Miss` saying why it has none, which hands the lookup to the next source. A
 source that finds something wrong (a wheel of another version, a checksum that does not match, a
 release that cannot be read) refuses by name; it never hands that on.
@@ -38,10 +37,12 @@ from provisa.codesource import wheel_build
 from provisa.codesource.bundle import BundleRefused
 from provisa.runtime_deps.code_runtimes import Fetcher, RuntimeUnavailable, fetch_https
 
-#: The repository whose releases carry the provisa wheels (release-publish.yml).
-GITHUB_REPO = "simpleishard-llc/provisa"
+#: The PyPI project that carries the provisa wheels, and the JSON document PyPI serves for one
+#: version of it.
+PYPI_PROJECT = "provisa"
+PYPI_RELEASE_URL = "https://pypi.org/pypi/{project}/{version}/json"
 WHEEL_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
-#: The release listing's timeout: a small JSON document (the wheel itself is fetched by
+#: The PyPI listing's timeout: a small JSON document (the wheel itself is fetched by
 #: fetch_https, under its own).
 LISTING_TIMEOUT = 60.0
 #: A PEP 440 pre-release stage as a release tag spells it (release-metadata/action.yml).
@@ -61,7 +62,7 @@ class WheelRefused(BundleRefused):
 
 
 Source = Callable[[str, str, Path], "Path | Miss"]
-#: The release of a tag as the GitHub API lists it, or None when no release of it is published.
+#: The files of one PyPI version as PyPI lists them, or None when PyPI has no such version.
 Listing = Callable[[str], "dict[str, Any] | None"]
 
 
@@ -131,32 +132,27 @@ def release_tag(version: str) -> str | None:
     return tag
 
 
-def github_release(tag: str) -> dict[str, Any] | None:
-    """The published release ``tag`` of GITHUB_REPO from the GitHub API, or None when there is
-    none (404: a draft is not served). Any other failure is raised."""
+def pypi_release(version: str) -> dict[str, Any] | None:
+    """The PyPI JSON document of ``version`` of PYPI_PROJECT, or None when PyPI has no such
+    version (404). Any other failure is raised."""
     import httpx
 
     from provisa.core.http_failure import describe_http_failure
 
-    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{tag}"
+    url = PYPI_RELEASE_URL.format(project=PYPI_PROJECT, version=version)
     try:
-        response = httpx.get(
-            url,
-            headers={"Accept": "application/vnd.github+json"},
-            follow_redirects=True,
-            timeout=LISTING_TIMEOUT,
-        )
+        response = httpx.get(url, follow_redirects=True, timeout=LISTING_TIMEOUT)
     except httpx.HTTPError as exc:
         raise WheelRefused(
-            "image_wheel_release",
-            f"the release {tag} could not be read: {describe_http_failure(exc)}",
+            "image_wheel_pypi",
+            f"{PYPI_PROJECT} {version} could not be read from PyPI: {describe_http_failure(exc)}",
         ) from exc
     if response.status_code == HTTPStatus.NOT_FOUND:
         return None
     if response.status_code != HTTPStatus.OK:
         raise WheelRefused(
-            "image_wheel_release",
-            f"the release {tag} could not be read: HTTP {response.status_code}",
+            "image_wheel_pypi",
+            f"{PYPI_PROJECT} {version} could not be read from PyPI: HTTP {response.status_code}",
         )
     return response.json()
 
@@ -169,56 +165,47 @@ def _metadata_version(path: Path) -> str | None:
         return HeaderParser().parsestr(wheel.read(names[0]).decode()).get("Version")
 
 
-def from_release(listing: Listing = github_release, fetch: Fetcher = fetch_https) -> Source:
-    """The source that downloads the wheel from the release of the running version into the
-    wheelhouse: its version checked (filename and metadata), and its SHA-256 when the release
-    publishes one."""
+def from_pypi(listing: Listing = pypi_release, fetch: Fetcher = fetch_https) -> Source:
+    """The source that downloads the wheel of the running version from PyPI into the wheelhouse:
+    its version checked (filename and metadata) and its SHA-256 against the one PyPI lists."""
 
     def source(version: str, arch: str, house: Path) -> Path | Miss:
-        tag = release_tag(version)
-        if tag is None:
-            return Miss("release", f"{version} is not a release version")
-        release = listing(tag)
+        release = listing(version)
         if release is None:
-            return Miss("release", f"no published release {tag}")
+            return Miss("pypi", f"no {PYPI_PROJECT} {version} on PyPI")
         ptag = platform_tag(arch)
-        assets = [
-            a for a in release.get("assets", []) if a["name"].startswith("provisa-")
-            and a["name"].endswith(f"-{ptag}.whl")
+        files = [
+            f for f in release["urls"] if f["filename"].startswith("provisa-")
+            and f["filename"].endswith(f"-{ptag}.whl")
         ]  # fmt: skip
-        # release-publish.yml refuses to publish a release without both manylinux_2_28 provisa
-        # wheels, so a published release lacking one is a defect, refused rather than skipped.
-        if len(assets) != 1:
+        # release-publish.yml publishes both manylinux_2_28 provisa wheels, so a PyPI version
+        # lacking one is a defect, refused rather than skipped.
+        if len(files) != 1:
             raise WheelRefused(
-                "image_wheel_release",
-                f"the release {tag} carries {len(assets)} provisa wheels for {ptag}, not one",
+                "image_wheel_pypi",
+                f"PyPI carries {len(files)} provisa {version} wheels for {ptag}, not one",
                 arch=arch,
             )
-        (asset,) = assets
-        name = asset["name"]
+        (entry,) = files
+        name = entry["filename"]
         if not _same(wheel_version(name), version):
             raise WheelRefused(
                 "image_wheel_version",
-                f"the release {tag} carries {name}, not a provisa {version} wheel",
+                f"PyPI version {version} carries {name}, not a provisa {version} wheel",
                 arch=arch,
             )
         try:
-            data = fetch(asset["browser_download_url"])
+            data = fetch(entry["url"])
         except RuntimeUnavailable as exc:
-            raise WheelRefused("image_wheel_fetch", f"{name} from {tag}: {exc}", arch=arch) from exc
-        # The maintainer's decision (2026-11-26): the checksum is checked when the release
-        # publishes one. GitHub lists an asset's ``digest`` only for assets uploaded since it
-        # began computing them; an older asset has none.
-        digest = asset.get("digest")
-        if digest is not None:
-            algorithm, _, expected = digest.partition(":")
-            actual = hashlib.sha256(data).hexdigest()
-            if algorithm != "sha256" or actual != expected:
-                raise WheelRefused(
-                    "image_wheel_checksum",
-                    f"{name} from {tag} has SHA-256 {actual}; the release publishes {digest}",
-                    arch=arch,
-                )
+            raise WheelRefused("image_wheel_fetch", f"{name} from PyPI: {exc}", arch=arch) from exc
+        expected = entry["digests"]["sha256"]
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != expected:
+            raise WheelRefused(
+                "image_wheel_checksum",
+                f"{name} from PyPI has SHA-256 {actual}; PyPI publishes {expected}",
+                arch=arch,
+            )
         house.mkdir(parents=True, exist_ok=True)
         fd, staged = tempfile.mkstemp(prefix=f".{name}.", suffix=".download", dir=house)
         try:
@@ -228,7 +215,7 @@ def from_release(listing: Listing = github_release, fetch: Fetcher = fetch_https
             if not _same(inside, version):
                 raise WheelRefused(
                     "image_wheel_version",
-                    f"{name} from {tag} says it is provisa {inside}, not {version}",
+                    f"{name} from PyPI says it is provisa {inside}, not {version}",
                     arch=arch,
                 )
             target = house / name
@@ -241,10 +228,9 @@ def from_release(listing: Listing = github_release, fetch: Fetcher = fetch_https
     return source
 
 
-#: The maintainer's order (2026-11-26): cache, then the release of the running version, then a
-#: build from this checkout's rust/ sources. The only fallbacks are this order; PyPI, when that
-#: channel reopens, becomes the first remote source (before the release).
-SOURCES: tuple[Source, ...] = (cached, from_release(), wheel_build.build_wheel)
+#: The order: cache, then PyPI at the running version, then a build from this checkout's rust/
+#: sources. The only fallbacks are this order.
+SOURCES: tuple[Source, ...] = (cached, from_pypi(), wheel_build.build_wheel)
 
 
 def provisa_wheel(

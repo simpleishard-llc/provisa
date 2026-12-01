@@ -108,14 +108,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     "io.simpleishard:provisa-sparql-reasoner is promoted: until then the jar cannot be fetched and "
     "the reasoner's tests build it. Move: the pin goes to the build script.",
     (
-        "provisa/codesource/wheel_source.py",
-        "https://api.github.com/repos/",
-    ): "the GitHub release listing of the running Provisa's version, read when a code source's "
-    "build image needs the Linux provisa wheel and the wheelhouse cache has none (REQ-2194); the "
-    "wheel then downloads from the asset URL that listing names. A machine that cannot reach "
-    "GitHub falls through to the local source build. Move: the provisa wheel on PyPI once access "
-    "returns; then the release source reads PyPI instead.",
-    (
         "provisa/runtime_deps/github_release.py",
         "https://api.github.com",
     ): "the REST API through which every GitHub release asset listed above downloads (release by "
@@ -544,8 +536,8 @@ def test_pattern_matches_each_github_host_form() -> None:
         ("x https://github.com/a/b y", "https://github.com/a/b"),
         ("https://objects.githubusercontent.com/x", "https://objects.githubusercontent.com/x"),
         (
-            "https://kenstott.github.io/provisa/simple/",
-            "https://kenstott.github.io/provisa/simple/",
+            "https://example.github.io/provisa/",
+            "https://example.github.io/provisa/",
         ),
         ('"api.github.com"', "api.github.com"),
     ):
