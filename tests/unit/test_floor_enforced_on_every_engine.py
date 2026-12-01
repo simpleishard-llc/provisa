@@ -135,6 +135,9 @@ def _state(
         tenant_db=_one_db,
         federation_engine=SimpleNamespace(engine=engine),
         source_catalogs={source.id: catalog},
+        # The model's source types, as the org's runtime holds one for every source it serves:
+        # a statement's native-read check asks the type's descriptor (REQ-2251).
+        source_types={source.id: source.type.value},
     )
 
 

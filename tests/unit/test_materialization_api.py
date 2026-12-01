@@ -1294,6 +1294,7 @@ class TestMaterializeApiToEngineCache:
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
             graphql_remote_sources={},
+            source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
         )
         rewrites, ctes, dropped = await _materialize_api_to_engine_cache(
@@ -1312,6 +1313,7 @@ class TestMaterializeApiToEngineCache:
             api_endpoints={("src", "pets"): ep},
             replica_routes=ReplicaRoutes(),
             # The registered table the statement reads: its endpoint is keyed by source and name.
+            source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
             graphql_remote_sources={},
             model_db=None,
@@ -1349,6 +1351,7 @@ class TestMaterializeApiToEngineCache:
             hot_manager=None,
             api_endpoints={("src", "pets"): ep},
             replica_routes=ReplicaRoutes(),
+            source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
             graphql_remote_sources={},
         )
@@ -1392,6 +1395,7 @@ class TestMaterializeApiToEngineCache:
             api_endpoints={},
             replica_routes=ReplicaRoutes(),
             graphql_remote_sources={"gh": reg},
+            source_types={"ghsrc": "graphql_remote", "pg": "postgresql"},
             tables=[
                 {"id": PETS, "source_id": "ghsrc", "table_name": "pets", "columns": [name]},
                 {"id": 8, "source_id": "pg", "table_name": "owners", "columns": []},
@@ -1442,6 +1446,7 @@ class TestMaterializeApiToEngineCache:
             ],
         }
         state = SimpleNamespace(
+            source_types={"ghsrc": "graphql_remote"},
             tables=[_pets_row("ghsrc")],
             hot_manager=None,
             api_endpoints={},
@@ -1481,6 +1486,7 @@ class TestMaterializeApiToEngineCache:
             ],
         }
         state = SimpleNamespace(
+            source_types={"ghsrc": "graphql_remote"},
             tables=[_pets_row("ghsrc")],
             hot_manager=None,
             api_endpoints={},
@@ -1522,6 +1528,7 @@ class TestMaterializeApiToEngineCache:
             ],
         }
         state = SimpleNamespace(
+            source_types={"ghsrc": "graphql_remote"},
             tables=[_pets_row("ghsrc")],
             hot_manager=None,
             api_endpoints={},
@@ -1558,6 +1565,7 @@ class TestMaterializeApiToEngineCache:
             api_endpoints={("src", "pets"): ep},
             replica_routes=ReplicaRoutes(),
             # The registered table the statement reads: its endpoint is keyed by source and name.
+            source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
             graphql_remote_sources={},
             org_id="default",
@@ -1588,6 +1596,7 @@ class TestMaterializeApiToEngineCache:
         """REQ-1661 (amended 2026-09-30): a failed gRPC remote fetch fails the query instead of
         dropping its UNION branch. (An OpenAPI table is an API endpoint: the endpoint tests.)"""
         state = SimpleNamespace(
+            source_types={"grpc_src": "grpc_remote"},
             tables=[_pets_row("grpc_src")],
             hot_manager=None,
             api_endpoints={},
