@@ -842,7 +842,7 @@ jobs:
       - name: Stage the salesforce pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce
 
       - name: Restore Trino plugins
         id: trino-plugins
@@ -1033,7 +1033,7 @@ jobs:
       - name: Stage the servicenow pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow
 
       - name: Stack slots on this runner
         env:
@@ -1104,7 +1104,7 @@ jobs:
       - name: Stage the file pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py microsoft_365 --junitxml results/microsoft_365/junit.xml
@@ -1170,7 +1170,7 @@ jobs:
       - name: Stage the file pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py google_workspace --junitxml results/google_workspace/junit.xml

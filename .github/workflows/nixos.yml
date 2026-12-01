@@ -135,7 +135,7 @@ jobs:
         run: |
           packaging/nixos/vm-run '
             export PROVISA_RUNTIME_DEPS_CACHE=/var/lib/provisa/runtime-deps
-            time uv run python -c "from provisa.runtime_deps.pgwire_bundles import BundleResolver, bundle_spec_for, download_release_asset; print(BundleResolver(downloader=download_release_asset).resolve(bundle_spec_for(\"govdata\")))"
+            time uv run python -c "from provisa.runtime_deps.maven_bundles import download_maven_bundle; from provisa.runtime_deps.pgwire_bundles import BundleResolver, bundle_spec_for; print(BundleResolver(downloader=download_maven_bundle).resolve(bundle_spec_for(\"govdata\")))"
           '
 
       # What the host owes a live AskAmerica source (US government open data), against the service
@@ -628,7 +628,7 @@ jobs:
         run: |
           packaging/nixos/vm-run '
             uv run --no-sync python scripts/stage_duckdb_extensions.py
-            uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --github-release
+            uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk
           '
 
       # The runner holds the tarball the restore leaves in ~/zaychik-image; the guest's own docker

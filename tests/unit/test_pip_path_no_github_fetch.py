@@ -74,14 +74,6 @@ _UI_TEST_PARTS = frozenset({"__tests__", "__mocks__", "e2e"})
 ALLOWED: dict[tuple[str, str], str] = {
     # --- Fetched at run time from a GitHub release: each awaits a registry home. ---
     (
-        "provisa/runtime_deps/pgwire_bundles.py",
-        "https://github.com/",
-    ): "pgwire connector bundles (simpleishard-llc/calcite engine release, tarball + .sha256), fetched only "
-    "by `python -m provisa.runtime_deps.stage_pgwire_bundles --github-release`; a running Provisa "
-    "fetches no bundle (REQ-294), and the default staging step reads them from the machine's Maven "
-    "repository (maven_bundles.py). Move: drop --github-release once every bundle is on Maven "
-    "Central.",
-    (
         "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
     ): "Bun for JavaScript code sources. Move: npm, Oven's own per-platform packages "

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from provisa.runtime_deps.pgwire_bundles import (
     BUNDLE_CONNECTOR,
-    GITHUB_REPO,
     RELEASE_TAG,
     BundleDownloading,
     BundleResolver,
@@ -29,12 +28,10 @@ from provisa.runtime_deps.pgwire_bundles import (
     BundleUnavailable,
     bundle_spec_for,
     default_cache_root,
-    download_release_asset,
 )
 
 __all__ = [
     "BUNDLE_CONNECTOR",
-    "GITHUB_REPO",
     "RELEASE_TAG",
     "BundleDownloading",
     "BundleResolver",
@@ -42,5 +39,4 @@ __all__ = [
     "BundleUnavailable",
     "bundle_spec_for",
     "default_cache_root",
-    "download_release_asset",
 ]
