@@ -115,7 +115,7 @@ def server():
         pg_host=_PG_HOST,
         pg_port=_PG_PORT,
         extra_config=_model(),
-        env={"PROVISA_REDIRECT_ENABLED": "false"},
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_PUBLIC_URL": "http://graph.test"},
     )
     boot.create_database()
     own = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
