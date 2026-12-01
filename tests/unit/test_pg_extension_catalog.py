@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-898 — curated prebuilt PG-extension catalog: shape, resolver, fail-loud, coverage.
+"""REQ-898 — curated prebuilt PG-extension catalog: shape, resolver, fail-loud, coverage, and the
+release address of the shipped provisa-pg-ext bundles.
 
 Structural / data-driven only (no real downloads, no live pgserver)."""
 
@@ -20,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from provisa.pg_extensions.catalog import (
+    BUNDLE_PLATFORMS,
     NAMED_EXTENSIONS,
     PLATFORM_TAGS,
     CatalogError,
@@ -45,17 +47,24 @@ def test_catalog_loads(catalog: ExtensionCatalog) -> None:
 
 
 def test_catalog_covers_exactly_the_named_set(catalog: ExtensionCatalog) -> None:
-    # REQ-898 named set: sqlite_fdw, parquet_fdw/parquet_s3_fdw, pg_lake, pg_duckdb, pg_analytics.
+    # REQ-898 (amended 2026-12-01): what each provisa-pg-ext bundle holds.
     assert catalog.extensions == NAMED_EXTENSIONS
-    for named in (
+    assert catalog.extensions == {
+        "file_fdw",
+        "postgres_fdw",
+        "fuzzystrmatch",
         "sqlite_fdw",
-        "parquet_fdw",
-        "parquet_s3_fdw",
-        "pg_lake",
+        "mysql_fdw",
         "pg_duckdb",
-        "pg_analytics",
-    ):
-        assert named in catalog.extensions
+        "pg_clickhouse",
+        "plpython3",
+    }
+
+
+def test_catalog_lists_no_unbuilt_extension(catalog: ExtensionCatalog) -> None:
+    # REQ-898 (amended 2026-12-01): extensions no build publishes are not listed.
+    for unbuilt in ("parquet_fdw", "parquet_s3_fdw", "pg_lake", "pg_analytics"):
+        assert unbuilt not in catalog.extensions
 
 
 def test_every_build_is_on_a_known_pin_axis(catalog: ExtensionCatalog) -> None:
@@ -65,9 +74,17 @@ def test_every_build_is_on_a_known_pin_axis(catalog: ExtensionCatalog) -> None:
         for b in entry.builds:
             assert isinstance(b, ExtensionBuild)
             assert b.platform in PLATFORM_TAGS
-            assert b.pg_major in (16, 17)
-            assert b.artifact
-            assert str(b.pg_major) in b.artifact and b.platform in b.artifact
+            assert b.platform in BUNDLE_PLATFORMS
+            assert b.pg_major == 16
+            assert b.artifact == f"provisa-pg-ext-{BUNDLE_PLATFORMS[b.platform]}.tar.gz"
+
+
+def test_every_extension_ships_in_both_bundles(catalog: ExtensionCatalog) -> None:
+    # One bundle per platform, each holding every extension: darwin-arm64 and linux-x64, PG 16.
+    assert BUNDLE_PLATFORMS == {"macos_arm64": "darwin-arm64", "manylinux_x86_64": "linux-x64"}
+    for ext in catalog.extensions:
+        pins = {(b.pg_major, b.platform) for b in catalog.entry(ext).builds}
+        assert pins == {(16, "macos_arm64"), (16, "manylinux_x86_64")}
 
 
 def test_no_duplicate_pin_within_an_extension(catalog: ExtensionCatalog) -> None:
@@ -83,17 +100,18 @@ def _write(tmp_path: Path, body: str) -> Path:
 
 
 def test_missing_named_extension_is_rejected(tmp_path: Path) -> None:
-    # Only one of the six named extensions present → coverage check fails loud.
+    # Only one of the named extensions present → coverage check fails loud.
     src = _write(
         tmp_path,
         """
-        schema_version: 1
+        schema_version: 2
+        bundles:
+          - {pg_major: 16, platform: macos_arm64}
         extensions:
           sqlite_fdw:
             kind: fdw
             source_types: [sqlite]
-            builds:
-              - {pg_major: 16, platform: macos_arm64, artifact: sqlite_fdw-pg16-macos_arm64.tar.gz}
+            native_deps: [libsqlite3]
         """,
     )
     with pytest.raises(CatalogError, match="named set"):
@@ -104,13 +122,33 @@ def test_bad_platform_tag_is_rejected(tmp_path: Path) -> None:
     src = _write(
         tmp_path,
         """
-        schema_version: 1
+        schema_version: 2
+        bundles:
+          - {pg_major: 16, platform: solaris_sparc}
         extensions:
           sqlite_fdw:
             kind: fdw
             source_types: [sqlite]
-            builds:
-              - {pg_major: 16, platform: solaris_sparc, artifact: x.tar.gz}
+            native_deps: [libsqlite3]
+        """,
+    )
+    with pytest.raises(CatalogError, match="platform"):
+        load_catalog(src)
+
+
+def test_bundle_for_an_unbuilt_platform_is_rejected(tmp_path: Path) -> None:
+    # windows_amd64 is a host tag, but no build publishes a bundle for it: a row naming it is a defect.
+    src = _write(
+        tmp_path,
+        """
+        schema_version: 2
+        bundles:
+          - {pg_major: 16, platform: windows_amd64}
+        extensions:
+          sqlite_fdw:
+            kind: fdw
+            source_types: [sqlite]
+            native_deps: [libsqlite3]
         """,
     )
     with pytest.raises(CatalogError, match="platform"):
@@ -136,20 +174,14 @@ def test_resolver_picks_exact_build(catalog: ExtensionCatalog) -> None:
     assert b.extension == "pg_duckdb"
     assert b.pg_major == 16
     assert b.platform == "macos_arm64"
-    assert b.artifact == "pg_duckdb-pg16-macos_arm64.tar.gz"
-
-
-def test_resolver_discriminates_pg_major(catalog: ExtensionCatalog) -> None:
-    b16 = catalog.resolve("sqlite_fdw", 16, "manylinux_x86_64")
-    b17 = catalog.resolve("sqlite_fdw", 17, "manylinux_x86_64")
-    assert b16.artifact != b17.artifact
-    assert "pg16" in b16.artifact and "pg17" in b17.artifact
+    assert b.artifact == "provisa-pg-ext-darwin-arm64.tar.gz"
 
 
 def test_resolver_discriminates_platform(catalog: ExtensionCatalog) -> None:
-    a = catalog.resolve("pg_analytics", 17, "macos_arm64")
-    b = catalog.resolve("pg_analytics", 17, "manylinux_aarch64")
-    assert a.artifact != b.artifact
+    a = catalog.resolve("pg_clickhouse", 16, "macos_arm64")
+    b = catalog.resolve("pg_clickhouse", 16, "manylinux_x86_64")
+    assert a.artifact == "provisa-pg-ext-darwin-arm64.tar.gz"
+    assert b.artifact == "provisa-pg-ext-linux-x64.tar.gz"
 
 
 def test_resolve_all_covers_every_named_extension(catalog: ExtensionCatalog) -> None:
@@ -170,11 +202,18 @@ def test_unmatched_pg_major_fails_loud(catalog: ExtensionCatalog) -> None:
     assert ei.value.pg_major == 13
 
 
-def test_windows_iceberg_fails_loud_not_fallback(catalog: ExtensionCatalog) -> None:
-    # pg_duckdb / pg_lake / pg_analytics are Unix-only — no windows artifact, must NOT fall back.
-    for ext in ("pg_duckdb", "pg_lake", "pg_analytics"):
-        with pytest.raises(ExtensionArtifactUnavailable):
-            catalog.resolve(ext, 16, "windows_amd64")
+def test_postgresql_17_fails_loud(catalog: ExtensionCatalog) -> None:
+    # No build publishes a PostgreSQL 17 bundle.
+    with pytest.raises(ExtensionArtifactUnavailable, match="no prebuilt artifact published"):
+        catalog.resolve("sqlite_fdw", 17, "manylinux_x86_64")
+
+
+def test_unbuilt_platforms_fail_loud_not_fallback(catalog: ExtensionCatalog) -> None:
+    # Known host tags with no published bundle: every extension fails loud, never a fallback.
+    for platform in ("windows_amd64", "macos_x86_64", "manylinux_aarch64"):
+        for ext in catalog.extensions:
+            with pytest.raises(ExtensionArtifactUnavailable):
+                catalog.resolve(ext, 16, platform)
 
 
 def test_unknown_platform_tag_fails_loud(catalog: ExtensionCatalog) -> None:
@@ -212,11 +251,27 @@ def test_locate_artifact_fails_loud_when_unstaged(
         catalog.locate_artifact(b, search_roots=[tmp_path])
 
 
-def test_download_url_is_last_resort_not_auto(catalog: ExtensionCatalog) -> None:
-    b = catalog.resolve("pg_duckdb", 17, "manylinux_x86_64")
-    url = catalog.download_url(b)
-    assert url.startswith("https://")
-    assert b.artifact in url
+def test_download_url_is_the_releases_darwin_bundle(catalog: ExtensionCatalog) -> None:
+    b = catalog.resolve("pg_duckdb", 16, "macos_arm64")
+    assert catalog.download_url(b, "0.1.0a515") == (
+        "https://github.com/simpleishard-llc/provisa/releases/download/"
+        "v0.1.0-alpha.515/provisa-pg-ext-darwin-arm64.tar.gz"
+    )
+
+
+def test_download_url_is_the_releases_linux_bundle(catalog: ExtensionCatalog) -> None:
+    b = catalog.resolve("sqlite_fdw", 16, "manylinux_x86_64")
+    assert catalog.download_url(b, "0.1.0a515") == (
+        "https://github.com/simpleishard-llc/provisa/releases/download/"
+        "v0.1.0-alpha.515/provisa-pg-ext-linux-x64.tar.gz"
+    )
+
+
+def test_download_url_fails_loud_for_an_unreleased_version(catalog: ExtensionCatalog) -> None:
+    b = catalog.resolve("sqlite_fdw", 16, "macos_arm64")
+    for unreleased in ("0.1.0.dev3", "0.1.0a515+local", "0.1.0a515.post1"):
+        with pytest.raises(ExtensionArtifactUnavailable, match="not a released version"):
+            catalog.download_url(b, unreleased)
 
 
 # --- host platform tag -------------------------------------------------------
