@@ -78,13 +78,14 @@ The Python client version is automatically converted to PEP 440 format:
 
 Every Python package of a release goes to PyPI with trusted publishing: the job's GitHub OIDC token (`id-token: write`) authenticates it, and no API token is read. Each project names the workflow that uploads it as a trusted publisher on pypi.org (**Your projects → Manage → Publishing**):
 
-| Project | Workflow | Job |
-| ------- | -------- | --- |
-| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` |
-| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, after `publish-pypi` (it pins `provisa-notebook`) |
-| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` |
+| Project | Workflow | Job | Environment |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | any |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, after `publish-pypi` (it pins `provisa-notebook`) | any |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | any |
 
-A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
+Both `build-dmg.yml` jobs run in the GitHub environment `pypi`: PyPI allows one pending publisher per repository, workflow and environment, and a token from that environment satisfies the pending publishers registered with environment `pypi` or with any environment. A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
 
 ## Signing and Supply Chain
 
