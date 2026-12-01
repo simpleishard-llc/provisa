@@ -100,6 +100,9 @@ def _preflight(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProce
                     'ssh_node() { bash -c "$1"; }',
                     _keys_block("COMMERCE_KEYS"),
                     _function("commerce_mode_keys"),
+                    _function("running_commerce_env"),
+                    # deploy-cloud-release.sh's: the running container, after its recreate.
+                    "commerce_env() { running_commerce_env; }",
                     _function("preflight_commerce"),
                     "preflight_commerce",
                 ]
@@ -181,8 +184,10 @@ def test_every_commerce_setting_the_deploy_reads_is_a_stripe_one():
     ]
     keys = " ".join(names).replace("\\", " ").split()
     assert set(keys) == _PLUGIN_SETTINGS
-    for fn in ("push_commerce_env", "preflight_commerce"):
+    for fn in ("push_commerce_env", "running_commerce_env"):
         assert "printenv | grep -E '^STRIPE_'" in _function(fn)
+    # The staged reader takes only the compose's STRIPE_ entries.
+    assert "match($0, /^      STRIPE_[A-Z_]+: /)" in _deploy_function("commerce_env")
 
 
 def test_first_launch_forwards_exactly_the_plugins_settings():
@@ -209,17 +214,117 @@ def _target_steps(target: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("target", ["api", "cfg", "all", "patch"])
-def test_the_preflight_reads_the_container_after_the_compose_that_forwards_the_settings(target):
-    # The container's environment is what the compose file names. A node set up before a billing
-    # setting existed has a compose that does not forward it, so asserting the container before
-    # the stack is recreated on the current compose refuses every such node however its
-    # provisa.env is set. The arm recreates once, at its restart, after every push.
-    steps = _target_steps(target)
-    assert "push_cp_compose" in steps, steps
-    compose = steps.index("push_cp_compose")
+@pytest.mark.parametrize("target", ["api", "cfg", "all", "patch", "reset"])
+def test_a_node_that_cannot_bill_is_refused_before_anything_changes(target):
+    # preflight_commerce reads the settings the compose this arm installs will hand the recreated
+    # container (stage_commerce_compose, commerce_env), not the running container's, so it runs
+    # after push_commerce_env has written them to provisa.env and before any code is pushed, any
+    # compose is changed and the stack is restarted.
+    steps = [step.split()[0] for step in _target_steps(target)]
     preflight = steps.index("preflight_commerce")
-    assert steps.index("push_commerce_env") < compose < steps.index("restart") < preflight, steps
+    assert steps.index("push_commerce_env") < steps.index("stage_commerce_compose") < preflight
+    later = (
+        "push_ui",
+        "push_api",
+        "push_plugin_tree",
+        "push_cfg",
+        "push_deps",
+        "seed_overlay",
+        "push_app",
+        "push_cp_compose",
+        "push_overlay",
+        "reset_state",
+        "restart",
+    )
+    for step in later:
+        if step in steps:
+            assert preflight < steps.index(step), (step, steps)
+    assert steps.count("preflight_commerce") == 1, steps
+
+
+# --- commerce_env: the staged values the recreated container will be given --------------------
+
+
+def _deploy_function(name: str) -> str:
+    found = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", _source(), re.S | re.M)
+    assert found is not None, name
+    return found.group(0)
+
+
+def _staged(
+    tmp_path: Path, node_env: dict[str, str], *, compose_drops: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess:
+    """preflight_commerce run as deploy-cloud.sh runs it: on the compose push_cp_compose installs
+    (less ``compose_drops``, keys it does not forward) and the node's provisa.env ``node_env``.
+    Any `docker exec` (a read of the running container) fails the run."""
+    node = tmp_path / "node"
+    node.mkdir()
+    env_file = node / "provisa.env"
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in node_env.items()))
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    drop = "".join(f" | grep -v '^      {key}: '" for key in compose_drops)
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            "\n".join(
+                [
+                    "set -euo pipefail",
+                    f"REPO={_REPO} STAGE={stage} NODE=test-node API_CONTAINER=compose-provisa-1",
+                    f"ENV_FILE={env_file} STORE_CREDENTIALS={node}/store-credentials.env",
+                    "CP_HOME=/root/.provisa CP_YML=/root/.provisa/compose-control-plane.yml",
+                    'ssh_node() { case "$1" in *"docker exec"*) echo "read the container" >&2;'
+                    ' exit 9 ;; *) bash -c "${1//sudo /}" ;; esac; }',
+                    _keys_block("COMMERCE_KEYS"),
+                    _function("commerce_mode_keys"),
+                    _deploy_function("render_control_plane_compose"),
+                    'COMMERCE_COMPOSE=""',
+                    _deploy_function("stage_commerce_compose"),
+                    _deploy_function("commerce_env"),
+                    _deploy_function("preflight_commerce"),
+                    "stage_commerce_compose rendered",
+                    f'grep -v "^$" "$COMMERCE_COMPOSE"{drop} > "$STAGE/c" || true',
+                    'mv "$STAGE/c" "$COMMERCE_COMPOSE"',
+                    "preflight_commerce",
+                ]
+            ),
+        ],
+        env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_the_staged_settings_pass_without_reading_the_running_container(tmp_path):
+    # The running container may predate the settings: what counts is what the recreate gives it.
+    env = {**_PRICES, "STRIPE_WEBHOOK_SECRET": _SECRET, "STRIPE_MODE": "test", **_TEST}
+    done = _staged(tmp_path, env)
+    assert done.returncode == 0, done.stderr
+    assert "STRIPE_TEST_SECRET_KEY=<set>" in done.stdout
+    for value in _secrets(env):
+        assert value not in done.stdout + done.stderr
+
+
+def test_a_key_in_provisa_env_that_the_staged_compose_does_not_forward_is_refused(tmp_path):
+    env = {**_PRICES, "STRIPE_WEBHOOK_SECRET": _SECRET, **_LIVE}
+    done = _staged(tmp_path, env, compose_drops=("STRIPE_PRICE_PRO_M",))
+    assert done.returncode != 0
+    assert "STRIPE_PRICE_PRO_M" in done.stderr, done.stderr
+    assert "read the container" not in done.stderr
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_a_key_provisa_env_lacks_or_leaves_blank_is_refused_by_name(tmp_path, blank):
+    env = {**_PRICES, "STRIPE_WEBHOOK_SECRET": _SECRET, "STRIPE_MODE": "test", **_TEST}
+    if blank:
+        env["STRIPE_TEST_PUBLISHABLE_KEY"] = ""
+    else:
+        del env["STRIPE_TEST_PUBLISHABLE_KEY"]
+    done = _staged(tmp_path, env)
+    assert done.returncode != 0
+    assert "STRIPE_TEST_PUBLISHABLE_KEY(STRIPE_MODE=test)" in done.stderr, done.stderr
 
 
 def test_a_container_environment_larger_than_a_pipe_buffer_passes(tmp_path):

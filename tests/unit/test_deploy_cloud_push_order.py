@@ -39,8 +39,9 @@ _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 # What lands the code, the plugin, the dependency set and the configs on the node.
 _CODE = ("push_ui", "push_api", "push_plugin_tree", "push_deps", "push_cfg")
 # What changes what the stack is created from: a compose file, provisa.env or an overlay.
+# push_commerce_env also writes provisa.env, but before them: preflight_commerce checks what it
+# wrote before anything is pushed (test_deploy_cloud_commerce_preflight.py).
 _COMPOSE = (
-    "push_commerce_env",
     "push_app",
     "push_cp_compose",
     "push_compose",
@@ -127,7 +128,7 @@ def test_only_the_restart_restarts_the_stack():
         if re.search(r"^[^#\n]*(systemctl|docker) restart", _function(name), re.M)
     }
     assert restarting == {"restart"}, restarting
-    for name in _COMPOSE[:-1]:
+    for name in (*_COMPOSE[:-1], "push_commerce_env"):
         assert "request_recreate" in _function(name), name
     assert "request_recreate check_overlay_mount" in _function("push_overlay")
 
@@ -200,7 +201,8 @@ def test_a_patch_arm_on_the_coordinator_restarts_once_after_every_push(tmp_path)
     pushes = [calls.index(code) for code in _CODE]
     changes = [calls.index(step) for step in _COMPOSE if step in calls]
     assert max(pushes) < min(changes), calls
-    assert max(pushes) < calls.index("restart") < calls.index("preflight_commerce"), calls
+    assert calls.index("preflight_commerce") < min(pushes), calls
+    assert max(pushes) < calls.index("restart"), calls
     assert calls.index("restart") < calls.index("deploy_sandbox_vm"), calls
 
 

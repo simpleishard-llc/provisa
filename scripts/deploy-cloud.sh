@@ -779,6 +779,51 @@ push_unit_restart() {
   echo "== provisa.service restart policy: installed ($NODE)"
 }
 
+# The control-plane compose the arm's restart will create the API container from, for
+# preflight_commerce: "rendered" is the one push_cp_compose installs, "installed" the node's own
+# (the reset arm installs none).
+COMMERCE_COMPOSE=""
+stage_commerce_compose() {
+  COMMERCE_COMPOSE="$STAGE/commerce-compose.yml"
+  case "$1" in
+    rendered) render_control_plane_compose "$COMMERCE_COMPOSE" ;;
+    installed) ssh_node "sudo cat $CP_YML" | tr -d '\r' > "$COMMERCE_COMPOSE" ;;
+    *) echo "stage_commerce_compose: rendered or installed, not '$1'" >&2; exit 1 ;;
+  esac
+  grep -q '^  provisa:$' "$COMMERCE_COMPOSE" \
+    || { echo "the control-plane compose for $NODE has no provisa service" >&2; exit 1; }
+}
+
+# preflight_commerce's environment (cloud-node-lib.sh): the STRIPE_ settings the provisa service
+# of $COMMERCE_COMPOSE will hand the recreated container, resolved against the node's provisa.env
+# and store-credentials.env as `provisa start` interpolates them, after push_commerce_env has
+# written them there. Names only leave the node: a set value is printed as <set>, STRIPE_MODE (a
+# mode, not a secret) as itself.
+commerce_env() {
+  [ -n "$COMMERCE_COMPOSE" ] || { echo "commerce_env: no compose staged (stage_commerce_compose)" >&2; exit 1; }
+  local keys mode key template var default
+  keys="$(ssh_node "sudo sh -c 'cat $ENV_FILE; cat $STORE_CREDENTIALS 2>/dev/null || true'" \
+    | tr -d '\r' | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1/p')"
+  mode="$(ssh_node "sudo sed -n 's/^STRIPE_MODE=//p' $ENV_FILE" | tr -d '\r' | tail -1)"
+  # KEY<tab>template for each STRIPE_ entry of the provisa service's environment.
+  awk '/^  [A-Za-z0-9_-]+:/ { svc = $1 } /^    [A-Za-z_]+:/ { block = $1 }
+       svc == "provisa:" && block == "environment:" && match($0, /^      STRIPE_[A-Z_]+: /) {
+         key = substr($0, 7, RLENGTH - 8); value = substr($0, RLENGTH + 1)
+         gsub(/^"|"$/, "", value); print key "\t" value }' "$COMMERCE_COMPOSE" \
+  | while IFS=$'\t' read -r key template; do
+      if [[ "$template" =~ ^\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-([^}]*))?\}$ ]]; then
+        var="${BASH_REMATCH[1]}" default="${BASH_REMATCH[3]}"
+        if grep -qx "$var" <<<"$keys"; then
+          if [ "$var" = STRIPE_MODE ]; then echo "$key=$mode"; else echo "$key=<set>"; fi
+        elif [ -n "$default" ]; then
+          echo "$key=$default"
+        fi
+      elif [ -n "$template" ]; then
+        echo "$key=$template"
+      fi
+    done
+}
+
 # The variables a compose file requires (${NAME:?...}) that $2 did not already require and that
 # the node's environment ($3: one name per line, each set to a non-empty value) does not set.
 # What the installed file requires is already satisfied however the launcher satisfies it (the
@@ -1208,13 +1253,13 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; recreate_if_requested; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_commerce_env; push_engine_env; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; preflight_commerce; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; build_cfg; seed_overlay; push_plugin_tree; push_cfg; push_commerce_env; push_engine_env; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; preflight_commerce; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; push_commerce_env; push_engine_env; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; preflight_commerce; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1222,11 +1267,11 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; sandbox_on_own_vm || { echo "no sandbox VM ($SANDBOX_NODE): the tier runs on $NODE, which 'reset' resets" >&2; exit 2; }; deploy_sandbox_vm ;;
   reset)
     # No build: 'ui' deliberately has no reset arm because it never restarts.
-    preflight_engine; push_commerce_env; push_engine_env; reset_state; restart; verify; preflight_commerce; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
+    preflight_engine; push_commerce_env; stage_commerce_compose installed; preflight_commerce; push_engine_env; reset_state; restart; verify; verify_api; verify_demo; verify_engine; verify_org_base; verify_commerce ;;
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; push_commerce_env; push_engine_env; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; preflight_commerce; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

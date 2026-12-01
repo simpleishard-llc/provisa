@@ -160,10 +160,11 @@ push_commerce_env() {
 }
 
 # REQ-1562, REQ-1564: the eight price ids, the webhook secret, and the secret and publishable key
-# the mode selects. Run AFTER the stack is recreated on the current compose (deploy-cloud.sh's
-# restart, deploy-cloud-release.sh's recreate_stack): the container's environment is what the
-# compose file names, and a node set up before a setting existed forwards nothing until its compose
-# is current and the stack recreated from it.
+# the mode selects, in the environment the API container is to run with. Each script that sources
+# this defines commerce_env, which prints that environment's STRIPE_ settings one KEY=value per
+# line: deploy-cloud.sh the values the compose it installs will hand the recreated container,
+# BEFORE anything is pushed, so a node that cannot bill is refused before it changes;
+# deploy-cloud-release.sh the running container's, once its recreate has brought it up.
 # A blank value is a missing value: compose forwards every declared variable, so an unset key
 # reaches the container as "" and the plugin would refuse it on first use. The publishable key is
 # asserted with the secret one because the embedded checkout cannot mount without it. Names and
@@ -171,7 +172,7 @@ push_commerce_env() {
 preflight_commerce() {
   echo "== commerce preflight"
   local env_dump missing="" k
-  env_dump="$(ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r')"
+  env_dump="$(commerce_env)"
   for k in $COMMERCE_KEYS; do
     grep -Eq "^$k=.*[^[:space:]]" <<<"$env_dump" || missing="$missing $k"
   done
@@ -182,13 +183,18 @@ preflight_commerce() {
       || missing="$missing $k(STRIPE_MODE=${mode:-<unset>})"
   done
   if [ -n "$missing" ]; then
-    echo "$API_CONTAINER is missing commerce settings:$missing" >&2
+    echo "$API_CONTAINER would be missing commerce settings:$missing" >&2
     echo "Without them /billing/catalog 500s and nobody can sign up." >&2
-    echo "Add them to the node's /root/.provisa/provisa.env and recreate the containers." >&2
+    echo "Add them to the node's /root/.provisa/provisa.env and re-run; nothing was changed by this check." >&2
     exit 1
   fi
   printf '%s\n' "$env_dump" | grep -E '^STRIPE_[A-Z_]*=.*[^[:space:]]' \
     | sed -n 's/^\(STRIPE_[A-Z_]*\)=.*/   \1=<set>/p'
+}
+
+# The running API container's STRIPE_ settings: deploy-cloud-release.sh's commerce_env.
+running_commerce_env() {
+  ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r'
 }
 
 # REQ-1276/REQ-1348: the base domain org subdomains live under. The control plane is

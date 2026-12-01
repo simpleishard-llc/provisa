@@ -551,6 +551,9 @@ restart_app() {
   ssh_node "sudo docker restart $(node_containers)"
 }
 
+# preflight_commerce reads the running container: the release's recreate brings it up first.
+commerce_env() { running_commerce_env; }
+
 check_release
 render_startup
 check_startup_assets "$STARTUP" "$ASSETS" "$GITHUB_REPO" "$TAG" || exit 1
