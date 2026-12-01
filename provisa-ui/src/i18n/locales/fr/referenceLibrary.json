@@ -90,6 +90,10 @@
     "helpWho": "Polly y puise ses réponses et en cite les passages. Les agents IA connectés via le serveur MCP de Provisa y effectuent des recherches (search_reference_library). « Trouver des termes » la lit pour proposer des termes et des définitions de glossaire.",
     "helpSees": "Un assistant agissant pour un rôle ne s'appuie que sur les documents conservés dont le rôle lit les domaines, ainsi que sur ceux de l'organisation entière.",
     "helpEmbedding": "Les passages d'un document sont intégrés avec le modèle d'embedding de l'organisation lors de son ajout ; « Réintégrer » n'est nécessaire que si ce modèle change.",
-    "reviewsDueOnly": "Revues à faire"
+    "reviewsDueOnly": "Revues à faire",
+    "requestReaders": "Demander un changement de lecteurs",
+    "requestReadersHelp": "Vous n'avez pas le droit de relier des documents dans certains de ces domaines : les administrateurs de l'organisation décident de ce changement.",
+    "requestReadersSent": "Demande {{id}} envoyée aux administrateurs de l'organisation.",
+    "requestReadersView": "Voir la demande"
   }
 }

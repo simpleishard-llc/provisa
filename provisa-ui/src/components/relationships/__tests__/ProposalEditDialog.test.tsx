@@ -100,19 +100,23 @@ describe("ProposalEditDialog", () => {
     expect(screen.queryByTestId("proposal-edit-cardinality")).toBeNull();
   });
 
-  it("cannot save an empty name", () => {
+  it("cannot save an empty name: Save marks the name instead (REQ-1968)", () => {
+    const onSave = vi.fn();
     renderWithProviders(
       <ProposalEditDialog
         name="a"
         cardinality="many-to-one"
         columns={null}
         edit={undefined}
-        onSave={() => {}}
+        onSave={onSave}
         onClose={() => {}}
       />,
     );
     fireEvent.change(screen.getByTestId("proposal-edit-name"), { target: { value: " " } });
-    expect(screen.getByTestId("proposal-edit-save")).toBeDisabled();
+    expect(screen.getByTestId("proposal-edit-save")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("proposal-edit-save"));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByTestId("proposal-edit-name")).toHaveAttribute("aria-invalid", "true");
   });
 });
 
@@ -187,10 +191,12 @@ describe("a candidate naming no columns", () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByTestId("proposal-edit-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("proposal-edit-save"));
+    expect(onSave).not.toHaveBeenCalled();
     await user.click(screen.getByTestId("proposal-edit-source-column"));
     await user.click(await screen.findByRole("option", { name: "customer_id", hidden: true }));
-    expect(screen.getByTestId("proposal-edit-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("proposal-edit-save"));
+    expect(onSave).not.toHaveBeenCalled();
     await user.click(screen.getByTestId("proposal-edit-target-column"));
     await user.click(await screen.findByRole("option", { name: "name", hidden: true }));
     fireEvent.click(screen.getByTestId("proposal-edit-save"));

@@ -94,7 +94,8 @@ _META_TABLE_ALIAS: dict[str, str] = {
 #: The meta tables whose view restates no control-plane table of their own name: each is computed
 #: (here from object_owners), so it is keyed by its own id column (startup_seed._register_admin_view).
 META_COMPUTED_VIEWS: frozenset[str] = frozenset(
-    {"data_product_owners", "domain_stewards", "relationship_owners"}
+    # REQ-2282: library_sections is computed from reference_passages.
+    {"data_product_owners", "domain_stewards", "relationship_owners", "library_sections"}
 )
 
 
@@ -2513,6 +2514,7 @@ _META_TABLES = [
     # REQ-2208 (decision 2026-11-13): each citation of the library, each tag on a document or
     # section, each path from a section to an object; views
     "library_documents",
+    "library_sections",  # REQ-2282: each document's sections; view
     "tag_citations",
     "section_tags",
     "policy_coverage",

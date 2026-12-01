@@ -90,6 +90,10 @@
     "helpWho": "Polly 依據它作答並引用段落。透過 Provisa 的 MCP 伺服器連接的 AI 代理會搜尋它（search_reference_library）。「尋找術語」會讀取它，以提出詞彙表的術語和定義。",
     "helpSees": "代表某個角色工作的助理只會使用該角色可讀取的網域中已保留的文件，以及適用於整個組織的文件。",
     "helpEmbedding": "加入文件時，其段落會以組織的嵌入模型進行嵌入；只有在該模型更換後才需要「重新嵌入」。",
-    "reviewsDueOnly": "待審閱"
+    "reviewsDueOnly": "待審閱",
+    "requestReaders": "申請更改讀者",
+    "requestReadersHelp": "您在其中部分網域中沒有關聯文件的權限，因此由組織管理員決定此更改。",
+    "requestReadersSent": "請求 {{id}} 已發送給組織管理員。",
+    "requestReadersView": "查看請求"
   }
 }
