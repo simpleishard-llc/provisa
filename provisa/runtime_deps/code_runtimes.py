@@ -16,7 +16,9 @@ installed Provisa into, or the installer's bundled one -- in a virtual environme
 by uv, which comes from PyPI as a dependency of Provisa (:func:`uv_executable`): a pip-installed
 Provisa fetches nothing for Python from GitHub (maintainer 2026-11-22, docs/arch/fetch-sources.md).
 The other runtimes do not ship with Provisa. Each is
-fetched on first use from its project's own release, at the version pinned here, checked against
+fetched on first use from its project's own release -- or, for python-build-standalone, which has
+no registry home, from its PyPI republication (python_runtime_wheels) -- at the version pinned
+here, checked against
 the digest recorded here (the project's published sum, or for an npm package the registry's
 published sha512 integrity) BEFORE anything is extracted, and cached
 under the runtime-deps cache root beside the pgwire bundles, version-namespaced. A cache hit never
@@ -37,6 +39,7 @@ import os
 import platform
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -47,7 +50,8 @@ from pathlib import Path
 from typing import Callable
 
 from provisa.core.http_failure import describe_http_failure
-from provisa.runtime_deps import github_release
+from provisa.runtime_deps import github_release, python_runtime_wheels
+from provisa.runtime_deps.python_runtime_wheels import RuntimeWheel, WheelRefused
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
 
 #: The release platforms Provisa runs on (the same three the pgwire bundles are built for).
@@ -75,6 +79,10 @@ class Asset:
     #: The hashlib name of ``digest``'s algorithm: sha256, or sha512 for an npm package (the
     #: registry publishes no other sum of a tarball).
     algorithm: str = "sha256"
+    #: The PyPI wheel ``filename`` is republished in, for a runtime with no registry home of its
+    #: own (python-build-standalone): fetched with pip from the configured package index, its own
+    #: pinned sum checked, then ``filename`` taken out of it and checked against ``digest``.
+    wheel: RuntimeWheel | None = None
 
     def check(self, url: str, data: bytes) -> None:
         """Refuse ``data`` unless it has the pinned digest; run before anything is extracted."""
@@ -104,6 +112,11 @@ class RuntimePin:
         return found
 
     def url(self, asset: Asset) -> str:
+        """Where ``asset`` comes from: its URL, or for a wheel-carried asset the pinned wheel."""
+        if self.url_template == PYPI_WHEEL:
+            if asset.wheel is None:
+                raise RuntimeUnavailable(f"{self.name}'s {asset.filename} names no wheel")
+            return asset.wheel.describe()
         if self.url_template.startswith("{npm_registry}"):
             return self.url_template.format(npm_registry=npm_registry(), filename=asset.filename)
         return self.url_template.format(version=self.version, filename=asset.filename)
@@ -117,6 +130,11 @@ NPM_REGISTRY_ENV = ("npm_config_registry", "NPM_CONFIG_REGISTRY")
 #: An npm package's tarball: ``{filename}`` is ``<package>/-/<basename>-<version>.tgz``, the path
 #: every npm registry (and Artifactory's npm repositories) serves it under.
 NPM_TARBALL = "{npm_registry}{filename}"
+
+
+#: A runtime whose archives are republished in PyPI wheels (Asset.wheel), fetched with pip from the
+#: package index pip is configured for: PyPI, or ``pip.conf``/``PIP_INDEX_URL``'s Artifactory proxy.
+PYPI_WHEEL = "{pypi_wheel}"
 
 
 def npm_registry() -> str:
@@ -235,35 +253,22 @@ RUNTIMES: dict[str, RuntimePin] = {
         },
     ),
     # REQ-2098: the Python an image's Python source runs under, for the image's platform
-    # (python-build-standalone's install_only build; SHA256SUMS in the release). Only an image
-    # built for a remote host takes it: on the server a Python source runs on the interpreter
-    # Provisa runs on (running_interpreter).
+    # (python-build-standalone's install_only build, republished on PyPI as
+    # provisa-python-runtime: python_runtime_wheels). Only an image built for a remote host takes
+    # it: on the server a Python source runs on the interpreter Provisa runs on
+    # (running_interpreter).
     "python": RuntimePin(
         "python",
-        "3.12.14+20260924",
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/"
-        "{filename}",
+        python_runtime_wheels.VERSION,
+        PYPI_WHEEL,
         {
-            DARWIN_ARM64: Asset(
-                "cpython-3.12.14%2B20260924-aarch64-apple-darwin-install_only.tar.gz",
-                "9763f43db2481a6af36af82ec40302aab7a73632f880129d07a6e81aec846277",
-                "python/bin/python3.12",
-            ),
-            LINUX_X64: Asset(
-                "cpython-3.12.14%2B20260924-x86_64-unknown-linux-gnu-install_only.tar.gz",
-                "5eae8cf79dd47fc2496a4fccc892936be831ce7a84d984b2299dfb1cdb592682",
-                "python/bin/python3.12",
-            ),
-            LINUX_ARM64: Asset(
-                "cpython-3.12.14%2B20260924-aarch64-unknown-linux-gnu-install_only.tar.gz",
-                "c0574c9c9fec561eb192ad510e4e79aaad039929b3531b3bb873e2f630fb14a9",
-                "python/bin/python3.12",
-            ),
-            WINDOWS_X64: Asset(
-                "cpython-3.12.14%2B20260924-x86_64-pc-windows-msvc-install_only.tar.gz",
-                "c5303174bc29f5205decf6721ac549d4eb41c448f9b8c46cbc562d00348865bb",
-                "python/python.exe",
-            ),
+            key: Asset(
+                wheel.archive,
+                wheel.archive_sha256,
+                "python/python.exe" if key == WINDOWS_X64 else "python/bin/python3.12",
+                wheel=wheel,
+            )
+            for key, wheel in python_runtime_wheels.WHEELS.items()
         },
     ),
     # REQ-2200: the Go toolchain a Go source is read and compiled with (go.dev/dl; each sum the
@@ -551,6 +556,30 @@ def uv_executable() -> Path:  # REQ-1993
 
 #: Fetch an archive's bytes. Injected so tests never touch the network.
 Fetcher = Callable[[str], bytes]
+#: Fetch a pinned runtime wheel's bytes. Injected so tests never reach an index.
+WheelFetcher = Callable[[RuntimeWheel], bytes]
+
+
+def pip_download_wheel(wheel: RuntimeWheel) -> bytes:
+    """``pip download`` the pinned wheel, hash-checked (``--require-hashes``), from the index pip
+    is configured for and no other, for the wheel's platform whatever this machine's is."""
+    with tempfile.TemporaryDirectory(prefix="provisa-runtime-wheel-") as work:
+        requirements = Path(work) / "requirements.txt"
+        requirements.write_text(wheel.requirement + "\n", encoding="utf-8")
+        dest = Path(work) / "wheels"
+        command = [
+            sys.executable, "-m", "pip", "download", "--no-deps", "--only-binary=:all:",
+            "--platform", wheel.platform_tag, "--require-hashes",
+            "--dest", str(dest), "-r", str(requirements),
+        ]  # fmt: skip
+        try:
+            subprocess.run(command, check=True)  # nosec B603 - fixed argv, pinned requirement
+        except subprocess.CalledProcessError as failed:
+            raise RuntimeUnavailable(
+                f"pip could not fetch {wheel.describe()}: exit {failed.returncode}. Check the "
+                "package index pip is configured for."
+            ) from failed
+        return (dest / wheel.filename).read_bytes()
 
 
 def fetch_https(url: str) -> bytes:
@@ -607,10 +636,12 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         *,
         cache_root: str | Path | None = None,
         fetcher: Fetcher | None = None,
+        wheel_fetcher: WheelFetcher | None = None,
         host: tuple[str, str] | None = None,
     ) -> None:
         self._root = Path(cache_root) if cache_root is not None else default_cache_root()
         self._fetch = fetcher if fetcher is not None else fetch_https
+        self._fetch_wheel = wheel_fetcher if wheel_fetcher is not None else pip_download_wheel
         self._host = host
 
     def pin(self, name: str) -> RuntimePin:
@@ -623,6 +654,20 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         """The cached directory of runtime ``name`` at its pinned version."""
         pin = self.pin(name)
         return self._root / "code" / pin.name / pin.version
+
+    def _download(self, pin: RuntimePin, asset: Asset) -> bytes:
+        """``asset``'s archive, fetched and checked against its pinned digest. A wheel-carried
+        archive is taken out of its wheel, whose own pinned sum is checked first."""
+        source = pin.url(asset)
+        if asset.wheel is None:
+            data = self._fetch(source)
+        else:
+            try:
+                data = asset.wheel.archive_of(self._fetch_wheel(asset.wheel))
+            except WheelRefused as exc:
+                raise RuntimeUnavailable(str(exc)) from exc
+        asset.check(source, data)
+        return data
 
     def executable(self, name: str) -> Path:
         pin = self.pin(name)
@@ -637,9 +682,7 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         cached = self._root / "code" / "archives" / asset.digest
         if cached.is_file():
             return asset, cached.read_bytes()
-        url = pin.url(asset)
-        data = self._fetch(url)
-        asset.check(url, data)
+        data = self._download(pin, asset)
         cached.parent.mkdir(parents=True, exist_ok=True)
         # Staged under a name of its own: two threads of one process fetch at once.
         fd, staged = tempfile.mkstemp(dir=cached.parent, prefix=f".{cached.name}.")
@@ -655,9 +698,7 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         executable = self.executable(name)
         if executable.exists():
             return executable
-        url = pin.url(asset)
-        data = self._fetch(url)
-        asset.check(url, data)
+        data = self._download(pin, asset)
         home = self.home(name)
         home.parent.mkdir(parents=True, exist_ok=True)
         # A staging directory of this resolution's own: two threads of one process (two code

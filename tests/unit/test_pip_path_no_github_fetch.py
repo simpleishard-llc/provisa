@@ -89,14 +89,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     "2.9.7).",
     (
         "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/{filename}",
-    ): "CPython for the image of a Python code source built for a remote host's platform only; "
-    "on the server a Python source runs on the interpreter Provisa runs on, with uv from PyPI "
-    "(running_interpreter, uv_executable), and fetches nothing. Move: open question (no upstream "
-    "registry home): republish the pinned build as a Provisa PyPI project once PyPI access "
-    "returns.",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/{filename}",
     ): "Temurin JDK whose javac builds the sparql reasoner's jar (scripts/ci/reasoner_maven_bundle.py, "
     ".github/workflows/reasoner-maven-bundle.yml); the reasoner runs on jdk4py's Java from PyPI and "

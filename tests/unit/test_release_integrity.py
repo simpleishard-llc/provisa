@@ -533,6 +533,8 @@ def test_every_python_package_of_the_release_is_uploaded_to_pypi():
         "sdk-python-dist",
         "provisa-pyspark-dist",
         "provisa-duckdb-ext-wheels",
+        # Maintainer 2026-12-01: the pinned python-build-standalone, republished on PyPI.
+        "provisa-python-runtime-wheels",
     ):
         assert artifact in deps, artifact
     assert downloaded("publish-provisa-pypi") == "provisa-wheel-*-dist"

@@ -5,7 +5,7 @@ run time, from PyPI, Maven Central and npm only. Enterprise Artifactory proxies 
 usually refuse GitHub release assets and GitHub Pages. The installers (DMG, AppImage, Windows,
 install-host under `packaging/`) may use GitHub; they assume no firewall.
 
-Our own packages install from PyPI only (REQ-294, amended 2026-12-01); no index on GitHub Pages remains.
+Our own packages install from PyPI only (rule amended 2026-12-01); no index on GitHub Pages remains.
 
 `tests/unit/test_pip_path_no_github_fetch.py` fails when code on the pip path names a github.com,
 github.io or githubusercontent.com host outside its explicit list. Each listed entry names the
@@ -56,7 +56,7 @@ No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`)
 | Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` (published there only up to 2.9.6; the pin is 2.9.7) |
 | CPython for a Python code source | none: the interpreter Provisa runs on (the one pip installed it into, or the installer's bundled one) | never fetched | none needed |
 | uv | the `uv` wheel, a declared dependency, from PyPI at install time | never fetched | PyPI already |
-| CPython (python-build-standalone) for a remote host's image | GitHub release | first image built for a Python code source | open question |
+| CPython (python-build-standalone) for a remote host's image | the `provisa-python-runtime` wheel for the image's platform, by `pip download --require-hashes` from the index pip is configured for; the archive inside is checked against python-build-standalone's published SHA-256 | first image built for a Python code source | PyPI, republished by the release (`packaging/python-runtime`) |
 | Linux `provisa` wheel for a code source's build image | the wheelhouse cache, then PyPI at the running version (`pypi.org` JSON listing, file from `files.pythonhosted.org`, SHA-256 checked), then a local source build | first build image with no cached wheel | PyPI |
 | Go toolchain | `go.dev/dl` | first Go code source | open question |
 | Rust toolchain | `static.rust-lang.org` | first Rust code source | open question |

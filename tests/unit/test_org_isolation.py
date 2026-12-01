@@ -46,7 +46,7 @@ def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
     ``add_missing_columns``.
 
     That connection is a mock, so a test using this pool patches what runs on it
-    (``add_missing_columns``, the config stamp's install) — the real ones inspect a live connection. Unpatched, a mock connection raised
+    (``add_missing_columns``, the config stamp's install, the role's idle-transaction default) — the real ones inspect a live connection. Unpatched, a mock connection raised
     NoInspectionAvailable when this file ran alone and passed in a full run only because
     ``sqlalchemy.orm`` (imported by some other module by then) registers an inspector for
     ``object`` that accepts a MagicMock."""
@@ -228,9 +228,13 @@ class TestInitSchema:
         with (
             patch("provisa.core.db.add_missing_columns") as add_missing,
             patch("provisa.core.config_stamp.install") as install_stamp,
+            # REQ-2006: the role default is set on the server through the store's engine; the
+            # engine here is a mock, so the call is checked rather than run.
+            patch("provisa.core.database.set_role_idle_txn_timeout") as set_timeout,
         ):
             await init_schema(mock_pool, "SELECT 1", org_id="myorg", env=env)
 
+        set_timeout.assert_called_once_with(mock_pool.engine)
         sa_conn = mock_pool.engine.begin.return_value.__enter__.return_value
         add_missing.assert_called_once_with(sa_conn, schema_org.metadata.sorted_tables, expected)
         # ...seeding the kinds no trigger advances beside the trigger-advanced ones (REQ-826).

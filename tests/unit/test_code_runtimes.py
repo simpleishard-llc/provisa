@@ -118,7 +118,12 @@ def test_every_pinned_runtime_names_an_archive_for_each_platform_provisa_runs_on
         for asset in pin.assets.values():
             width = {"sha256": 64, "sha512": 128}[asset.algorithm]
             assert len(asset.digest) == width and int(asset.digest, 16) >= 0
-            assert pin.url(asset).startswith("https://")
+            # A wheel-carried archive comes through pip from the configured index
+            # (test_python_runtime_wheel); every other archive from its https URL.
+            if asset.wheel is None:
+                assert pin.url(asset).startswith("https://")
+            else:
+                assert pin.url_template == code_runtimes.PYPI_WHEEL
 
 
 def test_a_pinned_wheel_is_unpacked_as_the_zip_it_is(tmp_path, monkeypatch):
