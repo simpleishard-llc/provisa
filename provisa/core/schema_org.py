@@ -1148,6 +1148,58 @@ entity_exclusions = Table(
     ),
 )
 
+# REQ-2282: a value the statistical model found for an entity, approved ('add') or offered for
+# review ('review') (schema.sql).
+entity_found_values = Table(
+    "entity_found_values",
+    metadata,
+    Column("entity", Text, ForeignKey("entities.name", ondelete="CASCADE"), primary_key=True),
+    Column("norm_value", Text, primary_key=True),
+    Column("display_value", Text, nullable=False),
+    Column("confidence", Float, nullable=False),
+    Column("mentions", Integer, nullable=False, server_default="1"),
+    Column("examples", JSON, nullable=False, server_default="[]"),
+    Column("approved", Boolean, nullable=False, server_default=false()),
+    Column("rejected", Boolean, nullable=False, server_default=false()),
+    Column("found_by", Text, nullable=False, server_default="model"),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint("NOT (approved AND rejected)", name="entity_found_values_one_decision"),
+)
+
+# REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).
+entity_text_edges = Table(
+    "entity_text_edges",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_domain", Text, nullable=False),
+    Column("source_table_id", Integer, nullable=False),
+    Column("source_table", Text, nullable=False),
+    Column("source_column", Text, nullable=False),
+    Column("section_id", Text, nullable=False, server_default=""),
+    Column("target_kind", Text, nullable=False),
+    Column("target_key", Text, nullable=False),
+    Column("entity", Text),
+    Column("score", Float, nullable=False),
+    Column("mentions", Integer, nullable=False),
+    Column("origin", Text, nullable=False, server_default="found"),
+    Column("reason", Text),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("source_table_id", "source_column", "section_id", "target_kind", "target_key"),
+    CheckConstraint(
+        "target_kind IN ('entity', 'term', 'table', 'column')",
+        name="entity_text_edges_target_kind_check",
+    ),
+    CheckConstraint(
+        "origin IN ('found', 'curated', 'excluded')", name="entity_text_edges_origin_check"
+    ),
+)
+
 materialized_views = Table(
     "materialized_views",
     metadata,

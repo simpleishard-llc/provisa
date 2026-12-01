@@ -297,6 +297,10 @@ sparql = ["jdk4py>=25,<26"]
 # Windows PyPI wheels are CPU-only already. A native installer that pip-installs on Linux takes
 # torch from the same CPU index (packaging/linux/build-appimage.sh, first-launch.sh).
 vector = ["sentence-transformers", "torch"]
+# REQ-2282: entities found in text. spaCy (MIT) runs phrase matching and the statistical model on
+# the Provisa server; an optional install. Its English model is staged like the other runtime assets
+# (provisa.entities.text.stage_model), never a dependency.
+nlp = ["spacy>=3.8,<4"]
 # Encryption master-key providers (REQ-690-694). boto3 (AWS KMS) is a base dependency,
 # so aws_kms needs no extra. These optional SDKs auto-enable their provider in the
 # registry (provisa/encryption/registry.py) once installed.
@@ -316,6 +320,8 @@ dev = [
     "sparqlwrapper>=2,<3",
     # REQ-2138: the reasoner's Java runtime, for the sparql reasoner's tests.
     "provisa[sparql]",
+    # REQ-2282: the text scanner's tests run spaCy's phrase matching.
+    "provisa[nlp]",
     # REQ-2168: LangChain's Neo4j integration (MIT), which reads a graph's schema with
     # apoc.meta.data; the command-bindings acceptance test connects it to Provisa over Bolt.
     "langchain-neo4j==0.11.0",

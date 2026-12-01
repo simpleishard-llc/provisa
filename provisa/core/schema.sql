@@ -1438,6 +1438,54 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
+-- REQ-2282: a value the statistical model found for an entity (its type handled 'review' or
+-- 'add'): normalized by the entity's rules, with its display form, the model's best confidence,
+-- how many texts it was found in and a few of them. An 'add' value is approved at once; a 'review'
+-- value waits for the entity's stewards. An approved value is a hub row (build.hub_statements),
+-- marked found by the model here; exclusions and negative aliases still apply to it.
+CREATE TABLE IF NOT EXISTS entity_found_values (
+    entity        TEXT NOT NULL REFERENCES entities(name) ON DELETE CASCADE,
+    norm_value    TEXT NOT NULL,
+    display_value TEXT NOT NULL,
+    confidence    DOUBLE PRECISION NOT NULL,
+    mentions      INTEGER NOT NULL DEFAULT 1,
+    examples      JSONB NOT NULL DEFAULT '[]',
+    approved      BOOLEAN NOT NULL DEFAULT FALSE,
+    rejected      BOOLEAN NOT NULL DEFAULT FALSE,
+    found_by      TEXT NOT NULL DEFAULT 'model',
+    decided_by    TEXT,
+    decided_at    TIMESTAMPTZ,
+    first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id     UUID,
+    PRIMARY KEY (entity, norm_value),
+    CONSTRAINT entity_found_values_one_decision CHECK (NOT (approved AND rejected))
+);
+
+-- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text
+-- column (section_id '') or one section of a library sections table: to an entity's hub row, a
+-- term, a table or a column, with a score and a count. 'found' edges enter no review queue; a
+-- steward promotes one to 'curated' or excludes it ('excluded', kept so no scan finds it again).
+CREATE TABLE IF NOT EXISTS entity_text_edges (
+    id              SERIAL PRIMARY KEY,
+    source_domain   TEXT NOT NULL,
+    source_table_id INTEGER NOT NULL,
+    source_table    TEXT NOT NULL,
+    source_column   TEXT NOT NULL,
+    section_id      TEXT NOT NULL DEFAULT '',
+    target_kind     TEXT NOT NULL CHECK (target_kind IN ('entity', 'term', 'table', 'column')),
+    target_key      TEXT NOT NULL,
+    entity          TEXT,
+    score           DOUBLE PRECISION NOT NULL,
+    mentions        INTEGER NOT NULL,
+    origin          TEXT NOT NULL DEFAULT 'found' CHECK (origin IN ('found', 'curated', 'excluded')),
+    reason          TEXT,
+    decided_by      TEXT,
+    decided_at      TIMESTAMPTZ,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id       UUID,
+    UNIQUE (source_table_id, source_column, section_id, target_kind, target_key)
+);
+
 CREATE TABLE IF NOT EXISTS materialized_views (
     id              TEXT PRIMARY KEY,
     source_tables   JSONB NOT NULL,

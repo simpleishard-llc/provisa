@@ -4108,6 +4108,21 @@ async def _rebuild_schemas_impl(
         rls_rules = with_link_rules(
             rls_rules, tables, state.entity_link_inputs, [r["id"] for r in roles]
         )
+        # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
+        # table or column it names.
+        from provisa.entities.served import link_table_id
+        from provisa.entities.text.found import schema_targets
+        from provisa.entities.text.governance import with_schema_mention_rules
+        from provisa.entities.text.scope import load_targets
+
+        _served_links = {i.link_table_id for i in state.entity_link_inputs}
+        rls_rules = with_schema_mention_rules(
+            rls_rules,
+            tables,
+            {link_table_id(t.domain_id) for t in await load_targets(conn)} & _served_links,
+            await schema_targets(conn),
+            [r["id"] for r in roles],
+        )
 
         _build.phase(rebuild_trace.WRITE_CAPABILITY)
         # REQ-1317/1319: the metric registry feeds schema generation and raw-SQL expansion.
@@ -6044,6 +6059,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.entities_router import router as entities_router  # REQ-2281
 
     app.include_router(entities_router)
+    from provisa.api.admin.entity_text_router import router as entity_text_router  # REQ-2282
+
+    app.include_router(entity_text_router)
     from provisa.api.admin.reference_library_router import (  # REQ-2185
         router as reference_library_router,
     )

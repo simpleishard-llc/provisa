@@ -1,0 +1,305 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 45f215f9-be03-4307-8f5e-b087f888b4fc
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282: what text scanning leaves in the model store.
+
+FOUND VALUES (``entity_found_values``). A mention of a type handled ``review`` or ``add`` that no
+value or alias of its mapped entity matches: normalized by the entity's rules, with its count and
+a few examples. ``add`` approves it at once (the hub then holds it, ``build.hub_statements``);
+``review`` offers it to the entity's stewards, who approve or reject it. Either way it is marked
+found by the model.
+
+FOUND EDGES (``entity_text_edges``). The ontology's found edges, aggregated from the row-level
+mentions: from a scanned text column (a mention in a share of its rows: the share is the score,
+the rows the count) or from one section of a library sections table (its mentions: the best score,
+their count) to an entity's hub row, a term, a table or a column. A found edge enters no review
+queue; a steward promotes one to curated or excludes it, and an excluded edge is kept so no scan
+finds it again. Each drills down to its rows in the link table.
+"""
+
+# Requirements: REQ-2282
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+from sqlalchemy import and_, delete, select, update
+
+from provisa.core.schema_org import entity_found_values, entity_text_edges
+from provisa.entities.text.matcher import Mention
+from provisa.entities.text.mentions import TextRow
+from provisa.entities.text.ner import ADD, Proposal
+from provisa.entities.text.patterns import COLUMN, TABLE
+from provisa.entities.text.scope import ScanTarget
+
+if TYPE_CHECKING:
+    from provisa.core.database import Connection
+
+FOUND = "found"
+CURATED = "curated"
+EXCLUDED = "excluded"
+MODEL_FINDER = "model"
+_EXAMPLES = 3
+
+
+class EdgeRefused(ValueError):
+    def __init__(self, message: str, code: str, **params: str | int | None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# -- found values ---------------------------------------------------------------------------------
+
+
+async def record_proposals(
+    conn: "Connection",
+    proposals: Iterable[Proposal],
+    normalized: dict[tuple[str, str], str | None],
+) -> None:
+    """Record each proposal under its normalized value: a new value is added (approved when its
+    type is handled ``add``), a known one counts one more mention, keeps its best confidence and
+    gains the text as an example while it has fewer than three. A value that normalizes to nothing
+    is not recorded."""
+    for p in proposals:
+        norm = normalized[(p.entity, p.surface)]
+        if norm is None:
+            continue
+        held = (
+            await conn.execute_core(
+                select(entity_found_values).where(
+                    (entity_found_values.c.entity == p.entity)
+                    & (entity_found_values.c.norm_value == norm)
+                )
+            )
+        ).fetchone()
+        if held is None:
+            approved = p.handling == ADD
+            await conn.execute_core(
+                entity_found_values.insert().values(
+                    entity=p.entity,
+                    norm_value=norm,
+                    display_value=p.surface,
+                    confidence=p.confidence,
+                    mentions=1,
+                    examples=[p.surface],
+                    approved=approved,
+                    found_by=MODEL_FINDER,
+                    decided_by=MODEL_FINDER if approved else None,
+                    decided_at=_now() if approved else None,
+                    first_found=_now(),
+                )
+            )
+            continue
+        examples = list(held.examples or [])
+        if p.surface not in examples and len(examples) < _EXAMPLES:
+            examples.append(p.surface)
+        await conn.execute_core(
+            update(entity_found_values)
+            .where(
+                (entity_found_values.c.entity == p.entity)
+                & (entity_found_values.c.norm_value == norm)
+            )
+            .values(
+                mentions=held.mentions + 1,
+                confidence=max(held.confidence, p.confidence),
+                examples=examples,
+            )
+        )
+
+
+async def found_values(conn: "Connection", entity: str | None = None) -> list[dict]:
+    stmt = select(entity_found_values).order_by(
+        entity_found_values.c.entity, entity_found_values.c.norm_value
+    )
+    if entity is not None:
+        stmt = stmt.where(entity_found_values.c.entity == entity)
+    return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
+
+
+async def approved_values(conn: "Connection", entity: str) -> list[tuple[str, str]]:
+    """The approved found values of ``entity`` as the hub reads them: (normalized, display)."""
+    rows = (
+        await conn.execute_core(
+            select(entity_found_values.c.norm_value, entity_found_values.c.display_value)
+            .where(
+                (entity_found_values.c.entity == entity) & entity_found_values.c.approved.is_(True)
+            )
+            .order_by(entity_found_values.c.norm_value)
+        )
+    ).fetchall()
+    return [(r.norm_value, r.display_value) for r in rows]
+
+
+async def decide_value(
+    conn: "Connection", entity: str, norm_value: str, *, approve: bool, by: str | None
+) -> bool:
+    """A steward approves or rejects a value offered for review; False when there is none."""
+    result = await conn.execute_core(
+        update(entity_found_values)
+        .where(
+            (entity_found_values.c.entity == entity)
+            & (entity_found_values.c.norm_value == norm_value)
+        )
+        .values(approved=approve, rejected=not approve, decided_by=by, decided_at=_now())
+    )
+    return (result.rowcount or 0) > 0
+
+
+# -- found edges ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FoundEdge:
+    """One found edge: from a scanned column (``section_id`` '') or a section, to a target."""
+
+    section_id: str
+    target_kind: str
+    target_key: str
+    entity: str | None
+    score: float
+    mentions: int
+
+
+def aggregate(
+    target: ScanTarget, found: Iterable[tuple[TextRow, list[Mention]]]
+) -> list[FoundEdge]:
+    """The found edges of one scan of ``target``: a section's own edges for a sections table, a
+    column's (a share of its rows) for any other."""
+    listed = list(found)
+    out: dict[tuple[str, str, str], FoundEdge] = {}
+    if target.sections:
+        for row, mentions in listed:
+            section = row.section_id or ""
+            for m in mentions:
+                k = (section, m.key.kind, m.key.key)
+                held = out.get(k)
+                out[k] = FoundEdge(
+                    section,
+                    m.key.kind,
+                    m.key.key,
+                    m.key.entity,
+                    max(m.score, held.score if held else 0.0),
+                    (held.mentions if held else 0) + 1,
+                )
+        return [out[k] for k in sorted(out)]
+    rows = len(listed)
+    counts: dict[tuple[str, str], tuple[int, str | None]] = {}
+    for _row, mentions in listed:
+        for kk in {(m.key.kind, m.key.key, m.key.entity) for m in mentions}:
+            n, _ = counts.get(kk[:2], (0, None))
+            counts[kk[:2]] = (n + 1, kk[2])
+    return [
+        FoundEdge("", kind, key, entity, n / rows, n)
+        for (kind, key), (n, entity) in sorted(counts.items())
+    ]
+
+
+async def store_edges(conn: "Connection", target: ScanTarget, edges: list[FoundEdge]) -> None:
+    """Replace ``target``'s found edges with ``edges``: a curated edge keeps its origin and takes
+    the new score and count, an excluded one is left as it is, and a found edge no longer found is
+    removed. An update that changes nothing writes nothing."""
+    where = and_(
+        entity_text_edges.c.source_table_id == target.table_id,
+        entity_text_edges.c.source_column == target.column_name,
+    )
+    held = {
+        (r.section_id, r.target_kind, r.target_key): r
+        for r in (await conn.execute_core(select(entity_text_edges).where(where))).fetchall()
+    }
+    wanted = {(e.section_id, e.target_kind, e.target_key): e for e in edges}
+    gone = [r.id for k, r in held.items() if k not in wanted and r.origin == FOUND]
+    if gone:
+        await conn.execute_core(delete(entity_text_edges).where(entity_text_edges.c.id.in_(gone)))
+    for k, e in wanted.items():
+        row = held.get(k)
+        if row is None:
+            await conn.execute_core(
+                entity_text_edges.insert().values(
+                    source_domain=target.domain_id,
+                    source_table_id=target.table_id,
+                    source_table=target.table_name,
+                    source_column=target.column_name,
+                    section_id=e.section_id,
+                    target_kind=e.target_kind,
+                    target_key=e.target_key,
+                    entity=e.entity,
+                    score=e.score,
+                    mentions=e.mentions,
+                    origin=FOUND,
+                    updated_at=_now(),
+                )
+            )
+        elif row.origin != EXCLUDED and (row.score, row.mentions) != (e.score, e.mentions):
+            await conn.execute_core(
+                update(entity_text_edges)
+                .where(entity_text_edges.c.id == row.id)
+                .values(score=e.score, mentions=e.mentions, updated_at=_now())
+            )
+
+
+async def list_edges(conn: "Connection", *, include_excluded: bool = False) -> list[dict]:
+    stmt = select(entity_text_edges).order_by(entity_text_edges.c.id)
+    if not include_excluded:
+        stmt = stmt.where(entity_text_edges.c.origin != EXCLUDED)
+    return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
+
+
+async def get_edge(conn: "Connection", edge_id: int) -> dict | None:
+    row = (
+        await conn.execute_core(select(entity_text_edges).where(entity_text_edges.c.id == edge_id))
+    ).fetchone()
+    return None if row is None else dict(row._mapping)
+
+
+async def decide_edge(
+    conn: "Connection", edge_id: int, *, origin: str, reason: str | None, by: str | None
+) -> None:
+    """A steward promotes a found edge to curated, or excludes it (with a reason)."""
+    if origin not in (CURATED, EXCLUDED):
+        raise EdgeRefused(
+            f"An edge is promoted to {CURATED} or {EXCLUDED}, not {origin!r}",
+            "entity_text.bad_origin",
+            origin=origin,
+        )
+    if origin == EXCLUDED and not (reason or "").strip():
+        raise EdgeRefused("A reason is required", "entity_text.reason_required")
+    result = await conn.execute_core(
+        update(entity_text_edges)
+        .where(entity_text_edges.c.id == edge_id)
+        .values(
+            origin=origin,
+            reason=(reason or "").strip() or None,
+            decided_by=by,
+            decided_at=_now(),
+        )
+    )
+    if not (result.rowcount or 0):
+        raise EdgeRefused(f"No found edge {edge_id}", "entity_text.edge_not_found", id=edge_id)
+
+
+async def schema_targets(conn: "Connection") -> set[str]:
+    """The table and column keys any found edge names: what each role's rule on a link table
+    hides the unseen ones of (:mod:`.governance`)."""
+    rows = (
+        await conn.execute_core(
+            select(entity_text_edges.c.target_key)
+            .where(entity_text_edges.c.target_kind.in_((TABLE, COLUMN)))
+            .distinct()
+        )
+    ).fetchall()
+    return {r.target_key for r in rows}

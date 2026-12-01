@@ -1031,6 +1031,9 @@ TAG_FIELD_POLICIES = ("hidden", "optional", "required")
 # parameter would need a reading for the bare form, and for `entity` that reading is a guessed
 # entity type — the failure this design exists to prevent.
 TAG_PARAM_POLICIES = ("none", "required")
+#: REQ-2282: a system tag alone may take its parameter optionally, where its bare form has a
+#: reading of its own (``entity-search``: every entity). A stored tag never does.
+SYSTEM_TAG_PARAM_POLICIES = (*TAG_PARAM_POLICIES, "optional")
 
 TAG_PARAM_SEPARATOR = ":"
 
@@ -1187,6 +1190,23 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         # without inventing a type, and the invented one silently mislabels every value in
         # the column while entity-type filters keep returning rows.
         param_policy="required",
+    ),
+    # REQ-2282: what the text scanner searches. On a table its varchar columns (on a domain's
+    # library sections table its body), on a column that column. Bare, it searches for every
+    # entity, term and table and column name; entity-search:<name>[,<name>...] narrows it to the
+    # entities and terms named. The one tag whose parameter is optional: the bare form has its
+    # own reading (every entity), so nothing is guessed.
+    Tag(
+        id="entity-search",
+        description=(
+            "Text to search for entities, glossary terms and table and column names; "
+            "entity-search:<name>,... narrows it to the entities and terms named"
+        ),
+        applies_to=["table", "column"],
+        is_system=True,
+        reason_policy="hidden",  # the tag states its own purpose
+        expires_policy="hidden",  # a declaration about the text, not a countdown
+        param_policy="optional",
     ),
     Tag(
         id="natural_language",

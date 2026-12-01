@@ -1,0 +1,40 @@
+{
+  "entityTextScan": {
+    "open": "Text scanning",
+    "command": "Choose how the statistical model's entity types found in text are handled",
+    "title": "Text scanning",
+    "loading": "Loading the text scanning setting...",
+    "intro": "Text tagged entity-search is searched for entities, glossary terms and table and column names. Each type the statistical model detects can be mapped to one entity: ignore it, link it only to that entity's existing values, offer new values for review, or add them. A type with no entity is ignored. Dates, amounts and numbers are never used.",
+    "noEntity": "No entity",
+    "handlingLabel": "Handling",
+    "handling": {
+      "ignore": "Ignore",
+      "link_only": "Link only",
+      "review": "Review",
+      "add": "Add"
+    },
+    "type": {
+      "PERSON": "Person",
+      "NORP": "Nationality or group",
+      "ORG": "Organization",
+      "GPE": "Country, city or state",
+      "LOC": "Place",
+      "FAC": "Building or facility",
+      "PRODUCT": "Product",
+      "EVENT": "Event",
+      "WORK_OF_ART": "Work of art",
+      "LAW": "Law",
+      "LANGUAGE": "Language"
+    },
+    "placementLabel": "Placement",
+    "placementHelp": "Where the statistical model runs.",
+    "placement": {
+      "server": "Provisa server",
+      "remote": "Paired remote worker"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Texts scanned afresh per cycle.",
+    "saved": "Text scanning setting saved",
+    "scanNow": "Scan now"
+  }
+}

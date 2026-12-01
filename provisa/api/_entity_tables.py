@@ -31,6 +31,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanB
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.entities.served import ServedTable
     from provisa.entities.plans import TaggedColumn
     from provisa.entities.references import Link
 
@@ -79,7 +80,7 @@ async def register_entity_tables(
 
     entities = await store.list_entities(conn)
     declared = await store.declared_columns(conn)
-    hubs, links = served.served_candidates(entities, declared)
+    hubs, links = await _candidates(conn, entities, declared)
     built = await _built_ids(state, conn)
     rows, rels = served.build_rows(
         entities,
@@ -89,15 +90,37 @@ async def register_entity_tables(
         role_ids=role_ids,
         built=lambda t: t.id in built,
     )
+    # REQ-2282: a domain whose only inputs are scanned text columns has a link table too.
+    listed = {r["id"] for r in rows}
+    rows.extend(t.row(role_ids) for t in links if t.id in built and t.id not in listed)
     tables.extend(rows)
     relationships.extend(rels)
     org_id, env = _bound()
     served.publish(org_id, env, [t for t in [*hubs, *links] if t.id in built])
     # REQ-2281 GOVERNANCE: the inputs each served link table draws on, which its row rules and
-    # masks are derived from once the build's own are resolved.
+    # masks are derived from once the build's own are resolved. REQ-2282: each scanned text
+    # column is an input of its domain's link table, so its mentions are governed by the text.
     from provisa.entities.governance import link_inputs
+    from provisa.entities.text.scope import link_input_rows, load_targets
 
-    state.entity_link_inputs = link_inputs(declared, [t.domain_id for t in links if t.id in built])
+    state.entity_link_inputs = link_inputs(
+        [*declared, *link_input_rows(await load_targets(conn))],
+        [t.domain_id for t in links if t.id in built],
+    )
+
+
+async def _candidates(
+    conn: "Connection", entities: list[dict], declared: list[dict]
+) -> "tuple[list[ServedTable], list[ServedTable]]":
+    """Every hub, and the link table of every domain with a declared entity column or (REQ-2282)
+    a scanned text column, built or not."""
+    from provisa.entities import served
+    from provisa.entities.text.scope import load_targets
+
+    hubs, links = served.served_candidates(entities, declared)
+    held = {t.domain_id for t in links}
+    text_domains = sorted({t.domain_id for t in await load_targets(conn)} - held)
+    return hubs, [*links, *(served.link_table(d) for d in text_domains)]
 
 
 async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> str | None:
@@ -113,10 +136,10 @@ async def _signal(state: Any, domain_id: str, tagged: "list[TaggedColumn]") -> s
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     """The ids of the hubs and link tables standing in the store now."""
-    from provisa.entities import served, store
+    from provisa.entities import store
 
-    hubs, links = served.served_candidates(
-        await store.list_entities(conn), await store.declared_columns(conn)
+    hubs, links = await _candidates(
+        conn, await store.list_entities(conn), await store.declared_columns(conn)
     )
     writer = entity_store(state, "built tables")
     return {t.id for t in [*hubs, *links] if await writer.exists(t)}

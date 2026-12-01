@@ -1,0 +1,302 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 9a6c3e1b-4d8f-4b2a-8e5c-1f7d3b9a2c46
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282's scenario, on one real server (DuckDB engine, a SQLite source, a control plane of its
+own, a DuckDB-file entities store).
+
+A product entity has the value Widget Pro (a catalog column tagged ``entity:product``). A
+sales_notes table is tagged ``entity-search:product``; its note reads "Ordered two Widget Pro
+units on 2026-01-05". A policy document related to the policy domain says customer email must be
+encrypted, and the domain's sections table is tagged ``entity-search``. When the scanner runs:
+
+* a scored link from the note to the Widget Pro hub row stands in the sales domain's link table;
+* the policy section links to the customers.customer_email column, with a found ontology edge;
+* the date in the note produces no link;
+* a reader of the sales domain who cannot read sales_notes' text sees no link from it.
+
+Lands on the TEST instance only: one isolated server over a database the harness creates."""
+
+# Requirements: REQ-2282
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import sqlite3
+
+import httpx
+import pytest
+import pytest_asyncio
+import yaml
+
+from provisa.reference_library import domain_tables as dt
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
+_ORG = "entity_text_scan_e2e"
+_ADMIN = "org_admin"
+_NOTE = "Ordered two Widget Pro units on 2026-01-05."
+_POLICY = "Customer email must be encrypted at rest."
+_FIRST_BUILD_SECONDS = 180
+
+
+def _config(sqlite_path: str) -> dict:
+    def col(name: str, data_type: str, readers: list[str]) -> dict:
+        return {"name": name, "data_type": data_type, "visible_to": readers}
+
+    everyone = [_ADMIN, "linker"]
+    return {
+        "federation_engine": "duckdb",
+        "auth": {
+            "provider": "none",
+            "assignments_source": "provisa",
+            "default_assignments": [{"domain_id": "*", "role_id": _ADMIN}],
+        },
+        "naming": {"domain_prefix": False, "rules": []},
+        "cache": {"enabled": False},
+        "domains": [
+            {"id": "catalog", "description": "Products"},
+            {"id": "sales", "description": "Sales notes"},
+            {"id": "crm", "description": "Customers"},
+            {"id": "policy", "description": "Policies"},
+        ],
+        "sources": [{"id": "shop", "type": "sqlite", "path": sqlite_path}],
+        "tables": [
+            {
+                "source_id": "shop",
+                "table": "products",
+                "schema": "default",
+                "domain_id": "catalog",
+                "columns": [col("id", "integer", everyone), col("name", "varchar", everyone)],
+            },
+            {
+                "source_id": "shop",
+                "table": "sales_notes",
+                "schema": "default",
+                "domain_id": "sales",
+                # The linker reads the sales domain, but not the notes' text.
+                "columns": [col("id", "integer", everyone), col("body", "varchar", [_ADMIN])],
+            },
+            {
+                "source_id": "shop",
+                "table": "customers",
+                "schema": "default",
+                "domain_id": "crm",
+                "columns": [
+                    col("id", "integer", everyone),
+                    col("customer_email", "varchar", everyone),
+                ],
+            },
+        ],
+        "roles": [
+            {
+                "id": "linker",
+                "description": "Reads the sales domain, not its notes' text.",
+                "capabilities": ["query_development", "full_results"],
+                "domain_access": ["sales"],
+            }
+        ],
+    }
+
+
+async def _send(srv, method: str, path: str, body: dict | None = None, role: str = _ADMIN) -> dict:
+    async with httpx.AsyncClient(base_url=srv.base_url, timeout=srv.request_timeout + 600) as c:
+        resp = await c.request(method, path, json=body, headers={"X-Provisa-Role": role})
+    assert resp.status_code == 200, (
+        f"{method} {path}: {resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
+    )
+    return resp.json()
+
+
+async def _admin(srv, mutation: str) -> None:
+    body = await _send(
+        srv,
+        "POST",
+        "/admin/graphql",
+        {"query": "mutation { " + mutation + " { success message } }"},
+    )
+    assert "errors" not in body, body
+    (result,) = body["data"].values()
+    assert result["success"], result["message"]
+
+
+def _rows(body: dict) -> list[dict]:
+    rows = body.get("data") or body.get("rows") or []
+    if isinstance(rows, dict):
+        rows = next(iter(rows.values()))
+    return rows
+
+
+async def _sql(srv, sql: str, role: str = _ADMIN) -> list[dict]:
+    return _rows(await _send(srv, "POST", "/data/sql", {"sql": sql}, role))
+
+
+async def _table_ids(srv) -> dict[str, int]:
+    body = await _send(srv, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
+    return {t["tableName"]: int(t["id"]) for t in body["data"]["tables"]}
+
+
+async def _tag(srv, tag: str, table_id: int, column: str | None = None) -> None:
+    place = (
+        f'objectType: "column", tableId: {table_id}, columnName: "{column}"'
+        if column
+        else (f'objectType: "table", tableId: {table_id}')
+    )
+    await _admin(srv, f'assignTag(input: {{tagId: "{tag}", {place}}})')
+
+
+async def _add_policy(srv) -> int:
+    from provisa.reference_library import store
+
+    db = srv.plane.org(_ORG)
+    try:
+        async with db.acquire() as conn:
+            return await store.insert_document(
+                conn,
+                title="data protection policy",
+                source="https://example.com/policy",
+                source_kind=store.URL,
+                media_type="text/markdown",
+                content_sha256="c" * 64,
+                status=store.KEPT,
+                embedding_model="m",
+                added_by=_ADMIN,
+                domains=["policy"],
+                passages=[
+                    store.StoredPassage(
+                        ordinal=0, section="Encryption", page=None, text=_POLICY, vector=[0.1, 0.9]
+                    )
+                ],
+            )
+    finally:
+        await db.close()
+
+
+async def _sections_built(srv, document: int) -> None:
+    from provisa.compiler.naming import library_table_alias
+
+    sql = f"SELECT document_id FROM policy.{library_table_alias(dt.SECTIONS, 'policy')}"
+    deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
+    last = ""
+    while True:
+        async with httpx.AsyncClient(base_url=srv.base_url, timeout=120.0) as c:
+            resp = await c.post("/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ADMIN})
+        last = resp.text
+        if resp.status_code == 200 and document in {r["document_id"] for r in _rows(resp.json())}:
+            return
+        assert asyncio.get_running_loop().time() < deadline, (
+            f"{sql} never answered with document {document}: {last}\n{srv.dump_stderr_debug()[-6000:]}"
+        )
+        await asyncio.sleep(2)
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="session")
+async def scanned(tmp_path_factory):
+    """The server, with the product entity built, both texts tagged and the scanner run."""
+    from tests.integration.isolated_server import IsolatedServer
+
+    work = tmp_path_factory.mktemp("entity_text_scan")
+    db = work / "shop.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO products VALUES (1, 'Widget Pro')")
+        conn.execute("CREATE TABLE sales_notes (id INTEGER PRIMARY KEY, body TEXT)")
+        conn.execute("INSERT INTO sales_notes VALUES (1, ?)", (_NOTE,))
+        conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, customer_email TEXT)")
+        conn.execute("INSERT INTO customers VALUES (1, 'ann@example.com')")
+    config = work / "entity_text_scan.yaml"
+    config.write_text(yaml.safe_dump(_config(str(db))))
+    srv = IsolatedServer(
+        _ORG,
+        engine="duckdb",
+        config=str(config),
+        control_plane="own",
+        materialize_store_url=f"duckdb:///{work / 'store.duckdb'}",
+    )
+    srv.start(timeout=240)
+    try:
+        term = await _send(
+            srv,
+            "POST",
+            "/admin/glossary/terms",
+            {"name": "product", "definition": "Something we sell", "domains": ["entities"]},
+        )
+        await _send(
+            srv, "POST", "/admin/entities", {"term_id": term["id"], "rules": ["trim", "lowercase"]}
+        )
+        ids = await _table_ids(srv)
+        await _tag(srv, "entity:product", ids["products"], "name")
+        refreshed = await _send(srv, "POST", "/admin/entities/product/refresh")
+        assert refreshed["scan"]["state"] == "built", refreshed
+        document = await _add_policy(srv)
+        await _send(
+            srv,
+            "PATCH",
+            f"/admin/reference-library/documents/{document}",
+            {"domains": ["policy", "crm"]},
+        )
+        await _sections_built(srv, document)
+        ids = await _table_ids(srv)
+        await _tag(srv, "entity-search:product", ids["sales_notes"])
+        await _tag(srv, "entity-search", ids[dt.table_name(dt.SECTIONS, "policy")])
+        status = await _send(srv, "POST", "/admin/entity-text/scan", {})
+        assert status["items"] and all(i["current"] for i in status["items"]), status
+        yield srv, ids
+    finally:
+        srv.stop_process()
+
+
+async def _links(srv, domain: str, role: str = _ADMIN) -> list[dict]:
+    return await _sql(
+        srv,
+        f"SELECT entity, hub_key, source_ref, raw_value, norm_value, score FROM {domain}.entity_links "
+        "WHERE entity LIKE 'text:%' ORDER BY entity, hub_key",
+        role,
+    )
+
+
+async def test_widget_pro_in_a_sales_note_is_a_scored_link_to_its_hub_row(scanned):
+    srv, _ids = scanned
+    [link] = await _links(srv, "sales")
+    assert link == {
+        "entity": "text:entity:product",
+        "hub_key": hashlib.md5(b"product|widget pro").hexdigest(),
+        "source_ref": "sales_notes.body",
+        "raw_value": _NOTE,
+        "norm_value": "widget pro",
+        "score": 1.0,
+    }
+    hub = await _sql(srv, "SELECT hub_key FROM entities.product")
+    assert [r["hub_key"] for r in hub] == [link["hub_key"]]
+
+
+async def test_the_date_in_the_note_produces_no_link(scanned):
+    srv, _ids = scanned
+    assert [r["norm_value"] for r in await _links(srv, "sales")] == ["widget pro"]
+
+
+async def test_a_policy_section_mentioning_customer_email_links_to_the_column(scanned):
+    srv, ids = scanned
+    key = f"{ids['customers']}.customer_email"
+    links = [r for r in await _links(srv, "policy") if r["entity"] == "text:schema"]
+    assert [(r["hub_key"], r["norm_value"], r["raw_value"]) for r in links] == [
+        (key, "customer email", _POLICY)
+    ]
+    edges = (await _send(srv, "GET", "/admin/entity-text/edges"))["edges"]
+    found = [e for e in edges if e["source_domain"] == "policy" and e["target_key"] == key]
+    assert [(e["target_kind"], e["origin"], e["mentions"]) for e in found] == [
+        ("column", "found", 1)
+    ]
+
+
+async def test_a_reader_who_cannot_read_the_notes_sees_no_link_from_them(scanned):
+    srv, _ids = scanned
+    assert await _links(srv, "sales", role="linker") == []
+    assert len(await _links(srv, "sales")) == 1

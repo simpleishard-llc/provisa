@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from provisa.entities import store
 from provisa.entities.build import Exclusion, SourceColumn
 from provisa.entities.model import Entity
+from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -57,6 +58,8 @@ class EntityPlan:
     entity: Entity
     tagged: list[TaggedColumn]
     exclusions: list[Exclusion]
+    #: REQ-2282: the approved values the statistical model found, (normalized, display).
+    found: tuple[tuple[str, str], ...] = ()
 
     @property
     def sources(self) -> list[SourceColumn]:
@@ -105,6 +108,12 @@ async def load_plans(
             for e in await store.active_exclusions(conn, name)
         ]
         plans.append(
-            EntityPlan(row["term_id"], await store.entity_for_build(conn, name), tagged, exclusions)
+            EntityPlan(
+                row["term_id"],
+                await store.entity_for_build(conn, name),
+                tagged,
+                exclusions,
+                tuple(await approved_values(conn, name)),
+            )
         )
     return plans

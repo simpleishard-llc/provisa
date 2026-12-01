@@ -45,6 +45,7 @@ import {
   type EntitySurvivorship,
 } from "../../api/entities";
 import { listGlossaryTerms, type GlossaryTermSummary } from "../../api/glossary";
+import { TextScanLine, TextScanSettingsForm } from "./EntityTextScan";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { PageTitle } from "../../components/PageTitle";
@@ -86,7 +87,7 @@ export function EntitiesPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [search, setSearch] = useUrlFilter();
-  const [form, setForm] = useState<"create" | "edit" | null>(null);
+  const [form, setForm] = useState<"create" | "edit" | "text" | null>(null);
   const narrowings = [
     searchNarrowing<EntitySummary>(
       t,
@@ -141,6 +142,15 @@ export function EntitiesPage() {
         testId="entities-filter"
       />
       <PageActions>
+        <PageCommand description={t("entityTextScan.command")} docs="ontology/">
+          <Button
+            variant={form === "text" ? "outline" : "default"}
+            data-testid="entities-text-scan"
+            onClick={() => setForm(form === "text" ? null : "text")}
+          >
+            {t("entityTextScan.open")}
+          </Button>
+        </PageCommand>
         {state?.can_create && (
           <PageCommand description={t("entitiesPage.addCommand")} docs="ontology/">
             <Button
@@ -173,7 +183,9 @@ export function EntitiesPage() {
 
   const shown = shownBy(state.entities, narrowings);
   const panelBody =
-    form === "create" ? (
+    form === "text" ? (
+      <TextScanSettingsForm onClose={() => setForm(null)} />
+    ) : form === "create" ? (
       <CreateEntityForm
         onCancel={() => setForm(null)}
         onCreated={async (name) => {
@@ -201,7 +213,13 @@ export function EntitiesPage() {
       />
     ) : null;
   const panelTitle =
-    form === "create" ? t("entitiesPage.addTitle") : open !== null ? open.name : "";
+    form === "text"
+      ? t("entityTextScan.title")
+      : form === "create"
+        ? t("entitiesPage.addTitle")
+        : open !== null
+          ? open.name
+          : "";
 
   return (
     <>
@@ -210,6 +228,7 @@ export function EntitiesPage() {
         <Text c="dimmed" fz="sm">
           {t("entitiesPage.intro")}
         </Text>
+        <TextScanLine />
         {error && <Alert color="red">{error}</Alert>}
         {message && <Alert color="green">{message}</Alert>}
         <SplitPane
@@ -275,7 +294,7 @@ export function EntitiesPage() {
                 <ListRow
                   key={e.name}
                   testId={`entity-row-${e.name}`}
-                  selected={form !== "create" && e.name === detail.id}
+                  selected={form !== "create" && form !== "text" && e.name === detail.id}
                   onClick={() => {
                     setForm(null);
                     if (detail.id === e.name) detail.close();
