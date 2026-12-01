@@ -262,9 +262,14 @@ def test_every_lazy_stream_do_get_returns_is_under_the_deadline():
     src = inspect.getsource(server)
     # Every stream is built through provisa.api.flight.compression (the operator's codec).
     assert "flight.GeneratorStream(" not in src
-    assert src.count("generator_stream(") == 3  # the third streams a materialized table
+    # Each is built through _answered_stream, which answers a failure mid-stream its message
+    # (REQ-2167); it is the one generator_stream call.
+    assert src.count("generator_stream(") == 1
+    assert (
+        src.count("_answered_stream(") == 4
+    )  # its def; the third call streams a materialized table
     # Each is pulled under the deadline, and in the caller's Flight session (REQ-615).
     pulled = "stream_within_deadline(_pulled_in_temp_session(batch_gen))"
     flat = "".join(src.split())  # as the formatter wraps it or not
     assert f"_metered_batches({pulled})" in flat
-    assert f"generator_stream(arrow_schema,{pulled},plan.warnings" in flat
+    assert f"_answered_stream(arrow_schema,{pulled},plan.warnings" in flat

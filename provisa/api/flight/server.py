@@ -290,15 +290,24 @@ def _answer_unexpected(exc: Exception) -> Exception:
     return _flight_error(str(exc))
 
 
-def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
-    """A Flight RPC's failure that is not a Flight error is a defect: log it with its traceback,
-    then answer the client its message without the traceback (_answer_unexpected). A Flight error
-    is the RPC's answer (not found, refused, unavailable), as is NotImplementedError (a Flight SQL
-    request Provisa does not serve, answered NOT_IMPLEMENTED), and neither is logged here. A
-    streaming RPC (a generator) is followed to its end, as its body runs while the client reads."""
+# What a Flight RPC answers as itself: a Flight error (not found, refused, unavailable),
+# NotImplementedError (a Flight SQL request Provisa does not serve, answered NOT_IMPLEMENTED), and
+# the answers _answer_unexpected makes. None is a defect, so none is logged.
+_ANSWERS = (flight.FlightError, NotImplementedError, _NotFound, _Invalid)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
-    def _log(exc: BaseException) -> None:
-        log.error("Flight %s failed: %s", rpc.__name__, exc, exc_info=exc)
+
+def _defect_answered(name: str, exc: Exception) -> Exception:
+    """Log *exc*, a failure of Flight RPC *name* that is not one of its _ANSWERS, with its
+    traceback, and return the client's answer to it: its message alone (_answer_unexpected)."""
+    log.error("Flight %s failed: %s", name, exc, exc_info=exc)
+    return _answer_unexpected(exc)
+
+
+def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
+    """A Flight RPC's failure that is not one of its _ANSWERS is a defect: log it with its
+    traceback, then answer the client its message without the traceback (_defect_answered). A
+    streaming RPC (a generator) is followed to its end, as its body runs while the client reads;
+    a stream an RPC returns is followed by _answered_stream."""
 
     if inspect.isgeneratorfunction(rpc):
 
@@ -306,11 +315,10 @@ def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
         def _stream(*args: Any, **kwargs: Any) -> Any:
             try:
                 yield from rpc(*args, **kwargs)
-            except (flight.FlightError, NotImplementedError, _NotFound, _Invalid):  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            except _ANSWERS:
                 raise
             except Exception as exc:
-                _log(exc)
-                raise _answer_unexpected(exc) from None
+                raise _defect_answered(rpc.__name__, exc) from None
 
         return _stream
 
@@ -318,13 +326,33 @@ def _logs_unexpected(rpc: Callable[..., Any]) -> Callable[..., Any]:  # REQ-2167
     def _call(*args: Any, **kwargs: Any) -> Any:
         try:
             return rpc(*args, **kwargs)
-        except (flight.FlightError, NotImplementedError, _NotFound, _Invalid):  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        except _ANSWERS:
             raise
         except Exception as exc:
-            _log(exc)
-            raise _answer_unexpected(exc) from None
+            raise _defect_answered(rpc.__name__, exc) from None
 
     return _call
+
+
+def _answering(batches: Iterable[Any]) -> Iterator[Any]:  # REQ-2167
+    """``batches``, each failure while pulling them answered as do_get's own are (_logs_unexpected).
+    pyarrow pulls a lazy stream after do_get has returned, outside its decorator: a failure then
+    was answered with its whole traceback, which passed gRPC's metadata limit and reached the
+    client as RESOURCE_EXHAUSTED in place of its message."""
+    try:
+        yield from batches
+    except _ANSWERS:
+        raise
+    except Exception as exc:
+        raise _defect_answered("do_get stream", exc) from None
+
+
+def _answered_stream(
+    schema: "pa.Schema", batches: Iterable[Any], warnings: Any = ()
+) -> flight.GeneratorStream:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """generator_stream over ``batches``, each failure while the client reads them answered its
+    message alone (_answering)."""
+    return generator_stream(schema, _answering(batches), warnings)
 
 
 def _pulled_in_temp_session(batches: Any) -> Any:  # REQ-615
@@ -2212,7 +2240,7 @@ class ProvisaFlightServer(
                 else:
                     yield batch
 
-        return generator_stream(table.schema, _gen(), warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return _answered_stream(table.schema, _gen(), warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _license_stream_gen(
         self, schema, batch_gen, role_id: str, warnings: Any = ()
@@ -2241,7 +2269,7 @@ class ProvisaFlightServer(
                 else:
                     yield batch
 
-        return generator_stream(schema, _gen(), warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return _answered_stream(schema, _gen(), warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _delivered_stream(self, plan) -> flight.RecordBatchStream:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """REQ-1194: run a plan that asked for delivery through the one materialize terminal and
@@ -2645,7 +2673,7 @@ class ProvisaFlightServer(
             # REQ-1905: pulled after do_get returns; the stream stays under its deadline.
             from provisa.api.flight.deadline import stream_within_deadline
 
-            return generator_stream(
+            return _answered_stream(
                 arrow_schema,
                 stream_within_deadline(_pulled_in_temp_session(batch_gen)),
                 plan.warnings,
