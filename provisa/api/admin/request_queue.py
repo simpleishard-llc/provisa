@@ -65,6 +65,10 @@ DECIDING_RIGHT: dict[str, str] = {
     # REQ-2281 (amended 2026-11-30): a table declared to state entity edges, decided as an entity
     # tag is (in the table's domain, which carrying it out checks).
     "entity_edge": "create_relationship",
+    # REQ-2281 (amended 2026-12-01): an entity link or hub row excluded, asked for through the MCP
+    # tool request_entity_exclusion, decided by the entity stewards (the right in the Entities
+    # domain, which carrying it out checks).
+    "entity_exclusion": "table_registration",
     # REQ-2282: a library document's domains changed where the requester lacks the table
     # registration right in a domain added or removed: decided by the org admins, whose right
     # (org_settings) no other role carries.

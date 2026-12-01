@@ -136,6 +136,7 @@ async def test_the_catalog_tool_names_each_other_group_and_its_purpose():
         "metric_management",
         "tags",
         "proposals",
+        "entities",
         "test_data",
     }
     for name, group in groups.items():

@@ -1713,6 +1713,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         from provisa.api.admin import entity_graph_router
 
         return await entity_graph_router.carry_out_request(info, req["payload"])
+    if kind == "entity_exclusion":  # REQ-2281: an entity steward approved the exclusion
+        from provisa.api.admin import entities_router
+
+        return await entities_router.carry_out_exclusion_request(info, req["payload"])
     if kind == "relationship":
         return await save_relationship(
             _rebuild_relationship_input(req["payload"]),
