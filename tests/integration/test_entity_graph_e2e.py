@@ -48,7 +48,7 @@ _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _PASSWORD = "correct horse"
 _READS = ["query_development", "full_results"]
-_ROLES = ["org_admin", "analyst", "hub_reader"]
+_ROLES = ["org_admin", "gleif_analyst", "hub_reader"]
 _ANCESTORS = (
     "MATCH (a:Lei)-[:PARENT_OF*]->(c:Lei) WHERE c.canonical_value = 'A1' "
     "RETURN a.canonical_value AS ancestor ORDER BY ancestor"
@@ -81,7 +81,7 @@ def _model() -> dict:
             "simple": {
                 "users": [
                     _user("steward", ["org_admin"]),
-                    _user("ana", ["analyst"]),
+                    _user("ana", ["gleif_analyst"]),
                     _user("hugo", ["hub_reader"]),
                 ]
             },
@@ -94,7 +94,7 @@ def _model() -> dict:
         "roles": [
             {
                 "description": "Reads the GLEIF domain and the Entities domain.",
-                "id": "analyst",
+                "id": "gleif_analyst",
                 "capabilities": [*_READS, "glossary_read"],
                 "domain_access": ["gleif", "entities"],
             },
@@ -272,7 +272,7 @@ def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
     rows = _sql(
         graph,
         "ana",
-        "analyst",
+        "gleif_analyst",
         "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.entity_edges",
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
@@ -297,7 +297,7 @@ def _cypher(boot, user: str, role: str, query: str) -> tuple[int, dict]:
 
 
 def test_cypher_walks_the_hierarchy_as_a_variable_length_path(graph):
-    status, body = _cypher(graph, "ana", "analyst", _ANCESTORS)
+    status, body = _cypher(graph, "ana", "gleif_analyst", _ANCESTORS)
     assert status == 200, body
     assert [r["ancestor"] for r in body["rows"]] == ["B2", "C3"]
 
@@ -307,7 +307,7 @@ def _vocabulary(boot, user: str, role: str) -> dict:
 
 
 def _sparql(boot, user: str, role: str) -> tuple[int, str]:
-    vocabulary = _vocabulary(boot, "ana", "analyst")
+    vocabulary = _vocabulary(boot, "ana", "gleif_analyst")
     [edge] = [e["iri"] for e in vocabulary["edges"] if e["type"] == "PARENT_OF"]
     [value] = [
         p["iri"] for p in vocabulary["predicates"] if p["iri"].endswith("/lei#canonical_value")
@@ -328,7 +328,7 @@ def _sparql(boot, user: str, role: str) -> tuple[int, str]:
 
 
 def test_sparql_walks_the_hierarchy_as_a_property_path(graph):
-    status, text = _sparql(graph, "ana", "analyst")
+    status, text = _sparql(graph, "ana", "gleif_analyst")
     assert status == 200, text
     bindings = json.loads(text)["results"]["bindings"]
     assert [b["ancestor"]["value"] for b in bindings] == ["B2", "C3"]
@@ -370,6 +370,6 @@ def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):
         },
     )
     assert _steward(graph, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
-    status, body = _cypher(graph, "ana", "analyst", _ANCESTORS)
+    status, body = _cypher(graph, "ana", "gleif_analyst", _ANCESTORS)
     assert status == 200, body
     assert [r["ancestor"] for r in body["rows"]] == ["B2"]
