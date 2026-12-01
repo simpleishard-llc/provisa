@@ -71,8 +71,9 @@ services:
     # with Provisa, the other benchmark sources and the load client — so ~20% of RAM for
     # shared_buffers, not the 25% a dedicated box would take. jit=off: JIT compile time dominates
     # short point lookups. shm_size below: parallel query's dynamic shared memory lives in
-    # /dev/shm, which Docker defaults to 64MB.
-    shm_size: 1g
+    # /dev/shm, which Docker defaults to 64MB; 64 MiB + 2 MiB x max_connections (1000 below)
+    # (tests/unit/test_postgres_shm_size.py).
+    shm_size: 2064m
     command:
       - postgres
       - -c
@@ -289,7 +290,8 @@ services:
       POSTGRES_DB: provisa_engine
     ports:
       - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_ENGINE_PORT:-25633}:5432"
-    shm_size: 1g
+    # /dev/shm: 64 MiB + 2 MiB x max_connections (1000 below) (tests/unit/test_postgres_shm_size.py).
+    shm_size: 2064m
     command:
       - postgres
       - -c
@@ -334,6 +336,9 @@ services:
   control-plane:
     profiles: [three-device]
     image: postgres:16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (1000
+    # below); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 2064m
     restart: unless-stopped
     labels:
       <<: *demo-labels
@@ -393,6 +398,9 @@ services:
   ops-postgresql:
     profiles: [three-device]
     image: postgres:16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     restart: unless-stopped
     labels:
       <<: *demo-labels

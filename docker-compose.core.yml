@@ -14,6 +14,9 @@ services:
     # column under a vector index, and the library refuses to start without it). The same
     # PostgreSQL 16 with the extension added; entrypoint, init scripts and data layout unchanged.
     image: pgvector/pgvector:pg16-trixie
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     command: >
       postgres
       -c wal_level=logical
