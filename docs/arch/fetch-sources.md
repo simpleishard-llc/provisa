@@ -52,8 +52,8 @@ No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`)
 |---|---|---|---|
 | pgwire connector bundles (file, SharePoint, Splunk and the rest), tarball and `.sha256` | `github.com/simpleishard-llc/calcite/releases/download/engine-v0.128.9/` | a source of that type is first used; pre-stageable per connector through its bundle-dir setting | Maven Central, published by the calcite engine release as per-platform classifier artifacts |
 | Node | `nodejs.org/dist` | first JavaScript code source on Node | npm per-platform Node packages |
-| Bun | GitHub release | first code source on Bun | npm `@oven/bun-<platform>` |
-| Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` |
+| Bun | npm `@oven/bun-<platform>` from the configured npm registry (`npm_config_registry`), checked against npm's published sha512 integrity | first code source on Bun | npm already |
+| Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` (published there only up to 2.9.6; the pin is 2.9.7) |
 | CPython for a Python code source | none: the interpreter Provisa runs on (the one pip installed it into, or the installer's bundled one) | never fetched | none needed |
 | uv | the `uv` wheel, a declared dependency, from PyPI at install time | never fetched | PyPI already |
 | CPython (python-build-standalone) for a remote host's image | GitHub release | first image built for a Python code source | open question |
