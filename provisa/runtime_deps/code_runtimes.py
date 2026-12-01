@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Callable
 
 from provisa.core.http_failure import describe_http_failure
+from provisa.runtime_deps import github_release
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
 
 #: The release platforms Provisa runs on (the same three the pgwire bundles are built for).
@@ -497,11 +498,20 @@ Fetcher = Callable[[str], bytes]
 
 
 def fetch_https(url: str) -> bytes:
-    """The archive at ``url``, over https only. Fails loud on any error."""
+    """The archive at ``url``, over https only. Fails loud on any error. A GitHub release asset is
+    downloaded through github_release, never from its github.com address."""
     import httpx
 
     if not url.startswith("https://"):
         raise RuntimeUnavailable(f"refusing a non-https runtime URL: {url}")
+    asset = github_release.ReleaseAsset.from_url(url)
+    if asset is not None:
+        try:
+            return github_release.fetch_bytes(asset)
+        except github_release.ReleaseAssetError as exc:
+            raise RuntimeUnavailable(f"failed to download {url}: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise RuntimeUnavailable(f"failed to download: {describe_http_failure(exc)}") from exc
     try:
         response = httpx.get(url, follow_redirects=True, timeout=300.0)
     except httpx.HTTPError as exc:

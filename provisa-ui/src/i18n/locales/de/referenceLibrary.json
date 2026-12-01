@@ -90,6 +90,10 @@
     "helpWho": "Polly antwortet daraus und zitiert die Passagen. KI-Agenten, die über den MCP-Server von Provisa verbunden sind, durchsuchen sie (search_reference_library). „Begriffe finden“ liest sie, um Glossarbegriffe und Definitionen vorzuschlagen.",
     "helpSees": "Ein Assistent, der für eine Rolle handelt, nutzt nur behaltene Dokumente in Domänen, die die Rolle liest, sowie Dokumente für die gesamte Organisation.",
     "helpEmbedding": "Die Passagen eines Dokuments werden beim Hinzufügen mit dem Embedding-Modell der Organisation eingebettet; „Neu einbetten“ ist nur nötig, wenn sich dieses Modell ändert.",
-    "reviewsDueOnly": "Fällige Prüfungen"
+    "reviewsDueOnly": "Fällige Prüfungen",
+    "requestReaders": "Änderung der Leser anfragen",
+    "requestReadersHelp": "Ihnen fehlt in einigen dieser Domänen das Recht, Dokumente zuzuordnen, daher entscheiden die Organisationsadmins über diese Änderung.",
+    "requestReadersSent": "Anfrage {{id}} an die Organisationsadmins gesendet.",
+    "requestReadersView": "Anfrage ansehen"
   }
 }

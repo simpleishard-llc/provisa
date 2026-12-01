@@ -142,6 +142,11 @@ async def _register_user_views_in_state(
         # build reads, and one finding the set empty would expand a stored view's read of its
         # stored table into the statement (V006).
         _stored_reads: set[str] = set()
+        # REQ-2282: the stored views a domain owns (its library documents and sections): read from
+        # their stored tables, their definitions judged for no reader.
+        _owned_reads: set[str] = set()
+        from provisa.reference_library.domain_tables import owned_kind
+
         # The view map and the bitemporal reads are built aside too, from copies, and published in
         # one assignment each: a request on another thread walks the published dicts while this
         # build runs, and a dict changed in place under a walk fails it ("dictionary changed size
@@ -154,6 +159,8 @@ async def _register_user_views_in_state(
                 await conn.execute_core(
                     select(
                         _registered_tables_t.c.id,
+                        _registered_tables_t.c.source_id,  # REQ-2282: an owned library view
+                        _registered_tables_t.c.domain_id,  # REQ-2282: an owned library view
                         _registered_tables_t.c.schema_name,
                         _registered_tables_t.c.table_name,
                         _registered_tables_t.c.view_sql,
@@ -262,7 +269,11 @@ async def _register_user_views_in_state(
                     with_inherited_read_columns(
                         next(t for t in tables if t["id"] == _vr["id"]), _bt_spec
                     )
-            elif lands_stored_read(_semantic_sql, _transforms, _code_commands):
+            elif lands_stored_read(_semantic_sql, _transforms, _code_commands) or (
+                # REQ-2282: a domain's library documents and sections are read from their stored
+                # tables alone, as tables the domain owns (mv.view_read: owned views).
+                owned_kind(_vr) is not None
+            ):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
                 # it reads.
                 from provisa.mv.models import stored_table_ref
@@ -279,6 +290,8 @@ async def _register_user_views_in_state(
                 _vr["materialize"] = True  # landed, declared or not
                 _view_map[_key] = f"SELECT * FROM {_stored}"
                 _stored_reads.add(_key)
+                if owned_kind(_vr) is not None:
+                    _owned_reads.add(_key)
             else:
                 _view_map[_key] = _semantic_sql
             if _vr.get("materialize"):
@@ -292,6 +305,13 @@ async def _register_user_views_in_state(
                 # (event-driven, no poll gate) → keep the ttl default until CDC-apply landing exists.
                 _sig = resolve(_vr.get("change_signal"), None)
                 _fresh = to_freshness_mode(_sig) or "ttl"  # REQ-932: push → ttl until Phase 3
+                if owned_kind(_vr) is not None:
+                    # REQ-2282: a domain's library table is built whole once, when it is created
+                    # (domain_tables.first_builds), and refreshed a document at a time after:
+                    # its build has no cadence, so the event loop gives it no poll job.
+                    from provisa.reference_library.domain_tables import REFRESH_SIGNAL
+
+                    _fresh = REFRESH_SIGNAL
                 _existing = state.mv_registry.get(_mv_id)
                 if _existing is None:
                     # Target the store the ACTIVE engine materializes into (DuckDB attaches its store
@@ -402,9 +422,11 @@ async def _register_user_views_in_state(
             _view_map.pop(_name)
             _bt_reads.pop(_name, None)
             _stored_reads.discard(_name)
+            _owned_reads.discard(_name)
         state.view_sql_map = _view_map
         state.bitemporal_view_reads = _bt_reads
         state.stored_view_reads = _stored_reads
+        state.owned_view_reads = _owned_reads  # REQ-2282
         # REQ-2109: a bitemporal table updated in place keeps its versions in a log Provisa
         # captures, an MV of its own refreshed on that MV's interval.
         from provisa.mv.bitemporal_capture import register_logs

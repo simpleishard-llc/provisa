@@ -11754,5 +11754,9 @@
   "zh-HK/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh-HK/yourData.json::yourData.rest": "REST",
   "zh-HK/yourData.json::yourData.sql": "SQL",
-  "zh-HK/yourData.json::yourData.title": "Your data"
+  "zh-HK/yourData.json::yourData.title": "Your data",
+  "zh-HK/referenceLibrary.json::referenceLibrary.requestReaders": "Request a change of readers",
+  "zh-HK/referenceLibrary.json::referenceLibrary.requestReadersHelp": "You lack the right to relate documents in some of these domains, so the org admins decide this change.",
+  "zh-HK/referenceLibrary.json::referenceLibrary.requestReadersSent": "Request {{id}} sent to the org admins.",
+  "zh-HK/referenceLibrary.json::referenceLibrary.requestReadersView": "View request"
 }

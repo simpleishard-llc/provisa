@@ -283,78 +283,60 @@ def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stag
     assert PATCHED_STAGE_FIX == "python scripts/stage_duckdb_extensions.py --patched"
 
 
-class _Body:
-    def __init__(self, data: bytes) -> None:
-        self._data = data
+def _published(patched, tmp_path, monkeypatch):
+    """postgres_scanner's osx_arm64 build, signed and published in its pin's release on a GitHub
+    double; return (the pin, the double)."""
+    from tests.unit.github_release_double import GitHubDouble
 
-    def read(self, size: int = -1) -> bytes:
-        data, self._data = self._data, b""
-        return data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc) -> None:
-        return None
-
-
-def _github_answers(patched, monkeypatch, answers):
-    """Make urlopen answer each request with the next of ``answers``: bytes for the asset, an int
-    for the HTTP error the asset host returns. Return the URLs requested."""
-    import urllib.error
-
-    requested: list[str] = []
-    pending = list(answers)
-
-    def urlopen(url, timeout):
-        requested.append(url)
-        answer = pending.pop(0)
-        if isinstance(answer, int):
-            raise urllib.error.HTTPError(url, answer, "jwt:expired", {}, None)  # type: ignore[arg-type]
-        return _Body(answer)
-
-    monkeypatch.setattr(patched.urllib.request, "urlopen", urlopen)
-    return requested
+    pin = patched.load_pin("postgres_scanner")
+    build = tmp_path / "builds" / "osx_arm64" / "postgres_scanner.duckdb_extension"
+    build.parent.mkdir(parents=True)
+    build.write_bytes(b"osx" * 5000 + b"\0" * patched.SIGNATURE_BYTES)
+    github = GitHubDouble().install(monkeypatch)
+    for asset in patched.sign_release(pin, tmp_path / "builds", tmp_path / "out"):
+        github.publish(pin.release_repository, pin.release_tag(), asset.name, asset.read_bytes())
+    return pin, github
 
 
-def test_a_stale_signed_redirect_from_githubs_edge_is_asked_for_again(tmp_path, monkeypatch):
-    """github.com's edge serves a cached 302 for a release asset; a small asset's signed URL lives
-    300 s, so a redirect cached longer is expired on arrival (618 jwt:expired). The next request
-    gets a fresh redirect."""
+def test_fetch_downloads_the_release_through_the_rest_api(tmp_path, monkeypatch):
+    """github.com's edge caches the 302 of ``/releases/download`` with a signed URL whose jwt
+    expires (618 jwt:expired, CI run 46568043197, the weblogs job): the release's assets are
+    resolved through the REST API, whose redirect is minted per request."""
     patched = _patched()
-    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
-    requested = _github_answers(patched, monkeypatch, [618, b"abc  a.tar.gz\n"])
-    dest = tmp_path / "a.sha256"
-    patched._download(url, dest)
-    assert dest.read_bytes() == b"abc  a.tar.gz\n"
-    assert requested == [url, url]
+    pin, github = _published(patched, tmp_path, monkeypatch)
+    extension, anchor = patched.fetch(pin, "osx_arm64", tmp_path / "fetched")
+    assert extension.read_bytes()[: -patched.SIGNATURE_BYTES] == b"osx" * 5000
+    assert json.loads(anchor.read_text())["name"] == "provisa"
+    assert github.downloaded == [pin.asset("osx_arm64"), f"{pin.asset('osx_arm64')}.sha256"]
+    assert not [u for u in github.requests if u.startswith("https://github.com/")]
+    assert (
+        f"https://api.github.com/repos/{pin.release_repository}/releases/tags/"
+        in (github.requests[0])
+    )
 
 
-def test_a_signed_redirect_that_stays_expired_stops_the_download(tmp_path, monkeypatch):
-    import urllib.error
+def test_fetch_of_a_platform_the_release_lacks_is_reported_missing(tmp_path, monkeypatch):
+    from provisa.runtime_deps.github_release import ReleaseAssetMissing
 
     patched = _patched()
-    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
-    requested = _github_answers(patched, monkeypatch, [618] * patched.EXPIRED_REDIRECT_ATTEMPTS)
+    pin, _github = _published(patched, tmp_path, monkeypatch)
     try:
-        patched._download(url, tmp_path / "a.sha256")
-    except urllib.error.HTTPError as error:
-        assert error.code == 618
+        patched.fetch(pin, "windows_amd64", tmp_path / "fetched")
+    except ReleaseAssetMissing as missing:
+        assert pin.asset("windows_amd64") in str(missing)
     else:
-        raise AssertionError("an expired redirect on every attempt must stop the download")
-    assert len(requested) == patched.EXPIRED_REDIRECT_ATTEMPTS
+        raise AssertionError("a platform the release lacks must be reported missing")
 
 
-def test_any_other_http_error_stops_the_download_at_once(tmp_path, monkeypatch):
-    import urllib.error
+def test_an_expired_signed_url_stops_the_fetch_with_its_status(tmp_path, monkeypatch):
+    from provisa.runtime_deps.github_release import ReleaseAssetHTTPError
 
     patched = _patched()
-    url = "https://github.com/o/r/releases/download/t/a.tar.gz.sha256"
-    requested = _github_answers(patched, monkeypatch, [404, b"unused"])
+    pin, github = _published(patched, tmp_path, monkeypatch)
+    github.asset_status[f"{pin.asset('osx_arm64')}.sha256"] = 618
     try:
-        patched._download(url, tmp_path / "a.sha256")
-    except urllib.error.HTTPError as error:
-        assert error.code == 404
+        patched.fetch(pin, "osx_arm64", tmp_path / "fetched")
+    except ReleaseAssetHTTPError as refused:
+        assert refused.status == 618 and "HTTP 618" in str(refused)
     else:
-        raise AssertionError("a 404 must stop the download")
-    assert requested == [url]
+        raise AssertionError("an expired signed URL must stop the fetch")

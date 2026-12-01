@@ -195,6 +195,9 @@ class OrgRuntime:
     # REQ-2131: the views that apply a column transform: each is read only from its stored table
     # (its view_sql_map entry is that read, already physical), never by expanding its SQL.
     stored_view_reads: set[str] = field(default_factory=set)
+    # REQ-2282: the stored views a domain owns (its library documents and sections), among the
+    # stored views: read as tables of the domain, their definitions judged for no reader.
+    owned_view_reads: set[str] = field(default_factory=set)
     # Why this runtime's last build registered none of its views, when its view registration
     # failed (app_rebuild._register_user_views_in_state, a tolerated startup step): the boot's
     # check of the config's views names it (mv/readable_inputs.config_table_views).

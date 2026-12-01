@@ -90,6 +90,10 @@
     "helpWho": "Polly 依据它作答并引用段落。通过 Provisa 的 MCP 服务器连接的 AI 智能体会搜索它（search_reference_library）。“查找术语”会读取它，以提出术语表的术语和定义。",
     "helpSees": "代表某个角色工作的助手只使用该角色可读取的域中已保留的文档，以及面向整个组织的文档。",
     "helpEmbedding": "添加文档时，其段落会用组织的嵌入模型进行嵌入；只有在该模型更换后才需要“重新嵌入”。",
-    "reviewsDueOnly": "待审阅"
+    "reviewsDueOnly": "待审阅",
+    "requestReaders": "申请更改读者",
+    "requestReadersHelp": "您在其中部分域中没有关联文档的权限，因此由组织管理员决定此更改。",
+    "requestReadersSent": "请求 {{id}} 已发送给组织管理员。",
+    "requestReadersView": "查看请求"
   }
 }
