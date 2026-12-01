@@ -1216,7 +1216,9 @@ entity_edge_declarations = Table(
     ),
     Column("edge_type", Text),
     Column("kind_column", Text),
-    Column("kind_map", JSON),
+    # none_as_null: a declaration of one type (no kind map) is SQL NULL, which the typing check
+    # requires, never the JSON value null.
+    Column("kind_map", JSON(none_as_null=True)),
     Column("valid_from_column", Text),
     Column("valid_to_column", Text),
     Column("declared_by", Text),

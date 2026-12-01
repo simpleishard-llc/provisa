@@ -363,6 +363,7 @@ class _Declared:
     domain_id: str
     table_name: str
     column_name: str
+    role: str
 
 
 def build_rows(
@@ -375,8 +376,8 @@ def build_rows(
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub and values table,
-    each built link table, and a relationship from each name, identifier or surrogate grounding's
-    column to its built hub through its domain's built link table. ``sources`` are the
+    each built link table, and one relationship from each table with a name, identifier or
+    surrogate grounding to its built hub through its domain's built link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns."""
     from provisa.entities.relationships import generated_relationships
@@ -394,7 +395,7 @@ def build_rows(
             continue
         grounded = {
             (c["table_id"], c["column_name"]): _Declared(
-                c["table_id"], c["domain_id"], c["table_name"], c["column_name"]
+                c["table_id"], c["domain_id"], c["table_name"], c["column_name"], c["role"]
             )
             for c in columns
             if c["entity"] == entity["name"]

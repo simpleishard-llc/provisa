@@ -52,6 +52,10 @@ class GroundedColumn:
     def column_name(self) -> str:
         return self.grounding.column_name
 
+    @property
+    def role(self) -> str:
+        return self.grounding.role
+
 
 @dataclass(frozen=True)
 class EntityPlan:

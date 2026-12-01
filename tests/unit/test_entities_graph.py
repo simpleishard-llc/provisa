@@ -612,3 +612,15 @@ def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
         built=lambda t: t.table_name == EDGE_TABLE,
     )
     assert len(tables) == 1 and rels == []
+
+
+def test_a_declaration_of_one_type_stores_no_kind_map_as_sql_null():
+    # The typing check requires kind_map IS NULL for a declaration of one type: an absent kind
+    # map is bound as SQL NULL, never the JSON value null (which violates the check).
+    from sqlalchemy.dialects import postgresql
+
+    from provisa.core.schema_org import entity_edge_declarations
+
+    dialect = postgresql.psycopg.dialect()
+    bind = entity_edge_declarations.c.kind_map.type.dialect_impl(dialect).bind_processor(dialect)
+    assert (None if bind is None else bind(None)) is None
