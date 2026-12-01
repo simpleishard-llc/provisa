@@ -153,8 +153,8 @@ jobs:
         run: python scripts/ci/win_pgserver_probe.py
 
   # Collect every platform's built bundles into ONE universal py3-none-any wheel (provisa-pg-ext) and
-  # attach it to the release (nothing goes to PyPI, maintainer 2026-11-21) so `provisa[embedded]`
-  # gets the FDW binaries through the release's wheel index. The runtime (provisa.pg_extensions.catalog) stages the
+  # attach it to the release; publish-pypi below uploads it to PyPI, so `provisa[embedded]`
+  # gets the FDW binaries from PyPI. The runtime (provisa.pg_extensions.catalog) stages the
   # running platform's blobs out of this wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
   wheel:
     name: Build + attach provisa-pg-ext wheel
@@ -272,3 +272,29 @@ jobs:
             pixeltable-pgserver==0.5.1 "psycopg[binary]" faker==40.41.0 pyyaml==6.0.3
       - name: Stage it and read through every FDW
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/v/bin/python" scripts/ci/pg_ext_clean_staging.py ${{ matrix.platform }}
+
+  # PyPI: provisa-pg-ext's trusted publisher names this workflow, which is never called as a
+  # reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
+  # proven on each platform; only on publish. skip-existing: the wheel's version is its own
+  # (packaging/pg-ext/pyproject.toml), not the release's, so a release that does not bump it
+  # uploads nothing.
+  publish-pypi:
+    name: Publish provisa-pg-ext to PyPI
+    needs: [wheel, verify-published]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-pg-ext-wheels
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true

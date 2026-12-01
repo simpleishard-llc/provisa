@@ -76,7 +76,15 @@ The Python client version is automatically converted to PEP 440 format:
 
 ## PyPI Publishing Setup (one-time)
 
-The `publish-pypi` (`provisa-client`) and `publish-provisa-pypi` (`provisa`) jobs in `.github/workflows/build-dmg.yml` publish with PyPI trusted publishing. The job's GitHub OIDC token (`id-token: write`) authenticates it, and no API token is read. Register this repository and `build-dmg.yml` as a trusted publisher for each project on pypi.org (**Your projects → Manage → Publishing**). The publishes then run automatically on every tag.
+Every Python package of a release goes to PyPI with trusted publishing: the job's GitHub OIDC token (`id-token: write`) authenticates it, and no API token is read. Each project names the workflow that uploads it as a trusted publisher on pypi.org (**Your projects → Manage → Publishing**):
+
+| Project | Workflow | Job |
+| ------- | -------- | --- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, after `publish-pypi` (it pins `provisa-notebook`) |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` |
+
+A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
 
 ## Signing and Supply Chain
 
@@ -84,15 +92,14 @@ What each release artifact carries, as the release workflows build it:
 
 | Artifact | Signature |
 | -------- | --------- |
-| `provisa-client` and `provisa-notebook` on PyPI | Sigstore-signed PEP 740 attestation per file (`attestations: true`), verifiable on pypi.org |
-| `provisa` wheels, attached to the GitHub release | Not signed; the index at `https://pkgs.provisa.dev/simple/` carries each wheel's sha256, which pip checks |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` on PyPI | Sigstore-signed PEP 740 attestation per file (`attestations: true`), verifiable on pypi.org |
 | `provisa-pg-ext`, `provisa-duckdb-ext` on PyPI | Sigstore-signed PEP 740 attestation per file |
 | JDBC driver `.jar` | Sigstore build-provenance attestation (`actions/attest-build-provenance`) |
 | macOS `.dmg` installers | Developer ID code signature and Apple notarization |
 | Windows `.exe` installers | Not signed |
 | Linux `.AppImage` | Not signed |
 
-The `provisa` server wheel left PyPI at v0.1.0-alpha.510, when the project reached PyPI's 10 GB size limit. Each platform's wheel job attaches its wheel to the release, and the "Release: attach and publish" workflow rebuilds a PEP 503 index of every published release's wheels on GitHub Pages; install with `pip install provisa --extra-index-url https://pkgs.provisa.dev/simple/`. No signed install of the server exists on Linux or Windows now. The Windows build signs with Authenticode when a code-signing certificate is configured (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, read by `packaging/windows/build-sfx.ps1`); none is configured, so it ships unsigned.
+Install the server with `pip install provisa`; on Linux add `--extra-index-url https://download.pytorch.org/whl/cpu` for the CPU-only torch. Each wheel is also attached to the GitHub release for the installers. The Windows build signs with Authenticode when a code-signing certificate is configured (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, read by `packaging/windows/build-sfx.ps1`); none is configured, so it ships unsigned.
 
 Dependencies and CVE gates:
 
