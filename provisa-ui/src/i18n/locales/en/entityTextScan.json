@@ -5,6 +5,8 @@
     "title": "Text scanning",
     "loading": "Loading the text scanning setting...",
     "intro": "Columns tagged natural_language are searched for entities, glossary terms and table and column names. Each type the statistical model detects can be mapped to one entity: ignore it, link it only to that entity's existing values, offer new values for review, or add them. A type with no entity is ignored. Dates, amounts and numbers are never used.",
+    "typesTitle": "Entity types",
+    "runTitle": "Where it runs",
     "noEntity": "No entity",
     "handlingLabel": "Handling",
     "handling": {

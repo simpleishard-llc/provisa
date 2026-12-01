@@ -26,6 +26,7 @@ import {
 } from "../../api/entityText";
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 
 /**
  * REQ-2282: the text scanner's progress as one line, with Scan now for an Entities steward (every
@@ -161,77 +162,84 @@ export function TextScanSettingsForm({ onClose }: { onClose: () => void }) {
   const entityOptions = held.entities.map((name) => ({ value: name, label: name }));
 
   return (
-    <FormLayout data-testid="text-scan-settings">
-      <Text fz="sm" c="dimmed">
-        {t("entityTextScan.intro")}
-      </Text>
-      {types.map((row) => (
-        <FieldGroup row key={row.type} data-testid={`text-scan-type-${row.type}`}>
-          <FormField size="medium">
-            <Select
-              label={t(`entityTextScan.type.${row.type}`)}
-              placeholder={t("entityTextScan.noEntity")}
-              data={entityOptions}
-              value={row.entity}
-              clearable
-              disabled={readOnly}
-              onChange={(v) => change(row.type, { entity: v })}
-              data-testid={`text-scan-entity-${row.type}`}
-            />
-          </FormField>
-          <FormField size="medium">
-            <Select
-              label={t("entityTextScan.handlingLabel")}
-              data={handlingOptions(t, row.entity)}
-              value={row.handling}
-              allowDeselect={false}
-              disabled={readOnly}
-              onChange={(v) => v && change(row.type, { handling: v as TextScanHandling })}
-              data-testid={`text-scan-handling-${row.type}`}
-            />
-          </FormField>
-        </FieldGroup>
-      ))}
-      <FieldGroup>
-        <FormField size="medium" hint={t("entityTextScan.placementHelp")}>
-          <Select
-            label={t("entityTextScan.placementLabel")}
-            data={TEXT_SCAN_PLACEMENTS.map((p) => ({
-              value: p,
-              label: t(`entityTextScan.placement.${p}`),
-            }))}
-            value={placement}
-            allowDeselect={false}
-            disabled={readOnly}
-            onChange={(v) => v && setPlacement(v as TextScanPlacement)}
-            data-testid="text-scan-placement"
-          />
-        </FormField>
-        <FormField size="short" hint={t("entityTextScan.budgetHelp")}>
-          <NumberInput
-            label={t("entityTextScan.budgetLabel")}
-            min={1}
-            allowDecimal={false}
-            value={budget}
-            disabled={readOnly}
-            onChange={setBudget}
-            data-testid="text-scan-budget"
-          />
-        </FormField>
-      </FieldGroup>
+    <PanelBody data-testid="text-scan-settings">
+      <PanelSection title={t("entityTextScan.typesTitle")} description={t("entityTextScan.intro")}>
+        <FormLayout>
+          {types.map((row) => (
+            <FieldGroup row key={row.type} data-testid={`text-scan-type-${row.type}`}>
+              <FormField size="medium">
+                <Select
+                  label={t(`entityTextScan.type.${row.type}`)}
+                  placeholder={t("entityTextScan.noEntity")}
+                  data={entityOptions}
+                  value={row.entity}
+                  clearable
+                  disabled={readOnly}
+                  onChange={(v) => change(row.type, { entity: v })}
+                  data-testid={`text-scan-entity-${row.type}`}
+                />
+              </FormField>
+              <FormField size="medium">
+                <Select
+                  label={t("entityTextScan.handlingLabel")}
+                  data={handlingOptions(t, row.entity)}
+                  value={row.handling}
+                  allowDeselect={false}
+                  disabled={readOnly}
+                  onChange={(v) => v && change(row.type, { handling: v as TextScanHandling })}
+                  data-testid={`text-scan-handling-${row.type}`}
+                />
+              </FormField>
+            </FieldGroup>
+          ))}
+        </FormLayout>
+      </PanelSection>
+      <PanelSection title={t("entityTextScan.runTitle")}>
+        <FormLayout>
+          <FieldGroup>
+            <FormField size="medium" hint={t("entityTextScan.placementHelp")}>
+              <Select
+                label={t("entityTextScan.placementLabel")}
+                data={TEXT_SCAN_PLACEMENTS.map((p) => ({
+                  value: p,
+                  label: t(`entityTextScan.placement.${p}`),
+                }))}
+                value={placement}
+                allowDeselect={false}
+                disabled={readOnly}
+                onChange={(v) => v && setPlacement(v as TextScanPlacement)}
+                data-testid="text-scan-placement"
+              />
+            </FormField>
+            <FormField size="short" hint={t("entityTextScan.budgetHelp")}>
+              <NumberInput
+                label={t("entityTextScan.budgetLabel")}
+                min={1}
+                allowDecimal={false}
+                value={budget}
+                disabled={readOnly}
+                onChange={setBudget}
+                data-testid="text-scan-budget"
+              />
+            </FormField>
+          </FieldGroup>
+        </FormLayout>
+      </PanelSection>
       {saved && <Alert color="green">{t("entityTextScan.saved")}</Alert>}
-      {readOnly ? (
-        <FormFooter panel onCancel={onClose} />
-      ) : (
-        <FormFooter
-          panel
-          onSave={save}
-          saving={saving}
-          onCancel={onClose}
-          problem={problem ?? undefined}
-          saveProps={{ "data-testid": "text-scan-save" }}
-        />
-      )}
-    </FormLayout>
+      <FormLayout>
+        {readOnly ? (
+          <FormFooter panel onCancel={onClose} />
+        ) : (
+          <FormFooter
+            panel
+            onSave={save}
+            saving={saving}
+            onCancel={onClose}
+            problem={problem ?? undefined}
+            saveProps={{ "data-testid": "text-scan-save" }}
+          />
+        )}
+      </FormLayout>
+    </PanelBody>
   );
 }
