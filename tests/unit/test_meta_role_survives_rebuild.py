@@ -164,7 +164,10 @@ def test_the_masking_load_publishes_them_in_its_one_assignment():
 
     source = inspect.getsource(app_loaders._load_masking_rules)
     assert source.count("state.masking_rules =") == 1
-    assert "state.masking_rules = with_meta_masks(state, rules," in source
+    # The one assignment publishes the meta-roles' masks (with the entity link tables' raw values
+    # masked as their inputs are, REQ-2281).
+    published = source.split("state.masking_rules =", 1)[1]
+    assert published.split(")\n", 1)[0].count("with_meta_masks(state, rules,") == 1
 
 
 def _built_roles_again(monkeypatch, roles: list[dict]) -> None:

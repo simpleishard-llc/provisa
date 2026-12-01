@@ -78,6 +78,9 @@ def _member_parts(state: Any, members: list[dict]) -> dict[str, tuple[Any, froze
 
 _LOCK = threading.Lock()
 
+#: REQ-2281: the link table column holding the values drawn from its inputs.
+_LINK_RAW = "raw_value"
+
 
 class RoleNotHeld(PermissionError):  # REQ-2076
     """A request named a role its identity does not hold. Every transport treats it as a detected
@@ -194,6 +197,7 @@ def _fold_write_grants(
     import sqlglot.expressions as exp
 
     by_id = {m["id"]: m for m in members}
+    links = _link_tables(state)
     for t in tables:
         grants = [g for g in t.get("write_grants") or [] if g["role"] in by_id]
         if not grants:
@@ -229,7 +233,7 @@ def _fold_write_grants(
                 # A stored grant's predicate is a rule entering, read here once (REQ-913).
                 expr = None if g.get(stated) is None else as_rule(g[stated])
                 if expr is None:
-                    expr = ctx.rules.get(t["id"]) or ctx.domain_rules.get(t.get("domain_id") or "")
+                    expr = _member_rule(ctx, t, links)
                 # REQ-2188: the member's U or D rule holds the rows only it writes: a member
                 # holding no grant is no holder, so its rule, or its lack of one, changes nothing.
                 rule = ctx.write_rules.get(operation, {}).get(t["id"]) if stated == "rows" else None
@@ -259,6 +263,52 @@ def _fold_write_grants(
                     ],
                 }
             )
+
+
+def _link_tables(state: Any) -> frozenset[int]:
+    """The ids of the entity link tables this build serves (REQ-2281)."""
+    return frozenset(i.link_table_id for i in state.entity_link_inputs)
+
+
+def _member_rule(ctx: Any, table: dict, links: frozenset[int]) -> Any:
+    """A member's own resolved read rule on ``table`` (None: it reads every row).
+
+    REQ-2281 GOVERNANCE: a link table's rules are derived from its inputs alone
+    (entities.governance.with_link_rules), as a single role reads them; a member with no derived
+    rule reads every link. A domain rule names the domain's tables' columns, which a link table
+    does not carry, so it is never read in its place."""
+    expr = ctx.rules.get(table["id"])
+    if expr is not None or table["id"] in links:
+        return expr
+    return ctx.domain_rules.get(table.get("domain_id") or "")
+
+
+def _link_treatments(state: Any, members: list[dict], links: frozenset[int]) -> dict:
+    """REQ-2281 GOVERNANCE: per (link table, member id), the member's treatment of the link
+    table's ``raw_value`` -- read through the masks of the inputs it draws on, as the member's own
+    published link mask (entities.governance.with_link_masks) holds them, or as it is. Each
+    distinct mask is its own rank, so a row is read through the mask of a member that admitted
+    it, never another's: the fewer inputs it masks, the less restrictive it ranks."""
+    from provisa.compiler.rls import PLAIN
+
+    found: dict[int, list[tuple[str, Any, str]]] = {}
+    for tid in links:
+        for m in members:
+            entry = state.masking_rules.get((tid, m["id"]), {}).get(_LINK_RAW)
+            if entry is not None:
+                found.setdefault(tid, []).append((m["id"], *entry))
+    out: dict[tuple[int, str], tuple[int, Any, str]] = {}
+    for tid in links:
+        entries = found.get(tid, [])
+        distinct: list[Any] = []
+        for _mid, rule, _dtype in sorted(entries, key=lambda e: (len(e[1].by_source), repr(e[1]))):
+            if rule not in distinct:
+                distinct.append(rule)
+        for mid, rule, dtype in entries:
+            out[(tid, mid)] = (1 + distinct.index(rule), rule, dtype)
+        for m in members:
+            out.setdefault((tid, m["id"]), (PLAIN, None, "varchar"))
+    return out
 
 
 def _member_reads(
@@ -292,6 +342,8 @@ def _member_reads(
         for col, entry in cols.items()
         if entry[0].mask_type == MaskType.fake
     }
+    links = _link_tables(state)
+    linked = _link_treatments(state, members, links)
     out: dict[int, Any] = {}
     for t in tables:
         readers = [m for m in members if t["id"] in parts[m["id"]][1]]
@@ -300,8 +352,7 @@ def _member_reads(
         domain = t.get("domain_id")
         flags: list[Any] = []
         for m in readers:
-            ctx = parts[m["id"]][0].rls
-            expr = ctx.rules.get(t["id"]) or ctx.domain_rules.get(domain or "")
+            expr = _member_rule(parts[m["id"]][0].rls, t, links)
             flags.append(
                 exp.true() if expr is None else _inlined(expr, m.get("session_vars") or {})
             )
@@ -318,6 +369,9 @@ def _member_reads(
                 masks, dtype = masked.get((t["id"], name), ([], c.get("data_type", "varchar")))
                 if not served:
                     treatments.append((HIDDEN, None, dtype))
+                    continue
+                if t["id"] in links and name == _LINK_RAW:
+                    treatments.append(linked[(t["id"], m["id"])])
                     continue
                 if (t["id"], m["id"], name) in faked:
                     rule, fake_type = faked[(t["id"], m["id"], name)]
@@ -347,6 +401,7 @@ def _rls(
 
     rules: dict[int, Any] = {}
     parts = _member_parts(state, members)
+    links = _link_tables(state)
     for t in tables:
         terms: list[Any] = []
         lifted = False
@@ -354,8 +409,7 @@ def _rls(
             member, reads = parts[m["id"]]
             if t["id"] not in reads:
                 continue
-            ctx = member.rls
-            expr = ctx.rules.get(t["id"]) or ctx.domain_rules.get(t.get("domain_id") or "")
+            expr = _member_rule(member.rls, t, links)
             if expr is None:
                 lifted = True
                 break

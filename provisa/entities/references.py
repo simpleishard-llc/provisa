@@ -14,6 +14,10 @@ A reader sees a domain's links only by reading that domain's link table, and a l
 column the reader cannot see is not the reader's. References in domains the reader cannot read are
 shown as a count with no names or values, unless the entity's disclosure setting hides even the
 count. Excluded links never reach this point: the build does not write them.
+
+The links of a domain the reader reads are read from its link table through the governed
+pipeline as the reader (:func:`link_read_sql`): the rules and masks derived from the table's inputs
+(``entities.governance``) apply to them as to any query of the reader's.
 """
 
 # Requirements: REQ-2281
@@ -22,6 +26,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+
+from sqlglot import exp
 
 
 @dataclass(frozen=True)
@@ -66,3 +72,28 @@ def references(
         by_table = grouped.setdefault(link.domain_id, {})
         by_table.setdefault(link.table_name, {}).setdefault(link.column_name, []).append(link)
     return References(grouped=grouped, hidden_count=hidden if disclosure == "count" else None)
+
+
+#: The link table columns a reference is read from, in :class:`Link` order after its domain.
+_READ = ("source_table", "source_column", "raw_value", "hub_key", "score")
+
+
+def link_read_sql(entity_name: str, domain_id: str) -> str:
+    """The governed statement reading entity ``entity_name``'s links in ``domain_id``'s link
+    table, one :data:`_READ` row per link, as a reader's query names that table."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.entities.served import LINK_TABLE
+
+    return (
+        exp.select(*(exp.column(c) for c in _READ))
+        .from_(exp.table_(LINK_TABLE, db=domain_to_sql_name(domain_id)))
+        .where(exp.EQ(this=exp.column("entity"), expression=exp.Literal.string(entity_name)))
+        .order_by(exp.column("source_table"), exp.column("raw_value"))
+        .sql(dialect="postgres")
+    )
+
+
+def link_of(domain_id: str, row: Iterable) -> Link:
+    """The link one :func:`link_read_sql` row of ``domain_id``'s link table holds."""
+    table, column, raw, key, score = row
+    return Link(domain_id, table, column, raw, key, float(score))

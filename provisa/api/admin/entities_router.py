@@ -224,18 +224,14 @@ async def get_entity(request: Request, name: str) -> dict:
 
 def _input_judge(request: Request):
     """Whether the caller is shown the links drawn from a column: the column is served to one of
-    its acting roles, and none of them reads the column masked or its table under a row rule.
-
-    A link carries its input's value, so a mask or a row rule on the input would be undone by
-    showing it; until the link tables carry their inputs' rules (REQ-2281 GOVERNANCE), such a
-    link is withheld from the caller, never shown unmasked or outside the rule."""
+    its acting roles. Masks and row rules on the input apply to its links in the governed read of
+    their link table (:func:`_entity_tables.governed_links`), never here."""
     from provisa.api.app import state
     from provisa.security.rights import acting_claims, column_served
 
     identity = getattr(request.state, "identity", None)
     role_ids = [c.split(":", 1)[0] for c in acting_claims(identity)] if identity else []
     roles = [state.roles[r] for r in role_ids if r in state.roles]
-    contexts = [state.rls_contexts[r] for r in role_ids if r in state.rls_contexts]
     by_place = {(t["domain_id"], t["table_name"]): t for t in state.tables}
 
     def sees(domain_id: str, table_name: str, column_name: str) -> bool:
@@ -243,14 +239,8 @@ def _input_judge(request: Request):
         if table is None:
             return False
         column = next((c for c in table["columns"] if c["column_name"] == column_name), None)
-        if column is None or not any(
+        return column is not None and any(
             column_served(role, domain_id, column, reaches=True) for role in roles
-        ):
-            return False
-        if column.get("masks"):
-            return False
-        return not any(
-            table["id"] in ctx.rules or domain_id in ctx.domain_rules for ctx in contexts
         )
 
     return sees
@@ -273,9 +263,13 @@ async def entity_references(request: Request, name: str) -> dict:
         if entity is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
         columns = await store.declared_columns(c, name)
+    # Read as the system only to count the links in domains the caller cannot read; a readable
+    # domain's links are read as the caller, through its link table's governance.
     links = await _entity_tables.entity_links(name, sorted({col["domain_id"] for col in columns}))
+    readable = sorted({lk.domain_id for lk in links if allowed is None or lk.domain_id in allowed})
+    governed = await _entity_tables.governed_links(name, readable, request.state.role)
     seen = references(
-        links,
+        [*governed, *(lk for lk in links if lk.domain_id not in readable)],
         reads_domain=lambda d: allowed is None or d in allowed,
         sees_column=_input_judge(request),
         disclosure=entity["disclosure"],

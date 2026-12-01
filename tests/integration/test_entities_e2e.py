@@ -53,7 +53,12 @@ _MASK = "*masked*"
 def _table(domain: str, table: str) -> dict:
     email: dict = {"name": "email", "data_type": "varchar", "visible_to": _ROLES}
     if table == "customers":
-        email["masks"] = [{"to": ["masked"], "mask": {"type": "constant", "value": _MASK}}]
+        # REQ-2059: a reader no entry holds reads the column completely masked, so every other
+        # reader is given the column unmasked by the list's last entry.
+        email["masks"] = [
+            {"to": ["masked"], "mask": {"type": "constant", "value": _MASK}},
+            {"mask": None},
+        ]
     return {
         "source_id": "sales-pg",
         "domain_id": domain,

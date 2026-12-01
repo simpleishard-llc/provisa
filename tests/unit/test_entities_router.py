@@ -298,19 +298,30 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
         asked.append((name, domains))
         return _links()
 
+    async def governed(name, domains, role_id):
+        asked.append(("governed", name, domains, role_id))
+        return [lk for lk in _links() if lk.domain_id in domains]
+
     monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(_entity_tables, "governed_links", governed)
     monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
-    monkeypatch.setattr(appmod.state, "rls_contexts", {}, raising=False)
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert asked == [("party", ["billing", "crm"])]
+    # The readable domain's links are read as the caller; the other's only counted.
+    assert asked == [
+        ("party", ["billing", "crm"]),
+        ("governed", "party", ["crm"], "entity_steward"),
+    ]
     assert out["references"] == {
         "crm": {"customers": {"email": [{"raw_value": "Bob@X.com", "hub_key": "k1", "score": 1.0}]}}
     }
     assert out["hidden_count"] == 1
 
 
-async def test_a_masked_input_column_withholds_its_links(plane, monkeypatch):
+async def test_a_masked_input_columns_links_are_shown_as_the_caller_reads_them(plane, monkeypatch):
+    # REQ-2281 GOVERNANCE: the mask applies to the links (in the governed read of the link
+    # table), so they are shown masked, not withheld and never in clear.
     from provisa.api import _entity_tables
+    from provisa.entities.references import Link
 
     term_id, ids = plane
     await _create(term_id)
@@ -318,18 +329,23 @@ async def test_a_masked_input_column_withholds_its_links(plane, monkeypatch):
     async def links(name, domains):
         return _links()
 
+    async def governed(name, domains, role_id):
+        return [Link("crm", "customers", "email", "****", "k1", 1.0)]
+
     monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(_entity_tables, "governed_links", governed)
     monkeypatch.setattr(
         appmod.state, "tables", _served_tables(ids, mask_on="customers"), raising=False
     )
-    monkeypatch.setattr(appmod.state, "rls_contexts", {}, raising=False)
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert out["references"] == {}
+    assert out["references"] == {
+        "crm": {"customers": {"email": [{"raw_value": "****", "hub_key": "k1", "score": 1.0}]}}
+    }
 
 
-async def test_a_row_rule_on_an_input_table_withholds_its_links(plane, monkeypatch):
+async def test_a_link_its_row_rule_excludes_is_not_shown(plane, monkeypatch):
+    # REQ-2281 GOVERNANCE: the governed read of the link table holds the input's row rule.
     from provisa.api import _entity_tables
-    from provisa.compiler.rls import RLSContext
 
     term_id, ids = plane
     await _create(term_id)
@@ -337,13 +353,12 @@ async def test_a_row_rule_on_an_input_table_withholds_its_links(plane, monkeypat
     async def links(name, domains):
         return _links()
 
+    async def governed(name, domains, role_id):
+        return []
+
     monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(_entity_tables, "governed_links", governed)
     monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
-    monkeypatch.setattr(
-        appmod.state,
-        "rls_contexts",
-        {"entity_steward": RLSContext(rules={ids["customers"]: "id > 0"})},
-        raising=False,
-    )
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {}
+    assert out["hidden_count"] == 1

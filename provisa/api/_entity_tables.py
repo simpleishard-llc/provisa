@@ -197,3 +197,19 @@ async def entity_links(name: str, domains: list[str]) -> "list[Link]":
     from provisa.entities.runner import read_links
 
     return await read_links(entity_store(state, f"references of {name}"), name, domains)
+
+
+async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":
+    """REQ-2281 GOVERNANCE: entity ``name``'s links in the link tables of ``domains``, each read
+    through the governed pipeline as ``role_id``: the rules, masks and column visibility derived
+    from each table's inputs apply, as to any query of the role's."""
+    from provisa.entities.references import link_of, link_read_sql
+    from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
+
+    out: "list[Link]" = []
+    for domain_id in domains:
+        result = await _execute_plan(
+            await _govern_and_route(link_read_sql(name, domain_id), role_id)
+        )
+        out.extend(link_of(domain_id, row) for row in result.rows)
+    return out

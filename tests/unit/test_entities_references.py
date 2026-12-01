@@ -72,3 +72,40 @@ def test_a_column_is_judged_in_its_own_domain():
         disclosure="count",
     )
     assert set(seen.grouped) == {"crm"}
+
+
+def test_a_domains_links_are_read_from_its_link_table_by_the_readers_query():
+    from provisa.entities.references import link_read_sql
+
+    assert link_read_sql("o'brien", "crm") == (
+        "SELECT source_table, source_column, raw_value, hub_key, score FROM crm.entity_links "
+        "WHERE entity = 'o''brien' ORDER BY source_table, raw_value"
+    )
+
+
+async def test_each_readable_domains_links_are_read_through_the_governed_pipeline_as_the_reader(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from provisa.api import _entity_tables
+    from provisa.pgwire import _pipeline
+
+    governed: list[tuple[str, str]] = []
+
+    async def govern(sql, role_id):
+        governed.append((sql, role_id))
+        return sql
+
+    async def execute(plan):
+        masked = "****" if "crm.entity_links" in plan else "bob@x.com"
+        return SimpleNamespace(rows=[("customers", "email", masked, "k1", 1)])
+
+    monkeypatch.setattr(_pipeline, "_govern_and_route", govern)
+    monkeypatch.setattr(_pipeline, "_execute_plan", execute)
+    links = await _entity_tables.governed_links("party", ["billing", "crm"], "masked")
+    assert [role for _sql, role in governed] == ["masked", "masked"]
+    assert links == [
+        Link("billing", "customers", "email", "bob@x.com", "k1", 1.0),
+        Link("crm", "customers", "email", "****", "k1", 1.0),
+    ]
