@@ -1785,7 +1785,9 @@ CREATE TABLE IF NOT EXISTS model_names (
     physical_name TEXT NOT NULL,
     label         TEXT NOT NULL,
     domain_id     TEXT NOT NULL DEFAULT '',
-    table_id      INTEGER,
+    -- 64-bit: a served entity table's id (hub, link or edge; entities.served) is at or below
+    -- -(2^40).
+    table_id      BIGINT,
     is_alias      BOOLEAN NOT NULL DEFAULT FALSE,
     warnings      JSONB NOT NULL DEFAULT '[]',
     -- REQ-194 (A COLUMN'S PRIME GROUNDED TERM): a column's owning Property term and its ontology

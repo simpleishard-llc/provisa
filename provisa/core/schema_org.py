@@ -1518,7 +1518,8 @@ model_names = Table(
     Column("physical_name", Text, nullable=False),
     Column("label", Text, nullable=False),
     Column("domain_id", Text, nullable=False, server_default=""),
-    Column("table_id", Integer),
+    # 64-bit: a served entity table's id (entities.served) is at or below -(2^40).
+    Column("table_id", BigInteger),
     Column("is_alias", Boolean, nullable=False, server_default=false()),
     Column("warnings", JSON, nullable=False, server_default="[]"),
     # REQ-194 (A COLUMN'S PRIME GROUNDED TERM): a column's owning Property term and its ontology

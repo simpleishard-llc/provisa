@@ -131,3 +131,17 @@ def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
     )
     links = [t for t in tables if t["table_name"] == LINK_TABLE]
     assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
+
+
+def test_stored_names_table_holds_every_served_table_id():
+    """A served hub's, link table's and edge table's id is below -(2^40); the stored names table
+    (model_names) keeps each table row's id, so its column is 64-bit, as a 32-bit one refused the
+    build's write of a built link table and ended the build's after-answer pass."""
+    from sqlalchemy import BigInteger
+
+    from provisa.core.schema_org import model_names
+    from provisa.entities.served import edge_table_id, hub_table_id, link_table_id
+
+    assert isinstance(model_names.c.table_id.type, BigInteger)
+    ids = [hub_table_id(1), link_table_id("catalog"), edge_table_id("catalog")]
+    assert all(-(2**63) <= i < -(2**31) for i in ids), ids
