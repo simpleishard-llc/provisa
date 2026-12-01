@@ -159,6 +159,9 @@ jobs:
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
     needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
     runs-on: ubuntu-latest
+    # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
+    # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
+    environment: pypi
     permissions:
       id-token: write
     steps:
@@ -184,6 +187,9 @@ jobs:
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
     needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi]
     runs-on: ubuntu-latest
+    # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
+    # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
+    environment: pypi
     permissions:
       id-token: write
     steps:

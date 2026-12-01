@@ -509,6 +509,9 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
     gate = orchestrator["publish"]["with"]["publish"]
     for job in _PYPI:
         assert orchestrator[job]["if"] == gate, job
+        # One pending trusted publisher per repo+workflow+environment: env `pypi` satisfies
+        # provisa-sdk's (any env) and provisa-pyspark's (env pypi).
+        assert orchestrator[job]["environment"] == "pypi", job
 
 
 def test_every_python_package_of_the_release_is_uploaded_to_pypi():
