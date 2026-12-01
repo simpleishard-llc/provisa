@@ -11,16 +11,18 @@
 """E2E (REQ-2282): a booted server serves a library document's sections as tables of each domain
 the document relates to.
 
-A document with two sections is added related to la; relating it to lb as well builds la's and
-lb's documents and sections tables. Its sections are read over SQL and GraphQL in each; a reader
-of la alone reads them only through la's tables; a row rule on la's sections table narrows what
-that reader reads there; and taking lb out of the document's domains takes the document out of
-lb's tables at their next refresh.
+A document with two sections is added related to la; relating it to lb as well creates la's and
+lb's documents and sections tables, and each gets its one full build with no build asked for. Its
+sections are read over SQL and GraphQL in each; a reader of la alone reads them only through la's
+tables; a row rule on la's sections table narrows what that reader reads there; and taking lb out
+of the document's domains takes the document out of lb's tables, which stay, empty.
 """
 
 # Requirements: REQ-2282
 
 from __future__ import annotations
+
+import asyncio
 
 import httpx
 import pytest
@@ -85,10 +87,33 @@ async def _admin(srv, mutation: str) -> None:
     assert result["success"], result["message"]
 
 
-async def _build(srv, domains: tuple[str, ...]) -> None:
+#: How long a created table's first build may take to publish (it runs on the build's pass).
+_FIRST_BUILD_SECONDS = 180
+
+
+async def _first_built(srv, domains: tuple[str, ...], document: int) -> None:
+    """Wait until each of ``domains``' documents and sections tables answers with ``document``:
+    their first build runs by itself when they are created (``domain_tables.first_builds``)."""
+    deadline = asyncio.get_running_loop().time() + _FIRST_BUILD_SECONDS
     for domain in domains:
-        for kind in (dt.DOCUMENTS, dt.SECTIONS):
-            await _admin(srv, f'refreshMv(mvId: "view-{dt.table_name(kind, domain)}")')
+        for sql, key in (
+            (f"SELECT id FROM {_sql_name(dt.DOCUMENTS, domain)}", "id"),
+            (f"SELECT document_id FROM {_sql_name(dt.SECTIONS, domain)}", "document_id"),
+        ):
+            last = ""
+            while True:
+                async with httpx.AsyncClient(base_url=srv.base_url, timeout=120.0) as c:
+                    resp = await c.post(
+                        "/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ADMIN}
+                    )
+                last = resp.text
+                if resp.status_code == 200 and document in {r[key] for r in _rows(resp.json())}:
+                    break
+                assert asyncio.get_running_loop().time() < deadline, (
+                    f"{domain}: {sql} never answered with document {document}: {last}\n"
+                    f"{srv.dump_stderr_debug()[-6000:]}"
+                )
+                await asyncio.sleep(2)
 
 
 async def _domains(srv, document: int, domains: list[str]) -> None:
@@ -114,7 +139,7 @@ async def server(tmp_path_factory):
         document = await _add_document(srv)
         # Relating it to lb registers la's and lb's tables; their first builds hold it.
         await _domains(srv, document, ["la", "lb"])
-        await _build(srv, ("la", "lb"))
+        await _first_built(srv, ("la", "lb"), document)
         yield srv, document
     finally:
         srv.stop_process()
@@ -126,12 +151,15 @@ def _sql_name(kind: str, domain: str) -> str:
     return f"{domain}.{library_table_alias(kind, domain)}"
 
 
-async def _sql(srv, sql: str, role: str = _ADMIN) -> list[dict]:
-    body = await _send(srv, "POST", "/data/sql", {"sql": sql}, role)
+def _rows(body: dict) -> list[dict]:
     rows = body.get("data") or body.get("rows") or []
     if isinstance(rows, dict):
         rows = next(iter(rows.values()))
     return rows
+
+
+async def _sql(srv, sql: str, role: str = _ADMIN) -> list[dict]:
+    return _rows(await _send(srv, "POST", "/data/sql", {"sql": sql}, role))
 
 
 def _sections(domain: str) -> str:
@@ -216,12 +244,12 @@ async def test_a_row_rule_on_a_domains_sections_table_applies(server):
 async def test_taking_a_domain_out_takes_the_document_out_of_its_tables(server):
     srv, document = server
     await _domains(srv, document, ["la", "lc"])
-    await _build(srv, ("lc",))
+    await _first_built(srv, ("lc",), document)
     rows = await _sql(srv, _sections("lc"))
     assert {r["document_id"] for r in rows} == {document}, rows
-    # lb has no document left, so it owns no library table any more.
-    async with httpx.AsyncClient(base_url=srv.base_url, timeout=120.0) as c:
-        resp = await c.post(
-            "/data/sql", json={"sql": _sections("lb")}, headers={"X-Provisa-Role": _ADMIN}
-        )
-    assert resp.status_code != 200, resp.text
+    # lb has no document left: its tables stay registered, empty, for its stewards' rules.
+    assert await _sql(srv, _sections("lb")) == []
+    assert await _sql(srv, f"SELECT id FROM {_sql_name(dt.DOCUMENTS, 'lb')}") == []
+    # la keeps the document, and its row rule still narrows its reader.
+    rows = await _sql(srv, _sections("la"), "a_reader")
+    assert [r["heading"] for r in rows] == ["Payments"], rows

@@ -19,14 +19,15 @@ domains:
     description: Library domain b
   - id: lc
     description: Library domain c
+# No source and no table: the domains' only tables are the library's own (REQ-2282).
+sources: []
+tables: []
 roles:
   - id: a_reader
     description: Reads domain la.
     capabilities: [catalog_read]
     domain_access: [la]
-    parents: [viewer]
   - id: b_reader
     description: Reads domain lb.
     capabilities: [catalog_read]
     domain_access: [lb]
-    parents: [viewer]
