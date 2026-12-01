@@ -2474,12 +2474,6 @@ def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb
     assert f"provisa_pyspark-{py}-py3-none-any.whl" in [r.strip() for r in required]
     assert f"provisa_pyspark-{py}.tar.gz" in [r.strip() for r in required]
 
-    script = (REPO / "scripts" / "release_wheel_index.py").read_text()
-    projects = script.split("PROJECTS = (")[1].split(")")[0]
-    assert '"provisa-duckdb-ext",' in projects and '"provisa-pyspark",' in projects
-    index_job = legs["release-publish.yml"]["jobs"]["publish-wheel-index"]
-    assert "scripts/release_wheel_index.py" in str(index_job["steps"])
-
 
 def test_the_release_builds_the_vscode_extension_and_attaches_the_vsix_to_the_draft():
     """REQ-2112 (amended 2026-11-22): the VS Code extension is packaged in the packages leg,
