@@ -32445,7 +32445,7 @@
   description: The native tier builds a Python VENV at first launch from PyPI (pinned to release). The
     DMG/EXE bundles a bare python-build-standalone interpreter + a wheelhouse. First-launch creates ~/.provisa/venv
     and installs provisa[embedded] online from PyPI, or offline via pip --no-index --find-links from the
-    bundled wheelhouse. The native tier runs with no Docker or container dependencies. (Amended 2026-11-22 by the maintainer. Every installer takes Provisa from its own bundled wheels or prebuilt runtime, online or offline; none installs the provisa package from a public registry. Only third-party packages, such as an optional data-quality checker, may come from a package index. This supersedes the online install of provisa[embedded] from PyPI.)
+    bundled wheelhouse. The native tier runs with no Docker or container dependencies. (Amended 2026-11-22 by the maintainer. Every installer takes Provisa from its own bundled wheels or prebuilt runtime, online or offline; none installs the provisa package from a public registry. Only third-party packages, such as an optional data-quality checker, may come from a package index. This supersedes the online install of provisa[embedded] from PyPI.) (Amended 2026-12-01, maintainer, supersedes the index named in the 2026-11-22 amendment) The first-launch VENV installs from PyPI only, plus the PyTorch CPU index on Linux.
   use_case: Ensures the entire native-tier stack is self-contained and runs on any OS (macOS, Windows,
     Linux) without requiring external Python environments or container runtimes.
   target: 2026-Q3
