@@ -876,6 +876,16 @@ class AppState:
         self._active_runtime().stored_view_reads = value
 
     @property
+    def owned_view_reads(self) -> set[str]:
+        """REQ-2282: the stored views a domain owns (its library documents and sections), read as
+        tables of the domain: no rule of what they are built from is carried to a reader."""
+        return self._active_runtime().owned_view_reads
+
+    @owned_view_reads.setter
+    def owned_view_reads(self, value: set[str]) -> None:
+        self._active_runtime().owned_view_reads = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -3360,6 +3370,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.mv_registry = prod_rt.mv_registry
     _rt.bitemporal_view_reads = prod_rt.bitemporal_view_reads
     _rt.stored_view_reads = prod_rt.stored_view_reads
+    _rt.owned_view_reads = prod_rt.owned_view_reads  # REQ-2282
     _rt.class_tables = prod_rt.class_tables
     _rt.refused_classes = prod_rt.refused_classes
     _rt.class_bodies = prod_rt.class_bodies
@@ -3669,6 +3680,13 @@ async def _rebuild_schemas_impl(
     _build.phase(rebuild_trace.TABLES)
     async with state.model_db.acquire() as conn:
         _pg = cast("Connection", conn)
+        # REQ-2282: each domain a kept library document relates to owns its documents and
+        # sections tables -- registered here, so a domain created or reached by a whole-org
+        # document is served as the library now stands. A domain whose last document left keeps
+        # its tables, empty, with its stewards' rules.
+        from provisa.reference_library.domain_tables import sync as _sync_library_tables
+
+        await _sync_library_tables(_pg)
         tables = await _fetch_tables(_pg)
         # REQ-1942: a table generated into a synthetic store is read as an ordinary table.
         from provisa.synthetic.datasets import as_generated, synthetic_sources
@@ -4461,6 +4479,11 @@ def _after_answer_steps(
         from provisa.mv.transform_view_rules import rebuild_for_rules
 
         await rebuild_for_rules(state)
+        # REQ-2282: a domain's library documents or sections table just created gets its one
+        # full build; a built one is refreshed a document at a time, never rebuilt whole.
+        from provisa.reference_library.domain_tables import first_builds
+
+        await first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 

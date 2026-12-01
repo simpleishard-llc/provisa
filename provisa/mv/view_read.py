@@ -263,6 +263,15 @@ def _stored_reads(state: Any) -> set[str]:
     return getattr(state, "stored_view_reads", None) or set()
 
 
+def _owned_reads(state: Any) -> set[str]:
+    """REQ-2282: the stored views a domain owns -- its library documents and sections
+    (``reference_library.domain_tables``) -- among the stored views: each read from its stored
+    table as a table of the domain, under its own rules alone. Its definition reads the library's
+    system tables, which it is built from as the system; nothing of them is a reader's to judge,
+    and no rule on them is carried to its rows."""
+    return getattr(state, "owned_view_reads", None) or set()
+
+
 def lands_stored_read(
     semantic_sql: str, transforms: Collection[str], code_commands: Collection[str]
 ) -> bool:
@@ -394,7 +403,14 @@ def semantic_statement(
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _class_bodies(sql, _definitions(view_sql_map, state), state, gov)
-    home_copies = {view for view in views_read(sql, definitions, names) if _home_copy(view, state)}
+    # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
+    # both statements, its inputs not read here.
+    owned = _owned_reads(state)
+    home_copies = {
+        view
+        for view in views_read(sql, definitions, names)
+        if _home_copy(view, state) or view in owned
+    }
     bodies: dict[str, str] = {}
     for view, view_sql in _views_read_here(sql, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
@@ -443,7 +459,13 @@ def statement_as_read(
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
-    home_copies = {view for view in views_read(sql, definitions, names) if _home_copy(view, state)}
+    # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a reader.
+    owned = _owned_reads(state)
+    home_copies = {
+        view
+        for view in views_read(sql, definitions, names)
+        if _home_copy(view, state) or view in owned
+    }
     return expand_view_refs(
         sql,
         {view: body for view, body in definitions.items() if view not in home_copies},
@@ -585,7 +607,8 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
 def _stored_views(state: Any) -> dict[str, str]:
     """The stored views -- applying a column transform (REQ-2131) or calling a code command
     (REQ-2249) -- each with its definition."""
-    stored = _stored_reads(state)
+    # REQ-2282: an owned view's rows are read as they are stored, under its own rules alone.
+    stored = _stored_reads(state) - _owned_reads(state)
     if not stored:
         return {}
     definitions = _definitions(state.view_sql_map, state)

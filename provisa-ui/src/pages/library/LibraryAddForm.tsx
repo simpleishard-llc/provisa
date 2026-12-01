@@ -28,7 +28,7 @@ export function LibraryAddForm({
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const options = useReaderOptions();
+  const { options, error: optionsError } = useReaderOptions();
   const [mode, setMode] = useState<"file" | "url">("file");
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
@@ -120,6 +120,7 @@ export function LibraryAddForm({
           label={t("referenceLibrary.fieldReaders")}
           data-testid="reflib-add-domains"
           data={options}
+          error={optionsError || undefined}
           value={readers}
           onChange={(v) => setReaders(scopeChange(readers, v))}
           searchable

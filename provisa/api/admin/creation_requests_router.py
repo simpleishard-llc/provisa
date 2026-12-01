@@ -84,6 +84,12 @@ _REJECTION_REASONS: dict[str, list[str]] = {
         "governance_violation",
         "insufficient_detail",
     ],
+    # REQ-2282: a library document's new domain set, decided by the org admins.
+    "document_domains": [
+        "out_of_scope",
+        "governance_violation",
+        "insufficient_detail",
+    ],
 }
 
 
