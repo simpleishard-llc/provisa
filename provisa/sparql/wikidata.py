@@ -27,8 +27,13 @@ a filter. Wikidata tables are replicated on a schedule by default rather than re
 
 from __future__ import annotations
 
+import asyncio
+import math
 import re
+import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING
 
 import httpx
@@ -100,6 +105,26 @@ class InvalidWikidataSource(ValueError):
         super().__init__(message)
         self.code = code
         self.params = params
+
+
+class WikidataRateLimited(InvalidWikidataSource):
+    """The query service answered 429 Too Many Requests, and its Retry-After could not be
+    waited out within the request's timeout (``seconds``: how long it asked to wait), or it
+    named no wait at all (``seconds`` None)."""
+
+    def __init__(self, seconds: int | None) -> None:
+        if seconds is None:
+            super().__init__(
+                "wikidata.rate_limited_unstated",
+                "Wikidata is rate-limiting requests and named no time to wait: retry later",
+            )
+        else:
+            super().__init__(
+                "wikidata.rate_limited",
+                f"Wikidata is rate-limiting requests: retry in {seconds} seconds",
+                seconds=seconds,
+            )
+        self.seconds = seconds
 
 
 # ── The preset ───────────────────────────────────────────────────────────────
@@ -378,16 +403,59 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(event_hooks=sandbox_egress.http_event_hooks())
 
 
+def _now() -> float:
+    return time.monotonic()
+
+
+async def _wait(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+def _retry_after(resp: httpx.Response) -> int | None:
+    """The seconds a 429's Retry-After asks to wait (delay-seconds or an HTTP date), rounded
+    up; None when it names none."""
+    value = resp.headers.get("Retry-After")
+    if value is None:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        # RFC 9110 10.2.3: neither delay-seconds nor an HTTP date, so it names no wait; the
+        # refusal says so rather than guessing one.
+        return None
+    return max(0, math.ceil((when - datetime.now(timezone.utc)).total_seconds()))
+
+
+async def _send(method: str, url: str, **kwargs) -> httpx.Response:
+    """One request to Wikidata under the operator's SPARQL query timeout. A 429 Too Many
+    Requests is waited out for its Retry-After and the request sent again, for as long as the
+    wait and the request fit within that timeout; past it, the request is refused as rate
+    limiting, saying when to retry (``WikidataRateLimited``)."""
+    timeout = query_timeout()
+    deadline = _now() + timeout
+    async with _client() as client:
+        while True:
+            resp = await client.request(method, url, timeout=timeout, **kwargs)
+            if resp.status_code != 429:
+                resp.raise_for_status()
+                return resp
+            seconds = _retry_after(resp)
+            if seconds is None or _now() + seconds >= deadline:
+                raise WikidataRateLimited(seconds)
+            await _wait(seconds)
+            # A retry has what is left of the timeout.
+            timeout = deadline - _now()
+
+
 async def select(query: str) -> list[dict]:
     """The bindings the query service answers ``query`` with."""
     from provisa.sparql.source import sparql_headers
 
     headers = {**sparql_headers(), "Content-Type": "application/x-www-form-urlencoded"}
-    async with _client() as client:
-        resp = await client.post(
-            ENDPOINT, data={"query": query}, headers=headers, timeout=query_timeout()
-        )
-        resp.raise_for_status()
+    resp = await _send("POST", ENDPOINT, data={"query": query}, headers=headers)
     return resp.json()["results"]["bindings"]
 
 
@@ -433,9 +501,7 @@ async def search_entities(text: str, *, language: str, classes: bool) -> list[di
         "limit": str(SEARCH_LIMIT),
     }
     headers = {"User-Agent": sparql_headers()["User-Agent"]}
-    async with _client() as client:
-        resp = await client.get(SEARCH_API, params=params, headers=headers, timeout=query_timeout())
-        resp.raise_for_status()
+    resp = await _send("GET", SEARCH_API, params=params, headers=headers)
     hits = [
         # An item may have no label or description in the language asked: None, shown by its id.
         {"id": hit["id"], "label": hit.get("label"), "description": hit.get("description")}
@@ -555,6 +621,8 @@ async def count_instances(class_id: str, row_filter: RowFilter | None = None) ->
 
 
 async def _neighbours(class_id: str, language: str) -> tuple[list[dict], list[dict]]:
+    """The class's broader and narrower classes (subclass of, one hop each way) that have
+    instances."""
     query = (
         "SELECT ?cls ?label ?direction WHERE {\n"
         f'  {{ wd:{class_id} wdt:P279 ?cls . BIND("broader" AS ?direction) }}\n'
@@ -564,11 +632,15 @@ async def _neighbours(class_id: str, language: str) -> tuple[list[dict], list[di
         f"  {_label('cls', 'label', language)}\n"
         "}"
     )
-    broader: list[dict] = []
-    narrower: list[dict] = []
-    for row in await select(query):
-        entry = {"id": _entity_id(row["cls"]), "label": _text(row, "label")}
-        (broader if row["direction"]["value"] == "broader" else narrower).append(entry)
+    rows = [
+        (row["direction"]["value"], {"id": _entity_id(row["cls"]), "label": _text(row, "label")})
+        for row in await select(query)
+    ]
+    # A class with no instances is never offered (its table would have no rows): every
+    # neighbour is checked in one query, as the class search is.
+    having = await _having_instances(sorted({entry["id"] for _, entry in rows}))
+    broader = [e for d, e in rows if d == "broader" and e["id"] in having]
+    narrower = [e for d, e in rows if d == "narrower" and e["id"] in having]
     return broader, narrower
 
 

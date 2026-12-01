@@ -977,7 +977,9 @@
       "bad_column_type": "Column types not offered for a Wikidata property: {{types}}",
       "filter_required": "This class has {{count}} instances, more than {{limit}}: choose a filter",
       "filter_too_wide": "The filter leaves more than {{limit}} instances",
-      "unreachable": "Wikidata could not be reached: {{reason}}"
+      "unreachable": "Wikidata could not be reached: {{reason}}",
+      "rate_limited": "Wikidata is rate-limiting requests: retry in {{seconds}} seconds",
+      "rate_limited_unstated": "Wikidata is rate-limiting requests and named no time to wait: retry later"
     },
     "access_review": {
       "not_found": "No such access review",

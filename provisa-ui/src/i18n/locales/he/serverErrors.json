@@ -977,7 +977,9 @@
       "bad_column_type": "סוגי עמודות שאינם מוצעים למאפיין של ויקינתונים: {{types}}",
       "filter_required": "למחלקה זו יש {{count}} מופעים, יותר מ-{{limit}}: בחרו מסנן",
       "filter_too_wide": "המסנן משאיר יותר מ-{{limit}} מופעים",
-      "unreachable": "לא ניתן להגיע לוויקינתונים: {{reason}}"
+      "unreachable": "לא ניתן להגיע לוויקינתונים: {{reason}}",
+      "rate_limited": "Wikidata מגביל את קצב הבקשות: נסו שוב בעוד {{seconds}} שניות",
+      "rate_limited_unstated": "Wikidata מגביל את קצב הבקשות ולא ציין זמן המתנה: נסו שוב מאוחר יותר"
     },
     "access_review": {
       "not_found": "אין סקירת גישה כזו",

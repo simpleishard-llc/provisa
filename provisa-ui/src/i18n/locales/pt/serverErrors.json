@@ -977,7 +977,9 @@
       "bad_column_type": "Tipos de coluna não oferecidos para uma propriedade do Wikidata: {{types}}",
       "filter_required": "Esta classe tem {{count}} instâncias, mais de {{limit}}: escolha um filtro",
       "filter_too_wide": "O filtro deixa mais de {{limit}} instâncias",
-      "unreachable": "Não foi possível acessar o Wikidata: {{reason}}"
+      "unreachable": "Não foi possível acessar o Wikidata: {{reason}}",
+      "rate_limited": "O Wikidata está limitando a taxa de solicitações: tente novamente em {{seconds}} segundos",
+      "rate_limited_unstated": "O Wikidata está limitando a taxa de solicitações e não indicou quanto esperar: tente novamente mais tarde"
     },
     "access_review": {
       "not_found": "Essa revisão de acessos não existe",
