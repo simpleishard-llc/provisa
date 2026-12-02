@@ -343,3 +343,12 @@ async def test_a_reload_that_finds_no_runtime_while_still_held_is_an_error(monke
     monkeypatch.setattr(model_reload, "_held", lambda _rt: True)
     with pytest.raises(RuntimeNotBuilt):
         await model_reload.reload_model(SimpleNamespace(org_id="default", env="recopied"))  # type: ignore[arg-type]
+
+
+async def test_register_org_triggers_schedules_the_orgs_text_scan_cycle(orgs):
+    """REQ-2282: the rotating text scanner runs on each org's scheduler beside its other jobs."""
+    scheduler = background_scheduler()
+    await jobs.register_org_triggers(scheduler, "a", None)
+    await jobs.register_org_triggers(scheduler, "b", None)
+    assert scheduler.get_job("entities:text_scan:org_a").args == ("a",)
+    assert scheduler.get_job("entities:text_scan:org_b").args == ("b",)
