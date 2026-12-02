@@ -45,6 +45,14 @@ _REGISTRY: dict[str, str] = {
     "provisa.regress": "provisa.api.stats_commands:regress",
     "provisa.compare": "provisa.api.stats_commands:compare",
     "provisa.forecast": "provisa.api.stats_commands:forecast",
+    "provisa.search_catalog": "provisa.api.search_commands:search_catalog_command",
+    "provisa.search_terms": "provisa.api.search_commands:search_terms_command",
+    "provisa.search_reference_library": (
+        "provisa.api.search_commands:search_reference_library_command"
+    ),
+    "provisa.generate_explore_queries": (
+        "provisa.api.search_commands:generate_explore_queries_command"
+    ),
 }
 
 # The files the shipped commands are declared in, beside this module.

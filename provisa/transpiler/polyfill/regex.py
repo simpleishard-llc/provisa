@@ -34,7 +34,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler import are_re2, pg_forms_system
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
-from provisa.transpiler.polyfill.matching import graft
+from provisa.transpiler.polyfill.matching import graft, graft_once, once
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail, ch_only
 
@@ -696,7 +696,13 @@ def flagged(node: exp.Expr, dialect: str) -> exp.Expr | None:
     pattern = said_text(node.expression)
     replacement = said_text(node.args["replacement"])
     if dialect == "clickhouse":
-        return _ch_replace(value, pattern, replacement, said)
+        # The text and the replacement each evaluated once: the forms read them many times.
+        return once(
+            dialect,
+            {"v": value, "r": replacement},
+            lambda held: _ch_replace(held["v"], pattern, held["r"], said),
+            {"p": pattern},
+        )
     every, no_case = _flags(said, dialect)
     if no_case:
         pattern = _no_case(pattern)
@@ -742,13 +748,15 @@ def _duckdb_every(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     _, no_case = _flags(said, dialect)
     pattern = said_text(node.expression)
-    return graft(
+    # Each operand evaluated once: the form reads each many times, a nested call's every level.
+    return graft_once(
         replacement(pg_forms_system.duckdb_every_match(), "duckdb", "f($v, $p, $r)"),
         {
             "v": node.this,
             "p": _no_case(pattern) if no_case else pattern,
             "r": node.args["replacement"],
         },
+        dialect,
     )
 
 

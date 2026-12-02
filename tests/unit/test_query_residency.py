@@ -189,6 +189,7 @@ def _state(sources, tables, backend, plane):
             native_store="snowflake",
             connectors={},  # no connector reads any source in place, unless a test declares one
             asks_in_place=FederationEngine.asks_in_place,  # REQ-1867, REQ-2100: as the engine asks
+            computes=FederationEngine.computes,  # REQ-2251: as the engine computes its derived type
             replica_store_backend=lambda: "snowflake",  # as FederationEngine: its native store
             materialize_store=lambda: "postgresql://localhost/materialize",
         )

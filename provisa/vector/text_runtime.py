@@ -471,7 +471,7 @@ def from_rows(rows: list[dict]) -> dict:
 
 
 async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict]:  # REQ-2282
-    """The built-in ``search_text(question, k, domains, tables)``: ``domains`` and ``tables``
+    """The built-in ``provisa.search_text(question, k, domains, tables)``: ``domains`` and ``tables``
     are comma-separated names, empty for every one; run as the calling role."""
     found = await search_as(
         state,

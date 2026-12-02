@@ -600,6 +600,11 @@ def _grafted(
     if once:
         over_columns = polyfill.graft(replacement, {p: exp.column(p) for p in params})
         return _held_once(over_columns, params, bound, node, name, dialect)
+    if polyfill.binds(dialect):
+        # An argument the form names more than once evaluated once: a nested call's form grows
+        # with its depth, not by a power of it.
+        return polyfill.graft_once(replacement, dict(zip(params, bound)), dialect)
+    # An engine with no binder (matching._BINDERS) writes an argument wherever the form names it.
     return polyfill.graft(replacement, dict(zip(params, bound)))
 
 
@@ -614,6 +619,27 @@ def _polyfilled(
     except polyfill_notation.Refused as refused:
         called = target.name.lower() if isinstance(target, exp.Anonymous) else _feature_of(target)
         raise RowRefused(called, dialect, refused.refusal) from refused
+
+
+def _argued(target: exp.Expr, rewrite: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
+    """A copy of the call ``target`` with each argument in its form, reading where the call
+    stands (a window's, a filter's), as the call does."""
+    argued = target.copy()
+    argued.parent, argued.arg_key = target.parent, target.arg_key
+    for argument in list(argued.iter_expressions()):
+        argument.replace(argument.transform(rewrite))
+    return argued
+
+
+def _argued_rewrite(
+    form: polyfill.Rewrite, target: exp.Expr, dialect: str, rewrite: Callable[[exp.Expr], exp.Expr]
+) -> exp.Expr:
+    """A rule read first that rewrites the call ``target`` (Rewrite.argued), written of its
+    arguments in their forms: the walk does not descend into what a rule writes."""
+    written = form.function(_argued(target, rewrite), dialect)
+    if written is None:
+        raise polyfill.RuleError(f"{form.name} rewrites a call it does not with its arguments read")
+    return written
 
 
 def _feature_of(target: exp.Expr) -> str:
@@ -648,12 +674,7 @@ def _polyfilled_by_rule(
         if written is None:
             # A rule's own pattern: its arguments in their forms first, as a form's holes are
             # bound, since the walk does not descend into what a rule writes.
-            argued = target.copy()
-            # The copy reads where the call stands (a window's, a filter's), as the call does.
-            argued.parent, argued.arg_key = target.parent, target.arg_key
-            for argument in list(argued.iter_expressions()):
-                argument.replace(argument.transform(rewrite))
-            written = form.function(argued, dialect)
+            written = form.function(_argued(target, rewrite), dialect)
         if written is None:
             return None
     else:
@@ -1520,7 +1541,10 @@ def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
             )
             raise RowRefused(called, dialect, refused.refusal) from refused
         if first is not None and first.rewritten is not None:
-            return _named(first.rewritten.unalias(), node)
+            written = first.rewritten
+            if isinstance(first.form, polyfill.Rewrite) and first.form.argued:
+                written = _argued_rewrite(first.form, target, dialect, rewrite)
+            return _named(written.unalias(), node)
         # A substring of a range's own text (pg_ranges' mark): ASCII, which no row reads by
         # characters, so the grid is not read of it (its arguments would be read twice).
         tried = bool(node.meta.get(polyfill_texts.RANGE_TEXT))

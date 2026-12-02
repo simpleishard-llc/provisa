@@ -132,7 +132,9 @@ def test_a_regions_demo_s_setup_history_is_carried_in_its_home_region_s_seed(tmp
         json.dumps({"tables": [], "views": ["mv_view_eod_totals", "mv_view_plain"]})
     )
 
-    carried = carry_setup_history("default", demo, {"warehouse": region_store})
+    carried = carry_setup_history(
+        "default", demo, {"warehouse": region_store}, {"warehouse": str(tmp_path / "traces")}
+    )
 
     assert carried == {"warehouse": ["mv_view_eod_totals"]}
     assert held_rows(
@@ -154,8 +156,90 @@ def test_a_region_the_setup_built_no_history_in_is_left_as_seeded(tmp_path):
     _store(seed / "store.duckdb", "views", mv_other=2)
     (seed / "record.json").write_text(json.dumps({"tables": [], "views": ["mv_other"]}))
 
-    assert carry_setup_history("default", demo, {"ledger": region_store}) == {"ledger": []}
+    assert carry_setup_history(
+        "default", demo, {"ledger": region_store}, {"ledger": str(tmp_path / "traces")}
+    ) == {"ledger": []}
     assert json.loads((seed / "record.json").read_text())["views"] == ["mv_other"]
+
+
+def _refresh(mv_id: str, start_s: int) -> dict:
+    """A refresh record (REQ-862) of ``mv_id``, as a setup server lands it."""
+    from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN, trace_row
+
+    row = trace_row(
+        trace_id=f"{start_s:032x}",
+        span_id=f"{start_s:016x}",
+        parent_span_id=None,
+        name=MV_REFRESH_LINEAGE_SPAN,
+        kind=1,
+        attributes={"mv.id": mv_id, "lineage.definition_version": "sha256:d"},
+        resource_attributes={"service.name": "provisa"},
+        scope_name="provisa",
+        start_ns=start_s * 1_000_000_000,
+        end_ns=start_s * 1_000_000_000 + 1,
+        status_code=0,
+        status_message=None,
+    )
+    return {**row, "tenant_id": "default"}
+
+
+def test_each_region_carries_the_refreshes_that_built_its_history_and_a_sandbox_lands_them(
+    tmp_path, monkeypatch
+):
+    """REQ-862, REQ-2068: each region's setup server lands the records of the refreshes that built
+    the views' history it keeps in a telemetry folder of its own; the bundle carries each region's
+    in that region's seed, those of the views it carries alone, and the process serving a sandbox
+    lands every region's as the sandbox's in its own folder."""
+    from provisa.api import demo_replicas
+    from provisa.api.demo_region_seed import carry_setup_history, seed_dir, views_schema
+    from provisa.observability import native_traces
+
+    demo = tmp_path / "banking"
+    urls, traces = {}, {}
+    for region, view, start in (
+        ("ledger", "mv_view_l", 1_790_000_000),
+        ("warehouse", "mv_view_w", 1_790_000_100),
+    ):
+        seed = seed_dir(demo, region)
+        seed.mkdir(parents=True)
+        _store(seed / "store.duckdb", "views", **{view: 1})
+        (seed / "record.json").write_text(json.dumps({"tables": [], "views": [view]}))
+        store = tmp_path / f"{region}.duckdb"
+        _append_log(store, views_schema("default", region), view, 3)
+        urls[region] = f"duckdb:///{store}"
+        traces[region] = str(tmp_path / f"setup-telemetry-{region}" / "traces")
+        native_traces.write_batch(
+            traces[region],
+            [
+                _refresh(demo_replicas.view_mv_id(view), start),
+                _refresh("view-view_not_carried", start + 1),
+            ],
+        )
+
+    carry_setup_history("default", demo, urls, traces)
+    assert json.loads((seed_dir(demo, "ledger") / "record.json").read_text())["refreshes"] == 1
+
+    # The sandbox's own process, with a telemetry folder of its own (sandbox_supervisor).
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: True)
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbx0a1b"))
+    assert demo_replicas.land_refreshes(demo, "sbx0a1b") == 2
+    landed = native_traces.refresh_records(
+        native_traces.traces_dir(), ["view-view_l", "view-view_w", "view-view_not_carried"]
+    )
+    assert [(r["trace_id"], r["tenant_id"]) for r in landed] == [
+        (f"{1_790_000_000:032x}", "sbx0a1b"),
+        (f"{1_790_000_100:032x}", "sbx0a1b"),
+    ]
+
+
+def test_a_regions_bundle_carrying_no_refresh_records_lands_none(tmp_path, monkeypatch):
+    from provisa.api import demo_replicas
+    from provisa.api.demo_region_seed import seed_dir
+
+    seed_dir(tmp_path / "banking", "ledger").mkdir(parents=True)
+    monkeypatch.setattr(demo_region_seed, "regional", lambda: True)
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry"))
+    assert demo_replicas.land_refreshes(tmp_path / "banking", "sbx0a1b") == 0
 
 
 async def test_a_sandbox_on_the_regions_tier_runs_in_its_regions_store(monkeypatch):

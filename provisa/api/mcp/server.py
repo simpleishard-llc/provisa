@@ -37,6 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
+from provisa.api import search_commands
 from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
@@ -49,6 +50,7 @@ from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.api.engine_error_names import client_text
 from provisa.security.rights import capabilities_for_claims
+from provisa.vector.text_runtime import from_rows
 
 log = logging.getLogger(__name__)
 
@@ -802,7 +804,10 @@ def build_mcp_server(state: Any):
         """Semantic search of the catalog for the k tables best matching a natural-language
         query, each with its columns, foreign keys and schema. Use when you don't know which
         table holds the data; for business vocabulary use search_terms."""
-        return await tools.search_catalog(state, _role(role), query, k=k)
+        # REQ-1008: the system command provisa.search_catalog, called as the caller.
+        return search_commands.catalog_from_rows(
+            await tool_commands.call(state, _role(role), "search_catalog", {"query": query, "k": k})
+        )
 
     @_tool
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
@@ -812,7 +817,11 @@ def build_mcp_server(state: Any):
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
-        return await tools.search_terms(state, _role(role), query, limit=limit)
+        return search_commands.terms_from_rows(
+            await tool_commands.call(
+                state, _role(role), "search_terms", {"query": query, "limit": limit}
+            )
+        )
 
     @_tool
     async def search_reference_library(
@@ -826,7 +835,9 @@ def build_mcp_server(state: Any):
         # k more: the passages just after and before each in its document, and those nearest it.
         # ``reached`` says how a passage was found, ``ordinal`` is its number in its document; a
         # term-cited passage carries the path, ``term`` and ``term_definition``.
-        return await tools.search_reference_library(state, _role(role), question, k=k)
+        return await tool_commands.call(
+            state, _role(role), "search_reference_library", {"question": question, "k": k}
+        )
 
     @_tool
     async def search_text(
@@ -840,9 +851,21 @@ def build_mcp_server(state: Any):
         sections) answers a question, by meaning and keyword. Each hit: domain, table, row_key,
         column, snippet, score, entity mentions. Use for what records say; search_catalog finds
         tables, search_reference_library cites document passages."""
-        # REQ-2282: the built-in search_text table function, as the caller; not_searched lists
+        # REQ-2282: the system command provisa.search_text, as the caller; not_searched lists
         # the columns it could not search and why.
-        return await tools.search_text(state, _role(role), question, domains, tables, k=k)
+        return from_rows(
+            await tool_commands.call(
+                state,
+                _role(role),
+                "search_text",
+                {
+                    "question": question,
+                    "k": k,
+                    "domains": ",".join(domains or []),
+                    "tables": ",".join(tables or []),
+                },
+            )
+        )
 
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
@@ -944,8 +967,16 @@ def build_mcp_server(state: Any):
         natural-language question. Use for aggregation, grouping, a business-term filter, or a
         question spanning several tables. domains: work only within these domain ids; omit for
         every domain the role reaches."""
-        # The pipeline the NL Explore page runs.
-        return await tools.generate_explore_queries(state, _role(role), question, domains)
+        # The pipeline the NL Explore page runs, as the system command
+        # provisa.generate_explore_queries.
+        return search_commands.explore_from_rows(
+            await tool_commands.call(
+                state,
+                _role(role),
+                "generate_explore_queries",
+                {"question": question, "domains": search_commands.domain_list(domains)},
+            )
+        )
 
     @_tool
     async def list_native_tables(
