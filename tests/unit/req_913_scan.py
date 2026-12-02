@@ -370,6 +370,10 @@ class _Scanner(ast.NodeVisitor):
         last = getattr(node, "end_lineno", first) or first
         stmt = self._stmt[-1] if self._stmt else None
         start = min(first, stmt.lineno) if stmt is not None else first
+        # A formatter wraps a long line in brackets and leaves its trailing comment on the
+        # closing bracket's line: those lines belong to the site too.
+        while last < len(self.lines) and self.lines[last].lstrip()[:1] in {")", "]", "}"}:
+            last += 1
         for ln in range(start, last + 1):
             c = self.comments.get(ln)
             if c and marker_step(c):
