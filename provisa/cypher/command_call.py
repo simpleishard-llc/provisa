@@ -12,8 +12,9 @@
 for Bolt and Cypher over HTTP alike (REQ-872, REQ-1156).
 
 The name is a command's Cypher command binding (REQ-2168), bare or dotted (``apoc.meta.data``).
-Neo4j's own procedures (``db.labels``, ``dbms.procedures``) and Provisa's (``provisa.metric``) are
-answered elsewhere, so a name under those namespaces is no command call. A call to any other name
+Neo4j's own procedures (``db.labels``, ``dbms.procedures``) and Provisa's ``provisa.metric`` are
+answered elsewhere, so a name under those namespaces is no command call; any other
+``provisa.<name>`` is a system command (REQ-1008). A call to any other name
 that is no command the role may use answers as an unknown command, whether it was never
 registered or is not the caller's to use.
 
@@ -50,8 +51,10 @@ _IMPLICIT_HEAD_RE = re.compile(
     r"^\s*CALL\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?=\s*$|\s+(?:YIELD|RETURN)\b)",
     re.IGNORECASE,
 )
-# Neo4j's own procedure namespaces and Provisa's, answered before a command call is read.
-_ANSWERED_ELSEWHERE = ("db.", "dbms.", "provisa.")
+# Neo4j's own procedure namespaces and Provisa's metric read, answered before a command call is
+# read. Every other provisa.<name> is a system command (REQ-1008, amended 2026-12-02).
+_ANSWERED_ELSEWHERE = ("db.", "dbms.")
+_PROVISA_METRIC = "provisa.metric"
 _ITEM_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:\s+AS\s+([A-Za-z_]\w*))?\s*$", re.IGNORECASE)
 _YIELD_RE = re.compile(r"^\s*YIELD\s+(.+?)(?=\s+RETURN\b|$)", re.IGNORECASE | re.DOTALL)
 _RETURN_RE = re.compile(r"^\s*RETURN\s+(.+)$", re.IGNORECASE | re.DOTALL)
@@ -237,7 +240,7 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
     if head is None and implicit is None:
         return None
     name = (head or implicit).group(1)  # type: ignore[union-attr]
-    if name.lower().startswith(_ANSWERED_ELSEWHERE):
+    if name.lower().startswith(_ANSWERED_ELSEWHERE) or name.lower() == _PROVISA_METRIC:
         return None
     if implicit is not None:
         rest = text[implicit.end() :]

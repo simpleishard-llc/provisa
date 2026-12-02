@@ -665,6 +665,8 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
             )
         )
     ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
     return table_concept(row.alias or row.table_name)
 
 

@@ -28,7 +28,7 @@ import sqlglot.expressions as exp
 from provisa.pgwire import function_types
 from provisa.transpiler import pg_forms_json
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
-from provisa.transpiler.polyfill.matching import graft
+from provisa.transpiler.polyfill.matching import graft_once
 from provisa.transpiler.polyfill.notation import Form, Refusal, Refused, Rewrite, replacement
 
 #: The dialects whose forms are Trino's SQL.
@@ -166,5 +166,6 @@ def by_name(
 
 
 def written(form: str, pattern: str, bindings: dict[str, exp.Expr]) -> exp.Expr:
-    """``form``, Trino's SQL with ``pattern``'s holes, each hole the subtree bound to it."""
-    return graft(replacement(form, "trino", pattern), bindings)
+    """``form``, Trino's SQL with ``pattern``'s holes, each hole the subtree bound to it, and one
+    the form names more than once evaluated once (matching.graft_once)."""
+    return graft_once(replacement(form, "trino", pattern), bindings, "trino")

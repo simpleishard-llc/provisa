@@ -32,6 +32,10 @@
     "syncRunFailed_other": "Последняя синхронизация: сбоев — {{count}}",
     "vetoesTitle": "Конфликты идентификаторов",
     "vetoesCount": "Пары строк, оставленные раздельно",
-    "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}"
+    "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}",
+    "blocksTitle": "Слишком большие блоки",
+    "blocksCount": "Блоки, которые не сравниваются",
+    "blocksBlock": "{{entity}} в {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "Строк: {{size}}, предел {{limit}}"
   }
 }

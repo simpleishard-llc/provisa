@@ -21,8 +21,11 @@ guessed."""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from typing import Any
 
+import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgwire import function_types
@@ -144,3 +147,100 @@ def graft(replacement: exp.Expr, bindings: Bindings) -> exp.Expr:
 
     # transform does not visit what it put: a bound subtree is the statement's, never the rule's.
     return replacement.copy().transform(put)
+
+
+# --- a value a form reads more than once, evaluated once ---
+
+#: Each engine's call evaluating ``__x`` once and answering ``__body`` of it, ``{name}`` the
+#: lambda parameter ``__body`` reads it by: a list of the one value, mapped and indexed. A NULL is
+#: an element like any other, so the body reads it as it reads the value written in its place.
+_BINDERS = {
+    "duckdb": "list_transform([__x], LAMBDA {name} : __body)[1]",
+    "trino": "transform(ARRAY[__x], {name} -> __body)[1]",
+    "clickhouse": "arrayMap({name} -> __body, [__x])[1]",
+}
+#: The lambda parameters a binder writes: ``_bound`` and its depth.
+_BOUND_NAME = re.compile(r"^_bound(\d+)$")
+#: What a value as cheap to write twice as once is made of: columns, constants and parameters, cast,
+#: negated or gathered in an array or a row; never a call of a function.
+_SIMPLE = (
+    exp.Column, exp.Identifier, exp.Literal, exp.Null, exp.Boolean, exp.Parameter,
+    exp.Placeholder, exp.Var, exp.Paren, exp.Cast, exp.DataType, exp.DataTypeParam, exp.Neg,
+    exp.Array, exp.Tuple, exp.Struct, exp.PropertyEQ,
+)  # fmt: skip
+#: What a lambda's body cannot hold (DuckDB: a subquery, UNNEST): a form holding it writes each
+#: operand where it names it.
+_NOT_IN_A_LAMBDA = (exp.Select, exp.Unnest, exp.Explode)
+
+
+def binds(dialect: str) -> bool:
+    """Whether ``dialect``'s forms are written in an engine that has a binder (_BINDERS)."""
+    from provisa.transpiler.polyfill.grid import written_in  # grid imports this module
+
+    return written_in(dialect) in _BINDERS
+
+
+def _simple(node: exp.Expr) -> bool:
+    return all(
+        isinstance(n, _SIMPLE) or (isinstance(n, exp.Anonymous) and n.name.lower() == "row")
+        for n in node.walk()
+    )
+
+
+def _depth(nodes: list[exp.Expr]) -> int:
+    """The deepest binder's depth among ``nodes`` (0 for none), so a binder around them names its
+    parameter apart from theirs."""
+    found = (_BOUND_NAME.match(n.name) for v in nodes for n in v.find_all(exp.Identifier))
+    return max((int(m.group(1)) for m in found if m), default=0)
+
+
+def _bind(dialect: str, name: str, value: exp.Expr, body: exp.Expr) -> exp.Expr:
+    written = sqlglot.parse_one(_BINDERS[dialect].format(name=name), read=dialect)
+    parts = {"__x": value, "__body": body}
+    return written.transform(
+        lambda n: parts[n.name] if isinstance(n, exp.Column) and n.name in parts else n
+    )
+
+
+def once(
+    dialect: str, values: Bindings, build: Callable[[Bindings], exp.Expr], beside: Bindings
+) -> exp.Expr:
+    """What ``build`` writes of ``values`` (each handed it as the value, or as the parameter it is
+    read by), each value it writes more than once evaluated once (a lambda's parameter,
+    _BINDERS): a nested call's forms then grow with its depth, not by a power of it. A simple
+    value (_SIMPLE) is written where it is read. ``beside`` holds the subtrees the form also
+    writes, whose binders a new one is named apart from."""
+    from provisa.transpiler.polyfill.grid import written_in  # grid imports this module
+
+    engine = written_in(dialect)
+    if engine not in _BINDERS:
+        raise RuleError(f"{dialect} has no form that evaluates a value once")
+    held = {k: v for k, v in values.items() if not _simple(v)}
+    first = _depth([*values.values(), *beside.values()]) + 1
+    names = {hole: f"_bound{first + i}" for i, hole in enumerate(held)}
+    body = build({k: exp.column(names[k]) if k in names else v for k, v in values.items()})
+    for hole in reversed(list(held)):
+        name, value = names[hole], held[hole]
+        reads = [c for c in body.find_all(exp.Column) if not c.table and c.name == name]
+        if len(reads) > 1:
+            body = _bind(engine, name, value.copy(), body)
+        elif reads and reads[0] is body:
+            body = value.copy()
+        elif reads:
+            reads[0].replace(value.copy())
+    return body
+
+
+def graft_once(replacement: exp.Expr, bindings: Bindings, dialect: str) -> exp.Expr:
+    """:func:`graft`, each subtree bound to a hole ``replacement`` names more than once evaluated
+    once (:func:`once`); a replacement a lambda cannot hold (_NOT_IN_A_LAMBDA) as graft writes it."""
+    if replacement.find(*_NOT_IN_A_LAMBDA) is not None:
+        return graft(replacement, bindings)
+    named = [hole_name(n) for n in replacement.walk()]
+    repeated = {h: bindings[h] for h in bindings if named.count(h) > 1}
+    return once(
+        dialect,
+        repeated,
+        lambda held: graft(replacement, {**bindings, **held}),
+        bindings,
+    )

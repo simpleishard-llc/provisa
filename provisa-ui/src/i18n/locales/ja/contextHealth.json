@@ -32,6 +32,10 @@
     "syncRunFailed_other": "前回の同期: {{count}} 件の失敗",
     "vetoesTitle": "識別子の競合",
     "vetoesCount": "分離されたままの行のペア",
-    "vetoesPair": "{{domain}} の {{entity}}: {{kind}} が異なる"
+    "vetoesPair": "{{domain}} の {{entity}}: {{kind}} が異なる",
+    "blocksTitle": "大きすぎるブロック",
+    "blocksCount": "比較されないブロック",
+    "blocksBlock": "{{domain}} の {{entity}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} 行、上限 {{limit}}"
   }
 }

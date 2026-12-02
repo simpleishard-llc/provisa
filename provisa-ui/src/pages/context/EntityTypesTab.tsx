@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   Alert,
   Badge,
@@ -24,6 +25,7 @@ import {
 } from "@mantine/core";
 import { Plus, X } from "lucide-react";
 import {
+  EDGE_TYPE_NAME,
   createEdgeType,
   fetchEdgeTypes,
   removeEdgeType,
@@ -47,7 +49,8 @@ import { SortGroupTable } from "../../components/list/SortGroupTable";
 /**
  * REQ-2281 (amended 2026-12-01): the Entities page's Relationship types tab. The closed list of
  * entity edge types (each a from and to entity, an inverse name, hierarchical and transitive),
- * kept in the Entities domain: + Type for its stewards. There is no edge declaration here: an
+ * kept in the Entities domain: + Type for its stewards. REQ-2371 (amended 2026-12-02): a name and
+ * its inverse are Cypher relationship types (PARENT_OF, CHILD_OF), one type read two ways. There is no edge declaration here: an
  * entity's edges follow from the kinds of registered relationships (REQ-2371), and each entity's
  * panel lists them.
  */
@@ -105,6 +108,7 @@ export function EntityTypesTab() {
         )}
         {form === "type" && (
           <TypeForm
+            listed={types.types}
             onCancel={() => setForm(null)}
             onCreated={async (name) => {
               setForm(null);
@@ -191,10 +195,28 @@ export function EntityTypesTab() {
   );
 }
 
+/** REQ-2371: why a name typed for a new type cannot join the list ``listed``, or undefined. */
+function edgeTypeNameProblem(
+  t: TFunction,
+  value: string,
+  listed: EdgeType[],
+  other?: string,
+): string | undefined {
+  const name = value.trim();
+  if (name === "") return undefined; // the required check names it
+  if (!EDGE_TYPE_NAME.test(name)) return t("entityGraph.nameFormat");
+  if (other !== undefined && name === other.trim()) return t("entityGraph.inverseSame");
+  const holder = listed.find((x) => x.name === name || x.inverse_name === name);
+  if (holder) return t("entityGraph.nameTaken", { name, type: holder.name });
+  return undefined;
+}
+
 function TypeForm({
+  listed,
   onCancel,
   onCreated,
 }: {
+  listed: EdgeType[];
   onCancel: () => void;
   onCreated: (name: string) => Promise<void>;
 }) {
@@ -214,6 +236,23 @@ function TypeForm({
     from: fromEntity ?? "",
     to: toEntity ?? "",
   });
+  // Shown once a name field is left or the form saved, as the required marker is.
+  const [checked, setChecked] = useState<ReadonlySet<"name" | "inverse">>(new Set());
+  const problems = {
+    name: edgeTypeNameProblem(t, name, listed),
+    inverse: edgeTypeNameProblem(t, inverse, listed, name),
+  };
+  const nameField = (key: "name" | "inverse") => {
+    const base = required.field(key);
+    return {
+      ...base,
+      error: base.error ?? (checked.has(key) ? problems[key] : undefined),
+      onBlur: () => {
+        base.onBlur();
+        setChecked((prev) => new Set([...prev, key]));
+      },
+    };
+  };
 
   useEffect(() => {
     fetchEntities()
@@ -222,7 +261,10 @@ function TypeForm({
   }, []);
 
   const save = async () => {
-    if (!required.validate() || fromEntity === null || toEntity === null) return;
+    setChecked(new Set(["name", "inverse"]));
+    const filled = required.validate();
+    if (!filled || problems.name || problems.inverse || fromEntity === null || toEntity === null)
+      return;
     setSaving(true);
     setProblem(null);
     try {
@@ -247,22 +289,22 @@ function TypeForm({
   return (
     <FormLayout data-testid="entity-graph-type-form">
       <FormIdentifiers>
-        <FormField size="medium" hint={t("entityGraph.nameHelp")}>
+        <FormField size="medium" help={t("entityGraph.nameHelp")} docs="ontology/#relationship-types-between-entities">
           <TextInput
             label={t("entityGraph.nameLabel")}
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
             data-testid="entity-graph-type-name"
-            {...required.field("name")}
+            {...nameField("name")}
           />
         </FormField>
-        <FormField size="medium" hint={t("entityGraph.inverseHelp")}>
+        <FormField size="medium" help={t("entityGraph.inverseHelp")} docs="ontology/#relationship-types-between-entities">
           <TextInput
             label={t("entityGraph.inverseLabel")}
             value={inverse}
             onChange={(e) => setInverse(e.currentTarget.value)}
             data-testid="entity-graph-type-inverse"
-            {...required.field("inverse")}
+            {...nameField("inverse")}
           />
         </FormField>
       </FormIdentifiers>

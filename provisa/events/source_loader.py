@@ -1799,27 +1799,9 @@ def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # R
     :class:`UnsupportedSourceFetch`."""
 
     async def _load(source: Any, table: Any) -> list[dict]:
-        from provisa.compiler.naming import apply_sql_name
         from provisa.grpc_remote.executor import channel_for, execute_query
-        from provisa.grpc_remote.mapper import query_table_name
 
-        reg = grpc_sources.get(source.id) or {}
-        namespace = reg.get("namespace", "")
-        names = {table.table_name, apply_sql_name(table.table_name)}
-        query = next(
-            (
-                q
-                for q in reg.get("queries") or []
-                if {query_table_name(namespace, q), apply_sql_name(query_table_name(namespace, q))}
-                & names
-            ),
-            None,
-        )
-        if query is None:
-            raise UnsupportedSourceFetch(
-                f"grpc_remote source {source.id!r} table {table.table_name!r}: no query method of "
-                "the source registers as it"
-            )
+        reg, query = _grpc_remote_query(grpc_sources, source, table)
         rows = await execute_query(
             channel_for(reg),
             query.full_method_path,
@@ -1831,6 +1813,72 @@ def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # R
         )
         registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
         return [{name: row.get(name) for name in registered} for row in rows]
+
+    return _load
+
+
+def _grpc_remote_query(grpc_sources: dict[str, Any], source: Any, table: Any) -> tuple[dict, Any]:
+    """``table``'s source registration in ``grpc_sources`` and the query method it registers as
+    (by its registered name or the SQL name the naming convention gives it). A table no query
+    method of the source registers as raises :class:`UnsupportedSourceFetch`."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.grpc_remote.mapper import query_table_name
+
+    reg = grpc_sources.get(source.id)
+    if reg is None:
+        raise UnsupportedSourceFetch(
+            f"grpc_remote source {source.id!r} table {table.table_name!r}: the source is not "
+            "registered in this process"
+        )
+    namespace = reg.get("namespace", "")
+    names = {table.table_name, apply_sql_name(table.table_name)}
+    for q in reg.get("queries") or []:
+        registered = query_table_name(namespace, q)
+        if {registered, apply_sql_name(registered)} & names:
+            return reg, q
+    raise UnsupportedSourceFetch(
+        f"grpc_remote source {source.id!r} table {table.table_name!r}: no query method of "
+        "the source registers as it"
+    )
+
+
+def make_grpc_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865, REQ-2100
+    """The ``load_keys`` counterpart to :func:`make_grpc_remote_loader`: the rows of a list of
+    keys through the method the table's query is fetched by for its key
+    (``grpc_remote.by_keys``) -- a BatchGet, or a List with a repeated filter on the key --, a
+    batch at a time, a batch at most one page (the table's page size, REQ-318). Each answer is
+    matched to its keys by its rows' key values. A table is row-materialized only where its proto
+    has such a method (refused at registration otherwise), so a table without one is a defect
+    here, raised by name. The registration is looked up in state at each read."""
+    from provisa.grpc_remote.by_keys import PAGE_SIZE, batches, rows_by_key
+
+    async def _load(
+        source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+    ) -> list[dict]:
+        from provisa.grpc_remote.executor import channel_for, execute_by_keys
+
+        if not keys:
+            return []
+        reg, query = _grpc_remote_query(state.grpc_remote_sources, source, table)
+        (key,) = pk_columns
+        fetch = query.by_keys.get(key)
+        if fetch is None:
+            raise UnsupportedSourceFetch(
+                f"grpc_remote source {source.id!r} table {table.table_name!r}: its proto has no "
+                f"method returning its rows for a list of {key!r}"
+            )
+        pagination = getattr(table, "pagination", None)
+        # REQ-318: a table that states no paging of its own is read at the one paging
+        # representation's page size (by_keys.PAGE_SIZE).
+        page = PAGE_SIZE if pagination is None else pagination.page_size
+        values = list(dict.fromkeys(k[0] for k in keys))
+        registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
+        rows: list[dict] = []
+        for batch in batches(values, page):
+            answered = await execute_by_keys(channel_for(reg), reg["pb2"], fetch, batch)
+            for matched in rows_by_key(batch, answered, key).values():
+                rows.extend({name: row.get(name) for name in registered} for row in matched)
+        return rows
 
     return _load
 

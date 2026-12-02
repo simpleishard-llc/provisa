@@ -114,7 +114,9 @@ class ApiEndpoint(BaseModel):  # REQ-119, REQ-295, REQ-297, REQ-298, REQ-299, RE
     promotions: list[PromotionConfig] = Field(default_factory=list)
     # Phase AO: query-API sources (Neo4j, SPARQL)
     # "neo4j_tx": the transaction API's ``{"statements": [{"statement": …}]}`` envelope (REQ-1668)
-    body_encoding: Literal["json", "form", "neo4j_tx"] | None = None
+    # "json_value": the endpoint's one body parameter is the whole JSON body (a batch operation's
+    # list of keys, REQ-2100)
+    body_encoding: Literal["json", "form", "neo4j_tx", "json_value"] | None = None
     query_template: str | None = None  # Cypher or SPARQL query
     response_normalizer: str | None = None  # e.g. "neo4j_tabular" or "sparql_bindings"
     # REQ-1874: sent with this endpoint's calls beside its source's headers: a brand's version as

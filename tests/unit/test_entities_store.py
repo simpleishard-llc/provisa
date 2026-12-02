@@ -26,7 +26,7 @@ from provisa.core.db import SEEDED_DOMAIN_IDS
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import domains
 from provisa.entities import groundings, store
-from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
 from provisa.security.rights import SYSTEM_DOMAINS
 
@@ -360,6 +360,40 @@ async def test_a_name_frequency_threshold_outside_zero_and_one_is_refused(contro
             with pytest.raises(EntityRefused) as refused:
                 await store.create_entity(conn, term_id, name_frequency_threshold=bad, by="steward")
             assert refused.value.code == "entity.bad_name_frequency_threshold"
+
+
+@pytest.mark.asyncio
+async def test_the_blocking_keys_and_block_size_limit_are_stored_and_reset(control_plane):
+    # REQ-2374: none declared is the roles' defaults; the limit is the design's until set.
+    async with _conn(control_plane) as conn:
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (None, DEFAULT_BLOCK_SIZE_LIMIT)
+        await store.update_entity(
+            conn, "party", blocking_keys=["first_token", "prefix:4"], block_size_limit=250
+        )
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (("first_token", "prefix:4"), 250)
+        await store.update_entity(conn, "party", default_blocking=True)
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (None, 250)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_blocking_key_or_a_bad_limit_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        for keys, code in (
+            (["soundex"], "entity.bad_blocking_key"),
+            ([], "entity.no_blocking_keys"),
+        ):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, blocking_keys=keys, by="steward")
+            assert refused.value.code == code
+        for bad in (0, 1, True):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, block_size_limit=bad, by="steward")
+            assert refused.value.code == "entity.bad_block_size_limit"
 
 
 @pytest.mark.asyncio

@@ -17,13 +17,24 @@ a hub row) and whose referenced column is a name, identifier or surrogate ground
 (the value it holds resolves to a hub row). An identity relationship feeds resolution and yields no
 edge; a junction-backed relationship has no referenced column of its own and yields none here.
 
-WHICH TYPE. The relationship types that connect the two entities are its options: a type from the
-row's entity to the referenced one, or a type the other way round by its inverse name. Exactly one
-type: its edges follow by rule, with the relationship as their source. A type relating an entity
-to itself offers both its names, so its direction (parent_of or child_of) is guessed and reviewed. Several or none: the
-relationship waits in the entity relationship review, where the model guesses a type from the
-relationship's name, the two entities and the closed list, and a steward accepts a type, one at a
-time or in bulk, or adds one to the list.
+WHICH TYPE (REQ-2371, amended 2026-12-02). The association is the edge: nothing classifies or
+gates it. Its own type is its name in the Cypher convention (the type Cypher serves the
+relationship under: its alias, else the name derived from its column, in upper snake case), from
+the row's entity to the referenced one, with the inverse name ``INVERSE_OF_<NAME>``
+(:func:`own_type`). Every association stating the same name between the same two entities states
+the same type, so its edges aggregate. A type on the optional closed list whose name (or inverse
+name, read the other way) is the association's own name is that type, its inverse and its
+hierarchical and transitive flags included. An own name taken by another type relating other
+entities is a conflict: the association yields no edges until its alias is renamed or a steward
+unifies it, and waits in the review saying so.
+
+UNIFICATION. The closed list is optional: a steward unifies several associations under one meaning
+(orders and invoices both as BUYS_FROM) by accepting a listed type that connects their entities,
+or marks a type hierarchical or transitive. Each listed type connecting an association's two
+entities (a type from the row's entity to the referenced one by its name, the other way round by
+its inverse name) is an option to unify it under; while options wait, the association is a review
+item, and its edges follow under its own name until a type is accepted. The model's guess and the
+hybrid score below only propose such a unification; they never gate an association's edges.
 
 THE HYBRID SCORE. A guess is scored once per relationship by the geometric mean of the signals it
 has: the model's confidence; the fit of both ends to the type's entities; the fit of its shape to
@@ -36,8 +47,8 @@ is applied, logged with a one-step undo; between the floor and the auto threshol
 the review by score; below the floor it is not proposed. A guess outside the options scores 0.
 
 DECISIONS. Each relationship's decision is one row of ``entity_relationship_edges``: accepted (a
-steward's type), auto (applied by the score), rejected (no edges, reversible) or proposed (a scored
-guess waiting). Everything else is derived when read, so changing a relationship's kind, a
+steward's unification), auto (applied by the score, undoable), rejected (the unification
+declined: its own name stays, reversible) or proposed (a scored guess waiting). Everything else is derived when read, so changing a relationship's kind, a
 grounding or the list of types re-derives its edges.
 """
 
@@ -72,11 +83,14 @@ if TYPE_CHECKING:
 
 #: A decision's states (``entity_relationship_edges.state``).
 PROPOSED, AUTO, ACCEPTED, REJECTED = "proposed", "auto", "accepted", "rejected"
-#: A derived relationship's state: its edges follow by rule (one type connects its entities), by
-#: a decision, or it waits in the review.
-RULE, REVIEW = "rule", "review"
-#: The states whose relationship yields edges.
-TYPED: frozenset[str] = frozenset({RULE, AUTO, ACCEPTED})
+#: A derived relationship's state (REQ-2371, amended 2026-12-02): its edges follow under its own
+#: name (``own``); a unification waits for review (``review``, its edges under its own name
+#: meanwhile); or its own name is taken by a type relating other entities (``conflict``, no edges).
+OWN, REVIEW, CONFLICT = "own", "review", "conflict"
+#: The states whose relationship yields edges: every one but a name conflict.
+TYPED: frozenset[str] = frozenset({OWN, REVIEW, AUTO, ACCEPTED, REJECTED})
+#: The prefix of an own type's inverse name (REQ-2371: a type carries one inverse name).
+INVERSE_PREFIX = "INVERSE_OF_"
 
 #: The roles an end resolves through: the row end through a name or identifier of its own row; the
 #: referenced end through the column it references, a surrogate locating its row.
@@ -223,9 +237,10 @@ class Decision:
 
 @dataclass(frozen=True)
 class Derived:
-    """An association relationship whose ends resolve to entities, with the options that connect
-    them and what follows: its edges' type (``edge_type``, None when it yields none) and its state
-    (rule, auto, accepted, rejected, or review)."""
+    """An association relationship whose ends resolve to entities, with the listed types that
+    could unify it (``options``) and what follows: the type its edges carry (``edge_type``, a
+    type's name or inverse name; None on a name conflict), its own type (``own``, None on a
+    conflict) and its state (own, review, auto, accepted, rejected or conflict)."""
 
     relationship: Mapping[str, Any]
     row_entity: str
@@ -234,6 +249,7 @@ class Derived:
     state: str
     edge_type: str | None = None
     decision: Decision | None = None
+    own: EdgeType | None = None
 
     @property
     def id(self) -> str:
@@ -269,12 +285,47 @@ def _ends(
     return sorted(rows), sorted(ends)
 
 
-def _one_option(options: tuple[str, ...]) -> str | None:
-    """The option to apply by rule: the one type connecting the two entities, where it states the
-    edge in one direction only. A type relating an entity to itself offers its name and its
-    inverse name, so which way a row relates to the row it references (parent_of or child_of) is
-    the model's guess and the review's, never a rule's."""
-    return options[0] if len(options) == 1 else None
+def own_name(rel: Mapping[str, Any]) -> str:
+    """REQ-2371 (amended 2026-12-02): an association's own type name, the type Cypher serves the
+    relationship under (``core.relationship_names.effective_cypher_type``: its alias, else the
+    name its column and cardinality derive) in upper snake case."""
+    from provisa.core.relationship_names import derive_cypher_alias
+    from provisa.gql.label_map import _upper_snake
+
+    alias = rel.get("alias")
+    named = (
+        alias if alias else derive_cypher_alias(str(rel["source_column"]), str(rel["cardinality"]))
+    )
+    return _upper_snake(named)
+
+
+def own_type(rel: Mapping[str, Any], row_entity: str, end_entity: str) -> EdgeType:
+    """The association's own type: its own name from the row's entity to the referenced one, with
+    the inverse name ``INVERSE_OF_<NAME>``."""
+    name = own_name(rel)
+    return EdgeType(name, row_entity, end_entity, f"{INVERSE_PREFIX}{name}")
+
+
+def _stated_as(t: EdgeType, name: str, row_entity: str, end_entity: str) -> bool:
+    """Whether ``name`` states listed type ``t`` from ``row_entity`` to ``end_entity``: its name
+    that way, or its inverse name the other way."""
+    if name == t.name:
+        return (t.from_entity, t.to_entity) == (row_entity, end_entity)
+    if name == t.inverse_name:
+        return (t.from_entity, t.to_entity) == (end_entity, row_entity)
+    return False
+
+
+def _resolve_own(
+    rel: Mapping[str, Any], row_entity: str, end_entity: str, listed: list[EdgeType]
+) -> EdgeType | None:
+    """The type the association's own name states: the listed type it names the right way round,
+    else its own type; None when a listed type relating other entities holds the name."""
+    name = own_name(rel)
+    for t in listed:
+        if name in (t.name, t.inverse_name):
+            return t if _stated_as(t, name, row_entity, end_entity) else None
+    return own_type(rel, row_entity, end_entity)
 
 
 def derive(
@@ -284,10 +335,11 @@ def derive(
     decisions: Mapping[str, Decision],
 ) -> list[Derived]:
     """Each association relationship of ``rels`` whose ends resolve to entities, with what
-    follows (see the module docstring). ``rels`` are :func:`association_relationships` rows."""
+    follows (see the module docstring). ``rels`` are :func:`association_relationships` rows;
+    ``types`` the optional closed list."""
     listed = list(types)
     held = list(sources)
-    out: list[Derived] = []
+    found: list[tuple[Mapping[str, Any], str, str, EdgeType | None]] = []
     for rel in rels:
         if rel["relation_kind"] != RelationKind.association.value:
             continue
@@ -295,46 +347,57 @@ def derive(
         pairs = [(a, b) for a in rows for b in ends]
         if not pairs:
             continue
-        with_options = [(a, b, connecting(listed, a, b)) for a, b in pairs]
-        typed = [p for p in with_options if p[2]]
-        row_entity, end_entity, options = (typed or with_options)[0]
-        if len(typed) > 1:
-            # The ends resolve to several pairs of entities that types connect: every pair's
-            # options are the steward's to choose from.
-            options = tuple(o for _, _, opts in typed for o in opts)
+        row_entity, end_entity = pairs[0]
+        found.append(
+            (rel, row_entity, end_entity, _resolve_own(rel, row_entity, end_entity, listed))
+        )
+    # One own name states one type: associations naming it between other entities conflict.
+    ends_of: dict[str, set[tuple[str, str]]] = {}
+    for _, a, b, own in found:
+        if own is not None and own.inverse_name.startswith(INVERSE_PREFIX):
+            ends_of.setdefault(own.name, set()).add((a, b))
+    inverse_taken = {t.inverse_name for t in listed} | {t.name for t in listed}
+    out: list[Derived] = []
+    for rel, row_entity, end_entity, own in found:
+        if own is not None and (
+            len(ends_of.get(own.name, ())) > 1
+            or (own not in listed and own.inverse_name in inverse_taken)
+        ):
+            own = None
         decision = decisions.get(str(rel["id"]))
-        state, edge_type = _follows(decision, options, single_pair=len(typed) <= 1)
-        if edge_type is not None:
-            t = type_of(listed, edge_type)
-            assert t is not None  # every option is a listed type's name or inverse name
-            row_entity, end_entity = (
-                (t.from_entity, t.to_entity)
-                if edge_type == t.name
-                else (t.to_entity, t.from_entity)
-            )
-        out.append(Derived(rel, row_entity, end_entity, options, state, edge_type, decision))
+        if own is None:
+            out.append(Derived(rel, row_entity, end_entity, (), CONFLICT, None, decision))
+            continue
+        own_names = {own.name, own.inverse_name}
+        options = tuple(o for o in connecting(listed, row_entity, end_entity) if o not in own_names)
+        stated = own.name if _stated_as(own, own.name, row_entity, end_entity) else own.inverse_name
+        state, edge_type = _follows(decision, options, stated)
+        out.append(Derived(rel, row_entity, end_entity, options, state, edge_type, decision, own))
     return out
 
 
-def _follows(
-    decision: Decision | None,
-    options: tuple[str, ...],
-    *,
-    single_pair: bool,
-) -> tuple[str, str | None]:
-    """A relationship's state and edge type, from its decision and options."""
-    if decision is not None and decision.state == REJECTED:
-        return REJECTED, None
+def _follows(decision: Decision | None, options: tuple[str, ...], own: str) -> tuple[str, str]:
+    """A relationship's state and the type its edges carry, from its decision and the listed
+    types that could unify it (``own``: the name its own type is stated by)."""
     if (
         decision is not None
         and decision.state in (AUTO, ACCEPTED)
         and decision.edge_type in options
     ):
         return decision.state, decision.edge_type
-    one = _one_option(options) if single_pair else None
-    if one is not None and not (decision is not None and decision.auto_undone):
-        return RULE, one
-    return REVIEW, None
+    if decision is not None and decision.state == REJECTED:
+        return REJECTED, own
+    return (REVIEW if options else OWN), own
+
+
+def types_in_force(listed: Iterable[EdgeType], derived: Iterable[Derived]) -> list[EdgeType]:
+    """REQ-2371 (amended 2026-12-02): the types edges are built and served under: the optional
+    closed list and each association's own type that is not on it, by name."""
+    out = {t.name: t for t in listed}
+    for d in derived:
+        if d.own is not None and d.own.name not in out and d.state in TYPED:
+            out[d.own.name] = d.own
+    return [out[n] for n in sorted(out)]
 
 
 def signals_of(
@@ -703,6 +766,14 @@ async def stating_relationships(conn: "Connection") -> list[dict]:
     return stating_rows(await derived_relationships(conn))
 
 
+async def in_force(conn: "Connection") -> list[EdgeType]:
+    """The types edges are built and served under (:func:`types_in_force`)."""
+    from provisa.entities import graph_store
+
+    listed = await graph_store.list_types(conn)
+    return types_in_force(listed, await derived_relationships(conn))
+
+
 async def _log(
     conn: "Connection",
     relationship_id: str,
@@ -861,8 +932,8 @@ class GuessAsk:
 
 @dataclass(frozen=True)
 class Guess:
-    """The model's guess: an option (or, where none connects the entities, the name of a type to
-    add), or None for no relationship; and its confidence."""
+    """The model's guess: the listed type to unify the association under (an option), or None to
+    keep its own name; and its confidence."""
 
     choice: str | None
     confidence: float
@@ -964,29 +1035,24 @@ async def score_pending(
 
 
 _GUESS_SYSTEM = (
-    "You type relationships between entities in a data catalog. Answer with one JSON object "
-    'only: {"type": <name or null>, "confidence": <number from 0 to 1>}.'
+    "You unify relationships between entities in a data catalog under shared meanings. Answer "
+    'with one JSON object only: {"type": <name or null>, "confidence": <number from 0 to 1>}.'
 )
 
 
 def guess_prompt(ask: GuessAsk) -> str:
-    """What the model reads: the relationship's name, its two entities, and the closed list (each
-    type with its inverse), told to choose one of the options, its inverse among them, or none;
-    where no type connects the two entities, to name the type to add."""
+    """What the model reads (REQ-2371, amended 2026-12-02): the association's name, its two
+    entities, and the closed list (each type with its inverse), told to choose the option that
+    states the same meaning as the association, or none to keep the association's own name."""
     listed = "\n".join(
         f"- {t.name} (from {t.from_entity} to {t.to_entity}; inverse {t.inverse_name})"
         for t in ask.types
     )
-    if ask.options:
-        choose = (
-            "Choose the one of these names that states the relationship from the first entity's "
-            f"row to the second's: {', '.join(ask.options)}; or null when none does."
-        )
-    else:
-        choose = (
-            "No type on the list connects these two entities. Name the type to add, lower snake "
-            "case, stated from the first entity to the second; or null when they are not related."
-        )
+    choose = (
+        "The relationship is an entity edge under its own name. Choose the one of these names "
+        "that states the same meaning from the first entity's row to the second's, to unify it "
+        f"under that type: {', '.join(ask.options)}; or null to keep its own name."
+    )
     return (
         f"Relationship: {ask.relationship}\n"
         f"From a row of entity {ask.row_entity!r} to the {ask.end_entity!r} it references.\n"
@@ -996,7 +1062,7 @@ def guess_prompt(ask: GuessAsk) -> str:
 
 def parse_guess(text: str, ask: GuessAsk) -> Guess:
     """The model's answer as a guess. Refused (ValueError) when it is no JSON object of a type
-    and a confidence from 0 to 1, or names a listed type outside the options."""
+    and a confidence from 0 to 1."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError(f"The model's answer holds no JSON object: {text[:200]!r}")
@@ -1058,6 +1124,9 @@ def _item(d: Derived) -> dict:
         "row_entity": d.row_entity,
         "end_entity": d.end_entity,
         "options": list(d.options),
+        "own_type": None if d.own is None else d.own.name,
+        "own_inverse": None if d.own is None else d.own.inverse_name,
+        "own_name": own_name(rel),
         "state": d.state,
         "edge_type": d.edge_type,
         "guess": None if g is None else g.guess,
@@ -1071,25 +1140,27 @@ def _item(d: Derived) -> dict:
 
 
 def review(derived: Iterable[Derived], thresholds: Thresholds) -> dict[str, list[dict]]:
-    """The entity relationship review: ``items`` waiting, by score (unscored and type-less ones
-    after, never hidden: they wait for the model or a new type), none below the floor;
-    ``applied``, the automatic applications a steward may undo; ``rejected``, reversible; and
-    ``typed``, every relationship whose edges follow, by rule or decision."""
+    """The entity relationship review (REQ-2371, amended 2026-12-02): ``items``, the proposed
+    unifications waiting by score (unscored ones after), none below the floor, and the name
+    conflicts (never hidden: they yield no edges until resolved); ``applied``, the automatic
+    unifications a steward may undo; ``rejected``, the declined ones, reversible; and ``typed``,
+    every relationship whose edges follow, under its own name or a listed type."""
     items, applied, rejected, typed = [], [], [], []
     for d in derived:
         row = _item(d)
-        if d.state == REVIEW:
+        if d.state in TYPED:
+            typed.append(row)
+        if d.state == CONFLICT:
+            items.append(row)
+        elif d.state == REVIEW:
             score = row["score"]
-            if d.options and score is not None and score < thresholds.floor:
+            if score is not None and score < thresholds.floor:
                 continue
             items.append(row)
         elif d.state == AUTO:
             applied.append(row)
-            typed.append(row)
         elif d.state == REJECTED:
             rejected.append(row)
-        else:
-            typed.append(row)
     items.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0.0), r["relationship_id"]))
     return {"items": items, "applied": applied, "rejected": rejected, "typed": typed}
 
