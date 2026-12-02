@@ -250,7 +250,7 @@ async def test_a_field_github_withholds_on_one_row_is_null_in_that_row():
     rows = (await execute_remote(
         GITHUB.url, None, table["field_name"], ["name", "viewerPermission"],
         variables={"owner": "o", "name": "n"}, required_args=table["required_args"],
-        rows_path=table["rows_path"], limit=100, error_policy=GITHUB.error_policy,
+        rows_path=table["rows_path"], pagination=table["pagination"], limit=100, error_policy=GITHUB.error_policy,
     )).rows  # fmt: skip
     assert rows == [{"name": "calcite", "viewerPermission": None}]
 
@@ -271,7 +271,7 @@ async def test_github_refusing_the_table_itself_fails_the_read():
     with pytest.raises(ValueError, match="retrieve domains"):
         await execute_remote(
             GITHUB.url, None, table["field_name"], ["domain"], variables={"login": "apache"},
-            required_args=table["required_args"], rows_path=table["rows_path"], limit=100,
+            required_args=table["required_args"], rows_path=table["rows_path"], pagination=table["pagination"], limit=100,
             error_policy=GITHUB.error_policy,
         )  # fmt: skip
 
@@ -288,7 +288,7 @@ async def test_a_page_the_gateway_gives_up_on_is_asked_for_again_at_half_the_siz
     )
     rows = (await execute_remote(
         GITHUB.url, None, table["field_name"], ["name"], variables={"owner": "o", "name": "n"},
-        required_args=table["required_args"], rows_path=table["rows_path"], limit=100,
+        required_args=table["required_args"], rows_path=table["rows_path"], pagination=table["pagination"], limit=100,
     )).rows  # fmt: skip
     assert rows == [{"name": "a"}]
     sent = [json.loads(c.request.content)["query"] for c in route.calls]
@@ -312,7 +312,7 @@ async def test_a_page_that_costs_more_than_github_computes_is_asked_for_at_half_
     )
     rows = (await execute_remote(
         GITHUB.url, None, table["field_name"], ["login"], variables={"owner": "o", "name": "n"},
-        required_args=table["required_args"], rows_path=table["rows_path"], limit=40,
+        required_args=table["required_args"], rows_path=table["rows_path"], pagination=table["pagination"], limit=40,
         error_policy=GITHUB.error_policy,
     )).rows  # fmt: skip
     assert rows == [{"login": "a"}]
@@ -330,7 +330,7 @@ async def test_a_single_row_github_will_not_compute_fails_the_read_and_says_why(
     with pytest.raises(ValueError, match="fewer columns"):
         await execute_remote(
             GITHUB.url, None, table["field_name"], ["login"], variables={"name": "sql"},
-            required_args=table["required_args"], rows_path=table["rows_path"], limit=4,
+            required_args=table["required_args"], rows_path=table["rows_path"], pagination=table["pagination"], limit=4,
             error_policy=GITHUB.error_policy,
         )  # fmt: skip
     assert route.call_count == 3  # 4 rows, then 2, then 1
