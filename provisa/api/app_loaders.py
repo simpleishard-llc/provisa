@@ -694,6 +694,8 @@ async def _load_openapi_specs() -> None:
                 from urllib.parse import urljoin
 
                 _base_url = urljoin(_resolved_path, _base_url)
+            from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+
             state.openapi_specs[_row["id"]] = {
                 "spec_path": _row["path"],
                 "spec": _spec,
@@ -701,6 +703,9 @@ async def _load_openapi_specs() -> None:
                 "domain_id": "",
                 "cache_ttl": 300,
                 "setup": _row["brand_setup"],  # REQ-2265: what a brand's setup was given
+                # REQ-2100: what each registered table is read by, kept on the source's row; a source
+                # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
+                TABLE_SPECS_KEY: (_row["mapping"] or {}).get(TABLE_SPECS_KEY),
             }
 
 

@@ -493,3 +493,58 @@ async def fill(
         written = store(conn, table, fetched, ttl, frozenset(cut))
     _record_fetched(table, fetched)
     return written
+
+
+async def fill_by_keys(
+    state: Any,
+    endpoint: ApiEndpoint,
+    api_source: Any,
+    key_fetch: dict,
+    values: list[Any],
+    ttl: int,
+) -> int:
+    """REQ-2100: the fills of ``endpoint``'s table read one call per key -- each its argument set
+    ``{key_fetch["input"]: value}`` -- fetched a batch of keys a call through the table's key fetch
+    (``key_fetch``, as openapi_endpoint.table_key_fetches keeps it), at most its batch a call. Each
+    key's fill is kept under its own argument set for ``ttl``, as :func:`fill` keeps it, so a
+    later read of one key finds it; a key already fresh is not fetched again. Each answer is
+    matched to its key by the row's key column, never by its place in the answer; a key the
+    remote answered no row for is kept as an empty fill. Returns the rows written."""
+    from provisa.api_source.openapi_endpoint import batch_endpoint, keys_given
+    from provisa.openapi.by_keys import by_key
+
+    if not values:
+        return 0
+    table = fill_table(state, endpoint, api_source)
+    by_hash = {params_hash({key_fetch["input"]: v}): v for v in dict.fromkeys(values)}
+    engine = state.federation_engine
+    with engine.isolated_sync() as conn:
+        stale = stale_hashes(conn, table, list(by_hash), ttl)
+    if not stale:
+        return 0
+    keys = [by_hash[h] for h in stale]
+    size = key_fetch["batch"] or len(keys)  # None: the operation bounds no batch
+    call = batch_endpoint(endpoint, key_fetch)
+    fetched: dict[str, list[dict]] = {}
+    cut: set[str] = set()
+    for start in range(0, len(keys), size):
+        batch = keys[start : start + size]
+        rows, short = await fetch(call, api_source, keys_given(key_fetch, batch))
+        found = by_key(rows, key_fetch["key"])
+        for value in batch:
+            phash = params_hash({key_fetch["input"]: value})
+            fetched[phash] = found.get(value, [])
+            if short is not None:
+                cut.add(phash)
+        if short is not None:
+            warn(answer_cut_warning(endpoint.table_name, short))
+    with engine.isolated_sync() as conn:
+        written = store(conn, table, fetched, ttl, frozenset(cut))
+    _record_fetched(table, fetched)
+    log.info(
+        "[API FILLS] %s: %d key(s) in %d call(s)",
+        endpoint.table_name,
+        len(keys),
+        math.ceil(len(keys) / size),
+    )
+    return written
