@@ -37,7 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api.mcp import entity_tools, tools
+from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
@@ -817,8 +817,8 @@ def build_mcp_server(state: Any):
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
         datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
-        # REQ-1319.
-        return tools.list_metrics(state, _role(role))
+        # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
+        return await tool_commands.call(state, _role(role), "list_metrics", {})
 
     @_tool
     async def query_metric(
@@ -831,8 +831,12 @@ def build_mcp_server(state: Any):
         grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL
         boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
-        return await tools.query_metric(
-            state, _role(role), metric, dimensions or [], filters=filters
+        # REQ-1008: the system command provisa.query_metric, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "query_metric",
+            {"metric": metric, "dimensions": ",".join(dimensions or []), "filters": filters},
         )
 
     @_tool

@@ -51,6 +51,22 @@ RelationRegistrar = Callable[[str, list[dict], list[str]], Awaitable[str]]
 _DEFAULT_VALUES_MAX_ROWS = 1000
 
 
+def called_name(node: exp.Anonymous, command_names: frozenset[str] | dict) -> str | None:
+    """The command a call ``node`` names, by its SQL command binding, or None. A call written
+    qualified (``provisa.list_metrics()``, a system command's name, REQ-1008) names the command
+    of the qualified name; one no command holds names the command of its bare name, as a call
+    of a registered command reads with any qualifier."""
+    parent = node.parent
+    qualifier = None
+    if isinstance(parent, exp.Table) and parent.this is node and parent.args.get("db"):
+        qualifier = parent.args["db"].name
+    elif isinstance(parent, exp.Dot) and parent.expression is node:
+        qualifier = parent.this.name
+    if qualifier and f"{qualifier}.{node.name}" in command_names:
+        return f"{qualifier}.{node.name}"
+    return node.name if node.name in command_names else None
+
+
 def find_command_calls(tree: exp.Expression, command_names: frozenset[str]) -> list[exp.Table]:
     """Every table-position command call in ``tree`` — an ``exp.Table`` whose ``this`` is an
     ``exp.Anonymous`` naming a registered command (e.g. ``FROM enrich('x') e``).
@@ -60,7 +76,7 @@ def find_command_calls(tree: exp.Expression, command_names: frozenset[str]) -> l
     hits: list[exp.Table] = []
     for tbl in tree.find_all(exp.Table):
         inner = tbl.this
-        if isinstance(inner, exp.Anonymous) and inner.name in command_names:
+        if isinstance(inner, exp.Anonymous) and called_name(inner, command_names) is not None:
             hits.append(tbl)
     return hits
 
@@ -201,8 +217,10 @@ async def localize_commands(
     # Cache the EXECUTED result per (name, args) — a command runs at most once per statement; each
     # call site then builds its own source node with that site's alias.
     cache: dict[tuple, tuple[list[dict], list[str], dict[str, str], str | None]] = {}
+    names = frozenset(commands)
     for index, tbl in enumerate(hits):
-        name = tbl.this.name
+        name = called_name(tbl.this, names)
+        assert name is not None  # found by find_command_calls
         alias = _table_alias(tbl, index)
         arg_values = _arg_values(tbl)
         key = (name, tuple(arg_values))

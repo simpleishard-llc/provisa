@@ -1,0 +1,83 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The system commands behind the MCP tools (REQ-1008, amended 2026-12-02): each is a built-in named
+# provisa.<name>, a read called SELECT * FROM provisa.<name>(...) and a change CALL provisa.<name>(...),
+# on every protocol the command machinery serves. Its definition ships here and cannot be edited; it
+# is listed on the Commands page marked system and granted to roles as any command is. Inside, every
+# read and change runs as the caller under its own rights. The MCP tool of the same purpose only
+# calls it (provisa/api/mcp/tool_commands.py), so its MCP binding is excluded: the tool is its MCP face.
+#
+# Each sits in the meta domain every role reaches and is granted to viewer, the standard role every
+# data role inherits (REQ-2155), where its tool needs no right; one whose tool needs a right is
+# granted as that right's holders are. GraphQL (and gRPC, which takes its GraphQL name) cannot
+# spell a dotted name, so each names its GraphQL binding provisa_<name>.
+functions:
+- name: provisa.list_metrics
+  description: 'The governed metrics the caller may read: name, description, ai_context (what it
+    means, for AI), datatype and from_fact. Never the expression: evaluate one with provisa.query_metric.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: list_metrics
+  returns: ''
+  binding:
+    callable: provisa.list_metrics
+  arguments: []
+  return_schema:
+    type: array
+    items:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        ai_context:
+          type: string
+        datatype:
+          type: string
+        from_fact:
+          type: string
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_list_metrics
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.query_metric
+  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated
+    column names, empty for one grand-total row) and narrowed by filters (a SQL boolean condition,
+    null for none). One row per group: each dimension, then the metric.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: query_metric
+  returns: ''
+  binding:
+    callable: provisa.query_metric
+  arguments:
+  - name: metric
+    type: text
+  - name: dimensions
+    type: text
+    default: ''
+  - name: filters
+    type: text
+    default: null
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_query_metric
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
