@@ -422,6 +422,19 @@ async def init_schema(
                 schema_name,
                 advanced=config_stamp.TENANT_ADVANCED,
             )
+        # REQ-2371: relationships laid out before their kind existed are given the suggested kind,
+        # and the column then holds the NOT NULL schema.sql declares for a new plane.
+        with step_clock.step(f"{stepped}: relationship kinds"):
+            async with pool.acquire() as conn:
+                from provisa.core import model_change
+                from provisa.core.repositories import relationship_kind
+
+                await conn.execute(f'SET search_path TO "{schema_name}"')
+                async with model_change.layout(), conn.transaction():
+                    await relationship_kind.suggest_unstated(conn)
+                    await conn.execute(
+                        "ALTER TABLE relationships ALTER COLUMN relation_kind SET NOT NULL"
+                    )
 
 
 def layout_digest(schema_sql: str, audit_sql: str) -> str:

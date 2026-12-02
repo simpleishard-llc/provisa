@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete, func, or_, select, update
 
 from provisa.compiler.sql_types import key_list
-from provisa.core.models import Relationship
+from provisa.core.models import RelationKind, Relationship
 from provisa.core.repositories import retirement
 from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
@@ -109,9 +109,17 @@ _SAVED_COLUMNS = (
 
 
 async def upsert(
-    conn: "Connection", rel: Relationship, *, derive_target_key: bool = True
-) -> None:  # REQ-019, REQ-020, REQ-399, REQ-400, REQ-413, REQ-1919
+    conn: "Connection",
+    rel: Relationship,
+    *,
+    derive_target_key: bool = True,
+    proposed_kind: RelationKind | None = None,
+) -> None:  # REQ-019, REQ-020, REQ-399, REQ-400, REQ-413, REQ-1919, REQ-2371
     """Upsert a relationship. Resolves table names to registered_tables IDs.
+
+    ``proposed_kind`` (REQ-2371): a kind proposed for what a caller makes, given to a new
+    relationship unconfirmed in place of the suggested kind (a shared dimension's sides are
+    association). A stored relationship keeps its kind.
 
     The source column is marked a foreign key. ``derive_target_key`` also marks a many-to-one or
     one-to-one target column the target's primary key (or an alternate key where the table has
@@ -170,13 +178,25 @@ async def upsert(
         return
 
     # REQ-2371: a kind stated is stored as stated; none stated keeps the stored relationship's,
-    # and a new relationship is given the suggested one, unconfirmed.
+    # and a new relationship is given the kind its caller proposes, else the suggested one,
+    # unconfirmed either way.
     if rel.relation_kind is not None:
         relation_kind, kind_confirmed = rel.relation_kind.value, rel.relation_kind_confirmed
     elif held is not None:
         relation_kind, kind_confirmed = held["relation_kind"], held["relation_kind_confirmed"]
+    elif proposed_kind is not None:
+        relation_kind, kind_confirmed = proposed_kind.value, False
     else:
-        relation_kind = (await suggested_kind(conn, source_tbl["id"], target_tbl_id)).value
+        relation_kind = (
+            await suggested_kind(
+                conn,
+                source_table_id=source_tbl["id"],
+                source_column=rel.source_column,
+                target_table_id=target_tbl_id,
+                cardinality=rel.cardinality,
+                junction=via_tbl_id is not None,
+            )
+        ).value
         kind_confirmed = False
 
     vals = {
@@ -631,7 +651,14 @@ async def seed(  # REQ-1919
     """Write a built-in relationship the startup seed declares: created when absent, and
     ``update_columns`` brought to ``row``'s values when present. REQ-2371: created with the
     suggested kind, unconfirmed."""
-    kind = await suggested_kind(conn, row["source_table_id"], row["target_table_id"])
+    kind = await suggested_kind(
+        conn,
+        source_table_id=row["source_table_id"],
+        source_column=row["source_column"],
+        target_table_id=row["target_table_id"],
+        cardinality=row["cardinality"],
+        junction=row["via_table_id"] is not None,
+    )
     await conn.upsert(
         relationships,
         {**row, "relation_kind": kind.value, "relation_kind_confirmed": False},
@@ -652,14 +679,22 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
     graphql_alias: str | None,
 ) -> bool:
     """Insert a relationship a foreign key was found for; True when it is new, False when a
-    relationship with its id was already there (which is left as it is). REQ-2371: a discovered
-    key match defaults to identity, unconfirmed."""
+    relationship with its id was already there (which is left as it is). REQ-2371: given the kind
+    its measured cardinality suggests, unconfirmed."""
+    kind = await suggested_kind(
+        conn,
+        source_table_id=src_id,
+        source_column=src_col,
+        target_table_id=tgt_id,
+        cardinality=cardinality,
+        junction=False,
+    )
     result = await conn.execute(
         """
         INSERT INTO relationships
             (id, source_table_id, target_table_id, source_column, target_column, cardinality,
              alias, graphql_alias, relation_kind, relation_kind_confirmed)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'identity', FALSE)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE)
         ON CONFLICT DO NOTHING
         """,
         rel_id,
@@ -670,6 +705,7 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
         cardinality,
         alias,
         graphql_alias,
+        kind.value,
     )
     return result == "INSERT 0 1"
 

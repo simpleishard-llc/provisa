@@ -192,10 +192,13 @@ class _Saved:
         from provisa.api.admin.types import MutationResult
 
         self.inputs: list[Any] = []
+        # REQ-2371: the kind each save was proposed, by relationship id.
+        self.kinds: dict[str, Any] = {}
 
-        async def save(info, input, *, creating):
+        async def save(info, input, *, creating, proposed_kind=None):
             assert creating
             self.inputs.append(input)
+            self.kinds[input.id] = proposed_kind
             async with db.acquire() as conn:
                 # By virtual name, as the save resolves a table: its alias when set (REQ-014).
                 t = so.registered_tables
@@ -288,6 +291,8 @@ async def test_joining_creates_one_via_table_relationship_and_keeps_both_hops(
     # Many-to-many: each product reaches a list of tags through the junction.
     assert given.cardinality == "one-to-many"
     assert (given.via_label_source, given.alias) == ("fixed", "PRODUCT_TAGS")
+    # REQ-2371: no kind is proposed; the save suggests a junction-backed edge association.
+    assert saved.kinds == {made: None}
     async with db.acquire() as conn:
         ids = {r.id for r in (await conn.execute_core(select(so.relationships.c.id))).fetchall()}
     assert {"pt-product", "pt-tag", made} <= ids

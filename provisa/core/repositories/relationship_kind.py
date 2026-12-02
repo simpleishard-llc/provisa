@@ -10,52 +10,78 @@
 
 """REQ-2371: every registered relationship has a kind, identity or association.
 
-The kind is suggested from whether the referencing row is itself an instance of an entity: a row
-grounded in the same class term as the referenced side (customers.sub to customers.id, two
-customers), or in the term of an entity (an order that is itself an entity, to its customer),
-relates two different things, an association. Otherwise the referencing column only names the
-thing the referenced column names (billing.customer_id naming crm.customers.id's customer), an
-identity. A steward confirms or changes the suggestion; discovered key matches default to
-identity. One rule, here, for every path that creates a relationship, and the reader the entity
-build calls (:func:`relationships_of_kind`)."""
+The kind is suggested from the relationship's cardinality (REQ-2371, amended 2026-12-01,
+discovery proposes kind by cardinality). A referencing column that is unique (a one-to-one
+relationship, or a many-to-one whose referencing column is its table's primary or alternate key)
+names the same thing in two places, an identity. A referencing column that repeats (many-to-one,
+one-to-many, many-to-many) relates different things, an association, and so does a relationship to
+its own table (a self-reference such as parent_id) and every junction-backed relationship. A
+steward confirms or changes the suggestion. One rule, here, for every path that creates a
+relationship (discovery among them: its measured cardinality is the relationship's), the startup
+suggestion for a plane laid out before the kind existed, and the reader the entity build calls
+(:func:`relationships_of_kind`)."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from provisa.core.models import RelationKind
-from provisa.core.schema_org import entities, registered_tables, relationships
+from provisa.core.models import Cardinality, RelationKind
+from provisa.core.schema_org import relationships, table_columns
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
-async def _class_term(conn: "Connection", table_id: int) -> int | None:
-    return (
+def kind_of_shape(
+    *,
+    self_reference: bool,
+    junction: bool,
+    cardinality: Cardinality,
+    referencing_unique: bool,
+) -> RelationKind:
+    """The kind a relationship of this shape is suggested."""
+    if self_reference or junction:
+        return RelationKind.association
+    if cardinality is Cardinality.one_to_one:
+        return RelationKind.identity
+    if cardinality is Cardinality.many_to_one and referencing_unique:
+        return RelationKind.identity
+    return RelationKind.association
+
+
+async def _unique(conn: "Connection", table_id: int, column: str | None) -> bool:
+    """Whether ``column`` of ``table_id`` is its table's primary or alternate key."""
+    if column is None:
+        return False
+    row = (
         await conn.execute_core(
-            select(registered_tables.c.class_term_id).where(registered_tables.c.id == table_id)
+            select(table_columns.c.is_primary_key, table_columns.c.is_alternate_key).where(
+                table_columns.c.table_id == table_id, table_columns.c.column_name == column
+            )
         )
-    ).scalar_one()
+    ).first()
+    return row is not None and bool(row.is_primary_key or row.is_alternate_key)
 
 
 async def suggested_kind(
-    conn: "Connection", source_table_id: int, target_table_id: int | None
+    conn: "Connection",
+    *,
+    source_table_id: int,
+    source_column: str | None,
+    target_table_id: int | None,
+    cardinality: Cardinality | str,
+    junction: bool,
 ) -> RelationKind:
-    """The kind suggested for a relationship from ``source_table_id`` (the referencing table) to
-    ``target_table_id`` (None for a function target)."""
-    term = await _class_term(conn, source_table_id)
-    if term is None:
-        return RelationKind.identity
-    if target_table_id is not None and term == await _class_term(conn, target_table_id):
-        return RelationKind.association
-    entity = (
-        await conn.execute_core(
-            select(entities.c.name).where(entities.c.term_id == term, entities.c.retired.is_(False))
-        )
-    ).first()
-    return RelationKind.association if entity is not None else RelationKind.identity
+    """The kind suggested for a relationship from ``source_column`` of ``source_table_id`` (the
+    referencing side) to ``target_table_id`` (None for a function target)."""
+    return kind_of_shape(
+        self_reference=source_table_id == target_table_id,
+        junction=junction,
+        cardinality=Cardinality(cardinality),
+        referencing_unique=await _unique(conn, source_table_id, source_column),
+    )
 
 
 async def relationships_of_kind(conn: "Connection", kind: RelationKind) -> list[dict]:
@@ -67,3 +93,38 @@ async def relationships_of_kind(conn: "Connection", kind: RelationKind) -> list[
         .order_by(relationships.c.id)
     )
     return [dict(r._mapping) for r in rows.fetchall()]
+
+
+async def suggest_unstated(conn: "Connection") -> None:
+    """Give every relationship without a kind the suggested one, unconfirmed: the rule a new
+    relationship gets (:func:`suggested_kind`). REQ-2371 (maintainer 2026-12-01): a control plane
+    laid out before the kind existed has ``relation_kind`` added to its relationships table as a
+    nullable column (``db.add_missing_columns``), and its layout gives each of those rows its
+    suggestion at startup, so no reader sees a relationship without a kind. A stored kind,
+    suggested or confirmed, is never recomputed."""
+    unstated = (
+        await conn.execute_core(
+            select(
+                relationships.c.id,
+                relationships.c.source_table_id,
+                relationships.c.source_column,
+                relationships.c.target_table_id,
+                relationships.c.cardinality,
+                relationships.c.via_table_id,
+            ).where(relationships.c.relation_kind.is_(None))
+        )
+    ).fetchall()
+    for row in unstated:
+        kind = await suggested_kind(
+            conn,
+            source_table_id=row.source_table_id,
+            source_column=row.source_column,
+            target_table_id=row.target_table_id,
+            cardinality=row.cardinality,
+            junction=row.via_table_id is not None,
+        )
+        await conn.execute_core(
+            update(relationships)
+            .where(relationships.c.id == row.id)
+            .values(relation_kind=kind.value, relation_kind_confirmed=False)
+        )

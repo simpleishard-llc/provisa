@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.api.admin.types import AvailableColumnType
     from provisa.core.database import Connection
+    from provisa.core.models import RelationKind
 
 from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
@@ -287,12 +288,16 @@ async def _create_relationships_as_caller(
 
 
 async def _save_relationship_as_caller(
-    info: StrawberryInfo, input: RelationshipInput, *, creating: bool
+    info: StrawberryInfo,
+    input: RelationshipInput,
+    *,
+    creating: bool,
+    proposed_kind: "RelationKind | None" = None,
 ) -> MutationResult:  # REQ-019, REQ-020, REQ-366, REQ-434
     """Shared body of the createRelationship and updateRelationship mutations. Module-level so
     register_fact can create its dimension links directly — strawberry invokes root mutations
     with self=None, so a self.create_relationship call never works from inside another
-    resolver."""
+    resolver. ``proposed_kind``: see :func:`save_relationship`."""
     from provisa.api.admin.capabilities import has_capability, require_capability
 
     # REQ-434/366: a user lacking create_relationship queues a request instead of erroring. A
@@ -348,6 +353,7 @@ async def _save_relationship_as_caller(
         changer=_changer(info),
         needs_review=_cross_domain,
         creating=creating,
+        proposed_kind=proposed_kind,
     )
 
 
@@ -1430,14 +1436,17 @@ async def save_relationship(
     changer: Any,
     needs_review: bool,
     creating: bool,
-) -> MutationResult:  # REQ-019, REQ-020, REQ-1948
+    proposed_kind: "RelationKind | None" = None,
+) -> MutationResult:  # REQ-019, REQ-020, REQ-1948, REQ-2371
     """Store a relationship whose author has already been authorized: by holding the right in
     the source table's domain (the mutation above), or by the approvals of the domains the
     relationship touches (REQ-1948). ``needs_review`` flags an edge the target's domain has not
     seen (REQ-1531). ``creating``: a new relationship, whose id must be free; else one that
     exists, changed. ``set_by``: who the owner rows its Owner field writes are recorded as set
     by (REQ-2219); ``changer`` who changes it (``entitlements.owners.Changer``): only an org admin
-    or a current owner changes it (REQ-2219, amended 2026-11-23)."""
+    or a current owner changes it (REQ-2219, amended 2026-11-23). ``proposed_kind``
+    (REQ-2371): a kind proposed for a relationship the caller makes, given to it unconfirmed
+    when it is new in place of the suggested kind."""
     from provisa.core.models import Relationship as RelModel, Cardinality, RelationKind
     from provisa.core.repositories import relationship as rel_repo
     from provisa.entitlements.owners import (
@@ -1522,7 +1531,7 @@ async def save_relationship(
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
-                await rel_repo.upsert(_conn, model)
+                await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
                 await relationship_fake_refusal(_conn, input.id)
