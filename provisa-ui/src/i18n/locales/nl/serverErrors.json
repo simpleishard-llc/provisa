@@ -798,6 +798,7 @@
       "wrong_tier": "Deze sandbox wordt elders geserveerd; open hem via zijn eigen adres.",
       "unknown_demo": "Er is geen gepubliceerde demo met de naam {{demo}}.",
       "demo_not_ready": "Deze demo wordt nog voorbereid. Probeer het zo meteen opnieuw.",
+      "demo_queued": "Onze demo's zijn op dit moment erg populair. U bent nr. {{position}} in de wachtrij; uw demo start vanzelf.",
       "demo_stores_failed": "Deze demo kon niet worden gestart. Probeer het over een paar minuten opnieuw.",
       "demo_failed": "Deze demo kon niet worden voorbereid. Probeer het over een paar minuten opnieuw.",
       "failed_to_start": "De demoserver kon niet worden gestart. Probeer het later opnieuw.",

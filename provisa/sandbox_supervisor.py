@@ -33,7 +33,10 @@ that one process.
   at once spent over 3 minutes each before their app's startup began, past the 240 s ready limit.
   A child's ready limit (:data:`READY_TIMEOUT_S`) counts from its start, not from its queueing: it
   bounds the process's own startup; a queued visitor's child is next to start, and the call's
-  wait is the caller's to bound (the UI server's proxy timeout).
+  wait is the caller's to bound (the UI server's proxy timeout). ``GET /children/<org>`` says, and
+  starts nothing, where a waiting child is in line and about how long until its start begins, from
+  the recent starts' average (:meth:`Supervisor.queue_place`): a visitor waiting for a demo slot
+  is shown it.
 - **Stop.** ``DELETE /children/<org>``: on a sandbox's close or reap, before its folder and file are
   deleted.
 - **Crash.** A child that exits without being stopped is started again on its port, after a wait
@@ -90,8 +93,10 @@ that one process.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import logging
+import math
 import os
 import secrets
 import shutil
@@ -152,6 +157,12 @@ PGWIRE_RANGE_ENV = "PROVISA_SANDBOX_PGWIRE_PORTS"
 #: :data:`STARTS_CPUS`.
 STARTS_ENV = "PROVISA_SANDBOX_STARTS_AT_ONCE"
 STARTS_CPUS = "cpus"
+
+#: The recent starts (a child's process start to its ``/live`` answering) a queued child's wait is
+#: estimated from (:meth:`Supervisor.queue_place`), and the fewest that make an estimate: fewer,
+#: and a waiting visitor is told their place in line alone.
+START_HISTORY = 20
+START_HISTORY_MIN = 3
 
 #: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
 CHILD_MALLOC_ARENAS = 2
@@ -272,6 +283,8 @@ class Supervisor:
         self._queue: dict[str, Child] = {}
         self._starting: set[str] = set()
         self._queued = 0
+        #: The last :data:`START_HISTORY` starts' durations, start to ready, in seconds.
+        self._start_times: collections.deque[float] = collections.deque(maxlen=START_HISTORY)
         self._lock = asyncio.Lock()
         self._clock = clock
         #: When this supervisor started, the tier's start: wall-clock seconds.
@@ -307,6 +320,44 @@ class Supervisor:
     def starting(self) -> set[str]:
         """The orgs whose processes are starting: started, not yet ready."""
         return set(self._starting)
+
+    def average_start_s(self) -> float | None:
+        """The mean of the recent starts' durations, start to ready; None while fewer than
+        :data:`START_HISTORY_MIN` have been seen."""
+        if len(self._start_times) < START_HISTORY_MIN:
+            return None
+        return sum(self._start_times) / len(self._start_times)
+
+    def queue_place(self, org: str) -> dict[str, int | None] | None:
+        """``org``'s place in the start queue while its child waits to start, else None: its
+        ``position`` (1 is next; a child a request asked for counts only those ahead of it, the
+        others a request asked for) and ``estimated_seconds`` until its start begins -- each
+        position's turn a recent average start, ``starts_at_once`` turns at a time -- or None
+        while there are too few recent starts to estimate from."""
+        child = self._queue.get(org)
+        if child is None:
+            return None
+        rank = _start_rank(child)
+        position = 1 + sum(1 for c in self._queue.values() if _start_rank(c) < rank)
+        average = self.average_start_s()
+        estimate = (
+            None if average is None else round(math.ceil(position / self._starts_at_once) * average)
+        )
+        return {"position": position, "estimated_seconds": estimate}
+
+    def child_state(self, org: str) -> dict | None:
+        """``org``'s child -- its port, pid, readiness and place in the start queue -- or None
+        when it has none."""
+        child = self._children.get(org)
+        if child is None:
+            return None
+        return {
+            "org": org,
+            "port": child.port,
+            "pid": child.pid,
+            "ready": child.ready.is_set(),
+            "queued": self.queue_place(org),
+        }
 
     async def ensure(self, org: str, *, background: bool = False) -> Child:
         """The ready child serving ``org``, started if it has none. ``background``: asked for by
@@ -529,6 +580,8 @@ class Supervisor:
         try:
             while process.returncode is None and not child.stopping:
                 if await self._probe(child.port):
+                    if generation == child.generation and child.started_at is not None:
+                        self._start_times.append(time.monotonic() - child.started_at)
                     child.ready.set()
                     child.failures = 0
                     return
@@ -919,6 +972,21 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
             )
         return JSONResponse({"org": org, "port": child.port, "pid": child.pid})
 
+    async def child(request: Request) -> Response:
+        """An org's child as it is now, its place in the start queue among it; starts nothing."""
+        org = request.path_params["org"]
+        state = supervisor.child_state(org)
+        if state is None:
+            return JSONResponse(
+                {
+                    "detail": f"Org {org!r} has no sandbox process",
+                    "code": "sandbox.no_process",
+                    "params": {"org": org},
+                },
+                status_code=404,
+            )
+        return JSONResponse(state)
+
     async def discard(request: Request) -> Response:
         org = request.path_params["org"]
         try:
@@ -951,6 +1019,7 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
         routes=[
             Route("/live", live),
             Route("/routes", routes),
+            Route("/children/{org}", child, methods=["GET"]),
             Route("/children/{org}", ensure, methods=["PUT"]),
             Route("/children/{org}", discard, methods=["DELETE"]),
         ],

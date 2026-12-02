@@ -14,6 +14,11 @@
     "connecting": "正在連接伺服器…",
     "elapsed": "已用時 {{time}}",
     "coldStart": "閒置的示範大約需要一分鐘才能啟動。",
-    "gaveUp": "示範未能在 {{minutes}} 分鐘內開啟。請稍後再試。"
+    "gaveUp": "示範未能在 {{minutes}} 分鐘內開啟。請稍後再試。",
+    "queuedHeadline": "我們的示範現在非常受歡迎。",
+    "queuedPlaceEta_one": "您在輪候隊列中排第 {{position}} 位——您的示範將在大約 {{count}} 分鐘後自動開始。",
+    "queuedPlaceEta_other": "您在輪候隊列中排第 {{position}} 位——您的示範將在大約 {{count}} 分鐘後自動開始。",
+    "queuedPlace": "您在輪候隊列中排第 {{position}} 位——您的示範將自動開始。",
+    "queuedKeepOpen": "請保持此頁面開啟；您無需進行任何操作。"
   }
 }

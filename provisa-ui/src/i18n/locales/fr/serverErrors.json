@@ -798,6 +798,7 @@
       "wrong_tier": "Ce bac à sable est servi ailleurs ; ouvrez-le depuis sa propre adresse.",
       "unknown_demo": "Aucune démo publiée ne s'appelle {{demo}}.",
       "demo_not_ready": "Cette démo est encore en préparation. Réessayez sous peu.",
+      "demo_queued": "Nos démos sont très demandées en ce moment. Vous êtes n° {{position}} dans la file ; votre démo démarrera d'elle-même.",
       "demo_stores_failed": "Cette démo n'a pas pu être démarrée. Réessayez dans quelques minutes.",
       "demo_failed": "Cette démo n'a pas pu être préparée. Réessayez dans quelques minutes.",
       "failed_to_start": "Le serveur de démonstration n'a pas pu être démarré. Réessayez plus tard.",
