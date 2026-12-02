@@ -968,7 +968,7 @@ async def _catalog_counts(conn) -> dict[str, int]:  # REQ-1919
     from provisa.core.db import SEEDED_DOMAIN_IDS, SEEDED_SOURCE_IDS
     from provisa.core.schema_org import domains, registered_tables, sources
 
-    seeded_domains = SEEDED_DOMAIN_IDS | set(domain_policy.system_domain_ids())
+    seeded_domains = SEEDED_DOMAIN_IDS | set(domain_policy.system_like_domain_ids())
     statements = {
         "tables": select(func.count()).where(
             registered_tables.c.source_id.not_in(SEEDED_SOURCE_IDS)
