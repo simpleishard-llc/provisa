@@ -155,6 +155,7 @@ function MakeEntityForm({
       {listing !== null && (
         <GroundingRolesFields
           groundings={listing.groundings}
+          kinds={listing.kinds}
           choices={choices}
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
           testPrefix="term-entity"

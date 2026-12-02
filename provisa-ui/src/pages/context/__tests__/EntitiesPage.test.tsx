@@ -117,12 +117,14 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_name: "customers",
   column_name: "email",
   data_type: "varchar",
+  integer: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  references: null,
   ...over,
 });
 
@@ -154,6 +156,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   can_edit: canEdit,
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   exclusions: [
     {

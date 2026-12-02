@@ -39,6 +39,7 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
@@ -259,6 +260,9 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "table_name": g["table_name"],
         "column_name": g["column_name"],
         "data_type": g["data_type"],
+        # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
+        # of a declared numeric code kind.
+        "integer": is_integer_type(g["data_type"]),
         "role": g["role"],
         "key_space": g["key_space"],
         "survivorship": g["survivorship"],
@@ -290,6 +294,7 @@ async def _term_listing(
         "term_id": term_id,
         "entity": entity,
         "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
 
@@ -513,6 +518,7 @@ async def get_entity(request: Request, name: str) -> dict:
         **_feeding(columns, allowed),
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
+        "kinds": listing["kinds"],
         "can_edit": _is_steward(request),
         "aliases": [
             {

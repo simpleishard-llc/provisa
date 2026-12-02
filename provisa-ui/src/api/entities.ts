@@ -69,8 +69,8 @@ export interface EntitySource {
   survivorship: EntitySurvivorship | null;
 }
 
-/** A role, its key space (an identifier's kind, a surrogate's key space, an attribute's name) and
- * an attribute's survivorship rule. */
+/** A role, its key space (an identifier's kind, an attribute's name; none for a name or a surrogate,
+ * REQ-2281 amended 2026-12-02) and an attribute's survivorship rule. */
 export interface GroundingRoleChoice {
   role: GroundingRole;
   key_space: string | null;
@@ -86,6 +86,8 @@ export interface TermGrounding {
   table_name: string;
   column_name: string;
   data_type: string | null;
+  /** The column holds integers: no name, and an identifier only of a numeric kind. */
+  integer: boolean;
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
   key_space: string | null;
@@ -93,7 +95,28 @@ export interface TermGrounding {
   /** The role suggested from the column. */
   suggested: GroundingRoleChoice;
   source: boolean;
-  not_a_source: "role_unconfirmed" | null;
+  not_a_source: "role_unconfirmed" | "foreign_key" | null;
+  /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
+   * and takes no role; null for every other grounding. */
+  references: GroundingReference | null;
+}
+
+/** The entity a foreign-key grounding references, the relationship it references it through and
+ * the column that relationship references. */
+export interface GroundingReference {
+  entity: string;
+  relationship: string;
+  table_name: string;
+  column_name: string;
+}
+
+/** REQ-2281 (amended 2026-12-02, REQ-2147): an identifier kind an identifier grounding is chosen
+ * from; ``numeric``: a declared numeric code kind, the only kinds an integer column is an
+ * identifier of. */
+export interface IdentifierKind {
+  id: string;
+  label: string;
+  numeric: boolean;
 }
 
 /** A term's groundings with their roles, and whether it is an entity already. */
@@ -103,6 +126,8 @@ export interface TermGroundings {
   entity: string | null;
   groundings: TermGrounding[];
   hidden_groundings: number;
+  /** The identifier kinds a grounding's kind is chosen from. */
+  kinds: IdentifierKind[];
   /** The caller may make an entity (table registration in the Entities domain). */
   can_create: boolean;
 }
@@ -167,6 +192,8 @@ export interface EntityDetail extends EntitySummary {
   can_edit: boolean;
   groundings: TermGrounding[];
   hidden_groundings: number;
+  /** The identifier kinds a grounding's kind is chosen from. */
+  kinds: IdentifierKind[];
   aliases: EntityAlias[];
   exclusions: EntityExclusion[];
 }

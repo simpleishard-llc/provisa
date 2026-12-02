@@ -331,6 +331,31 @@ async def numeric_kinds(conn: "Connection") -> frozenset[str]:
     return frozenset(k.id for k in (await org_kinds_on(conn)).values() if "numeric" in k.families)
 
 
+async def known_kinds(conn: "Connection") -> list[dict[str, Any]]:
+    """The identifier kinds an identifier grounding is chosen from (REQ-2281 amended 2026-12-02,
+    REQ-2147): the org's classification kinds, the kinds whose rules the requirement states, and
+    every kind an identifier grounding names; each with its label and whether it is a declared
+    numeric code kind, by id."""
+    from provisa.entities.normalize import IDENTIFIER_KIND_RULES
+    from provisa.profiler.classifications import org_kinds_on
+
+    out: dict[str, dict[str, Any]] = {
+        k.id: {"id": k.id, "label": k.label, "numeric": "numeric" in k.families}
+        for k in (await org_kinds_on(conn)).values()
+    }
+    named = (
+        await conn.execute_core(
+            select(entity_groundings.c.key_space)
+            .where(entity_groundings.c.role == "identifier")
+            .distinct()
+        )
+    ).fetchall()
+    for kind in [*IDENTIFIER_KIND_RULES, *(r.key_space for r in named)]:
+        if kind not in out:
+            out[kind] = {"id": kind, "label": kind, "numeric": False}
+    return [out[k] for k in sorted(out)]
+
+
 def is_text(data_type: str | None) -> bool:
     """Whether a column of ``data_type`` holds text; a column of no known type does not."""
     return data_type is not None and is_text_type(data_type)
