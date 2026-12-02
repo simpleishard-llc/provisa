@@ -575,10 +575,18 @@ async def sync_table_refs(
         if await _primary_keys(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = await _key_targets(conn, table_id)
+    # REQ-1387 (amended 2026-12-01, "table sync folds a thing's name and ids onto one term"): a
+    # column whose phrase is its own table's concept -- breeds.breed_code, breeds.breed_name,
+    # products.name -- names the thing the table holds, so it grounds to the table's Class term
+    # with its key, told apart by role (REQ-2281 amended 2026-12-01).
+    own_class = await _class_term_of(conn, table_id)
+    concept = table_concept(table_context) if table_context is not None else None
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
         target = targets.get(physical)
         wanted = normalize_term(business, table_context=table_context)
+        if target is None and own_class is not None and wanted == concept:
+            target = own_class
         held = existing.get(physical)
         if held is not None:
             assert graph is not None
