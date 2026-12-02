@@ -99,7 +99,7 @@ function handlingOptions(t: (k: string) => string, entity: string | null) {
  * budget. Value types are never listed. Read by anyone reaching the Entities domain, saved by the
  * org's administrators.
  */
-export function TextScanSettingsForm({ onClose }: { onClose: () => void }) {
+export function TextScanSettingsForm() {
   const { t } = useTranslation();
   const [held, setHeld] = useState<TextScanSettings | null>(null);
   const [types, setTypes] = useState<TextScanType[]>([]);
@@ -227,14 +227,10 @@ export function TextScanSettingsForm({ onClose }: { onClose: () => void }) {
       </PanelSection>
       {saved && <Alert color="green">{t("entityTextScan.saved")}</Alert>}
       <FormLayout>
-        {readOnly ? (
-          <FormFooter panel onCancel={onClose} />
-        ) : (
+        {!readOnly && (
           <FormFooter
-            panel
             onSave={save}
             saving={saving}
-            onCancel={onClose}
             problem={problem ?? undefined}
             saveProps={{ "data-testid": "text-scan-save" }}
           />

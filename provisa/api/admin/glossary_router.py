@@ -31,8 +31,10 @@ from fastapi import APIRouter, Query, Request
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
+from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
 from provisa.api.errors import ApiError
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.entities.groundings import entity_of_term
 from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
@@ -388,6 +390,10 @@ async def get_term(request: Request, term_id: int) -> dict:
         term["curatable"] = (
             _holds_glossary_rw(request) and await _curation_refusal(_conn, term_id, request) is None
         )
+        # REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the
+        # caller may make it one (Make an entity: table registration in the Entities domain).
+        term["entity"] = await entity_of_term(_conn, term_id)
+        term["can_make_entity"] = _is_entity_steward(request)
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: the refs, and the counts, of the columns and tables its caller is served.

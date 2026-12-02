@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Name",
+      "identifier": "Identifier",
+      "surrogate": "Surrogate",
+      "attribute": "Attribute"
+    },
+    "none": "Not a source",
+    "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
+    "typeUnknown": "type unknown",
+    "keySpace": {
+      "identifier": "Identifier kind",
+      "surrogate": "Key space",
+      "attribute": "Attribute name"
+    },
+    "keySpaceHelp": {
+      "identifier": "Values of one kind, such as lei or email_address, match exactly across sources.",
+      "surrogate": "The key space this key locates rows in; blank: its own column's.",
+      "attribute": "The name the hub row carries this value under."
+    },
+    "survivorshipLabel": "Chosen by",
+    "noGroundings": "The term is grounded to no column you can read."
+  }
+}

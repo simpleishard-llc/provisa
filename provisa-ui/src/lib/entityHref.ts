@@ -39,7 +39,9 @@ export type EntityKind =
   | "role"
   | "environment"
   // REQ-2208: a section of a library document, on its panel's Sections tab.
-  | "section";
+  | "section"
+  // REQ-2281: an entity, on the Context group's Entities page.
+  | "entity";
 
 const q = (v: string | number) => encodeURIComponent(String(v));
 
@@ -102,6 +104,8 @@ export function entityHref(
       return detailHref("roles", id);
     case "environment":
       return detailHref("environments", id);
+    case "entity":
+      return detailHref("entities", id);
     case "section":
       return section
         ? detailHref("library", id, "sections", { at: section })

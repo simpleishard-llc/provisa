@@ -283,6 +283,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "form",
     what: "a new term",
   },
+  "components/admin/TermEntityAction.tsx::termEntity.makeTitle": {
+    kind: "form",
+    what: "a new entity made from a term, its groundings' roles confirmed as its sources",
+  },
   "components/admin/RelatedToDialog.tsx::glossaryTab.shapeFormTitle": {
     kind: "form",
     what: "the relationship chosen between two terms",

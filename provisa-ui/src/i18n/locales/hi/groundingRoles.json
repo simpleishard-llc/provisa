@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "नाम",
+      "identifier": "पहचानकर्ता",
+      "surrogate": "सरोगेट",
+      "attribute": "विशेषता"
+    },
+    "none": "स्रोत नहीं",
+    "columnOf": "{{term}} को आधार देता है · {{type}} · सुझाव: {{suggested}}",
+    "typeUnknown": "प्रकार अज्ञात",
+    "keySpace": {
+      "identifier": "पहचानकर्ता का प्रकार",
+      "surrogate": "कुंजी स्थान",
+      "attribute": "विशेषता का नाम"
+    },
+    "keySpaceHelp": {
+      "identifier": "एक प्रकार के मान, जैसे lei या email_address, सभी स्रोतों में बिल्कुल मेल खाते हैं।",
+      "surrogate": "वह कुंजी स्थान जिसमें यह कुंजी पंक्तियाँ ढूँढती है; खाली: उसके अपने कॉलम का।",
+      "attribute": "वह नाम जिसके तहत हब पंक्ति यह मान रखती है।"
+    },
+    "survivorshipLabel": "इससे चुना गया",
+    "noGroundings": "शब्द किसी ऐसे कॉलम में आधारित नहीं है जिसे आप पढ़ सकते हैं।"
+  }
+}

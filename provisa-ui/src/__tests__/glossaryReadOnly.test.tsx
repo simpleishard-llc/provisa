@@ -111,6 +111,8 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   tags: [],
   pending_on: [],
   iri: null,
+  entity: null,
+  can_make_entity: false,
   curatable: true,
 };
 

@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Crear una entidad",
+    "makeTip": "Convertir {{name}} en entidad",
+    "makeTitle": "Convertir {{name}} en entidad",
+    "open": "Abrir la entidad {{name}}",
+    "intro": "Confirme el rol de cada columna en la que está anclado el término. Cada anclaje con rol se convierte en fuente; se necesita al menos un nombre o identificador.",
+    "loading": "Cargando los anclajes del término...",
+    "hidden": "Anclajes en dominios que no puede leer: {{count}}"
+  }
+}

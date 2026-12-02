@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Entiteit maken",
+    "makeTip": "{{name}} tot entiteit maken",
+    "makeTitle": "{{name}} tot entiteit maken",
+    "open": "Entiteit {{name}} openen",
+    "intro": "Bevestig de rol van elke kolom waarin de term verankerd is. Elke verankering met een rol wordt een bron; er is minstens één naam of identificatie nodig.",
+    "loading": "Verankeringen van de term laden...",
+    "hidden": "Verankeringen in domeinen die u niet kunt lezen: {{count}}"
+  }
+}
