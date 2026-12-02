@@ -1902,8 +1902,8 @@
         "description": "Die Begriffe der Vorschrift sind in 31 CFR 1010.100 definiert: Person, Geschäftstag, Finanzinstitut, Structuring. Jede Definition ist eine eigene Passage, daher kommt jeder Begriff mit dem Absatz, der ihn definiert."
       },
       "banksecrecyLibrary": {
-        "title": "In der Referenzbibliothek behalten",
-        "description": "Beim Build der Demo wurde jedes gescannte Dokument in der Referenzbibliothek abgelegt, sodass die Vorschrift als gesteuerte Referenz beim Modell bleibt: Polly und die Agenten der Organisation zitieren ihre Passagen, wenn sie antworten."
+        "title": "Beim Modell behalten",
+        "description": "Beim Build der Demo wurde jedes gescannte Dokument behalten, sodass die Vorschrift als gesteuerte Referenz beim Modell bleibt: Polly und die Agenten der Organisation zitieren ihre Passagen, wenn sie antworten."
       },
       "banksecrecyGrounded": {
         "title": "Die Begriffe des Gesetzes, verankert",
