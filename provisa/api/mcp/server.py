@@ -798,6 +798,22 @@ def build_mcp_server(state: Any):
         return await tools.search_reference_library(state, _role(role), question, k=k)
 
     @_tool
+    async def search_text(
+        question: str,
+        domains: list[str] | None = None,
+        tables: list[str] | None = None,
+        k: int = 5,
+        role: str | None = None,
+    ) -> dict:
+        """Find rows whose prose (natural_language columns: notes, descriptions, library
+        sections) answers a question, by meaning and keyword. Each hit: domain, table, row_key,
+        column, snippet, score, entity mentions. Use for what records say; search_catalog finds
+        tables, search_reference_library cites document passages."""
+        # REQ-2282: the built-in search_text table function, as the caller; not_searched lists
+        # the columns it could not search and why.
+        return await tools.search_text(state, _role(role), question, domains, tables, k=k)
+
+    @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
         datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
@@ -1118,8 +1134,8 @@ def build_mcp_server(state: Any):
         kind: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Hub keys a name (or, with kind, an identifier) resolves to, normalized by the entity's
-        rules, with scores. min_score below 1 also matches names by similarity."""
+        """Hub keys a name (or, with kind, an identifier) resolves to, with scores and name-match
+        explanations. min_score below 1 also matches names by similarity."""
         resolved = _role(role)
         return await entity_tools.resolve_entity(
             state, resolved, _capability_request(resolved), entity, value, min_score, kind

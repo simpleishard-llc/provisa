@@ -134,6 +134,9 @@ export interface EntitySummary {
   survivorship: EntitySurvivorship;
   /** REQ-2281 MATCHING: the similarity at which a value is also a scored candidate; null: none. */
   fuzzy_threshold: number | null;
+  /** REQ-2372: the share of the entity's name rows above which an equal name is a scored
+   * candidate, never a merge; null: every equal name merges, scored by its frequency. */
+  name_frequency_threshold: number | null;
   owner: string | null;
   created_at: string | null;
   sources: EntitySource[];
@@ -233,6 +236,8 @@ export const updateEntity = (
     survivorship?: EntitySurvivorship;
     /** null turns fuzzy matching off. */
     fuzzy_threshold?: number | null;
+    /** null lets every equal name merge. */
+    name_frequency_threshold?: number | null;
     canonical?: EntityCanonical[];
     closed?: boolean;
   },

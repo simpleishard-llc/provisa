@@ -210,3 +210,129 @@ def test_concurrent_fetches_of_one_bundle_download_it_once_and_each_finds_it_who
     assert len(results) == 6
     tarball = [r for r in repo.requested if r.endswith("govdata-linux-x86_64-9.9.9.tar.gz")]
     assert len(tarball) == 1
+
+
+# --- rate limiting: a 429/503 is waited out for its Retry-After ---------------------------------
+
+
+class _Limiter:
+    """A repository answering the first ``refusals`` requests for a path with ``status`` and the
+    given Retry-After, then the file."""
+
+    def __init__(self, *, refusals: int, retry_after: str | None, status: int = 429) -> None:
+        self.refusals = refusals
+        self.retry_after = retry_after
+        self.status = status
+        self.hits = 0
+        self.body = b"payload"
+        limiter = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 -- the http.server hook
+                if self.path.endswith(".sha256"):
+                    body = hashlib.sha256(limiter.body).hexdigest().encode()
+                else:
+                    limiter.hits += 1
+                    if limiter.hits <= limiter.refusals:
+                        self.send_response(limiter.status)
+                        if limiter.retry_after is not None:
+                            self.send_header("Retry-After", limiter.retry_after)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    body = limiter.body
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args: object) -> None:
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/a.tar.gz"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def slept(monkeypatch):
+    from provisa.runtime_deps import rate_limit
+
+    seconds: list[float] = []
+    monkeypatch.setattr(rate_limit.time, "sleep", seconds.append)
+    return seconds
+
+
+def _limited(**kwargs):
+    limiter = _Limiter(**kwargs)
+    return limiter
+
+
+def test_429_then_200_waits_the_retry_after_and_installs(tmp_path, slept):
+    limiter = _limited(refusals=2, retry_after="7")
+    try:
+        out = tmp_path / "a.tar.gz"
+        maven_bundles._download(limiter.url, out)
+        assert out.read_bytes() == b"payload"
+        assert slept == [7, 7]
+        assert limiter.hits == 3
+    finally:
+        limiter.close()
+
+
+def test_503_is_waited_out_too(tmp_path, slept):
+    limiter = _limited(refusals=1, retry_after="3", status=503)
+    try:
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        assert slept == [3]
+    finally:
+        limiter.close()
+
+
+def test_retry_after_http_date_is_honoured(tmp_path, slept):
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+
+    when = datetime.now(timezone.utc) + timedelta(seconds=30)
+    limiter = _limited(refusals=1, retry_after=format_datetime(when, usegmt=True))
+    try:
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        assert len(slept) == 1 and 27 <= slept[0] <= 30
+    finally:
+        limiter.close()
+
+
+def test_exhausted_retries_name_the_url_status_and_rate_limiting(tmp_path, slept):
+    limiter = _limited(refusals=100, retry_after="1")
+    try:
+        with pytest.raises(BundleUnavailable) as err:
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        text = str(err.value)
+        assert limiter.url in text and "HTTP 429" in text and "Maven is rate-limiting" in text
+        assert len(slept) == 4
+    finally:
+        limiter.close()
+
+
+def test_retry_after_beyond_the_total_wait_is_refused_without_waiting(tmp_path, slept):
+    limiter = _limited(refusals=100, retry_after="3600")
+    try:
+        with pytest.raises(BundleUnavailable, match="Maven is rate-limiting"):
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        assert slept == []
+    finally:
+        limiter.close()
+
+
+def test_429_without_retry_after_is_refused(tmp_path, slept):
+    limiter = _limited(refusals=1, retry_after=None)
+    try:
+        with pytest.raises(BundleUnavailable, match="no usable Retry-After"):
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        assert slept == []
+    finally:
+        limiter.close()
