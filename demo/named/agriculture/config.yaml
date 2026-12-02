@@ -282,14 +282,6 @@ glossary_terms:
   definition: 'The peril an indemnity is paid for -- drought, heat, excess moisture, hail, freeze. The USDA publishes the whole market''s indemnities by cause for every county.'
   domains:
   - agriculture
-- name: cause of loss description
-  approve: true
-  definition: 'The USDA''s name for a peril in its cause-of-loss records: Drought, Heat, Excess Moisture/Precip/Rain, Hail, Freeze and others.'
-  domains:
-  - agriculture
-  edges:
-  - to: cause of loss
-    rel_type: PART_OF
 - name: actual production history
   approve: true
   definition: 'APH: a farm''s average yield over its recent years, the yield its policy guarantees a share of.'

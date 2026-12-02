@@ -201,24 +201,26 @@ async def test_a_long_description_is_an_attribute_and_never_a_name(control_plane
 
 @pytest.mark.asyncio
 async def test_a_natural_language_column_is_never_a_name(control_plane):
+    # notes is description-like, an attribute by its name alone (REQ-1387 amended 2026-12-02), so
+    # label shows the tag turning a name into an attribute.
     async with _conn(control_plane) as conn:
         table_id = await _breeds(conn)
-        breed = await _ground_to_breed(conn, table_id, "notes")
-        assert (await _suggested(conn, [breed]))["notes"]["role"] == "name"
+        breed = await _ground_to_breed(conn, table_id, "label")
+        assert (await _suggested(conn, [breed]))["label"]["role"] == "name"
         await conn.execute_core(
             insert(tag_assignments).values(
                 tag_id="natural_language",
                 base_tag_id="natural_language",
                 object_type="column",
                 table_id=table_id,
-                column_name="notes",
-                object_key=f"column:{table_id}:notes",
+                column_name="label",
+                object_key=f"column:{table_id}:label",
             )
         )
-        assert (await _suggested(conn, [breed]))["notes"]["role"] == "attribute"
+        assert (await _suggested(conn, [breed]))["label"]["role"] == "attribute"
         with pytest.raises(EntityRefused) as refused:
             await groundings.confirm_role(
-                conn, table_id, "notes", role="name", key_space=None, by="s"
+                conn, table_id, "label", role="name", key_space=None, by="s"
             )
     assert refused.value.code == "entity.prose_not_name"
 
@@ -236,7 +238,9 @@ def test_prose_is_tagged_or_longer_than_1024_declared_or_measured():
 @pytest.mark.asyncio
 async def test_the_name_of_the_thing_a_key_refers_to_is_that_things_term(control_plane):
     """pets.breed_id refers to breeds, so pets.breed_name beside it names that breed: both land on
-    "breed". Without the relationship it is a column of the pet's (REQ-2141)."""
+    "breed". Without the relationship breed_id is an undeclared foreign key whose concept is the
+    breed Class's, so both land there already (REQ-2141 amended 2026-12-02, "keys are inferred
+    where a table declares none")."""
     from provisa.core.models import Cardinality, Relationship
     from provisa.core.repositories import relationship as relationship_repo
 
@@ -275,7 +279,7 @@ async def test_the_name_of_the_thing_a_key_refers_to_is_that_things_term(control
         after = await _term_of(conn, pets_id)
         await table_repo.upsert(conn, pets)  # a resync keeps it there
         resynced = await _term_of(conn, pets_id)
-    assert before["breed_name"] == "pet breed"
+    assert before["breed_id"] == before["breed_name"] == "breed"
     assert after["breed_id"] == after["breed_name"] == "breed"
     assert resynced == after
 

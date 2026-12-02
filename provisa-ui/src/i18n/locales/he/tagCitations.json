@@ -3,7 +3,7 @@
     "page": "עמוד {{page}}",
     "wholeDocument": "המסמך כולו",
     "none": "עדיין לא צוטט דבר",
-    "document": "מסמך בספרייה",
+    "document": "מסמך",
     "documentPlaceholder": "בחירת מסמך",
     "section": "סעיף",
     "add": "הוספת ציטוט",
@@ -16,7 +16,7 @@
     "drifted": "הטקסט השתנה",
     "driftedHelp": "הטקסט של הסעיף המצוטט השתנה מאז הציטוט. קראו אותו שוב ואז אשרו את הציטוט.",
     "broken": "נמחק",
-    "brokenHelp": "הסעיף המצוטט או המסמך שלו כבר אינם בספרייה.",
+    "brokenHelp": "הסעיף המצוטט או המסמך שלו אינם קיימים עוד.",
     "needsReview": "לבדיקה",
     "reviewHelp": "ציטוט של תג זה דורש בדיקה: הסעיף שלו השתנה או נמחק.",
     "definitionReviewHelp": "סעיף שמגדיר תג זה השתנה או נמחק. בדקו את הציטוט שלו.",
@@ -25,7 +25,7 @@
     "definedBy": "מוגדר ב-{{title}}",
     "definedByLabel": "מוגדר ב",
     "requiresCitationLabel": "שיוכים דורשים ציטוט",
-    "requiresCitationDesc": "שיוך של תג זה ללא סעיף מצוטט מהספרייה מסומן ככשל חסר.",
+    "requiresCitationDesc": "הקצאה של תג זה ללא סעיף מסמך מצוטט מסומנת כפער.",
     "requiresCitationBadge": "נדרש ציטוט",
     "citedByTag": "תג",
     "citedByOn": "על",
@@ -35,6 +35,6 @@
     "citationsLabel": "ציטוט",
     "neededForCoverage": "נדרש",
     "definitionLabel": "מקור ההגדרה",
-    "definitionDesc": "המסמך בספרייה והסעיף שמגדירים את התגית הזו. ציטוט עבור שיוך מסוים נוסף לאותו שיוך."
+    "definitionDesc": "המסמך והסעיף שמגדירים את התג הזה. ציטוט להקצאה אחת שייך להקצאה הזו."
   }
 }

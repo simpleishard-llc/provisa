@@ -339,6 +339,30 @@ async def test_fuzzy_matching_and_most_recent_survivorship_are_stored(control_pl
 
 
 @pytest.mark.asyncio
+async def test_the_name_frequency_threshold_is_stored_and_cleared(control_plane):
+    # REQ-2372: the entity's threshold, read by the build.
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn, await _entity_term(conn), name_frequency_threshold=0.02, by="steward"
+        )
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold == 0.02
+        await store.update_entity(conn, "party", name_frequency_threshold=0.05)
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold == 0.05
+        await store.update_entity(conn, "party", no_name_frequency=True)
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold is None
+
+
+@pytest.mark.asyncio
+async def test_a_name_frequency_threshold_outside_zero_and_one_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        for bad in (0.0, 1.0, 1.5):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, name_frequency_threshold=bad, by="steward")
+            assert refused.value.code == "entity.bad_name_frequency_threshold"
+
+
+@pytest.mark.asyncio
 async def test_a_fuzzy_threshold_outside_zero_and_one_is_refused(control_plane):
     async with _conn(control_plane) as conn:
         term_id = await _entity_term(conn)

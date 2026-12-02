@@ -16,13 +16,13 @@ import { assignableDomainIds, isInternalDomain } from "../lib/internalDomains";
 
 describe("internal domains", () => {
   it("no picker offers a domain Provisa generates for itself", () => {
-    expect(assignableDomainIds(["meta", "ontology", "ops", "", "pet-store"])).toEqual([
+    expect(assignableDomainIds(["meta", "ontology", "ops", "entities", "", "pet-store"])).toEqual([
       "pet-store",
     ]);
   });
 
-  it("names ontology with meta and ops", () => {
-    expect(["meta", "ontology", "ops"].every(isInternalDomain)).toBe(true);
+  it("names ontology and entities with meta and ops", () => {
+    expect(["entities", "meta", "ontology", "ops"].every(isInternalDomain)).toBe(true);
     expect(isInternalDomain("pet-store")).toBe(false);
   });
 });

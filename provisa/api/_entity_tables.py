@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
+    from provisa.entities.weights import NameWeight
 
 log = logging.getLogger(__name__)
 
@@ -247,18 +248,8 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
-    if with_edges:
-        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
-        # review with no guess against its options is guessed and scored, and applied at or
-        # above the org's auto threshold, before the edges are built.
-        from provisa.entities.edge_derivation import model_guesser, score_pending
-
-        guesser = await model_guesser(state.model_db)
-        async with state.model_db.acquire() as conn:
-            await score_pending(conn, guesser)
     async with state.model_db.acquire() as conn:
         plans = await load_plans(conn, table_ref)
-        edge_plan = await load_edge_plan(conn, table_ref) if with_edges else None
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:
@@ -278,7 +269,25 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if any(names is None or p.entity.name in names for p in plans):
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
-    if edge_plan is not None:
+    if with_edges:
+        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
+        # review with no guess against its options is guessed and scored, and applied at or
+        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
+        # its resolution and cycle are measured on the link tables this refresh built.
+        from provisa.entities.edge_derivation import (
+            engine_measurer,
+            model_guesser,
+            score_pending,
+        )
+
+        guesser = await model_guesser(state.model_db)
+        async with state.model_db.acquire() as conn:
+            measurer = await engine_measurer(
+                conn, entity_store(state, "entity edge scores"), table_ref
+            )
+            await score_pending(conn, guesser, measure=measurer)
+        async with state.model_db.acquire() as conn:
+            edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
@@ -362,6 +371,15 @@ async def unmatched(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_unmatched
 
     return await read_unmatched(entity_store(state, f"unmatched of {name}"), name, domains)
+
+
+async def name_weights(name: str, domains: list[str], names: list[str]) -> "dict[str, NameWeight]":
+    """REQ-2372: the weights of the normalized ``names`` of entity ``name`` in the weights tables
+    of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_weights
+
+    return await read_weights(entity_store(state, f"name weights of {name}"), name, domains, names)
 
 
 async def vetoes(name: str, domains: list[str]) -> list[dict]:
