@@ -173,14 +173,15 @@ PAGES: dict[str, PollyPage] = {
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
         "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
-        "<column> (name, identifier, surrogate, attribute, or not a source; an integer column is "
-        "offered surrogate and attribute, and identifier only when the org declares a numeric "
+        "<column> (name, identifier, attribute, or not a source; there is no surrogate role, an "
+        "integer key column locating its table's rows is offered no role, and another integer "
+        "column is offered attribute, and identifier only when the org declares a numeric "
         "code kind), started at its confirmed or suggested role; an identifier has its kind "
         "term-entity-kind-<table id>.<column>, a searchable select of the org's known kinds, near "
         "matches first, whose term-entity-kind-<table id>.<column>-create row creates the typed "
         "kind normalized (lowercase, underscores); an attribute has its name "
         "term-entity-attribute-name-<table id>.<column> and term-entity-survivorship-<table id>."
-        "<column>; a surrogate has no key space. A foreign-key column has no role, only the "
+        "<column>. A foreign-key column has no role, only the "
         "read-only term-entity-references-<table id>.<column>: it references the entity via its "
         "relationship (term-entity-no-groundings when there are none, term-entity-hidden counting "
         "those in domains the caller cannot read); term-entity-submit makes the entity and opens "
@@ -211,7 +212,9 @@ PAGES: dict[str, PollyPage] = {
     "/admin/spark-cluster": PollyPage("the org's default Spark cluster"),
     "/context/health": PollyPage(
         "context health: the steward summary, whose bulk approval is the page's one action, and a "
-        "card per health signal (terms, documents, classification, drift, tags lost, and sync for a "
+        "card per health signal (terms, documents, classification, drift, tags lost, identifier "
+        "conflicts, entity tables without a key (health-unresolvable: tables feeding an entity "
+        "whose rows cannot be located, each health-unresolvable-table-<i>), and sync for a "
         "holder of the Context Sync right)"
     ),
     "/context/sync": PollyPage(
@@ -245,7 +248,6 @@ PAGES: dict[str, PollyPage] = {
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
         "survivorship, fuzzy threshold, common-name threshold, closed, owner); entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
-        "surrogate, "
         "attribute) or not a source, and entity-hidden-groundings counting those in domains the "
         "reader cannot read; entity-canonical, the canonical setting as the ordered list "
         "entity-canonical-list of domain.table.column groundings; entity-normalization (name rules "

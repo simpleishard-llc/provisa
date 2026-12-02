@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Letzte Synchronisierung: {{count}} Fehler",
     "vetoesTitle": "Bezeichnerkonflikte",
     "vetoesCount": "Getrennt gehaltene Zeilenpaare",
-    "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}",
+    "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
+    "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
   }
 }

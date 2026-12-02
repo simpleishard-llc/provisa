@@ -32,6 +32,9 @@
     "syncRunFailed_other": "पिछला सिंक: {{count}} विफलताएँ",
     "vetoesTitle": "पहचानकर्ता टकराव",
     "vetoesCount": "अलग रखी गई पंक्ति जोड़ियाँ",
-    "vetoesPair": "{{domain}} में {{entity}}: भिन्न {{kind}}"
+    "vetoesPair": "{{domain}} में {{entity}}: भिन्न {{kind}}",
+    "unresolvableTitle": "बिना कुंजी वाली इकाई तालिकाएँ",
+    "unresolvableCount": "तालिकाएँ जिनकी पंक्तियों का पता नहीं लगाया जा सकता",
+    "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है"
   }
 }

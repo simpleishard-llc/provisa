@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Última sincronización: {{count}} errores",
     "vetoesTitle": "Conflictos de identificadores",
     "vetoesCount": "Pares de filas mantenidos separados",
-    "vetoesPair": "{{entity}} en {{domain}}: {{kind}} distintos"
+    "vetoesPair": "{{entity}} en {{domain}}: {{kind}} distintos",
+    "unresolvableTitle": "Tablas de entidades sin clave",
+    "unresolvableCount": "Tablas cuyas filas no se pueden localizar",
+    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave"
   }
 }

@@ -3,10 +3,11 @@
     "role": {
       "name": "שם",
       "identifier": "מזהה",
-      "surrogate": "מפתח חלופי",
       "attribute": "מאפיין"
     },
     "none": "לא מקור",
+    "noSuggestion": "ללא תפקיד",
+    "keyLocates": "מפתח שלם של הטבלה שלו: הוא מאתר את שורות הטבלה ולעולם אינו עיגון.",
     "columnOf": "מעגן את {{term}} · {{type}} · מוצע: {{suggested}}",
     "typeUnknown": "סוג לא ידוע",
     "kindLabel": "סוג מזהה",

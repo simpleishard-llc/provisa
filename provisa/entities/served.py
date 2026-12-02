@@ -380,14 +380,15 @@ def served_candidates(
 
 
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
-#: attribute is carried, not matched, so its values relate nothing.
-RELATED_ROLES = frozenset({"name", "identifier", "surrogate"})
+#: attribute is carried, not matched, so its values relate nothing; there is no surrogate role
+#: (amended 2026-12-02).
+RELATED_ROLES = frozenset({"name", "identifier"})
 
 
 def _joinable(source: dict) -> bool:
     """Whether a grounding's column joins its link table's text ``raw_value`` as it is: a text
-    column. A surrogate of another type still locates its rows in the link table (by
-    ``row_key``), and its table is related to the hub through its text groundings."""
+    column. A grounding of another type still feeds the link table, and its table is related to
+    the hub through its text groundings."""
     from provisa.security.masking import is_text_type
 
     return source.get("data_type") is not None and is_text_type(source["data_type"])
@@ -438,8 +439,8 @@ def build_rows(
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub and values table,
     each built link table, one relationship from each built values table to its hub on
-    ``hub_key``, and one relationship from each table with a name, identifier or
-    surrogate grounding to its built hub through its domain's built link table. ``sources`` are the
+    ``hub_key``, and one relationship from each table with a name or identifier
+    grounding to its built hub through its domain's built link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns."""
     from provisa.entities.relationships import generated_relationships

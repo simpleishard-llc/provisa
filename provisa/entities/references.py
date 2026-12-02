@@ -30,9 +30,10 @@ from dataclasses import dataclass
 from sqlglot import exp
 
 
-#: The links an entity's references are drawn from: a matched or candidate name, identifier or
-#: surrogate (never an attribute, which is carried, nor an unmatched row: REQ-2281, amended
-#: 2026-12-01; a candidate too common to merge, REQ-2372).
+#: The links an entity's references are drawn from: a matched or candidate name or identifier
+#: (never an attribute, which is carried, nor an unmatched row: REQ-2281, amended 2026-12-01; a
+#: candidate too common to merge, REQ-2372). A row locator is never written to a link table
+#: (``build.LOCATOR``, amended 2026-12-02).
 REFERENCE_LINKS = "role <> 'attribute' AND match IN ('exact', 'name', 'candidate', 'fuzzy')"
 
 

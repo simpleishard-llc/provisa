@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Последняя синхронизация: сбоев — {{count}}",
     "vetoesTitle": "Конфликты идентификаторов",
     "vetoesCount": "Пары строк, оставленные раздельно",
-    "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}"
+    "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}",
+    "unresolvableTitle": "Таблицы сущностей без ключа",
+    "unresolvableCount": "Таблицы, строки которых нельзя найти",
+    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа"
   }
 }

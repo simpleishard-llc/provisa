@@ -22,6 +22,7 @@ import {
   SyncCard,
   TagsLostCard,
   TermsCard,
+  UnresolvableCard,
   VetoesCard,
 } from "./ContextHealthCards";
 
@@ -52,6 +53,7 @@ export function ContextHealthPage() {
           <DocumentsCard />
           {readsSync && <SyncCard />}
           {stewardsEntities && <VetoesCard />}
+          {stewardsEntities && <UnresolvableCard />}
         </SimpleGrid>
       </Stack>
     </div>

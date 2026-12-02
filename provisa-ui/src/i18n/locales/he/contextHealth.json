@@ -32,6 +32,9 @@
     "syncRunFailed_other": "סנכרון אחרון: {{count}} כשלים",
     "vetoesTitle": "התנגשויות מזהים",
     "vetoesCount": "זוגות שורות שהופרדו",
-    "vetoesPair": "{{entity}} ב-{{domain}}: {{kind}} שונים"
+    "vetoesPair": "{{entity}} ב-{{domain}}: {{kind}} שונים",
+    "unresolvableTitle": "טבלאות ישויות ללא מפתח",
+    "unresolvableCount": "טבלאות שלא ניתן לאתר את שורותיהן",
+    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח"
   }
 }

@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Dernière synchronisation : {{count}} échecs",
     "vetoesTitle": "Conflits d'identifiants",
     "vetoesCount": "Paires de lignes tenues séparées",
-    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents"
+    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents",
+    "unresolvableTitle": "Tables d'entités sans clé",
+    "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
+    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé"
   }
 }

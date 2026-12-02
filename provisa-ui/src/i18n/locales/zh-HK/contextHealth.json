@@ -32,6 +32,9 @@
     "syncRunFailed_other": "上次同步：{{count}} 項失敗",
     "vetoesTitle": "識別碼衝突",
     "vetoesCount": "保持分開的行對",
-    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同"
+    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
+    "unresolvableTitle": "沒有鍵的實體表",
+    "unresolvableCount": "無法定位其列的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵"
   }
 }

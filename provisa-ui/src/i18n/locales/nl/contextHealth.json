@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Laatste synchronisatie: {{count}} fouten",
     "vetoesTitle": "Identificatieconflicten",
     "vetoesCount": "Gescheiden gehouden rijparen",
-    "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}",
+    "unresolvableTitle": "Entiteitstabellen zonder sleutel",
+    "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel"
   }
 }

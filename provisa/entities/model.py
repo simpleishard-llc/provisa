@@ -16,12 +16,12 @@ term's groundings and those of every term that is a kind of it, each with a role
 identifier, weighted by how common the name is (REQ-2372), fuzzy matches are scored candidates),
 an identifier (a code of a kind such as an LEI or an email, matched exactly across sources; amended
 2026-12-02, the kind is one of the org's known kinds, and an integer column is one only of a
-declared numeric code kind), a surrogate (a key of any type, never an entity value, with no key
-space: which surrogate values denote the same row comes from the identity relationships between
-their columns, and the row's name or identifier gives the hub row), or an attribute (carried for
-survivorship). An entity needs a text grounding: a name or identifier whose column is text. Its hub
-(one row per resolved instance, a stable
-key) is a governed table of the Entities domain; each source domain's link table maps that
+declared numeric code kind), or an attribute (carried for survivorship). There is no surrogate
+role (amended 2026-12-02): each row is located by its table's key, declared or inferred
+(REQ-2141), a table with no key is unresolvable, a row with no name or identifier of its own
+reaches a hub row only through relationships, and integer key columns are never groundings. An entity needs a text grounding: a name or
+identifier whose column is text. Its hub (one row per resolved instance, a stable key) is a
+governed table of the Entities domain; each source domain's link table maps that
 domain's rows to hub keys with a score.
 """
 
@@ -39,6 +39,7 @@ __all__ = [
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "MATCHED_ROLES",
+    "RETIRED_ROLE",
     "ROLES",
     "SURVIVORSHIP",
     "Entity",
@@ -56,7 +57,11 @@ DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
 #: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
-ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
+ROLES: tuple[str, ...] = ("name", "identifier", "attribute")
+#: REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the retired role. A
+#: grounding stored with it before the amendment is read as unconfirmed and feeds nothing
+#: (:func:`provisa.entities.groundings.term_groundings`); confirming it is refused by name.
+RETIRED_ROLE = "surrogate"
 #: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
 #: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
@@ -108,9 +113,8 @@ class Entity:
 
     def rules_for(self, role: str, key_space: str | None) -> tuple[str, ...]:
         """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
-        Surrogates and
-        attributes are compared as their text alone: a surrogate is only ever equal to itself,
-        and an attribute is not compared. An identifier kind without rules is refused by name."""
+        An attribute is not compared, so it takes none. An identifier kind without rules is
+        refused by name."""
         if role == "name":
             return self.name_rules
         if role == "identifier":

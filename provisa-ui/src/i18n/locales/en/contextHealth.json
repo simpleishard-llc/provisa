@@ -32,6 +32,9 @@
     "syncRunFailed_other": "Last sync: {{count}} failures",
     "vetoesTitle": "Identifier conflicts",
     "vetoesCount": "Row pairs kept apart",
-    "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}",
+    "unresolvableTitle": "Entity tables without a key",
+    "unresolvableCount": "Tables whose rows cannot be located",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key"
   }
 }
