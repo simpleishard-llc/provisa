@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -167,6 +168,17 @@ def _digest(tmp_path: Path) -> str:
     sudo = bin_dir / "sudo"
     sudo.write_text(f'#!/bin/bash\nset -- "${{@//\\/root\\//{root}/}}"\n"$@"\n')
     sudo.chmod(0o755)
+    # The VM's coreutils sha256sum, which macOS lacks: same output, "<hex>  <name>" per file and
+    # "<hex>  -" for stdin.
+    sha = bin_dir / "sha256sum"
+    sha.write_text(
+        f"#!{sys.executable}\n"
+        "import hashlib, sys\n"
+        "for name in sys.argv[1:] or ['-']:\n"
+        "    data = sys.stdin.buffer.read() if name == '-' else open(name, 'rb').read()\n"
+        "    print(f'{hashlib.sha256(data).hexdigest()}  {name}')\n"
+    )
+    sha.chmod(0o755)
     script = "\n".join(
         [
             "set -euo pipefail",
