@@ -52,6 +52,12 @@ def checker_connection(mapping: dict) -> dict:
     return {k: resolved[k] for k in ("host", "port", "database", "user", "password")}
 
 
+def org_schema_ddl() -> list[Any]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint): a
+    checker table's result relation."""
+    return [results_sa_table("checked")]
+
+
 async def ensure_relation(conn: Any, table_name: str) -> None:
     """Create ``table_name``'s result relation, empty, if it does not exist, so the registered
     table compiles and reads as an empty history before its first scan."""

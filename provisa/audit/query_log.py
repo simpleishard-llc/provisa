@@ -79,6 +79,11 @@ CREATE INDEX IF NOT EXISTS idx_audit_user_time ON query_audit_log (user_id, logg
 """
 
 
+def org_schema_ddl() -> list[str]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint)."""
+    return [AUDIT_SCHEMA_SQL]
+
+
 async def init_audit_schema(
     pool: "Database",
     org_id: str = "default",

@@ -8,14 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2006: the shape of a DDL source's text -- what it can create in an org's schema, without
-what cannot change that: SQL comments and the layout of SQL outside its quoted text, and a Python
-module's comments, docstrings and formatting. :func:`provisa.core.schema_org.ddl_fingerprint`
-hashes this, so a demo template is kept across a cloud patch that changed none of it."""
+"""REQ-2006: the shape of declared DDL text -- what it creates in an org's schema, without what
+cannot change that: SQL comments and the layout of SQL outside its quoted text.
+:func:`provisa.core.schema_org.ddl_fingerprint` hashes this, so a demo template is kept across a
+cloud patch that changed none of it."""
 
 from __future__ import annotations
-
-import ast
 
 _QUOTES = ("'", '"')
 
@@ -88,37 +86,3 @@ def sql_shape(text: str) -> str:
         out.append(piece)
         i = end
     return "".join(out)
-
-
-def _without_docstrings(tree: ast.AST) -> ast.AST:
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        body = node.body
-        if (
-            body
-            and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)
-            and isinstance(body[0].value.value, str)
-        ):
-            node.body = body[1:] or [ast.Pass()]
-    return tree
-
-
-def python_shape(source: bytes) -> str:
-    """A Python module's code: its syntax tree without comments, docstrings or layout, each string
-    in it read as SQL (:func:`sql_shape`), since the module's DDL is written in its strings."""
-    tree = _without_docstrings(ast.parse(source))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            node.value = sql_shape(node.value)
-    return ast.dump(tree)
-
-
-def source_shape(path: str, source: bytes) -> bytes:
-    """The shape of DDL source ``path`` (a ``.sql`` script or a ``.py`` module)."""
-    if path.endswith(".sql"):
-        return sql_shape(source.decode()).encode()
-    if path.endswith(".py"):
-        return python_shape(source).encode()
-    raise ValueError(f"a DDL source is a .sql script or a .py module: {path}")
