@@ -145,7 +145,17 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
             wh["approved"] = await cr_repo.latest_status(conn, "webhook", wh["name"]) == "executed"
             webhooks.append(wh)
 
+    from provisa.core.builtin_commands import declared
+
+    # REQ-1008 (amended 2026-12-02): the system commands Provisa ships, listed first and marked
+    # system; their definitions are Provisa's and are not edited here.
     functions = [
+        {
+            **_row_to_function({**f, "product_ids": memberships.get(f["name"], [])}),
+            "system": True,
+        }
+        for f in declared()
+    ] + [
         _row_to_function({**dict(r._mapping), "product_ids": memberships.get(r.name, [])})
         for r in fn_rows
     ]

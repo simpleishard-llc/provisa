@@ -290,7 +290,7 @@ class TestEachLanguage:
 
     async def test_mcp_query_metric(self, door, monkeypatch):
         metric_sql = MagicMock(return_value="SELECT total FROM metric")
-        monkeypatch.setattr("provisa.api.mcp.tools._metric_sql", metric_sql)
+        monkeypatch.setattr("provisa.api.metric_commands.metric_sql", metric_sql)
         arguments = {"metric": "revenue", "dimensions": ["region"], "filters": "x > 1"}
         response = await _explain(door, "mcp", "query_metric", arguments=arguments)
         _assert_explained(response, "mcp")

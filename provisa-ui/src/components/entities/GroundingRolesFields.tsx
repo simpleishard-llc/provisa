@@ -70,7 +70,7 @@ function KindSelect({
   ];
   const labels = new Map(kinds.map((k) => [k.id, k.label]));
   return (
-    <FormField size="medium" help={t("groundingRoles.kindHelp")}>
+    <FormField size="medium" help={t("groundingRoles.kindHelp")} docs="ontology/#identifier-kinds-and-foreign-keys">
       <Select
         label={t("groundingRoles.kindLabel")}
         placeholder={t("groundingRoles.kindPlaceholder")}
@@ -135,7 +135,7 @@ export function GroundingRolesFields({
         if (g.references !== null) {
           return (
             <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
-              <FormField size="long" help={t("groundingRoles.referencesHelp")}>
+              <FormField size="long" help={t("groundingRoles.referencesHelp")} docs="ontology/#identifier-kinds-and-foreign-keys">
                 <TextInput
                   label={place}
                   value={t("groundingRoles.references", { ...g.references })}

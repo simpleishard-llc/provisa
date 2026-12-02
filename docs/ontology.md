@@ -40,6 +40,26 @@ While a same-entity relationship stands on a table, its Class can't be withdrawn
 
 A Class grounded in several tables that same-entity relationships don't all join is flagged under **To review** as *unlinked tables*.
 
+### Closed entities and canonical sources
+
+An entity's hub row gathers the rows that describe one thing across its tables. A canonical source is a name or identifier grounding that you rank. The first ranked grounding linked to a hub row gives the row its display name and reference identifiers. With none ranked, the display name follows the entity's survivorship rule.
+
+An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
+
+### Identifier kinds and foreign keys
+
+A grounding takes a role: name, identifier, surrogate or attribute. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
+
+A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
+
+### Identity and association relationships
+
+A relationship between two tables has a kind. **Identity** says the source column names the same thing the target column names. **Association** says the relationship relates two different things. Provisa suggests a kind for each relationship, and the suggestion stands as unconfirmed until you pick one. Picking confirms it, and a save with no pick keeps the suggestion.
+
+### Relationship types between entities
+
+An entity relationship type names how two entities relate. Its name is a Cypher relationship type: an upper snake case verb phrase read from the from entity to the to entity, such as `PARENT_OF` or `EMPLOYS`. Its inverse names the same relationship read from the to entity to the from entity, such as `CHILD_OF` or `EMPLOYED_BY`. A Cypher query matches either name.
+
 ## How terms are derived
 
 Provisa creates a draft term from every column name automatically, using a deterministic normalization rule: case folding, separator and camelCase tokenization, abbreviation expansion, and stripping of trailing proxy tokens.

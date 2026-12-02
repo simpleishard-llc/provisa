@@ -10,8 +10,9 @@
 
 """Unit tests for the governed-metric projections (REQ-1319).
 
-Covers the MCP tool surface (list_metrics visible_to filtering, query_metric
-semantic-SQL construction + unknown-metric error + governed-pipeline routing)
+Covers the system commands behind the MCP tools (REQ-1008: provisa.list_metrics visible_to
+filtering, provisa.query_metric semantic-SQL construction + unknown-metric error +
+governed-pipeline routing, and the caller's role admitted by the command)
 and the pgwire catalog projection (reserved `metrics` namespace, one relation
 per visible metric with a single `value` column, pg_description text).
 """
@@ -23,7 +24,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from provisa.api.mcp import tools
+from provisa.api import metric_commands
+from provisa.api.mcp import tool_commands
 from provisa.executor.result import QueryResult
 from tests.role_state import RoleState
 
@@ -56,9 +58,23 @@ def _make_state():
             _metric("headcount", ["hr"], from_fact="employees"),
         ]
     )
+    from provisa.core.builtin_commands import declared
+
+    # REQ-1008: the system commands, granted to the two roles as the build widens viewer's grant.
+    commands = {}
+    for fn in declared():
+        if fn["name"] in tool_commands.COMMAND_OF.values():
+            fn["visible_to"] = ["analyst", "hr"]
+            commands[fn["name"]] = fn
     return RoleState(
         contexts={"analyst": SimpleNamespace(tables={}), "hr": SimpleNamespace(tables={})},
         config=config,
+        tracked_functions=commands,
+        tracked_webhooks={},
+        roles={
+            r: {"id": r, "capabilities": ["catalog_read"], "domain_access": ["meta"]}
+            for r in ("analyst", "hr")
+        },
     )
 
 
@@ -71,7 +87,7 @@ def state():
 
 
 async def test_list_metrics_granted_to_the_role(state):
-    result = tools.list_metrics(state, "analyst")
+    result = await metric_commands.list_metrics({}, state, "analyst")
     assert result == [
         {
             "name": "net_revenue",
@@ -84,25 +100,29 @@ async def test_list_metrics_granted_to_the_role(state):
 
 
 async def test_list_metrics_role_scoped_visibility(state):
-    names = [m["name"] for m in tools.list_metrics(state, "hr")]
+    names = [m["name"] for m in await metric_commands.list_metrics({}, state, "hr")]
     assert names == ["net_revenue", "headcount"]
 
 
 async def test_list_metrics_missing_role_raises(state):
-    with pytest.raises(ValueError):
-        tools.list_metrics(state, "")
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="no acting role"):
+        await tool_commands.call(state, "", "list_metrics", {})
 
 
 async def test_list_metrics_unknown_role_raises(state):
-    with pytest.raises(PermissionError):
-        tools.list_metrics(state, "intruder")
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="no acting role"):
+        await tool_commands.call(state, "intruder", "list_metrics", {})
 
 
 # --- _metric_sql ------------------------------------------------------------
 
 
 def test_metric_sql_dimensions_and_filters():
-    sql = tools._metric_sql("net_revenue", ["region", "year"], "year >= 2024")
+    sql = metric_commands.metric_sql("net_revenue", ["region", "year"], "year >= 2024")
     assert sql == (
         "SELECT region, year, value FROM metrics.net_revenue "
         "WHERE year >= 2024 GROUP BY region, year"
@@ -110,26 +130,34 @@ def test_metric_sql_dimensions_and_filters():
 
 
 def test_metric_sql_no_dimensions_single_row():
-    assert tools._metric_sql("net_revenue", [], None) == "SELECT value FROM metrics.net_revenue"
+    assert (
+        metric_commands.metric_sql("net_revenue", [], None)
+        == "SELECT value FROM metrics.net_revenue"
+    )
 
 
 def test_metric_sql_filters_without_dimensions():
-    sql = tools._metric_sql("net_revenue", [], "region = 'EU'")
+    sql = metric_commands.metric_sql("net_revenue", [], "region = 'EU'")
     assert sql == "SELECT value FROM metrics.net_revenue WHERE region = 'EU'"
 
 
 # --- query_metric -----------------------------------------------------------
 
 
+def _call(metric: str, dimensions: str = "", filters: str | None = None) -> dict:
+    """provisa.query_metric's arguments as a call binds them."""
+    return {"metric": metric, "dimensions": dimensions, "filters": filters}
+
+
 async def test_query_metric_unknown_metric_raises(state):
     with pytest.raises(ValueError, match="ghost"):
-        await tools.query_metric(state, "analyst", "ghost", [])
+        await metric_commands.query_metric(_call("ghost"), state, "analyst")
 
 
 async def test_query_metric_invisible_metric_raises(state):
     # headcount is visible only to hr — for analyst it is an unknown metric.
     with pytest.raises(ValueError, match="headcount"):
-        await tools.query_metric(state, "analyst", "headcount", [])
+        await metric_commands.query_metric(_call("headcount"), state, "analyst")
 
 
 async def test_query_metric_routes_through_governed_pipeline(state, monkeypatch):
@@ -142,8 +170,8 @@ async def test_query_metric_routes_through_governed_pipeline(state, monkeypatch)
     )
     monkeypatch.setattr(pipeline, "execute_sql_batch", execute)
 
-    result = await tools.query_metric(
-        state, "analyst", "net_revenue", ["region"], filters="year >= 2024"
+    result = await metric_commands.query_metric(
+        _call("net_revenue", "region", "year >= 2024"), state, "analyst"
     )
 
     execute.assert_awaited_once_with(
@@ -160,7 +188,7 @@ async def test_query_metric_governance_error_propagates(state, monkeypatch):
     execute = AsyncMock(side_effect=PermissionError("denied"))
     monkeypatch.setattr(pipeline, "execute_sql_batch", execute)
     with pytest.raises(PermissionError):
-        await tools.query_metric(state, "analyst", "net_revenue", [])
+        await metric_commands.query_metric(_call("net_revenue"), state, "analyst")
 
 
 # --- pgwire catalog projection ----------------------------------------------

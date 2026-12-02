@@ -43,6 +43,9 @@ const PARTY = {
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
   name_frequency_threshold: 0.02,
+  // REQ-2374: the route always sends both; null blocks by the roles' defaults.
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -97,10 +100,10 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "party",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -122,8 +125,8 @@ const STATING = {
       target_table_id: 20,
       target_table_name: "companies",
       target_column: "id",
-      edge_type: "employs",
-      origin: "rule",
+      edge_type: "EMPLOYS",
+      origin: "accepted",
       row_entity: "party",
       end_entity: "company",
     },
@@ -165,7 +168,7 @@ for (const width of [1280, 1900]) {
       "crm.customers.full_name",
     );
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
-    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("employs");
+    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
     await expect(page.getByTestId("entity-alias-form")).toBeVisible();
     await testInfo.attach(`entities-panel-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),

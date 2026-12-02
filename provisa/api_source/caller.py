@@ -147,7 +147,7 @@ async def _request_with_retry(
     url: str,
     params: dict | None = None,
     headers: dict | None = None,
-    json_body: dict | None = None,
+    json_body: Any = None,  # a JSON object, or a json_value body (REQ-2100)
     form_body: dict | None = None,
     timeout: float = _DEFAULT_TIMEOUT,
 ) -> httpx.Response:
@@ -241,7 +241,7 @@ async def _pages(
     url: str,
     params: dict,
     headers: dict,
-    body: dict | None,
+    body: Any,
     timeout: float,
     form_body: dict | None = None,
     paging: Paging | None = None,
@@ -407,7 +407,7 @@ async def _paginate(
     url: str,
     params: dict,
     headers: dict,
-    body: dict | None,
+    body: Any,
     timeout: float,
     form_body: dict | None = None,
 ) -> list[dict]:
@@ -520,7 +520,7 @@ class PreparedCall:
     url: str
     params: dict
     headers: dict
-    json_body: dict | None
+    json_body: Any  # a JSON object, or a json_value body's value
     form_body: dict | None
 
 
@@ -552,7 +552,7 @@ def prepare_call(
     _apply_auth(auth, headers, query_params)
 
     # GraphQL: wrap query in proper body
-    json_body: dict | None = None
+    json_body: Any = None
     form_body: dict | None = None
     if endpoint.method == "QUERY":
         body = body or {}
@@ -570,6 +570,15 @@ def prepare_call(
     elif endpoint.body_encoding == "json":
         # Generic query-API POST with the query as a JSON body
         json_body = {"statement": endpoint.query_template} if endpoint.query_template else body
+    elif endpoint.body_encoding == "json_value":
+        # REQ-2100: the body is a value of its own, not an object of parameters -- a batch
+        # operation's list of keys. The endpoint declares that one body parameter.
+        if body is None or len(body) != 1:
+            raise ValueError(
+                f"api endpoint {endpoint.table_name!r}: a json_value body is one parameter's "
+                f"value, and the call gives {sorted(body or {})}"
+            )
+        [json_body] = body.values()
     elif endpoint.body_encoding == "form":
         # SPARQL 1.1: POST with form-encoded query parameter. A statement's conditions pushed into
         # the table's SELECT (REQ-2138, sparql.pushdown) come as the argument of the field's own

@@ -24,9 +24,10 @@ import pytest
 from provisa.entities.edge_derivation import (
     ACCEPTED,
     AUTO,
+    CONFLICT,
+    OWN,
     REJECTED,
     REVIEW,
-    RULE,
     Decision,
     Derived,
     GuessAsk,
@@ -38,12 +39,14 @@ from provisa.entities.edge_derivation import (
     guess_prompt,
     hybrid_score,
     measure,
+    own_name,
     parse_guess,
     parse_thresholds,
     review,
     shape_fit,
     signals_of,
     stating_rows,
+    types_in_force,
 )
 from provisa.entities.graph import EdgeEnd, EdgeSource, EdgeType, typings
 from provisa.entities.model import EntityRefused
@@ -62,9 +65,9 @@ from tests.unit.test_entities_graph import (  # noqa: F401 -- the DuckDB fixture
     con,
 )
 
-EMPLOYS = EdgeType("employs", "company", "person", "employed_by")
-ADVISES = EdgeType("advises", "company", "person", "advised_by")
-LOCATED = EdgeType("located_in", "lei", "region", "location_of")
+EMPLOYS = EdgeType("EMPLOYS", "company", "person", "EMPLOYED_BY")
+ADVISES = EdgeType("ADVISES", "company", "person", "ADVISED_BY")
+LOCATED = EdgeType("LOCATED_IN", "lei", "region", "LOCATION_OF")
 
 
 def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column: str, **over):
@@ -114,48 +117,82 @@ def _one(rels, types, decisions=None) -> Derived:
 
 
 def test_a_type_connects_its_entities_by_its_name_or_the_other_way_round_by_its_inverse():
-    assert connecting([EMPLOYS], "company", "person") == ("employs",)
-    assert connecting([EMPLOYS], "person", "company") == ("employed_by",)
-    assert connecting([PARENT], "lei", "lei") == ("parent_of", "child_of")
+    assert connecting([EMPLOYS], "company", "person") == ("EMPLOYS",)
+    assert connecting([EMPLOYS], "person", "company") == ("EMPLOYED_BY",)
+    assert connecting([PARENT], "lei", "lei") == ("PARENT_OF", "CHILD_OF")
     assert connecting([EMPLOYS], "lei", "lei") == ()
 
 
-# -- what follows ---------------------------------------------------------------------------------
+# -- what follows (REQ-2371, amended 2026-12-02: the association is the edge) ---------------------
 
 
-def test_the_one_type_connecting_the_entities_types_the_edges_by_rule():
-    d = _one([EMPLOYER], [EMPLOYS])
-    # The row (a person) references its employer (a company): the type's inverse name.
+def test_an_association_between_grounded_entities_is_an_edge_under_its_own_name():
+    # Its own name is the type Cypher serves the relationship under (employer, many to one:
+    # BELONGS_TO_EMPLOYER), from the row's entity to the referenced one, with one inverse name.
+    d = _one([EMPLOYER], [])
     assert (d.state, d.edge_type, d.row_entity, d.end_entity) == (
-        RULE,
-        "employed_by",
+        OWN,
+        "BELONGS_TO_EMPLOYER",
         "person",
         "company",
+    )
+    assert d.own == EdgeType(
+        "BELONGS_TO_EMPLOYER", "person", "company", "INVERSE_OF_BELONGS_TO_EMPLOYER"
     )
     [row] = stating_rows([d])
     assert (row["relationship_id"], row["edge_type"], row["origin"]) == (
         "employer",
-        "employed_by",
-        "rule",
+        "BELONGS_TO_EMPLOYER",
+        "own",
     )
 
 
-def test_several_types_or_none_wait_in_review():
-    assert _one([EMPLOYER], [EMPLOYS, ADVISES]).state == REVIEW
-    none = _one([EMPLOYER], [])
-    assert (none.state, none.options) == (REVIEW, ())
-    assert stating_rows([none]) == []
+def test_an_alias_names_the_own_type_in_upper_snake_case():
+    d = _one([{**EMPLOYER, "alias": "works for"}], [])
+    assert (d.edge_type, own_name({**EMPLOYER, "alias": "worksFor"})) == ("WORKS_FOR", "WORKS_FOR")
 
 
-def test_a_type_relating_an_entity_to_itself_waits_in_review_for_its_direction():
-    d = _one([PARENT_REL], [PARENT])
-    assert (d.state, d.options) == (REVIEW, ("parent_of", "child_of"))
+def test_associations_with_one_own_name_between_the_same_entities_state_one_type():
+    other = _rel("contractor", 2, "contractor", 1, "name", alias="BELONGS_TO_EMPLOYER")
+    found = derive([EMPLOYER, other], SOURCES, [], {})
+    assert [(d.state, d.edge_type) for d in found] == [(OWN, "BELONGS_TO_EMPLOYER")] * 2
+    assert [t.name for t in types_in_force([], found)] == ["BELONGS_TO_EMPLOYER"]
 
 
-def test_an_identity_relationship_yields_nothing_and_a_changed_kind_rederives():
+def test_an_own_name_held_between_other_entities_is_a_conflict_with_no_edges():
+    clash = {**REGION_REL, "alias": "BELONGS_TO_EMPLOYER"}
+    found = derive([EMPLOYER, clash], SOURCES, [], {})
+    assert [d.state for d in found] == [CONFLICT, CONFLICT]
+    assert stating_rows(found) == []
+    held = derive([EMPLOYER], SOURCES, [EdgeType("BELONGS_TO_EMPLOYER", "lei", "lei", "X_OF")], {})
+    assert held[0].state == CONFLICT
+
+
+def test_a_listed_type_named_as_the_association_is_its_type():
+    # A steward lists the own name to give it an inverse of its own, or mark it hierarchical.
+    listed = EdgeType("WORKS_FOR", "person", "company", "EMPLOYS_PERSON")
+    d = _one([{**EMPLOYER, "alias": "WORKS_FOR"}], [listed])
+    assert (d.state, d.edge_type, d.own, d.options) == (OWN, "WORKS_FOR", listed, ())
+    by_inverse = _one([{**EMPLOYER, "alias": "EMPLOYED_BY"}], [EMPLOYS])
+    assert (by_inverse.state, by_inverse.edge_type, by_inverse.own) == (OWN, "EMPLOYED_BY", EMPLOYS)
+    assert types_in_force([EMPLOYS], [by_inverse]) == [EMPLOYS]
+
+
+def test_a_listed_type_connecting_the_entities_is_proposed_while_the_edges_follow():
+    d = _one([EMPLOYER], [EMPLOYS, ADVISES])
+    assert (d.state, d.options, d.edge_type) == (
+        REVIEW,
+        ("EMPLOYED_BY", "ADVISED_BY"),
+        "BELONGS_TO_EMPLOYER",
+    )
+    assert [r["edge_type"] for r in stating_rows([d])] == ["BELONGS_TO_EMPLOYER"]
+    self_type = _one([PARENT_REL], [PARENT])
+    assert (self_type.state, self_type.options) == (REVIEW, ("PARENT_OF", "CHILD_OF"))
+
+
+def test_an_identity_relationship_yields_nothing():
     identity = {**EMPLOYER, "relation_kind": "identity"}
     assert derive([identity], SOURCES, [EMPLOYS], {}) == []
-    assert _one([EMPLOYER], [EMPLOYS]).state == RULE
 
 
 def test_a_relationship_whose_end_resolves_to_no_entity_yields_nothing():
@@ -163,31 +200,35 @@ def test_a_relationship_whose_end_resolves_to_no_entity_yields_nothing():
     assert derive([unresolved], SOURCES, [EMPLOYS], {}) == []
 
 
-def test_a_decision_types_the_edges_while_its_type_still_connects_the_entities():
-    accepted = {"level2_parent": Decision("level2_parent", ACCEPTED, "child_of")}
+def test_an_accepted_unification_types_the_edges_while_its_type_connects_the_entities():
+    accepted = {"level2_parent": Decision("level2_parent", ACCEPTED, "CHILD_OF")}
     d = _one([PARENT_REL], [PARENT], accepted)
-    assert (d.state, d.edge_type) == (ACCEPTED, "child_of")
-    # The type taken off the list: the relationship waits in review again.
-    assert _one([PARENT_REL], [], accepted).state == REVIEW
+    assert (d.state, d.edge_type) == (ACCEPTED, "CHILD_OF")
+    # The type taken off the list: its edges follow under its own name again.
+    assert (_one([PARENT_REL], [], accepted).state, _one([PARENT_REL], [], accepted).edge_type) == (
+        OWN,
+        "BELONGS_TO_PARENT",
+    )
 
 
-def test_a_rejected_relationship_yields_no_edges():
+def test_a_rejected_unification_keeps_its_own_name():
     rejected = {"employer": Decision("employer", REJECTED, reason="no")}
     d = _one([EMPLOYER], [EMPLOYS], rejected)
-    assert (d.state, d.edge_type, stating_rows([d])) == (REJECTED, None, [])
+    assert (d.state, d.edge_type) == (REJECTED, "BELONGS_TO_EMPLOYER")
+    assert [r["origin"] for r in stating_rows([d])] == ["rejected"]
 
 
-def test_an_undone_automatic_application_never_types_by_rule_again():
+def test_an_undone_automatic_unification_waits_in_review():
     undone = {
-        "employer": Decision("employer", "proposed", auto_undone=True, options=("employed_by",))
+        "employer": Decision("employer", "proposed", auto_undone=True, options=("EMPLOYED_BY",))
     }
     assert _one([EMPLOYER], [EMPLOYS], undone).state == REVIEW
 
 
 def test_a_guess_against_changed_options_is_scored_again():
-    held = {"employer": Decision("employer", "proposed", options=("employed_by",))}
+    held = {"employer": Decision("employer", "proposed", options=("EMPLOYED_BY",))}
     assert _one([EMPLOYER], [EMPLOYS, ADVISES], held).needs_score
-    same = {"employer": Decision("employer", "proposed", options=("employed_by", "advised_by"))}
+    same = {"employer": Decision("employer", "proposed", options=("EMPLOYED_BY", "ADVISED_BY"))}
     assert not _one([EMPLOYER], [EMPLOYS, ADVISES], same).needs_score
 
 
@@ -205,16 +246,16 @@ def test_a_cycle_fits_no_hierarchical_type_and_any_other():
     # A hierarchical type's edges never form a cycle (the edge build refuses one by name).
     assert shape_fit(PARENT, self_reference=True, cardinality="many-to-one", cyclic=True) == 0.0
     assert shape_fit(PARENT, self_reference=True, cardinality="many-to-one", cyclic=False) == 1.0
-    peer = EdgeType("knows", "lei", "lei", "known_by")
+    peer = EdgeType("KNOWS", "lei", "lei", "KNOWN_BY")
     assert shape_fit(peer, self_reference=True, cardinality="many-to-one", cyclic=True) == 1.0
 
 
 def test_the_measured_resolution_and_cycle_are_signals_of_the_score():
     d = _one([PARENT_REL], [PARENT])
-    plain = signals_of(d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured())
+    plain = signals_of(d, "CHILD_OF", 0.9, types=[PARENT], typed=[], measured=Measured())
     assert plain["resolution"] is None
     resolved = signals_of(
-        d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured(resolution=0.4)
+        d, "CHILD_OF", 0.9, types=[PARENT], typed=[], measured=Measured(resolution=0.4)
     )
     assert resolved["resolution"] == 0.4
     # The resolution is one more factor of the geometric mean.
@@ -222,7 +263,7 @@ def test_the_measured_resolution_and_cycle_are_signals_of_the_score():
         (0.9 * 1.0 * plain["shape_fit"] * 0.4) ** (1 / 4), abs=1e-4
     )
     cyclic = signals_of(
-        d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured(0.4, cyclic=True)
+        d, "CHILD_OF", 0.9, types=[PARENT], typed=[], measured=Measured(0.4, cyclic=True)
     )
     assert cyclic["shape_fit"] == 0.0 and hybrid_score(cyclic) == 0.0
 
@@ -235,7 +276,7 @@ def test_the_score_is_the_geometric_mean_of_the_signals_present():
 def test_a_guess_outside_the_options_scores_zero():
     d = _one([EMPLOYER], [EMPLOYS, ADVISES])
     signals = signals_of(
-        d, "located_in", 0.99, types=[EMPLOYS, ADVISES, LOCATED], typed=[], measured=Measured()
+        d, "LOCATED_IN", 0.99, types=[EMPLOYS, ADVISES, LOCATED], typed=[], measured=Measured()
     )
     assert signals["domain_fit"] == 0.0 and hybrid_score(signals) == 0.0
 
@@ -247,15 +288,15 @@ def test_agreement_is_the_share_of_typed_relationships_between_the_same_entities
         [other],
         SOURCES,
         [EMPLOYS, ADVISES],
-        {"contractor": Decision("contractor", ACCEPTED, "employed_by")},
+        {"contractor": Decision("contractor", ACCEPTED, "EMPLOYED_BY")},
     )
     signals = signals_of(
-        d, "employed_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
+        d, "EMPLOYED_BY", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
     )
     assert (signals["agreement"], signals["domain_fit"], signals["shape_fit"]) == (1.0, 1.0, 1.0)
     assert (
         signals_of(
-            d, "advised_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
+            d, "ADVISED_BY", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
         )["agreement"]
         == 0.0
     )
@@ -279,9 +320,9 @@ def test_the_thresholds_are_checked_and_default_when_unset():
 
 def _scored(rel_id: str, score: float | None, **over) -> Derived:
     rel = _rel(rel_id, 2, rel_id, 1, "name")
-    options = ("employed_by", "advised_by")
+    options = ("EMPLOYED_BY", "ADVISED_BY")
     decision = Decision(
-        rel_id, "proposed", guess="employed_by", options=options, score=score, **over
+        rel_id, "proposed", guess="EMPLOYED_BY", options=options, score=score, **over
     )
     return Derived(rel, "person", "company", options, REVIEW, None, decision)
 
@@ -292,11 +333,11 @@ def test_the_review_lists_by_score_hides_below_the_floor_and_keeps_unscored_ones
         _scored("mid", 0.5),
         _scored("high", 0.8),
         _scored("failed", None, guess_error="no key"),
-        Derived(_rel("typeless", 2, "x", 1, "name"), "person", "company", (), REVIEW),
+        Derived(_rel("clash", 2, "x", 1, "name"), "person", "company", (), CONFLICT),
     ]
     listed = review(rows, Thresholds(0.9, 0.3))
-    assert [r["relationship_id"] for r in listed["items"]] == ["high", "mid", "failed", "typeless"]
-    assert listed["items"][2]["guess_error"] == "no key"
+    assert [r["relationship_id"] for r in listed["items"]] == ["high", "mid", "clash", "failed"]
+    assert listed["items"][3]["guess_error"] == "no key"
 
 
 def test_the_review_lists_automatic_applications_for_undo_and_rejections_for_reopening():
@@ -304,37 +345,43 @@ def test_the_review_lists_automatic_applications_for_undo_and_rejections_for_reo
         EMPLOYER,
         "company",
         "person",
-        ("employed_by",),
+        ("EMPLOYED_BY",),
         AUTO,
-        "employed_by",
-        Decision("employer", AUTO, "employed_by", score=0.95),
+        "EMPLOYED_BY",
+        Decision("employer", AUTO, "EMPLOYED_BY", score=0.95),
     )
-    rejected = Derived(PARENT_REL, "lei", "lei", ("parent_of", "child_of"), REJECTED)
+    rejected = Derived(
+        PARENT_REL, "lei", "lei", ("PARENT_OF", "CHILD_OF"), REJECTED, "BELONGS_TO_PARENT"
+    )
     listed = review([auto, rejected], Thresholds())
     assert [r["relationship_id"] for r in listed["applied"]] == ["employer"]
     assert [r["relationship_id"] for r in listed["rejected"]] == ["level2_parent"]
     assert listed["items"] == []
+    # Both yield edges: the unified type, and the own name kept.
+    assert [r["relationship_id"] for r in listed["typed"]] == ["employer", "level2_parent"]
 
 
 # -- the model's guess ---------------------------------------------------------------------------
 
 
-def _ask(options=("employed_by", "advised_by")) -> GuessAsk:
+def _ask(options=("EMPLOYED_BY", "ADVISED_BY")) -> GuessAsk:
     return GuessAsk(
         "employer (t2.employer -> t1.name)", "person", "company", options, (EMPLOYS, ADVISES)
     )
 
 
-def test_the_prompt_names_the_relationship_its_entities_and_the_options():
+def test_the_prompt_proposes_a_unification_or_keeping_the_own_name():
+    # REQ-2371 (amended 2026-12-02): the guess only proposes unifying the association under a
+    # listed type; null keeps its own name.
     prompt = guess_prompt(_ask())
     assert "employer (t2.employer -> t1.name)" in prompt
-    assert "employed_by, advised_by" in prompt
-    assert "Name the type to add" in guess_prompt(_ask(()))
+    assert "EMPLOYED_BY, ADVISED_BY" in prompt
+    assert "unify" in prompt and "null to keep its own name" in prompt
 
 
 def test_the_models_answer_is_read_strictly():
-    assert parse_guess('Here: {"type": "employed_by", "confidence": 0.7}', _ask()).choice == (
-        "employed_by"
+    assert parse_guess('Here: {"type": "EMPLOYED_BY", "confidence": 0.7}', _ask()).choice == (
+        "EMPLOYED_BY"
     )
     assert parse_guess('{"type": null, "confidence": 0.2}', _ask()).choice is None
     for bad in ("no json", '{"type": "x", "confidence": 2}', '{"type": 3, "confidence": 0.5}'):
@@ -363,19 +410,19 @@ def _source(row: dict) -> EdgeSource:
 
 
 def test_an_accepted_relationship_builds_its_edges_and_a_changed_kind_removes_them(con, built):  # noqa: F811
-    accepted = {"level2_parent": Decision("level2_parent", ACCEPTED, "child_of")}
+    accepted = {"level2_parent": Decision("level2_parent", ACCEPTED, "CHILD_OF")}
     [row] = stating_rows(derive([PARENT_REL], SOURCES, [PARENT], accepted))
     assert row["origin"] == "accepted"
     book = ScanBook()
     _refresh(_plan([_source(row)]), built, book)
     k = {v: _key(con, v) for v in ("A1", "B2", "C3", "Z9")}
-    # Every level 2 row states child_of its parent, whatever its kind column says: the parent
-    # parent_of the child.
+    # Every level 2 row states CHILD_OF its parent, whatever its kind column says: the parent
+    # PARENT_OF the child.
     assert _table_edges(con, built) == {
-        (k["B2"], "parent_of", k["A1"]),
-        (k["C3"], "parent_of", k["B2"]),
-        (k["C3"], "parent_of", k["A1"]),
-        (k["Z9"], "parent_of", k["A1"]),
+        (k["B2"], "PARENT_OF", k["A1"]),
+        (k["C3"], "PARENT_OF", k["B2"]),
+        (k["C3"], "PARENT_OF", k["A1"]),
+        (k["Z9"], "PARENT_OF", k["A1"]),
     }
     edges = con.execute(
         f"SELECT DISTINCT source_ref, origin FROM {built.ref(_edge_table())}"
@@ -463,3 +510,24 @@ def test_a_self_loop_is_a_cycle(con):  # noqa: F811
     store = _store(con)
     _build(store)
     assert _measure(store, cycle=True).cyclic is True
+
+
+def test_an_own_type_is_served_to_cypher_by_its_name_and_its_inverse():
+    # REQ-2371 (amended 2026-12-02): the own type is served as a listed one is: its name from the
+    # row's entity's hub, its inverse name back, over the same edges.
+    from provisa.entities.served import edge_build_rows
+
+    found = derive([EMPLOYER], SOURCES, [], {})
+    _, rels = edge_build_rows(
+        [{"name": "company", "term_id": 1}, {"name": "person", "term_id": 2}],
+        types_in_force([], found),
+        stating_rows(found),
+        naming_rules=[],
+        role_ids=["r"],
+        built=lambda t: True,
+    )
+    assert sorted(r["cypher_type"] for r in rels) == [
+        "BELONGS_TO_EMPLOYER",
+        "INVERSE_OF_BELONGS_TO_EMPLOYER",
+    ]
+    assert {r["via_type_value"] for r in rels} == {"BELONGS_TO_EMPLOYER"}

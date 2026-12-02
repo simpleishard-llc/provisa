@@ -512,6 +512,7 @@ async def _whole_products(url: str = STORE_URL) -> list[dict]:
         page_size=100,
         max_rows=None,
         error_policy=SHOPIFY.error_policy,
+        cursor_type=table["pagination"]["cursor_type"],
     ):
         rows.extend(page)
     return rows
@@ -696,6 +697,7 @@ async def test_a_page_shopify_prices_over_its_limit_is_asked_for_at_half_the_siz
         table["field_name"],
         ["id", "title"],
         rows_path=table["rows_path"],
+        pagination=table["pagination"],
         limit=100,
         error_policy=SHOPIFY.error_policy,
     )

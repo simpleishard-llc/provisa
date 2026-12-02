@@ -84,6 +84,8 @@ export interface TrackedFunction {
   // REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
   // table derived from it; null for a function with no table form.
   exposedAsTable?: boolean | null;
+  // REQ-1008: a system command Provisa ships (provisa.<name>); its definition is not editable.
+  system?: boolean;
 }
 
 /** What a statement command's statement declares (REQ-2001), as the server derived it. */

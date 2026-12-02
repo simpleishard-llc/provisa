@@ -238,6 +238,10 @@ def store_catalog_spec(name: str, dsn: str) -> CatalogSpec:
             "connection-user": url.username,
             **password,
             "statistics.enabled": "false",
+            # REQ-427: a store holds embeddings as REAL[] (companion tables, replica embedding
+            # columns). The connector's default (DISABLED) neither creates nor reads an array
+            # column; AS_ARRAY maps REAL[] to array(real) both ways.
+            "postgresql.array-mapping": "AS_ARRAY",
         },
     )
 

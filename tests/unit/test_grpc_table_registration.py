@@ -36,6 +36,7 @@ def _query(method: str) -> SimpleNamespace:
         full_method_path=f"/orders.OrderService/{method}",
         columns=[_field("id", "integer"), _field("total", "double"), _field("items", "jsonb")],
         input_fields=[_field("customer_id", "bigint")],
+        by_keys={},
     )
 
 
@@ -51,7 +52,8 @@ class _Conn:
     async def execute_core(self, *_a, **_k):
         result = MagicMock()
         result.fetchall.return_value = self._rows
-        result.fetchone.return_value = None
+        # The source's row, on which a registered table's spec is kept (REQ-2100).
+        result.fetchone.return_value = SimpleNamespace(mapping=None)
         return result
 
 

@@ -68,6 +68,8 @@
       "column_value": "valeur",
       "table_ref": "référence de table",
       "result_set": "jeu de résultats"
-    }
+    },
+    "system": "Système",
+    "systemNote": "Une commande système fournie avec Provisa. Sa définition ne peut pas être modifiée ; accordez-la aux rôles comme toute commande."
   }
 }

@@ -68,6 +68,8 @@
       "column_value": "valore",
       "table_ref": "riferimento a tabella",
       "result_set": "result set"
-    }
+    },
+    "system": "Sistema",
+    "systemNote": "Un comando di sistema fornito con Provisa. La sua definizione non può essere modificata; concedilo ai ruoli come qualsiasi comando."
   }
 }

@@ -22,10 +22,12 @@ existing mapping (:func:`provisa.openapi.mapper.parse_spec`) and its row-type gr
   generated query on that plain list's table (the first plain list of the type, as
   ``_function_table.plain_list_returned`` picks it); one whose type no plain list answers, or whose
   spec names no type, is a generated table of its own, its required parameters required inputs;
-- a GET that looks up a list of ids (its one required parameter an array of the row's key, named
-  as the key's plural: ``ids`` for ``id``, ``petIds`` for ``petId``) is also its plain list's
-  table's loader (REQ-2100): a join's keys are sent to it in one call, in batches of the
-  parameter's ``maxItems`` where the spec declares one;
+- a table whose rows the spec fetches by a list of a column's values in one call -- its own GET
+  taking an array query parameter on the column, another GET of its row type requiring one, or a
+  batch POST taking the list in its body (:mod:`provisa.openapi.by_keys`) -- declares a loader on
+  that column (``id`` where it is one), REQ-2100: a join's keys are sent in one call a batch, a
+  batch at most one page of the answer (``loader_batch``), each key answered with the rows that
+  carry it;
 - every other operation is a generated command, called as ``source_operation.call_operation``
   calls it (its path parameters, then ``body``).
 
@@ -53,6 +55,8 @@ from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+from provisa.openapi.by_keys import KeyFetch
 
 if typing.TYPE_CHECKING:
     from provisa.api_source.models import ApiEndpoint, ApiSource
@@ -107,28 +111,17 @@ _PYTHON_TYPE: dict[str, Any] = {
 #: required, and its description.
 FieldSpec = tuple[str, Any, bool, "str | None"]
 
-#: The plural of a key the spec looks a list of up by: ``ids`` / ``petIds`` / ``pet_ids``.
-_PLURAL_KEY = re.compile(r"^(?P<key>(?:.*[_a-z])?[iI]d)s$")
-
-
-@dataclass(frozen=True)
-class Lookup:  # REQ-2100
-    """A GET that looks up a list of ids: the table's loader. ``parameter`` is the array query
-    parameter the ids are sent in, ``key`` the row's field (and the table's input) each id is,
-    ``batch`` the most ids one call takes (the parameter's ``maxItems``; None when unbounded)."""
-
-    operation: OpenAPIQuery
-    parameter: str
-    key: str
-    batch: int | None
+#: The body parameter a batch POST whose body is the list of keys itself is given under.
+_KEYS_BODY = "keys"
 
 
 @dataclass(frozen=True)
 class GeneratedTable:
-    """A generated table: the operation it is read from, and its loader where it has one."""
+    """A generated table: the operation it is read from, and its loader where it has one: how
+    its rows are fetched by a list of one column's values (REQ-2100)."""
 
     operation: OpenAPIQuery
-    lookup: Lookup | None = None
+    lookup: KeyFetch | None = None
 
 
 @dataclass(frozen=True)
@@ -162,35 +155,17 @@ def _columns(q: OpenAPIQuery) -> list[dict]:
     return _schema_to_columns(q.response_schema)
 
 
-def _array_items(spec: dict, q: OpenAPIQuery, name: str) -> int | None:
-    """The ``maxItems`` the spec declares for ``q``'s query parameter ``name``; None for none."""
-    from provisa.openapi.mapper import operation_parameters
+def _loader(
+    spec: dict, table: OpenAPIQuery, lookups: list[OpenAPIQuery], mutations: list
+) -> KeyFetch | None:
+    """``table``'s loader (REQ-2100): how its rows are fetched by a list of ``id``s where they
+    are, else of the first column they are fetched by; None where the spec fetches none so."""
+    from provisa.openapi.by_keys import key_fetches
 
-    for p in operation_parameters(spec, q.path, q.method.lower()):
-        if p.get("in") == "query" and p.get("name") == name:
-            schema = p.get("schema") or p  # Swagger 2.0 declares it on the parameter itself
-            found = schema.get("maxItems")
-            return int(found) if found is not None else None
-    raise LookupError(f"operation {q.operation_id!r} has no query parameter {name!r}")
-
-
-def _lookup(spec: dict, q: OpenAPIQuery, table: OpenAPIQuery) -> Lookup | None:
-    """``q`` as ``table``'s loader, when it looks up a list of ids (see the module); else None."""
-    if not q.is_list or q.path_params:
+    found = key_fetches(spec, table, _columns(table), lookups, mutations)
+    if not found:
         return None
-    required = [p for p in q.query_params if p["required"]]
-    if len(required) != 1 or required[0]["type"] != "array":
-        return None
-    parameter = required[0]["name"]
-    plural = _PLURAL_KEY.match(parameter)
-    if plural is None:
-        return None
-    key = plural.group("key")
-    if key not in {c["name"] for c in _columns(table)}:
-        return None
-    if key in {p["name"] for p in _parameters(table)}:
-        return None  # the plain list takes an input of the key's name: it is not the key
-    return Lookup(q, parameter, key, _array_items(spec, q, parameter))
+    return found["id"] if "id" in found else next(iter(found.values()))
 
 
 def plan_spec(spec: dict) -> Plan:
@@ -209,6 +184,7 @@ def plan_spec(spec: dict) -> Plan:
         plan.tables[q.operation_id] = GeneratedTable(q)
         if q.returns_type is not None:
             plain.setdefault(q.returns_type, q)
+    lookups: dict[str, list[OpenAPIQuery]] = {}  # each plain list's parameterised reads
     for q in reads:
         if not _requires(q):
             continue
@@ -217,10 +193,15 @@ def plan_spec(spec: dict) -> Plan:
             plan.tables[q.operation_id] = GeneratedTable(q)
             continue
         plan.queries[q.operation_id] = GeneratedQuery(q, listed.operation_id)
-        table = plan.tables[listed.operation_id]
-        lookup = None if table.lookup is not None else _lookup(spec, q, listed)
+        if q.is_list and not q.path_params:
+            lookups.setdefault(listed.operation_id, []).append(q)
+    for name, table in list(plan.tables.items()):
+        q = table.operation
+        if _requires(q) or not q.is_list:
+            continue
+        lookup = _loader(spec, q, lookups.get(name, []), mutations)
         if lookup is not None:
-            plan.tables[listed.operation_id] = GeneratedTable(listed, lookup)
+            plan.tables[name] = GeneratedTable(q, lookup)
     for m in mutations:
         plan.commands[m.operation_id] = m
     return plan
@@ -448,6 +429,8 @@ class OpenAPICode:
         return rows
 
     async def serve_table(self, name: str, inputs: dict, context: Any) -> Any:
+        """REQ-2100: a table's rows for ``inputs``; a loader's batch (``context.keys``) answered
+        key by key; its key given as an input read through its loader."""
         table = self.plan.tables[name]
         if context.keys is not None:
             return await self._load(name, table, context.keys)
@@ -464,13 +447,48 @@ class OpenAPICode:
             return found.get(inputs[lookup.key], [])
         return await self._rows(self.endpoint(name, table.operation), inputs)
 
-    async def _looked_up(self, name: str, lookup: Lookup, ids: list) -> dict[Any, list[dict]]:
-        """The rows ``lookup`` answers for ``ids``, by the id each carries."""
-        endpoint = self.endpoint(name, lookup.operation)
-        by_id: dict[Any, list[dict]] = {}
-        for row in await self._rows(endpoint, {lookup.parameter: ids}):
-            by_id.setdefault(row.get(lookup.key), []).append(row)
-        return by_id
+    def batch_endpoint(self, table: str, lookup: KeyFetch) -> ApiEndpoint:
+        """The endpoint a batch POST (``lookup``) is called through: the table's response columns,
+        and the body its keys are sent in -- an object of the one property, or the list itself
+        (``json_value``)."""
+        from provisa.api_source.models import ApiColumn, ApiEndpoint, ParamType, operation_key
+
+        m = lookup.operation
+        path = m.path if m.server is None else m.server.rstrip("/") + m.path
+        rows = self.endpoint(table, self.plan.tables[table].operation).columns
+        body = ApiColumn(
+            name=lookup.parameter or _KEYS_BODY,
+            type="jsonb",  # pyright: ignore[reportArgumentType]
+            filterable=False,
+            param_type=ParamType.body,
+            param_only=True,
+        )
+        return ApiEndpoint(
+            source_id=self.source_id,
+            path=path,
+            method="POST",
+            table_name=table,
+            columns=[*(c for c in rows if not c.param_only), body],
+            response_root=m.rows_field,
+            body_encoding="json_value" if lookup.parameter is None else None,
+            headers=self.operation_headers.get(operation_key("POST", path), {}),
+        )
+
+    async def _looked_up(self, name: str, lookup: KeyFetch, ids: list) -> dict[Any, list[dict]]:
+        """The rows ``lookup`` answers for ``ids`` in one call, by the key each carries: matched
+        by the row's key, never by its place in the answer."""
+        from provisa.openapi.by_keys import BODY, by_key, key_request
+
+        query, body = key_request(lookup, ids)
+        if lookup.style == BODY:
+            endpoint = self.batch_endpoint(name, lookup)
+            # The body's one property is the endpoint's body parameter; a list body is given
+            # under the one parameter whose value is the whole body (json_value).
+            given = body if lookup.parameter is not None else {_KEYS_BODY: body}
+        else:
+            endpoint = self.endpoint(name, lookup.operation)  # pyright: ignore[reportArgumentType]
+            given = query
+        return by_key(await self._rows(endpoint, given), lookup.key)
 
     async def _load(self, name: str, table: GeneratedTable, keys: dict[str, dict]) -> dict:
         """REQ-2100: a loader call. Every key's id sent to the table's lookup in one call (the
