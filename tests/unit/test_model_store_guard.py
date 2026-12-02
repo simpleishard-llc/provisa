@@ -126,6 +126,7 @@ class Plane:
             source_column="id",
             target_column="id",
             cardinality="many-to-one",
+            relation_kind="association",
         )
         return ObjectRef("relationship", rel_id)
 
@@ -662,6 +663,7 @@ async def test_a_relationship_is_labelled_by_its_two_tables_never_its_id(plane):
         target_function_name="recent_orders",
         source_column="id",
         cardinality="one-to-many",
+        relation_kind="association",
     )
     assert (await _labels(plane, orders))[rel]["label"] == "orders -> customers"
     # A relationship to a function blocks dropping the column it is keyed on.

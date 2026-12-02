@@ -409,7 +409,12 @@ def test_no_pagination_args():
 
 def test_empty_args_list():
     result = detect_pagination_args([])
-    assert result == {"limit_arg": None, "offset_arg": None, "cursor_arg": None}
+    assert result == {
+        "limit_arg": None,
+        "offset_arg": None,
+        "cursor_arg": None,
+        "cursor_type": None,
+    }
 
 
 def test_pagination_stored_on_table():

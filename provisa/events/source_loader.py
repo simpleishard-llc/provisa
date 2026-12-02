@@ -1873,6 +1873,7 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
         "field_name": tbl.get("field_name") or tbl["name"],
         "columns": [column_selection(c) for c in columns],
         "rows_path": tbl.get("rows_path"),
+        "pagination": tbl.get("pagination"),
         "error_policy": reg.get("error_policy") or NO_POLICY,
         # REQ-2061: the table's fixed arguments, sent on every read of it.
         "variables": dict(tbl.get("arguments") or {}) or None,
@@ -1935,6 +1936,7 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                     {"name": fetch["arg"], "gql_type": fetch["arg_type"]},
                 ],
                 "rows_path": rows_path,
+                "pagination": request["pagination"] if rows_path else None,
                 # A connection is read at the page size its registration priced.
                 "limit": state.config.graphql_remote.max_list_items if rows_path else None,
                 "error_policy": request["error_policy"],
@@ -1967,7 +1969,7 @@ def make_graphql_remote_loader(
     def _pages(source: Any, table: Any) -> Any:
         """A connection table's whole collection, page by page; a read reaching max_rows with
         more to read fails by name (``replication.row_limit_reached``)."""
-        from provisa.graphql_remote.executor import whole_connection
+        from provisa.graphql_remote.executor import connection_cursor_type, whole_connection
 
         from provisa.core.org_settings import graphql_remote_max_rows
         from provisa.core.paging import connection_max_rows
@@ -1986,6 +1988,7 @@ def make_graphql_remote_loader(
             error_policy=request["error_policy"],
             variables=request["variables"],
             required_args=request["required_args"],
+            cursor_type=connection_cursor_type(request["pagination"], request["field_name"]),
         )
 
     async def _load(source: Any, table: Any) -> list[dict]:
