@@ -231,3 +231,50 @@ def test_prose_is_tagged_or_longer_than_1024_declared_or_measured():
     assert not groundings.is_prose("text", False, None)  # never profiled
     assert groundings.is_prose("varchar(10)", True, None)  # tagged
     assert not groundings.is_prose("integer", False, 99999)
+
+
+@pytest.mark.asyncio
+async def test_the_name_of_the_thing_a_key_refers_to_is_that_things_term(control_plane):
+    """pets.breed_id refers to breeds, so pets.breed_name beside it names that breed: both land on
+    "breed". Without the relationship it is a column of the pet's (REQ-2141)."""
+    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.repositories import relationship as relationship_repo
+
+    async with _conn(control_plane) as conn:
+        await _breeds(conn)
+        pets = Table(
+            source_id="__derived__",
+            domain_id="d",
+            schema_name="s",
+            table_name="pets",
+            columns=[
+                _col("id", "integer", is_primary_key=True),
+                _col("breed_id", "integer"),
+                _col("breed_name"),
+            ],
+            view_sql="SELECT 1",
+        )
+        await table_repo.upsert(conn, pets)
+        pets_id = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "pets")
+            )
+        ).scalar_one()
+        before = await _term_of(conn, pets_id)
+        await relationship_repo.upsert(
+            conn,
+            Relationship(
+                id="pet-breed",
+                source_table_id="pets",
+                target_table_id="breeds",
+                source_column="breed_id",
+                target_column="breed_id",
+                cardinality=Cardinality.many_to_one,
+            ),
+        )
+        after = await _term_of(conn, pets_id)
+        await table_repo.upsert(conn, pets)  # a resync keeps it there
+        resynced = await _term_of(conn, pets_id)
+    assert before["breed_name"] == "pet breed"
+    assert after["breed_id"] == after["breed_name"] == "breed"
+    assert resynced == after

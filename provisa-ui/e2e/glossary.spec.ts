@@ -17,7 +17,8 @@ import type { Page } from "@playwright/test";
  * Nothing is stubbed. The e2e config registers the PetStore/Shelter tables, and
  * table registration derives glossary terms from column names via normalize_term
  * (provisa/core/glossary.py): employee_id → "employee", species → "species",
- * breed_name → "breed name". Those rooted terms are guaranteed present before any
+ * breed_name → "breed" (a thing's name folds onto the thing, REQ-1387 amended 2026-12-01). Those
+ * rooted terms are guaranteed present before any
  * test runs, because global-setup waits for the schema rebuild.
  *
  * Retry safety (retries: 1 re-runs a failed test against the already-mutated
@@ -29,7 +30,7 @@ import type { Page } from "@playwright/test";
 // Rooted terms derived from the seeded model's columns.
 const DERIVED_EMPLOYEE = "employee"; // employee_id
 const DERIVED_SPECIES = "species"; // species
-const DERIVED_BREED_NAME = "breed name"; // breed_name
+const DERIVED_BREED_NAME = "breed"; // breed_name
 
 const RENAMED_EMPLOYEE = "workforce member";
 const EMPLOYEE_DEFINITION = "A person employed by the shelter to care for animals.";
@@ -82,7 +83,7 @@ test.describe("REQ-1387 glossary curation", () => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");
-    // species (Breeds.species) and breed name (EmployeeAssignments.breed_name) are
+    // species (Breeds.species) and breed (EmployeeAssignments.breed_name) are
     // stable across this spec; employee may carry the renamed name on a retry.
     await expect(list.getByText(DERIVED_SPECIES, { exact: true })).toBeVisible();
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();

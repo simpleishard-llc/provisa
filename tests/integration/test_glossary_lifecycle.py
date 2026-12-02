@@ -154,17 +154,17 @@ async def test_deleting_a_table_keeps_its_terms_and_an_apply_removes_none(tenant
     REQ-2248: deleting the table (the model store's delete) retires it, and its links -- its
     columns' terms -- are kept; no rule drops a link to a retired object."""
     async with tenant_db.acquire() as conn:
-        await _load(conn, {"orders": ["cust_id"], "shipments": ["carrier_nm"]})
-        assert "carrier name" in await _terms(conn)
+        await _load(conn, {"orders": ["cust_id"], "shipments": ["carrier_tel"]})
+        assert "carrier tel" in await _terms(conn)
         await _load(conn, {"orders": ["cust_id"]})
-        assert "carrier name" in await _terms(conn)
+        assert "carrier tel" in await _terms(conn)
         shipments = await table_repo.find_by_table_name(conn, "shipments")
         assert shipments is not None
         assert await table_repo.delete(conn, shipments["id"]) is True
         retired = await table_repo.get(conn, shipments["id"])
         terms = await _terms(conn)
     assert retired is not None and retired["retired"] is True
-    assert terms["carrier name"]["ref_count"] == 1
+    assert terms["carrier tel"]["ref_count"] == 1
     assert "customer" in terms
 
 
@@ -196,47 +196,50 @@ class TestTheTermFollowsTheColumnsBusinessName:
     """REQ-1581: aliasing the column is the stronger correction, so the term derives from the
     alias.
 
-    A term rename fixes one catalog entry; the column still reads ``usr_nm`` to the next agent
+    A term rename fixes one catalog entry; the column still reads ``usr_hdl`` to the next agent
     that queries it. An alias travels with the data to every surface, and the glossary tracks it
     rather than asking for the same correction twice -- but only while the term it would move off
     is still an untouched proposal. Curator work outranks a later alias edit.
+
+    The column is a handle, not a name: a name folds onto the thing it names (REQ-1387 amended
+    2026-12-01, "table sync folds a thing's name and ids onto one term").
     """
 
     @pytest.mark.asyncio(loop_scope="session")
     async def test_an_alias_names_the_term_not_the_physical_column(self, tenant_db):
         async with tenant_db.acquire() as conn:
-            await _load(conn, {"people": [("usr_nm", "user name")]})
+            await _load(conn, {"people": [("usr_hdl", "user handle")]})
             terms = await _terms(conn)
-        assert "user name" in terms
-        assert terms["user name"]["ref_count"] == 1
-        assert "usr name" not in terms  # what usr_nm alone would have produced
+        assert "user handle" in terms
+        assert terms["user handle"]["ref_count"] == 1
+        assert "usr hdl" not in terms  # what usr_hdl alone would have produced
 
     @pytest.mark.asyncio(loop_scope="session")
     async def test_aliasing_a_column_moves_its_proposal(self, tenant_db):
         async with tenant_db.acquire() as conn:
-            await _load(conn, {"people": ["usr_nm"]})
-            assert "usr name" in await _terms(conn)
-            await _load(conn, {"people": [("usr_nm", "member handle")]})
+            await _load(conn, {"people": ["usr_hdl"]})
+            assert "usr hdl" in await _terms(conn)
+            await _load(conn, {"people": [("usr_hdl", "member handle")]})
             terms = await _terms(conn)
         assert terms["member handle"]["ref_count"] == 1
-        assert "usr name" not in terms  # the proposal it left behind held nothing worth keeping
+        assert "usr hdl" not in terms  # the proposal it left behind held nothing worth keeping
 
     @pytest.mark.asyncio(loop_scope="session")
     async def test_a_defined_term_keeps_its_column_when_the_alias_changes(self, tenant_db):
         async with tenant_db.acquire() as conn:
-            await _load(conn, {"people": ["usr_nm"]})
-            defined = (await _terms(conn))["usr name"]["id"]
+            await _load(conn, {"people": ["usr_hdl"]})
+            defined = (await _terms(conn))["usr hdl"]["id"]
             await glossary_repo.set_definition(conn, defined, "the person who signs in")
-            await _load(conn, {"people": [("usr_nm", "member handle")]})
+            await _load(conn, {"people": [("usr_hdl", "member handle")]})
             terms = await _terms(conn)
-        assert terms["usr name"]["ref_count"] == 1
-        assert terms["usr name"]["id"] == defined
+        assert terms["usr hdl"]["ref_count"] == 1
+        assert terms["usr hdl"]["id"] == defined
         assert "member handle" not in terms
 
     @pytest.mark.asyncio(loop_scope="session")
     async def test_an_unaliased_column_still_derives_from_its_physical_name(self, tenant_db):
         async with tenant_db.acquire() as conn:
-            await _load(conn, {"people": [("usr_nm", "user name"), "region_cd"]})
+            await _load(conn, {"people": [("usr_hdl", "user handle"), "region_cd"]})
             terms = await _terms(conn)
         assert terms["region"]["ref_count"] == 1
 
