@@ -161,14 +161,6 @@ def _counting() -> Iterator[Counter[str]]:
     real_parse, real_into = Dialect.parse, Dialect.parse_into
 
     def where() -> str:
-        import os
-
-        if os.environ.get("AOE_CHAIN"):
-            return " < ".join(
-                f"{f.filename.split('/provisa/', 1)[1]}:{f.lineno}:{f.function}"
-                for f in inspect.stack()[2:]
-                if "/provisa/" in f.filename and "/sqlglot/" not in f.filename
-            )[:600]
         for frame in inspect.stack()[2:]:
             name = frame.filename
             if "/provisa/" in name and "/sqlglot/" not in name:
