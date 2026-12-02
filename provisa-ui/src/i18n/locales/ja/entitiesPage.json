@@ -109,6 +109,18 @@
     "hiddenEdges": "読み取れないドメイン内：{{count}}",
     "saved": "保存しました。",
     "savedRequested_one": "保存しました。{{count}} 件のロール変更をドメインのスチュワードに送信しました。",
-    "savedRequested_other": "保存しました。{{count}} 件のロール変更を各ドメインのスチュワードに送信しました。"
+    "savedRequested_other": "保存しました。{{count}} 件のロール変更を各ドメインのスチュワードに送信しました。",
+    "blockingKeysLabel": "ブロッキングキー",
+    "blockingKeysHelp": "あいまい一致では、ある行をブロックを共有する行、つまりこれらのキーのいずれかで同じ値を持つ行とだけ比較します。何も選ばない場合: 名前の発音キーと最初の単語。",
+    "blockingKeysDefault": "発音キーと最初の単語",
+    "blockSizeLimitLabel": "ブロックサイズの上限",
+    "blockSizeLimitHelp": "この数を超える行を持つブロックは比較されません。キーを絞り込めるよう Context Health に一覧表示されます。",
+    "blockingKey": {
+      "phonetic": "発音キー",
+      "first_token": "最初の単語",
+      "last_token": "最後の単語",
+      "prefix": "先頭 {{n}} 文字",
+      "identifierPrefix": "{{kind}} の先頭 {{n}} 文字"
+    }
   }
 }

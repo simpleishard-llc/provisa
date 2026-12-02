@@ -59,6 +59,7 @@ TARGETS = BuildTargets(
     values_ref=lambda entity: f'"values_{entity}"',
     veto_ref=lambda domain: f'"vetoes_{domain}"',
     weights_ref=lambda domain: f'"weights_{domain}"',
+    blocks_ref=lambda domain: f'"blocks_{domain}"',
 )
 
 
