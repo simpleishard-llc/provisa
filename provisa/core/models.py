@@ -4460,6 +4460,15 @@ class ProvisaConfig(BaseModel):
     connectors: list[ConnectorConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
+    def _stated_kinds_are_confirmed(self) -> "ProvisaConfig":
+        # REQ-2371: a kind a configuration states is its author's, so it is stored confirmed; a
+        # relationship stating none is given the suggested kind, unconfirmed.
+        for rel in self.relationships:
+            if rel.relation_kind is not None:
+                rel.relation_kind_confirmed = True
+        return self
+
+    @model_validator(mode="after")
     def _connector_names_are_unique(self) -> "ProvisaConfig":
         repeated = repeated_connector_names(self.connectors)
         if repeated:

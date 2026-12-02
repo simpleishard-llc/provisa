@@ -12,14 +12,14 @@
 
 The kind is suggested from the relationship's cardinality (REQ-2371, amended 2026-12-01,
 discovery proposes kind by cardinality). A referencing column that is unique (a one-to-one
-relationship, or a many-to-one whose referencing column is its table's primary or alternate key)
-names the same thing in two places, an identity. A referencing column that repeats (many-to-one,
-one-to-many, many-to-many) relates different things, an association, and so does a relationship to
-its own table (a self-reference such as parent_id) and every junction-backed relationship. A
-steward confirms or changes the suggestion. One rule, here, for every path that creates a
-relationship (discovery among them: its measured cardinality is the relationship's), the startup
-suggestion for a plane laid out before the kind existed, and the reader the entity build calls
-(:func:`relationships_of_kind`)."""
+relationship, or a many-to-one whose referencing column alone is its table's primary key, or is
+an alternate key) names the same thing in two places, an identity. A referencing column that
+repeats (many-to-one, one-to-many, or a column of a composite key) relates different things, an
+association, and so does a relationship to its own table (a self-reference such as parent_id)
+and every junction-backed relationship. A steward confirms or changes the suggestion. One rule,
+here, for every path that creates a relationship (discovery among them: its measured cardinality
+is the relationship's), the startup suggestion for a plane laid out before the kind existed, and
+the reader the entity build calls (:func:`relationships_of_kind`)."""
 
 from __future__ import annotations
 
@@ -52,17 +52,25 @@ def kind_of_shape(
 
 
 async def _unique(conn: "Connection", table_id: int, column: str | None) -> bool:
-    """Whether ``column`` of ``table_id`` is its table's primary or alternate key."""
+    """Whether ``column`` alone identifies a row of ``table_id``: its alternate key, or its
+    primary key when no other column is part of it (a column of a composite key repeats)."""
     if column is None:
         return False
-    row = (
+    keys = (
         await conn.execute_core(
-            select(table_columns.c.is_primary_key, table_columns.c.is_alternate_key).where(
-                table_columns.c.table_id == table_id, table_columns.c.column_name == column
+            select(
+                table_columns.c.column_name,
+                table_columns.c.is_primary_key,
+                table_columns.c.is_alternate_key,
+            ).where(
+                table_columns.c.table_id == table_id,
+                table_columns.c.is_primary_key | table_columns.c.is_alternate_key,
             )
         )
-    ).first()
-    return row is not None and bool(row.is_primary_key or row.is_alternate_key)
+    ).fetchall()
+    primary = [k.column_name for k in keys if k.is_primary_key]
+    alternate = {k.column_name for k in keys if k.is_alternate_key}
+    return column in alternate or primary == [column]
 
 
 async def suggested_kind(

@@ -166,6 +166,17 @@ async def test_a_referencing_key_column_is_unique(plane):
         assert await kind("id", ids["crm_customers"]) is RelationKind.identity
         assert await kind("customer_id", ids["crm_customers"]) is RelationKind.association
         assert await kind("customer_id", None) is RelationKind.association
+        # A column of a composite key repeats.
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                table_columns.c.table_id == ids["billing"],
+                table_columns.c.column_name == "customer_id",
+            )
+            .values(is_primary_key=True)
+        )
+        assert await kind("id", ids["crm_customers"]) is RelationKind.association
+        assert await kind("customer_id", ids["crm_customers"]) is RelationKind.association
 
 
 async def test_a_new_relationship_stores_the_suggested_kind_unconfirmed(plane):
@@ -426,3 +437,27 @@ async def test_a_plane_laid_out_before_the_kind_gives_each_relationship_its_sugg
         )
     await init_schema(laid_out, SCHEMA_SQL, org_id="default")
     assert await _kind(db, "billing-customer") == ("association", False)
+
+
+async def test_the_config_loader_stores_a_stated_kind_confirmed(plane):
+    from provisa.core.config_loader import upsert_declared_relationship
+    from provisa.core.models import ProvisaConfig
+
+    db, _ = plane
+    declared = ProvisaConfig.model_validate(
+        {
+            "sources": [],
+            "domains": [],
+            "tables": [],
+            "roles": [],
+            "relationships": [
+                _rel("billing-customer", "billing", relation_kind="identity").model_dump(),
+                _rel("customer-sub", "customers", "customers").model_dump(),
+            ],
+        }
+    ).relationships
+    async with db.acquire() as conn:
+        for rel in declared:
+            assert await upsert_declared_relationship(conn, rel, frozenset()) is None
+    assert await _kind(db, "billing-customer") == ("identity", True)
+    assert await _kind(db, "customer-sub") == ("association", False)
