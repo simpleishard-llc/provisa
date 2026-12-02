@@ -275,6 +275,7 @@ exclude_docs: |
   arch/judgment-review-design.md
   arch/json-columns-v3-note.md
   arch/metadata-export.md
+  arch/mcp-tool-commands.md
   arch/mongodb-native-queries.md
   arch/node-connector.md
   arch/rag-features.md
