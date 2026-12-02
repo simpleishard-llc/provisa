@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 
 from provisa.core import db as core_db
 from provisa.core.org_provisioning import deprovision_org
@@ -128,6 +128,11 @@ class _Conn:
         self._the_view()
         return [{"column_name": c, "data_type": "text"} for c in VIEW_COLUMNS]
 
+    async def run_sync(self, fn):
+        # The grant columns' reconcile runs on this held connection (add_missing_columns is
+        # replaced in these tests).
+        return fn(None)
+
     @asynccontextmanager
     async def transaction(self):
         yield self
@@ -146,19 +151,12 @@ class _Conn:
             lock.release()
 
 
-class _Engine:
-    @contextmanager
-    def begin(self):
-        yield None
-
-
 class _Database:
     dialect = "postgresql"
 
     def __init__(self, server: _Server, search_path: str | None) -> None:
         self.server = server
         self.search_path = search_path
-        self.engine = _Engine()
 
     @asynccontextmanager
     async def acquire(self):

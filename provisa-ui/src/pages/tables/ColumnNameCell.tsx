@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Table } from "@mantine/core";
+import { Anchor, Table } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import type { RegisteredTable, TableColumn } from "../../types/admin";
 import { ColumnBadge } from "./ColumnBadge";
 import { ColumnGlossaryHover, type ColumnDefinitionLine } from "./ColumnGlossaryHover";
@@ -29,7 +30,7 @@ export function ColumnNameCell({
   definition?: ColumnDefinitionLine[];
 }) {
   const { t } = useTranslation();
-  const entity = useColumnEntity(table.id, c.columnName);
+  const entities = useColumnEntity(table.id, c.columnName);
   return (
     <Table.Td>
       {/* REQ-1387: glossary term summary card on column-name hover. */}
@@ -43,10 +44,21 @@ export function ColumnNameCell({
             : t("tableEditForm.queryBadge")}
         </ColumnBadge>
       )}
-      {/* REQ-2281: the entity a column tagged entity:<name> feeds. */}
-      {entity && (
+      {/* REQ-2281: each entity a column tagged entity:<name> grounds. */}
+      {entities.length > 0 && (
         <span data-testid={`column-entity-${c.columnName}`}>
-          <ColumnBadge color="teal">{t("tableEditForm.entityBadge", { entity })}</ColumnBadge>
+          {entities.map((entity) => (
+            <ColumnBadge key={entity} color="teal">
+              <Anchor
+                component={Link}
+                to={`/context/entities?entity=${encodeURIComponent(entity)}`}
+                inherit
+                data-testid={`column-entity-link-${c.columnName}-${entity}`}
+              >
+                {t("tableEditForm.entityBadge", { entity })}
+              </Anchor>
+            </ColumnBadge>
+          ))}
         </span>
       )}
       {c.isForeignKey && <ColumnBadge color="green">{t("tableEditForm.fkBadge")}</ColumnBadge>}

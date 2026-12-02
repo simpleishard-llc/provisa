@@ -38,7 +38,9 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
+from provisa.api.admin.entities_router import _servable, _unservable
 from provisa.api.errors import ApiError
+from provisa.compiler.context import ModelNotServable
 from provisa.entities import edge_derivation, graph_store
 from provisa.entities.graph import EdgeCycle, EdgeType
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
@@ -251,9 +253,14 @@ async def accept(request: Request) -> dict:
         raise ApiError(400, "entity.edge_review_empty", "Name a relationship and its type")
     async with pool.acquire() as conn:
         try:
-            done = await edge_derivation.accept(cast("Connection", conn), choices, by=_by(request))
+            c = cast("Connection", conn)
+            async with c.transaction():
+                done = await edge_derivation.accept(c, choices, by=_by(request))
+                await _servable(c)  # REQ-2281: refused before it is stored
         except EntityRefused as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     return {"accepted": done, "scan": await _after_change()}
 
 

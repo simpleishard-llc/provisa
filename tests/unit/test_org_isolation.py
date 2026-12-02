@@ -34,8 +34,9 @@ def _conn_with_advisory_lock() -> AsyncMock:
     def _answer(statement, *_args, **_kwargs):
         if "pg_extension" in str(statement):
             return MagicMock(fetchone=MagicMock(return_value=("public",)))
-        # REQ-2371: the layout's kind suggestion reads the relationships without one: none here.
         if "relation_kind IS NULL" in str(statement):
+            # REQ-2371: the layout suggests a kind for each relationship without one; a fresh
+            # schema has none.
             return MagicMock(fetchall=MagicMock(return_value=[]))
         return DEFAULT
 
@@ -234,11 +235,14 @@ class TestInitSchema:
             # REQ-2006: the role default is set on the server through the store's engine; the
             # engine here is a mock, so the call is checked rather than run.
             patch("provisa.core.database.set_role_idle_txn_timeout") as set_timeout,
+            # REQ-1900: the reconcile's checkout goes through the pool gate.
+            patch("provisa.core.database.bounded_connection") as gated,
         ):
             await init_schema(mock_pool, "SELECT 1", org_id="myorg", env=env)
 
         set_timeout.assert_called_once_with(mock_pool.engine)
-        sa_conn = mock_pool.engine.begin.return_value.__enter__.return_value
+        gated.assert_called_once_with(mock_pool.engine, begin=True)
+        sa_conn = gated.return_value.__enter__.return_value
         add_missing.assert_called_once_with(sa_conn, schema_org.metadata.sorted_tables, expected)
         # ...seeding the kinds no trigger advances beside the trigger-advanced ones (REQ-826).
         install_stamp.assert_called_once_with(

@@ -29,6 +29,7 @@ import provisa.api.app as appmod
 from provisa.api.admin import entity_graph_router as router
 from provisa.api.errors import ApiError
 from provisa.core import domain_policy
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
@@ -89,6 +90,8 @@ async def plane(monkeypatch, control_plane):
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+        # Seeded in every org: the source the entities' hubs and edge tables are tables of.
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         await conn.execute_core(insert(domains).values(id="gleif"))
         ids = {}
         for table, columns in (
@@ -135,6 +138,9 @@ async def plane(monkeypatch, control_plane):
                     source_column=column,
                     target_column=target,
                     cardinality="many-to-one",
+                    # Two relationships of level 2 to level 1: each its own field, or the build
+                    # refuses the model (RelationshipFieldTaken) before any declaration is judged.
+                    graphql_alias=rel_id,
                 )
             )
         term_id = await glossary_repo.create_abstract_term(
@@ -480,3 +486,79 @@ async def test_a_guess_the_model_could_not_give_is_listed_with_its_error_and_ret
     [item] = await _waiting("level2_parent")
     assert (item["guess_error"], item["score"]) == ("anthropic:claude cannot run: no key", None)
     assert "level2_parent" in (await _score(_guesser("child_of", 0.95))).proposed
+
+
+# -- REQ-2281: an acceptance the schema build would refuse is refused before it is stored ---------
+
+
+@pytest.fixture
+def build_check(monkeypatch):
+    """The schema build's dry run, as the change's own transaction holds the model: refuses
+    (``RelationshipHidesColumn``) once an acceptance states level 2's edges, as when the edge
+    table's generated relationship takes a field a column already is. Counts what it saw."""
+    from provisa.api import apply_dry_run
+    from provisa.compiler.context import RelationshipHidesColumn
+
+    seen: list[int] = []
+
+    async def check_model_build(conn, config) -> None:
+        assert config is None, "an entity change judges the store alone"
+        seen.append(await _accepted_count(conn))
+        if seen[-1]:
+            raise RelationshipHidesColumn("Level1", "parentOf", "entity:lei:edges")
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    return seen
+
+
+async def _accepted_count(conn) -> int:
+    from provisa.core.schema_org import entity_relationship_edges as edges
+
+    rows = await conn.execute_core(
+        select(edges.c.relationship_id).where(edges.c.state == "accepted")
+    )
+    return len(rows.fetchall())
+
+
+async def test_an_acceptance_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    _table_id, changes = plane
+    await _add_type()
+    with pytest.raises(ApiError) as refused:
+        await router.accept(
+            _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+        )
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params == {
+        "type": "Level1",
+        "field": "parentOf",
+        "refused": "entity:lei:edges",
+    }
+    # The build saw the acceptance inside the change's transaction; nothing of it is stored.
+    assert build_check == [1]
+    assert await _stating() == [] and changes == []
+    async with appmod.state.model_db.acquire() as conn:
+        assert await _accepted_count(conn) == 0
+
+
+async def test_a_servable_acceptance_is_stored_after_the_build_judges_it(plane, monkeypatch):
+    from provisa.api import apply_dry_run
+
+    _table_id, changes = plane
+    await _add_type()
+    judged: list[int] = []
+
+    async def check_model_build(conn, config) -> None:
+        judged.append(await _accepted_count(conn))
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    done = await router.accept(
+        _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+    )
+    assert done["accepted"] == ["level2_parent"] and judged == [1]
+    assert await _stating() == [("level2_parent", "child_of", "accepted")]
+    assert changes == ["refreshed"]

@@ -32,7 +32,10 @@ from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
 from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
+from provisa.api.admin.entities_router import _servable as _entity_model_servable
+from provisa.api.admin.entities_router import _unservable as _entity_model_unservable
 from provisa.api.errors import ApiError
+from provisa.compiler.context import ModelNotServable
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.entities.groundings import entity_of_term
 from provisa.discovery.analyzer import read_answer_list
@@ -1156,6 +1159,12 @@ async def move_ref(request: Request) -> dict:
                     confirm_tag_loss=body.get("confirm_tag_loss") or (),
                     carry_tags=bool(body.get("carry_tags")),
                 )
+                # REQ-2281: a move that changes what an entity is grounded on is judged by the
+                # schema build's own refusals before it is committed.
+                if entity_moves:
+                    await _entity_model_servable(_conn)
+        except ModelNotServable as exc:
+            raise _entity_model_unservable(exc) from exc
         except TagLossRefused as exc:
             raise ApiError(409, exc.code, str(exc), columns=exc.columns) from exc
         except TermTagRefused as exc:

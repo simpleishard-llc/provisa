@@ -1157,6 +1157,19 @@ class Connection:
         return r[column] if r is not None else None
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
+    async def run_sync(self, fn: Callable[[sa.Connection], Any]) -> Any:
+        """Run ``fn`` on this connection's own SQLAlchemy connection, in its transaction, and
+        return what it returns. For a synchronous helper (``add_missing_columns``) whose work
+        belongs to the block already holding this connection: a second checkout from the engine
+        would wait on the pool this holder is part of, and a small pool deadlocks when every holder
+        does so at once (REQ-1900). Outside :meth:`transaction` it commits, as every statement
+        here does."""
+        with self._cancellable():
+            out = fn(self._sc)
+        self._commit_if_autocommit()
+        return out
+
+    # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def reflect_columns(self, table: str, schema: str | None = None) -> list[dict]:
         """Portable column reflection via the SQLAlchemy Inspector — replaces raw
         ``information_schema`` queries so it runs on any backend. Returns one dict per

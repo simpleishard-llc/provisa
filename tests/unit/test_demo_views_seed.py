@@ -170,7 +170,7 @@ def test_the_history_reaches_the_template_and_each_sandbox(data_dir, tmp_path):
     assert _rows(template, _views("sbxtpldv"), "mv_view_sat_customer") == _HISTORY
 
     asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"], demo)
+        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"])
     )
     sandbox = data_dir / "sbx0a1b" / "materialize.duckdb"
     assert _rows(sandbox, _views("sbx0a1b"), "mv_view_sat_customer") == _HISTORY
@@ -228,7 +228,7 @@ def _landed_refreshes(org: str) -> list[tuple[str, str]]:
     ]
 
 
-def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path):
+def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path, monkeypatch):
     from provisa.observability import native_traces
 
     demo = tmp_path / "demo"
@@ -252,13 +252,21 @@ def test_the_refreshes_that_built_the_history_travel_with_it(data_dir, tmp_path)
 
     built = [(f"{s:032x}", "default") for s in (1_790_000_000, 1_790_000_005)]
     assert _landed_refreshes("default") == built
+    # The template's process, with a telemetry folder of its own (sandbox_supervisor).
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbxtpldv"))
     demo_replicas.adopt_views("sbxtpldv", demo)
     asyncio.run(
-        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"], demo)
+        demo_replicas.copy_views_to_sandbox("sbxtpldv", "sbx0a1b", ["mv_view_sat_customer"])
     )
+    # The copy lands none in the template's folder: the sandbox's process never reads it.
+    assert _landed_refreshes("sbx0a1b") == []
+    template = [(trace, "sbxtpldv") for trace, _ in built]
+    assert _landed_refreshes("sbxtpldv") == template
+    # The sandbox's own process lands them in its own folder as it finishes the open.
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(tmp_path / "telemetry" / "sbx0a1b"))
+    assert demo_replicas.land_refreshes(demo, "sbx0a1b") == 2
     # The same records, in order, each the organisation's that now holds the history.
-    for org in ("sbxtpldv", "sbx0a1b"):
-        assert _landed_refreshes(org) == [(trace, org) for trace, _ in built]
+    assert _landed_refreshes("sbx0a1b") == [(trace, "sbx0a1b") for trace, _ in built]
 
 
 def test_a_bundle_carrying_no_refresh_records_lands_none(data_dir, tmp_path):

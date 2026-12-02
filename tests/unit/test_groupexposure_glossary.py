@@ -35,8 +35,9 @@ _DEMO = Path(__file__).resolve().parents[2] / "demo" / "named" / "groupexposure"
 CONFIG = _DEMO / "config.yaml"
 TERM = "group of connected clients"
 #: The columns the group of connected clients reaches through its parts: the group at the top of
-#: each owner's chain, as owner_group lands it from Wikidata.
-PARTS = {"group entity": "group_entity", "group name": "group_name"}
+#: each owner's chain, as owner_group lands it from Wikidata. The group's name is the group's own
+#: term (REQ-1387 amended 2026-12-01, "table sync folds a thing's name and ids onto one term").
+PARTS = {"group entity": "group_entity", "group": "group_name"}
 
 
 @pytest.fixture

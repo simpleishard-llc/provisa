@@ -129,3 +129,83 @@ def test_the_cloud_control_db_has_its_1700_connections_shm(postgres_services):
     service = postgres_services[f"{_TFTPL}::control-db"]
     assert "max_connections=1700" in _command_text(service)
     assert _shm_bytes(service["shm_size"]) >= _required_bytes(1700)
+
+
+# --- PostgreSQL run outside compose: the Helm chart, CI service containers, the perf bench ---
+
+_CHART = "helm/provisa"
+_WORKFLOWS = ".github/workflows"
+
+
+def _render_chart(*sets: str) -> list[dict]:
+    import shutil
+
+    helm = shutil.which("helm")
+    assert helm is not None, "the helm CLI is required to verify the chart"
+    cmd = [
+        helm,
+        "template",
+        "rel",
+        str(_REPO / _CHART),
+        "--set",
+        "encryption.existingSecret=provisa-master-key",
+        "--set",
+        "credentials.existingSecret=provisa-credentials",
+        "--set",
+        "auth.provider=none",
+    ]
+    for s in sets:
+        cmd += ["--set", s]
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return [d for d in yaml.safe_load_all(done.stdout) if isinstance(d, dict)]
+
+
+def _chart_postgres_pod(*sets: str) -> dict:
+    stateful = next(
+        d
+        for d in _render_chart(*sets)
+        if d["kind"] == "StatefulSet" and d["metadata"]["name"] == "rel-postgresql"
+    )
+    return stateful["spec"]["template"]["spec"]
+
+
+@pytest.mark.parametrize("connections", [100, 400])
+def test_the_helm_postgres_pod_has_dev_shm_for_its_connections(connections):
+    """Kubernetes gives a pod 64 MiB of /dev/shm: an in-memory emptyDir at /dev/shm replaces it."""
+    pod = _chart_postgres_pod(f"postgresql.maxConnections={connections}")
+    container = pod["containers"][0]
+    assert f"max_connections={connections}" in " ".join(container["args"])
+    mount = next(m for m in container["volumeMounts"] if m["mountPath"] == "/dev/shm")
+    volume = next(v for v in pod["volumes"] if v["name"] == mount["name"])
+    assert volume["emptyDir"]["medium"] == "Memory"
+    limit = volume["emptyDir"]["sizeLimit"]
+    assert limit.endswith("Mi")
+    assert int(limit[:-2]) * _MIB >= _required_bytes(connections)
+
+
+def test_every_ci_postgres_service_container_has_shm_for_its_connections():
+    short = []
+    found = 0
+    for path in sorted((_REPO / _WORKFLOWS).glob("*.y*ml")):
+        doc = yaml.safe_load(path.read_text()) or {}
+        for job_name, job in (doc.get("jobs") or {}).items():
+            for name, service in ((job or {}).get("services") or {}).items():
+                if not _is_postgres(str((service or {}).get("image") or "")):
+                    continue
+                found += 1
+                options = str(service.get("options") or "")
+                size = re.search(r"--shm-size[= ](\S+)", options)
+                have = _shm_bytes(size.group(1)) if size else 0
+                need = _required_bytes(_DEFAULT_MAX_CONNECTIONS)
+                if have < need:
+                    short.append(f"{path.name}::{job_name}::{name}: --shm-size {have // _MIB}m")
+    assert found >= 13
+    assert not short, "\n".join(short)
+
+
+def test_the_perf_bench_local_proof_postgres_has_shm_for_its_connections():
+    source = (_REPO / "demo/named/perf/bench/local_proof.py").read_text()
+    connections = int(re.search(r"max_connections=(\d+)", source).group(1))
+    declared = re.search(r'shm_size="([^"]+)"', source).group(1)
+    assert _shm_bytes(declared) >= _required_bytes(connections)

@@ -463,6 +463,7 @@ async def _open(name: str, org_id: str, *, kind: str, user_id: str | None) -> Op
 async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> str | None:
     """Open sandbox ``org_id`` whole in this process: one process serves every org of the tier."""
     built = await _prepare(demo, org_id, person, environments_rows=False)
+    await _land_refreshes(demo, org_id)
     return await _finish(demo, org_id, person, kind, carried=built, rows_copied=False)
 
 
@@ -518,7 +519,19 @@ async def finish_in_own_process(
 
     with step_clock.every_step_of(f"demo sandbox {org_id} of {demo.name}"):
         builds = await carried_view_builds(org_id, carried)
+        await _land_refreshes(demo, org_id)
         return await _finish(demo, org_id, person, kind, carried=builds, rows_copied=True)
+
+
+async def _land_refreshes(demo: PublishedDemo, org_id: str) -> None:
+    """REQ-862: the records of the refreshes that built the demo's views' history, landed as
+    sandbox ``org_id``'s in the process that serves it. Its ops view reads them from this process's
+    telemetry folder; under process-per-sandbox each process keeps a folder of its own
+    (sandbox_supervisor), so landed by its template's process they were never read."""
+    from provisa.api.demo_replicas import land_refreshes
+
+    async with _stage(org_id, demo.name, "the refreshes that built its views' history"):
+        await asyncio.to_thread(land_refreshes, demo.directory, org_id)
 
 
 async def _prepare(
@@ -582,7 +595,7 @@ async def _prepare(
     # REQ-1162: and its bitemporal views' history, which no refresh of those sources gives back.
     if views := bitemporal_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's views"):
-            await copy_views_to_sandbox(demo.template_org, org_id, views, demo.directory)
+            await copy_views_to_sandbox(demo.template_org, org_id, views)
     # REQ-2006: and its other views' built rows with their records, as its replicas are carried.
     built: list[dict] = []
     if views := built_view_tables(seed):

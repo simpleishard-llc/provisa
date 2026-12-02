@@ -107,21 +107,26 @@ async def test_the_derived_terms_are_approved_but_two_left_proposed(loaded):
     derived = {name for name, t in terms.items() if not t.is_abstract}
     assert PROPOSED <= derived
     assert {name for name in derived if terms[name].id not in live} == PROPOSED
-    # every non-key column's business name, and each keyed table's Class (REQ-2141)
-    assert len(derived) == 72
+    # every non-key column's business name, and each keyed table's Class (REQ-2141); a thing's
+    # name is its Class's, so customers.name and products.name derive no term of their own
+    # (REQ-1387 amended 2026-12-01)
+    assert len(derived) == 70
 
 
 async def test_the_views_name_their_columns_so_they_derive_the_shops_own_terms(loaded):
     """A view column named after a generic word (name, status, price) qualified its term with
     the view's name ("view viewed not bought name"); named in the view's SQL (product_name, ...)
-    it derives the term the base table's column does, or a plain one of its own."""
+    it derives the term the base table's column does, or a plain one of its own; a name of the
+    thing a view's key refers to is that thing's term (REQ-1387 amended 2026-12-01)."""
     terms, live, _domains, _edges = loaded
     assert not [name for name in terms if name.startswith("view ")]
     for name in (
         "page status",
-        "customer name",
+        # A thing's name is the thing's own term (REQ-1387 amended 2026-12-01, "table sync folds a
+        # thing's name and ids onto one term").
+        "customer",
         "region",
-        "product name",
+        "product",
         "product category",
         "product price",
     ):
@@ -145,7 +150,7 @@ async def test_the_ontology_is_grounded_in_the_derived_terms(loaded):
         ("request", "PART_OF", "web request"),
         ("statement", "PART_OF", "database statement"),
         ("duration ms", "PART_OF", "database statement"),
-        ("table name", "PART_OF", "database statement"),
+        ("table", "PART_OF", "database statement"),
         ("views", "PART_OF", "customer journey"),
         ("order", "PART_OF", "customer journey"),
         ("region", "PART_OF", "customer journey"),
