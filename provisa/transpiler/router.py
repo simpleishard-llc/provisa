@@ -32,6 +32,8 @@ from provisa.otel_compat import get_tracer, timed_stage
 _tracer = get_tracer(__name__)
 
 if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
     from provisa.federation.engine import FederationEngine
 
 # Requirements: REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-151, REQ-152
@@ -89,6 +91,9 @@ class RouteInputs:
     source_types: Mapping[str, str]
     source_dialects: Mapping[str, str]
     statement: str  # the governed statement, PostgreSQL text: what its source would run
+    # REQ-913: the governed statement itself, when the caller carries it (the one pipeline): read,
+    # never changed, in place of reading ``statement`` again.
+    tree: exp.Expr | None
     json_path: bool
     source_dsns: Mapping[str, str] | None
     operator_floor: Mapping[str, str]
@@ -141,13 +146,13 @@ def _dialect_supports(i: RouteInputs) -> str | None:
         return None  # no SQL is sent to it: its access path is the API caller
     # REQ-2100: a code source runs the statement in DuckDB over its functions' rows.
     dialect = i.source_dialects.get(sid) or ""
-    construct = unsupported(i.statement, dialect, json_path=i.json_path)
+    construct = unsupported(i.statement, dialect, json_path=i.json_path, tree=i.tree)
     if construct is None:
-        construct = _unwritable_function(i.statement, dialect)  # REQ-2168
+        construct = _unwritable_function(i.statement, dialect, i.tree)  # REQ-2168
     return None if construct is None else f"source {sid!r} cannot run {construct}"
 
 
-def _unwritable_function(statement: str, dialect: str) -> str | None:
+def _unwritable_function(statement: str, dialect: str, tree: exp.Expr | None) -> str | None:
     """A SQL expression function the statement calls that ``dialect`` cannot write (REQ-2168):
     the statement goes to the engine, which can (core/sql_expression.refuse_unless_writable).
     Asked only of a statement that calls one."""
@@ -159,7 +164,7 @@ def _unwritable_function(statement: str, dialect: str) -> str | None:
     from sqlglot.errors import ErrorLevel, SqlglotError
 
     try:
-        sqlglot.parse_one(statement, read="postgres").sql(
+        (tree if tree is not None else sqlglot.parse_one(statement, read="postgres")).sql(
             dialect=dialect, unsupported_level=ErrorLevel.RAISE
         )
     except SqlglotError as exc:
@@ -239,6 +244,7 @@ def decide_route(  # REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-1
     steward_hint: str | None = None,
     *,
     statement: str,
+    tree: exp.Expr | None = None,
     has_json_extract: bool = False,
     is_mutation: bool = False,
     source_dsns: dict[str, str] | None = None,
@@ -259,7 +265,8 @@ def decide_route(  # REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-1
 
     ``steward_hint`` (REQ-030): ``engine``/``federated`` lands it without the gates; ``direct``
     tries them, and is ignored -- noted in the reason -- when one fails. ``statement`` is the
-    governed statement after optimization, PostgreSQL text; ``forced`` names each condition the
+    governed statement after optimization, PostgreSQL text, and ``tree`` that statement where the
+    caller carries it (REQ-913: read in place of parsing ``statement``); ``forced`` names each condition the
     caller found that makes it the engine's (a re-injected view, landed rows, a live-only part, no
     connection on this node, a region's own ops record, every source inlined).
 
@@ -305,6 +312,7 @@ def decide_route(  # REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-1
         source_types=source_types,
         source_dialects=source_dialects,
         statement=statement,
+        tree=tree,
         json_path=has_json_extract,
         source_dsns=source_dsns,
         operator_floor=operator_floor,
