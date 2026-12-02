@@ -474,6 +474,9 @@ class TestSearchCommands:
 
 # -- the data-change commands: CALL and MCP ------------------------------------------------------
 
+#: The standard source_admin's own rights (core/standard_roles.yaml).
+_SOURCE_ADMIN = ("catalog_read", "source_registration", "table_registration", "lineage_report")
+
 #: Each command's grant, mirroring the right its tool asks (standard_roles.yaml): ``loader`` holds
 #: source_admin's rights, ``env_admin`` org_admin's environment rights. ``no_right`` is granted
 #: every command and holds no right: the change inside asks the right again.
@@ -503,21 +506,18 @@ def changes(monkeypatch):
         if fn["name"] in _GRANTED:
             fn["visible_to"] = _GRANTED[fn["name"]]
             functions[fn["name"]] = fn
-    # A change is a command like any: run by a role holding command_execution that reaches meta.
+    # A system command is admitted by its grant and meta reach (REQ-1008): ``loader`` holds what
+    # the standard source_admin holds, command_execution not among it.
     meta = {"domain_access": ["meta"]}
     roles = {
-        "analyst": {"id": "analyst", "capabilities": ["command_execution"], **meta},
-        "loader": {
-            "id": "loader",
-            "capabilities": ["command_execution", "source_registration", "table_registration"],
-            **meta,
-        },
+        "analyst": {"id": "analyst", "capabilities": ["catalog_read"], **meta},
+        "loader": {"id": "loader", "capabilities": list(_SOURCE_ADMIN), **meta},
         "env_admin": {
             "id": "env_admin",
-            "capabilities": ["command_execution", "environment_management", "environment_data"],
+            "capabilities": ["catalog_read", "environment_management", "environment_data"],
             **meta,
         },
-        "no_right": {"id": "no_right", "capabilities": ["command_execution"], **meta},
+        "no_right": {"id": "no_right", "capabilities": ["catalog_read"], **meta},
         "outsider": {
             "id": "outsider",
             "capabilities": [
@@ -539,6 +539,7 @@ def changes(monkeypatch):
         role_chains={},
         rls_contexts={},
         model_stamp="stamp",
+        admin_db=None,
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
     )
@@ -818,6 +819,70 @@ class TestDataChanges:
             await tool_commands.call(changes.state, "no_right", tool, arguments)
         assert refused.value.status_code == 403
         assert changes.made == []
+
+    def test_the_loader_holds_what_source_admin_holds(self):
+        from importlib import resources
+
+        import yaml
+
+        standard = yaml.safe_load(
+            resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
+        )
+        assert set(_SOURCE_ADMIN) == set(standard["source_admin"]["capabilities"])
+        assert "command_execution" not in _SOURCE_ADMIN
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("run_profiler", {"source_id": "prof"}),
+            ("run_table_profile", {"table_id": 7}),
+            ("refresh_mv", {"mv_id": "mv1"}),
+        ],
+    )
+    async def test_source_admin_keeps_its_tools_without_command_execution(
+        self, changes, tool, arguments
+    ):
+        assert await tool_commands.call(changes.state, "loader", tool, arguments)
+        assert len(changes.made) == 1
+
+    def test_a_user_command_still_needs_command_execution(self):
+        from provisa.security.mutation_authz import command_reachable
+
+        reach = {"id": "r", "domain_access": ["meta", "sales"]}
+        for domain in ("meta", "sales"):
+            mine = {"name": "mine", "kind": "mutation", "domain_id": domain, "visible_to": ["r"]}
+            assert not command_reachable(mine, {**reach, "capabilities": ["catalog_read"]})
+            assert command_reachable(
+                mine, {**reach, "capabilities": ["catalog_read", "command_execution"]}
+            )
+        # a system command outside meta is no exception either
+        shipped = {"name": "x", "kind": "mutation", "domain_id": "sales", "visible_to": ["r"]}
+        assert not command_reachable({**shipped, "system": True}, {**reach, "capabilities": []})
+
+    async def test_an_environment_owner_holds_what_owning_it_confers(self, monkeypatch, changes):
+        """The caller's rights are its identity's, as over HTTP: acting in an environment it
+        created, it holds what owning it confers (REQ-1528); in another's, nothing more."""
+        from provisa.api import data_change_commands
+        from provisa.api.admin.capabilities import has_capability_request
+        from provisa.core import env_authority
+        from provisa.core.request_context import reset_current_env, set_current_env
+
+        owner = {"dev": "ada", "qa": "bob"}
+
+        async def environment_owner(_db, _org, env):
+            return owner[env]
+
+        monkeypatch.setattr(env_authority, "environment_owner", environment_owner)
+        changes.state.admin_db = object()
+        for env, owns in (("dev", True), ("qa", False)):
+            token = set_current_env(env)
+            try:
+                request = await data_change_commands.caller_request(changes.state, "no_right")
+            finally:
+                reset_current_env(token)
+            held = env_authority.ENVIRONMENT_OWNER_CAPABILITIES if owns else frozenset()
+            assert request.state.identity.env_capabilities == held
+            assert has_capability_request(request, "create_view") is owns
 
     async def test_the_second_generation_call_confirms_the_digest(self, changes):
         rows = await _cypher(

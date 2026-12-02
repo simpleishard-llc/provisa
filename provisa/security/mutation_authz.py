@@ -168,15 +168,24 @@ def _is_catalog_command(command: dict) -> bool:
     )
 
 
+def _is_system_command(command: dict) -> bool:
+    """A command Provisa ships in the meta domain (REQ-1008, amended 2026-12-02): the
+    ``provisa.*`` commands behind the MCP tools, reads and changes alike. Its grant mirrors the
+    right its tool asks, and inside, every change asks that right of the caller again, so the
+    grant and meta reach admit it, as a tool is offered by its right alone."""
+    return bool(command.get("system")) and command.get("domain_id") == META_DOMAIN_ID
+
+
 def command_reachable(command: dict, role: dict) -> bool:
     """Whether ``role`` may see ``command`` at all (REQ-870): it holds command_execution, is
     assigned the command and reaches its domain by rights.reaches_command_domain, which a
     capability opening a system domain does not widen. A role with no capabilities reaches no
-    command. A read-only catalog command stays under catalog_read."""
+    command. A read-only catalog command stays under catalog_read, and a system command of the
+    meta domain is admitted by its grant and meta reach alone."""
     if not command_assigned(command, str(role.get("id", ""))):
         return False
     domain_id = command.get("domain_id") or ""
-    if _is_catalog_command(command):
+    if _is_catalog_command(command) or _is_system_command(command):
         return reaches_command_domain(role.get("domain_access"), domain_id)
     if not has_capability(role, Capability.COMMAND_EXECUTION):
         return False

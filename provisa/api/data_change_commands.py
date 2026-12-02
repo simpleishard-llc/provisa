@@ -84,18 +84,30 @@ def _caller(state: Any, role: str) -> tuple[str, str]:
     return caller.user_id, role
 
 
-def caller_request(state: Any, role: str) -> Any:
-    """The request the admin route is handed: the caller acting as ``role``, its rights read from
-    that role alone (as every surface's are), in the org bound for the call."""
-    from provisa.core.request_context import require_current_org
+async def caller_request(state: Any, role: str) -> Any:
+    """The request the admin route is handed: the caller acting as ``role``, in the org bound for
+    the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
+    owning the environment the call is bound to confers (REQ-1528, env_routing)."""
+    from provisa.api.env_routing import bind_owner_capabilities
+    from provisa.auth.models import AuthIdentity
+    from provisa.core.request_context import active_env, require_current_org
 
     user_id, role = _caller(state, role)
-    identity = SimpleNamespace(user_id=user_id, roles=[role], acting_roles=[role])
+    org_id = require_current_org()
+    identity = AuthIdentity(
+        user_id=user_id,
+        email=None,
+        display_name=None,
+        roles=[role],
+        active_org_id=org_id,
+        acting_roles=[role],
+    )
+    await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
     # No headers: a command call carries no Idempotency-Key, so a decision applies as it always
     # did (REQ-2216).
     return SimpleNamespace(
         headers={},
-        state=SimpleNamespace(identity=identity, active_org_id=require_current_org(), role=role),
+        state=SimpleNamespace(identity=identity, active_org_id=org_id, role=role),
     )
 
 
@@ -182,7 +194,7 @@ async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
     table editor's right (table_registration), as the admin refresh asks."""
     from provisa.api.admin.capabilities import require_capability_request
 
-    require_capability_request(caller_request(state, role), "table_registration")
+    require_capability_request(await caller_request(state, role), "table_registration")
     done = await refresh_view(state, str(args["mv_id"]))
     return [{"success": done["success"], "message": done["message"]}]
 
@@ -211,7 +223,7 @@ async def profiler_run(args: dict, state: Any, role: str) -> list[dict]:
     profiled now, as the caller (source_registration). One row per member."""
     from provisa.api.admin.profiler_router import run_profiler as route
 
-    outcomes = await route(caller_request(state, role), str(args["source_id"]))
+    outcomes = await route(await caller_request(state, role), str(args["source_id"]))
     return [_row("run_profiler", {k: o.get(k) for k in _OUTCOME}) for o in outcomes]
 
 
@@ -220,7 +232,7 @@ async def profile_table(args: dict, state: Any, role: str) -> list[dict]:
     (table_registration)."""
     from provisa.api.admin.profiler_router import run_profile_now
 
-    return [await run_profile_now(caller_request(state, role), int(args["table_id"]))]
+    return [await run_profile_now(await caller_request(state, role), int(args["table_id"]))]
 
 
 # -- synthetic datasets ---------------------------------------------------------------------------
@@ -231,7 +243,7 @@ async def synthetic_generate(args: dict, state: Any, role: str) -> list[dict]:
     its store schema, as the caller (environment_management)."""
     from provisa.api.admin.synthetic_router import generate_dataset
 
-    return [await generate_dataset(caller_request(state, role), str(args["dataset_id"]))]
+    return [await generate_dataset(await caller_request(state, role), str(args["dataset_id"]))]
 
 
 async def synthetic_drop(args: dict, state: Any, role: str) -> list[dict]:
@@ -239,7 +251,7 @@ async def synthetic_drop(args: dict, state: Any, role: str) -> list[dict]:
     dropped, as the caller (environment_management)."""
     from provisa.api.admin.synthetic_router import drop_dataset
 
-    return [await drop_dataset(caller_request(state, role), str(args["dataset_id"]))]
+    return [await drop_dataset(await caller_request(state, role), str(args["dataset_id"]))]
 
 
 # -- environment data (REQ-1942) ------------------------------------------------------------------
@@ -253,7 +265,7 @@ async def environment_recopy_sources(args: dict, state: Any, role: str) -> list[
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.admin.environment_data_router import RecopyBody, recopy_sources
 
-    request = caller_request(state, role)
+    request = await caller_request(state, role)
     require_capability_request(request, "environment_data")
     named = _text_or_none(args["sources"])
     sources = None if named is None else [s.strip() for s in named.split(",") if s.strip()]
@@ -278,7 +290,7 @@ async def environment_generate_model(args: dict, state: Any, role: str) -> list[
         generate_model,
     )
 
-    request = caller_request(state, role)
+    request = await caller_request(state, role)
     require_capability_request(request, "environment_data")
     written = _text_or_none(args["runs"])
     given = {} if written is None else {"runs": {int(k): v for k, v in json.loads(written).items()}}
@@ -304,7 +316,7 @@ async def environment_reset_mutations(args: dict, state: Any, role: str) -> list
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.admin.environment_data_router import reset_mutations
 
-    request = caller_request(state, role)
+    request = await caller_request(state, role)
     require_capability_request(request, "environment_data")
     done = await reset_mutations(request, require_active_org_id(request), str(args["env"]))
     return [_row("reset_environment_mutations", done)]
