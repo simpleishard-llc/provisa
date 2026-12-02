@@ -43,20 +43,34 @@ beforeEach(() => {
 
 describe("a column feeding an entity", () => {
   it("shows the entity beside its name", async () => {
-    fetchEntityColumns.mockResolvedValue({ "5": { email: "party" } });
+    fetchEntityColumns.mockResolvedValue({ "5": { email: ["party"] } });
     cell("email");
     expect(await screen.findByTestId("column-entity-email")).toHaveTextContent("party");
+    expect(screen.getByTestId("column-entity-link-email-party")).toHaveAttribute(
+      "href",
+      "/context/entities?entity=party",
+    );
+  });
+
+  it("links each of several entities a column grounds", async () => {
+    fetchEntityColumns.mockResolvedValue({ "5": { email: ["party", "contact"] } });
+    cell("email");
+    const party = await screen.findByTestId("column-entity-link-email-party");
+    expect(party).toHaveAttribute("href", "/context/entities?entity=party");
+    expect(party).toHaveTextContent("party");
+    const contact = screen.getByTestId("column-entity-link-email-contact");
+    expect(contact).toHaveAttribute("href", "/context/entities?entity=contact");
   });
 
   it("shows nothing on a column that feeds none", async () => {
-    fetchEntityColumns.mockResolvedValue({ "5": { email: "party" } });
+    fetchEntityColumns.mockResolvedValue({ "5": { email: ["party"] } });
     cell("id");
     await vi.waitFor(() => expect(fetchEntityColumns).toHaveBeenCalled());
     expect(screen.queryByTestId("column-entity-id")).not.toBeInTheDocument();
   });
 
   it("asks the server once for every column on the page", async () => {
-    fetchEntityColumns.mockResolvedValue({ "5": { email: "party" } });
+    fetchEntityColumns.mockResolvedValue({ "5": { email: ["party"] } });
     cell("email");
     cell("id");
     await screen.findByTestId("column-entity-email");

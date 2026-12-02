@@ -206,7 +206,7 @@ export const fetchEntity = (name: string) =>
 
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
-  call<Record<string, Record<string, string>>>("fetchEntityColumns", "/admin/entities/columns");
+  call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
 
 /** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
 export const fetchTermGroundings = (termId: number) =>
