@@ -204,3 +204,29 @@ def test_the_params_directive_survives_the_rename():
     body, params = extract_params_comment(out)
     assert params == [5], out
     assert _tables(body) == [_SEMANTIC]
+
+
+# -- the rename step itself: a naming function, and names it keeps ---------------------------------
+
+
+def test_the_rename_step_takes_a_naming_function_and_keeps_named_tables():
+    from provisa.compiler.sql_rewrite import rename_tables
+
+    def address(key):
+        catalog, schema, table = key
+        if schema != "sales":
+            return None
+        return exp.table_(f"{table}_rows", db="store", catalog="pg", quoted=True)
+
+    tree = sqlglot.parse_one(
+        'SELECT "o"."id" FROM "sales"."orders" AS "o" '
+        'JOIN "sales"."staging_orders" AS "s" ON "o"."id" = "s"."id" '
+        'JOIN "other"."t" AS "t" ON "t"."id" = "o"."id"',
+        read="postgres",
+    )
+    rename_tables(tree, address, keep={(None, "sales", "staging_orders")})
+    assert _tables(tree.sql(dialect="postgres")) == [
+        '"pg"."store"."orders_rows"',
+        '"sales"."staging_orders"',
+        '"other"."t"',
+    ]

@@ -23,6 +23,7 @@ import functools
 import re as _re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from collections.abc import Callable, Container
 from typing import Any, cast
 
 import sqlglot
@@ -228,81 +229,111 @@ def _relation_key(catalog: Any, db: Any, name: Any) -> TableKey | None:
     return (_ident_name(catalog), schema, table)
 
 
-def _quoted(name: str | None) -> exp.Identifier | None:
-    return None if name is None else exp.to_identifier(name, quoted=True)
-
-
 def _takes_alias(table: exp.Table) -> bool:
     """Whether ``table`` stands where SQL lets it be aliased: never an INSERT's target (its column
     list follows it, REQ-670) or a TRUNCATE's (REQ-1942)."""
     return not isinstance(table.parent, (exp.Schema, exp.Insert, exp.TruncateTable))
 
 
-def rename_tables(tree: exp.Expr, renames: TableRenames) -> None:  # REQ-913
-    """Rename, in place, every table reference of ``tree`` whose name is a key of ``renames``, and
-    every column qualified by that name (``"s"."t"."c"``).
+TableAddress = Callable[[TableKey], "exp.Table | None"]
+"""A naming function: a table's logical name to the address SQL reads (or writes) it at, as a
+table node whose identifiers the dialect quotes, or None for a name it does not address. Today's
+callers pass their mapping (:func:`_address_by`); REQ-913 makes this the one logical-to-store
+mapping, so housekeeping writes authored in logical names are later addressed by the same step."""
 
-    Every key names a schema. A CTE's name and a derived table's alias are never schema-qualified,
-    so no reference to one is matched, nor is a column qualified by a bare table or alias name.
-    A reference whose bare name changes keeps the name its columns bind to: an unaliased one that a
-    column qualifies by that bare name is aliased by it, and a column qualifying it by its full
-    name is bound to that alias.
 
-    SQLGlot mechanisms considered: ``exp.replace_tables`` marks each replacement with a
-    ``/* original */`` comment that would reach the emitted SQL, keys tables by a dot-joined
-    string (a quoted name holding a dot collides with a qualified one) and leaves column
-    qualifiers naming the old table; ``optimizer.scope`` (``traverse_scope``) builds no scope for
-    an UPDATE, DELETE or INSERT target, and the CTE/derived-table exclusion it would give already
-    follows from every key naming a schema. So this walks ``find_all(exp.Table)`` itself."""
-    if not renames:
-        return
+def _address_by(renames: TableRenames) -> TableAddress:
+    """The naming function of a fixed mapping."""
+
+    def address(key: TableKey) -> exp.Table | None:
+        new = renames.get(key)
+        if new is None:
+            return None
+        catalog, schema, table = new
+        return exp.table_(table, db=schema, catalog=catalog, quoted=True)
+
+    return address
+
+
+def _set_relation(node: exp.Expr, name_arg: str, address: exp.Table) -> None:
+    """``node``'s (a table's or a column's) qualifier parts set to ``address``'s."""
+    for arg, part in ((name_arg, address.this), ("db", address.args.get("db"))):
+        node.set(arg, part.copy() if part is not None else None)
+    catalog = address.args.get("catalog")
+    node.set("catalog", catalog.copy() if catalog is not None else None)
+
+
+def rename_tables(  # REQ-913
+    tree: exp.Expr, address: TableAddress, *, keep: Container[TableKey]
+) -> None:
+    """Rename, in place, every table reference of ``tree`` that ``address`` addresses, and every
+    column qualified by that reference's full name (``"s"."t"."c"``). A name in ``keep`` is left
+    as written: a table already named physically (staging, temp, manifest) is never addressed.
+
+    Only a schema-qualified name is looked up. A CTE's name and a derived table's alias are never
+    schema-qualified, so no reference to one is renamed, nor is a column qualified by a bare table
+    or alias name. A reference whose bare name changes keeps the name its columns bind to: an
+    unaliased one that a column qualifies by that bare name is aliased by it, and a column
+    qualifying it by its full name is bound to that alias.
+
+    SQLGlot mechanisms considered: ``exp.replace_tables`` takes a fixed ``{str: str}`` mapping, not
+    a naming function; it marks each replacement with a ``/* original */`` comment that reaches the
+    emitted SQL, keys tables by a dot-joined string (a quoted name holding a dot collides with a
+    qualified one) and leaves column qualifiers naming the old table. ``optimizer.scope``
+    (``traverse_scope``) builds no scope for an UPDATE, DELETE or INSERT target, which the write
+    side needs, and the CTE/derived-table exclusion it would give follows already from looking up
+    schema-qualified names only. So this walks ``find_all(exp.Table)`` itself."""
     bare_qualifiers = {
         _ident_name(col.args.get("table"))
         for col in tree.find_all(exp.Column)
         if col.args.get("db") is None
     }
+    renamed: dict[TableKey, exp.Table] = {}
     pinned: dict[TableKey, str] = {}
     for table in list(tree.find_all(exp.Table)):
         name = _table_name_ident(table)
         key = _relation_key(table.args.get("catalog"), table.args.get("db"), name)
-        new = renames.get(key) if key is not None else None
-        if key is None or new is None or name is None:
+        if key is None or name is None or key in keep:
             continue
+        new = renamed[key] if key in renamed else address(key)
+        if new is None:
+            continue
+        renamed[key] = new
         if (
-            new[2] != key[2]
+            _ident_name(new.this) != key[2]
             and not table.alias
             and key[2] in bare_qualifiers
             and _takes_alias(table)
         ):
             table.set("alias", exp.TableAlias(this=exp.to_identifier(key[2], quoted=True)))
             pinned[key] = key[2]
-        name.replace(exp.to_identifier(new[2], quoted=True))
-        table.set("db", _quoted(new[1]))
-        table.set("catalog", _quoted(new[0]))
+        name.replace(new.this.copy())
+        table.set("db", new.args["db"].copy())
+        catalog = new.args.get("catalog")
+        table.set("catalog", catalog.copy() if catalog is not None else None)
     for col in tree.find_all(exp.Column):
         key = _relation_key(col.args.get("catalog"), col.args.get("db"), col.args.get("table"))
-        if key is None:
+        if key is None or key in keep:
             continue
         if key in pinned:
             col.set("table", exp.to_identifier(pinned[key], quoted=True))
             col.set("db", None)
             col.set("catalog", None)
             continue
-        new = renames.get(key)
+        new = renamed[key] if key in renamed else address(key)
         if new is not None:
-            col.set("table", exp.to_identifier(new[2], quoted=True))
-            col.set("db", _quoted(new[1]))
-            col.set("catalog", _quoted(new[0]))
+            renamed[key] = new
+            _set_relation(col, "table", new)
 
 
 def _renamed(sql: str, renames: TableRenames) -> str:
-    """``sql`` with :func:`rename_tables` applied. Parsed here because its callers still hand the
-    statement over as text: the stage handoffs become one expression in the ast-one-expression
-    job (REQ-913)."""
+    """``sql`` with :func:`rename_tables` applied by ``renames``. Parsed here because its callers
+    still hand the statement over as text: the stage handoffs become one expression in the
+    ast-one-expression job (REQ-913). No caller names a physically named table to keep yet."""
     if not renames:
         return sql
     tree = sqlglot.parse_one(sql, read="postgres")
-    rename_tables(tree, renames)
+    rename_tables(tree, _address_by(renames), keep=frozenset())
     return tree.sql(dialect="postgres")
 
 
