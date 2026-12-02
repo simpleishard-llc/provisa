@@ -10,7 +10,7 @@
 
 // REQ-2281 (amended 2026-12-01): a steward edits an entity's rules from its panel: normalization
 // (name rules, and rules per identifier kind), disclosure, survivorship, the fuzzy-matching
-// threshold, the canonical setting (name and identifier groundings in order of precedence: the
+// threshold, the name frequency threshold (REQ-2372), the canonical setting (name and identifier groundings in order of precedence: the
 // order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
 // once in a domain where the steward may create relationships, else asked of that domain's
 // stewards as a request.
@@ -52,7 +52,7 @@ import {
 import { PanelBody } from "../../components/list/PanelBody";
 import { identifierKinds, placeOf } from "./entityPlaces";
 
-/** REQ-2281: the threshold a fuzzy-threshold field holds; a blank field is no fuzzy matching. */
+/** REQ-2281, REQ-2372: the threshold a threshold field holds; a blank field is none. */
 function thresholdOf(value: number | string): number | null {
   return typeof value === "number" ? value : null;
 }
@@ -88,6 +88,9 @@ export function EntityEditForm({
   // The field as typed ("0." while typing); a number is the threshold, anything else none.
   const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>(
     entity.fuzzy_threshold ?? "",
+  );
+  const [nameFrequency, setNameFrequency] = useState<number | string>(
+    entity.name_frequency_threshold ?? "",
   );
   const [canonical, setCanonical] = useState<string[]>(
     entity.canonical.map((c) => groundingKey(c)),
@@ -149,6 +152,7 @@ export function EntityEditForm({
         disclosure,
         survivorship,
         fuzzy_threshold: thresholdOf(fuzzyThreshold),
+        name_frequency_threshold: thresholdOf(nameFrequency),
         // Every key picked is an option, and every option is a place.
         canonical: canonical.map((key) => places.get(key)!),
         closed,
@@ -227,6 +231,24 @@ export function EntityEditForm({
               value={fuzzyThreshold}
               onChange={setFuzzyThreshold}
               data-testid="entity-fuzzy-threshold"
+            />
+          </FormField>
+          {/* REQ-2372: blank is every equal name merging, scored by how common it is. */}
+          <FormField
+            help={t("entitiesPage.nameFrequencyHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.nameFrequencyLabel")}
+              placeholder={t("entitiesPage.nameFrequencyNone")}
+              min={0}
+              max={1}
+              step={0.01}
+              decimalScale={4}
+              value={nameFrequency}
+              onChange={setNameFrequency}
+              data-testid="entity-name-frequency-threshold"
             />
           </FormField>
         </FieldGroup>

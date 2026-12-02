@@ -182,6 +182,28 @@ _TOOLS: list[Any] = [
         },
     },
     {
+        "name": "search_text",
+        "description": (
+            "Find the rows whose prose answers a question -- notes, descriptions, comments, "
+            "each domain's library sections: every natural_language column you may read, "
+            "searched by meaning and by keyword. Each hit carries domain, table, row_key, column, "
+            "snippet, score and the entity mentions found in that text; not_searched names the "
+            "columns that could not be searched and why. Use it for what records say; use "
+            "search_catalog to find which tables hold data, and search_reference_library for "
+            "document passages to cite."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "domains": {"type": "array", "items": {"type": "string"}},
+                "tables": {"type": "array", "items": {"type": "string"}},
+                "k": {"type": "integer", "description": "max hits (default 5)"},
+            },
+            "required": ["question"],
+        },
+    },
+    {
         "name": "search_reference_library",
         "description": (
             "Search the org's reference library (its policies, regulations, contracts, "
@@ -2114,6 +2136,15 @@ async def _dispatch_tool(
         )
     if name == "search_catalog":
         return await mcp_tools.search_catalog(state, role, args["query"], k=int(args.get("k", 5)))
+    if name == "search_text":  # REQ-2282
+        return await mcp_tools.search_text(
+            state,
+            role,
+            args["question"],
+            args.get("domains"),
+            args.get("tables"),
+            k=int(args.get("k", 5)),
+        )
     if name == "search_reference_library":  # REQ-2185
         return await mcp_tools.search_reference_library(
             state, role, args["question"], k=int(args.get("k", 5))

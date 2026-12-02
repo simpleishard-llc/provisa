@@ -457,12 +457,64 @@ def test_every_arm_that_pushes_code_installs_the_set_before_its_restart():
         assert "push_deps" not in arms[name], name
 
 
-def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_reset():
-    body = _function("deploy_sandbox_vm")
-    assert '[ -f "$STAGE/api.tgz" ] && { push_api; push_deps; }' in body
-    # The stack's restart, not push_unit_restart (which runs before the pushes).
-    restart = body.index("\n  restart\n")
-    assert body.index("push_deps") < body.index("reset_sandbox_state") < restart
+def _deploy_sandbox_vm(tmp_path: Path, target: str, staged: tuple[str, ...]) -> list[str]:
+    """deploy_sandbox_vm run as TARGET with STAGE holding STAGED, every other step recorded by
+    name; the pushes change what the tier runs, so it restarts."""
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    for name in staged:
+        (stage / name).write_text("tgz")
+    log = tmp_path / "calls"
+    log.touch()
+    names = re.findall(r"^([a-z_][a-z0-9_]*)\(\) \{", _source(), re.MULTILINE)
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f"STAGE={stage} TARGET={target}",
+            "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o HF_CACHE_DIR=/h",
+            "RUNTIME_DEPS_DIR=/r ENV_FILE=/e",
+            _assignment("RECREATE"),
+            _assignment("RECREATE_CHECKS"),
+            *(f'{name}() {{ echo "{name}" >> "$LOG"; }}' for name in names),
+            "sandbox_on_own_vm() { return 0; }",
+            'sandbox_tier_digest() { wc -l < "$LOG"; echo "sandbox_tier_digest" >> "$LOG"; }',
+            'ssh_node() { case "$1" in *State.Status*) echo running ;; *) : ;; esac; }',
+            _function("deploy_sandbox_vm"),
+            "deploy_sandbox_vm",
+        ]
+    )
+    done = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": "/usr/bin:/bin", "LOG": str(log)},
+    )
+    assert done.returncode == 0, done.stderr
+    return log.read_text().splitlines()
+
+
+def test_the_sandbox_vm_installs_the_set_with_the_package_before_its_restart(tmp_path):
+    calls = _deploy_sandbox_vm(tmp_path, "patch", ("api.tgz",))
+    assert calls.index("push_api") < calls.index("push_deps") < calls.index("restart"), calls
+    # REQ-2006: a deploy of code never resets the sandbox tier.
+    assert "reset_sandbox_state" not in calls, calls
+
+
+def test_the_sandbox_vm_installs_the_set_with_the_package_before_a_reset(tmp_path):
+    calls = _deploy_sandbox_vm(tmp_path, "sandbox-reset", ("api.tgz",))
+    assert (
+        calls.index("push_api")
+        < calls.index("push_deps")
+        < calls.index("reset_sandbox_state")
+        < calls.index("restart")
+    ), calls
+
+
+def test_the_sandbox_vm_installs_no_set_without_the_package(tmp_path):
+    calls = _deploy_sandbox_vm(tmp_path, "cfg", ("cfg.tgz",))
+    assert "push_api" not in calls and "push_deps" not in calls, calls
+    assert calls.index("push_cfg") < calls.index("restart"), calls
 
 
 def _run_push_deps(

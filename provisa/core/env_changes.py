@@ -64,6 +64,12 @@ def log_table(schema: str, table_id: int, columns: list[tuple[str, str]]) -> sa.
     )
 
 
+def org_schema_ddl() -> list[sa.Table]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint): a
+    table's change log, its own columns beside the logged table's."""
+    return [log_table("org", 0, [])]
+
+
 async def keep(
     conn: "Connection",
     schema: str,

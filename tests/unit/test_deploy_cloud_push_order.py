@@ -66,6 +66,12 @@ def _function(name: str) -> str:
     return found.group(0)
 
 
+def _assignment(name: str) -> str:
+    match = re.search(rf"^{name}=.*$", _source(), re.MULTILINE)
+    assert match is not None, name
+    return match.group(0)
+
+
 def _functions() -> list[str]:
     return re.findall(r"^([a-z_][a-z0-9_]*)\(\) \{", _source(), re.M)
 
@@ -163,6 +169,9 @@ def test_a_patch_reaching_the_sandbox_vm_pushes_its_code_before_it_recreates_the
             f"STAGE={stage} TARGET=patch",
             "NODE=coordinator SANDBOX_NODE=sandbox-vm OVERLAY_DIR=/o HF_CACHE_DIR=/h",
             "RUNTIME_DEPS_DIR=/r ENV_FILE=/e",
+            # No recreate pending, as cloud-node-lib.sh starts every arm.
+            _assignment("RECREATE"),
+            _assignment("RECREATE_CHECKS"),
             *stubs,
             "sandbox_on_own_vm() { return 0; }",
             "sandbox_vm_ip() { echo 10.0.0.2; }",
