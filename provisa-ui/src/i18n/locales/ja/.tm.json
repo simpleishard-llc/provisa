@@ -11873,5 +11873,11 @@
   "ja/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ja/yourData.json::yourData.rest": "REST",
   "ja/yourData.json::yourData.sql": "SQL",
-  "ja/yourData.json::yourData.title": "Your data"
+  "ja/yourData.json::yourData.title": "Your data",
+  "ja/demoOpenPage.json::demoOpenPage.queuedHeadline": "Our demos are popular right now.",
+  "ja/demoOpenPage.json::demoOpenPage.queuedPlaceEta_one": "You're #{{position}} in line — your demo starts by itself in about {{count}} minute.",
+  "ja/demoOpenPage.json::demoOpenPage.queuedPlaceEta_other": "You're #{{position}} in line — your demo starts by itself in about {{count}} minutes.",
+  "ja/demoOpenPage.json::demoOpenPage.queuedPlace": "You're #{{position}} in line — your demo starts by itself.",
+  "ja/demoOpenPage.json::demoOpenPage.queuedKeepOpen": "Keep this page open; there's nothing you need to do.",
+  "ja/serverErrors.json::serverErrors.sandbox.demo_queued": "Our demos are popular right now. You're #{{position}} in line; your demo starts by itself."
 }

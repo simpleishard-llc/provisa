@@ -271,3 +271,105 @@ def test_the_bound_is_a_count_or_the_cpus_the_supervisor_may_run_on(monkeypatch)
     monkeypatch.delenv(sandbox_supervisor.STARTS_ENV)
     with pytest.raises(KeyError):
         sandbox_supervisor.starts_at_once_from_env()
+
+
+# ── a waiting visitor's place in line (REQ-2006, amended 2026-12-01) ─────────
+
+
+async def test_a_waiting_childs_place_counts_only_the_starts_ahead_of_it(tmp_path):
+    """A visitor's child counts the other request-asked children ahead of it, never the templates
+    the order starts in the background; with no recent starts there is no estimate."""
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=1,
+        delays={T1: "1.0", T2: "0.2", S1: "0.2", S2: "0.2"},
+    )
+    try:
+        waiting = [asyncio.ensure_future(supervisor.ensure(T1, background=True))]
+        await _until_spawned(recorder, 1)
+        waiting.append(asyncio.ensure_future(supervisor.ensure(T2, background=True)))
+        await asyncio.sleep(0.05)
+        waiting.append(asyncio.ensure_future(supervisor.ensure(S1)))
+        await asyncio.sleep(0.05)
+        waiting.append(asyncio.ensure_future(supervisor.ensure(S2)))
+        await asyncio.sleep(0.1)
+        assert supervisor.queue_place(S1) == {"position": 1, "estimated_seconds": None}
+        assert supervisor.queue_place(S2) == {"position": 2, "estimated_seconds": None}
+        assert supervisor.queue_place(T2) == {"position": 3, "estimated_seconds": None}
+        # Starting, not waiting: no place in line.
+        assert supervisor.queue_place(T1) is None
+        assert supervisor.queue_place(S3) is None
+        await asyncio.gather(*waiting)
+        assert all(supervisor.queue_place(org) is None for org in (T1, T2, S1, S2))
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_each_start_is_timed_and_the_estimate_waits_for_enough_of_them(tmp_path):
+    recorder = _Recorder()
+    orgs = [S1, S2, S3]
+    supervisor = _supervisor(
+        tmp_path, recorder, starts_at_once=3, delays=dict.fromkeys(orgs, "0.3")
+    )
+    try:
+        await supervisor.ensure(S1)
+        await supervisor.ensure(S2)
+        assert supervisor.average_start_s() is None
+        await supervisor.ensure(S3)
+        average = supervisor.average_start_s()
+        assert average is not None
+        measured = [recorder.ready[org] - recorder.spawned[org] for org in orgs]
+        assert 0.3 <= average <= max(measured) + 1.0
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_the_estimate_is_a_recent_average_start_per_turn_of_starts_at_once(tmp_path):
+    recorder = _Recorder()
+    delays = {T1: "hang", T2: "hang", S1: "0.2", S2: "0.2", S3: "0.2"}
+    supervisor = _supervisor(tmp_path, recorder, starts_at_once=2, delays=delays)
+    try:
+        for seconds in (40.0, 60.0, 50.0):
+            supervisor._start_times.append(seconds)
+        assert supervisor.average_start_s() == 50.0
+        hung = [asyncio.ensure_future(supervisor.ensure(org)) for org in (T1, T2)]
+        await _until_spawned(recorder, 2)
+        waiting = [asyncio.ensure_future(supervisor.ensure(org)) for org in (S1, S2, S3)]
+        await asyncio.sleep(0.1)
+        # Two start at a time: the first two in line wait one start, the third two.
+        assert supervisor.queue_place(S1) == {"position": 1, "estimated_seconds": 50}
+        assert supervisor.queue_place(S2) == {"position": 2, "estimated_seconds": 50}
+        assert supervisor.queue_place(S3) == {"position": 3, "estimated_seconds": 100}
+        for task in (*hung, *waiting):
+            task.cancel()
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_the_http_surface_says_a_childs_place_and_starts_nothing(tmp_path):
+    recorder = _Recorder()
+    supervisor = _supervisor(tmp_path, recorder, starts_at_once=1, delays={S1: "1.0", S2: "0.2"})
+    app = sandbox_supervisor.build_app(supervisor)
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            missing = await client.get(f"/children/{S2}")
+            assert missing.status_code == 404
+            assert missing.json()["code"] == "sandbox.no_process"
+            assert recorder.order == []
+            first = asyncio.ensure_future(supervisor.ensure(S1))
+            await _until_spawned(recorder, 1)
+            second = asyncio.ensure_future(supervisor.ensure(S2))
+            await asyncio.sleep(0.1)
+            waiting = (await client.get(f"/children/{S2}")).json()
+            assert waiting["ready"] is False
+            assert waiting["queued"] == {"position": 1, "estimated_seconds": None}
+            starting = (await client.get(f"/children/{S1}")).json()
+            assert (starting["ready"], starting["queued"]) == (False, None)
+            await asyncio.gather(first, second)
+            done = (await client.get(f"/children/{S2}")).json()
+            assert (done["ready"], done["queued"]) == (True, None)
+    finally:
+        await supervisor.stop_all()

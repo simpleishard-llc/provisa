@@ -798,6 +798,7 @@
       "wrong_tier": "此沙盒由其他位置提供；请从它自己的地址打开。",
       "unknown_demo": "没有名为 {{demo}} 的已发布演示。",
       "demo_not_ready": "此演示仍在准备中。请稍后再试。",
+      "demo_queued": "我们的演示现在非常受欢迎。您在队列中排第 {{position}} 位；您的演示将自动开始。",
       "demo_stores_failed": "无法启动此演示。请过几分钟再试。",
       "demo_failed": "无法准备此演示。请过几分钟再试。",
       "failed_to_start": "无法启动演示服务器。请稍后再试。",

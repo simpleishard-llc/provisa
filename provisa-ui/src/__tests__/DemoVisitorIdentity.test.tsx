@@ -92,8 +92,10 @@ describe("a live demo's visitor, in a browser signed in to Provisa", () => {
     installAuthFetch();
     await window.fetch("/auth/me"); // the login does ride on the browser's other requests
     expect(sent[0].get("authorization")).toBe("Bearer firebase-login-token");
-    await openDemoSandbox("weblogs");
-    expect(String(underlying.mock.calls[1][0])).toMatch(/\/public\/demos\/weblogs$/);
+    await openDemoSandbox("weblogs", "ticket-0001");
+    expect(String(underlying.mock.calls[1][0])).toMatch(
+      /\/public\/demos\/weblogs\?ticket=ticket-0001$/,
+    );
     expect(sent[1].get("authorization")).toBeNull();
     expect(sent[1].get("x-org-provisa")).toBeNull();
     vi.unstubAllGlobals();

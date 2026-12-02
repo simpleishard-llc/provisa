@@ -798,6 +798,7 @@
       "wrong_tier": "This sandbox is served elsewhere; open it from its own address.",
       "unknown_demo": "There is no published demo named {{demo}}.",
       "demo_not_ready": "This demo is still being prepared. Try again shortly.",
+      "demo_queued": "Our demos are popular right now. You're #{{position}} in line; your demo starts by itself.",
       "demo_stores_failed": "This demo could not be started. Try again in a few minutes.",
       "demo_failed": "This demo could not be prepared. Try again in a few minutes.",
       "failed_to_start": "The demo server could not be started. Try again later.",

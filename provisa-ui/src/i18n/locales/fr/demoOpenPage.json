@@ -14,6 +14,11 @@
     "connecting": "Connexion au serveur…",
     "elapsed": "{{time}} écoulées",
     "coldStart": "Une démo inactive met environ une minute à démarrer.",
-    "gaveUp": "La démo ne s'est pas ouverte en {{minutes}} minutes. Réessayez plus tard."
+    "gaveUp": "La démo ne s'est pas ouverte en {{minutes}} minutes. Réessayez plus tard.",
+    "queuedHeadline": "Nos démos sont très demandées en ce moment.",
+    "queuedPlaceEta_one": "Vous êtes n° {{position}} dans la file : votre démo démarrera d'elle-même dans environ {{count}} minute.",
+    "queuedPlaceEta_other": "Vous êtes n° {{position}} dans la file : votre démo démarrera d'elle-même dans environ {{count}} minutes.",
+    "queuedPlace": "Vous êtes n° {{position}} dans la file : votre démo démarrera d'elle-même.",
+    "queuedKeepOpen": "Gardez cette page ouverte ; vous n'avez rien à faire."
   }
 }

@@ -14,6 +14,11 @@
     "connecting": "正在连接服务器…",
     "elapsed": "已用时 {{time}}",
     "coldStart": "闲置的演示大约需要一分钟才能启动。",
-    "gaveUp": "演示未能在 {{minutes}} 分钟内打开。请稍后再试。"
+    "gaveUp": "演示未能在 {{minutes}} 分钟内打开。请稍后再试。",
+    "queuedHeadline": "我们的演示现在非常受欢迎。",
+    "queuedPlaceEta_one": "您在队列中排第 {{position}} 位——您的演示将在大约 {{count}} 分钟后自动开始。",
+    "queuedPlaceEta_other": "您在队列中排第 {{position}} 位——您的演示将在大约 {{count}} 分钟后自动开始。",
+    "queuedPlace": "您在队列中排第 {{position}} 位——您的演示将自动开始。",
+    "queuedKeepOpen": "请保持此页面打开；您无需进行任何操作。"
   }
 }

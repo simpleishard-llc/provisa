@@ -798,6 +798,7 @@
       "wrong_tier": "Este sandbox é servido em outro lugar; abra-o pelo seu próprio endereço.",
       "unknown_demo": "Não há nenhuma demonstração publicada chamada {{demo}}.",
       "demo_not_ready": "Esta demonstração ainda está sendo preparada. Tente novamente em instantes.",
+      "demo_queued": "Nossas demos estão muito procuradas agora. Você é o nº {{position}} na fila; sua demo começa sozinha.",
       "demo_stores_failed": "Não foi possível iniciar esta demonstração. Tente novamente em alguns minutos.",
       "demo_failed": "Não foi possível preparar esta demonstração. Tente novamente em alguns minutos.",
       "failed_to_start": "Não foi possível iniciar o servidor de demonstração. Tente novamente mais tarde.",
