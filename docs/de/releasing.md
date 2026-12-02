@@ -66,7 +66,16 @@ Die Version des Python-Clients wird automatisch in das PEP-440-Format umgewandel
 
 ## PyPI-Veröffentlichung einrichten (einmalig) {: #pypi-publishing-setup-one-time }
 
-Die Jobs `publish-pypi` (`provisa-client`) und `publish-provisa-pypi` (`provisa`) in `.github/workflows/build-dmg.yml` veröffentlichen mit PyPI Trusted Publishing: Das GitHub-OIDC-Token des Jobs (`id-token: write`) authentifiziert ihn, und es wird kein API-Token gelesen. Registrieren Sie dieses Repository und `build-dmg.yml` für jedes Projekt auf pypi.org als Trusted Publisher (**Your projects → Manage → Publishing**). Die Veröffentlichungen laufen dann bei jedem Tag automatisch.
+Jedes Python-Paket eines Releases geht per Trusted Publishing nach PyPI: Das GitHub-OIDC-Token des Jobs (`id-token: write`) authentifiziert ihn, und es wird kein API-Token gelesen. Jedes Projekt nennt den Workflow, der es hochlädt, auf pypi.org als Trusted Publisher (**Your projects → Manage → Publishing**):
+
+| Projekt | Workflow | Job | Umgebung |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | beliebig |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, nach `publish-pypi` (es pinnt `provisa-notebook`) | beliebig |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | beliebig |
+
+Beide Jobs von `build-dmg.yml` laufen in der GitHub-Umgebung `pypi`: PyPI erlaubt pro Repository, Workflow und Umgebung einen ausstehenden Publisher, und ein Token aus dieser Umgebung erfüllt die ausstehenden Publisher, die mit der Umgebung `pypi` oder mit beliebiger Umgebung registriert sind. Ein Projekt, das noch nicht auf PyPI ist, bekommt einen ausstehenden Publisher mit demselben Workflow. Die Uploads laufen nur bei einem Release (ein auf seinem Tag gestarteter Lauf mit gesetztem `publish`), nachdem jeder Zweig gebaut wurde, und das Release verliert den Entwurfsstatus erst, wenn sie erfolgreich waren. PyPI weist ein Trusted-Publisher-Token ab, das an einen wiederverwendbaren Workflow ausgestellt wurde; deshalb ist jeder Upload ein Job des Top-Level-Workflows, nie eines `release-*.yml`-Zweigs.
 
 ## Signierung und Lieferkette {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ Was jedes Release-Artefakt trägt, so wie die Release-Workflows es bauen:
 
 | Artefakt | Signatur |
 | -------- | --------- |
-| `provisa` und `provisa-client` auf PyPI | Sigstore-signierte PEP-740-Attestation pro Datei (`attestations: true`), auf pypi.org prüfbar |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` auf PyPI | Sigstore-signierte PEP-740-Attestation pro Datei (`attestations: true`), auf pypi.org prüfbar |
 | `provisa-pg-ext`, `provisa-duckdb-ext` auf PyPI | Sigstore-signierte PEP-740-Attestation pro Datei |
 | JDBC-Treiber-`.jar` | Sigstore-Build-Provenance-Attestation (`actions/attest-build-provenance`) |
 | macOS-`.dmg`-Installer | Developer-ID-Codesignatur und Apple-Notarisierung |
 | Windows-`.exe`-Installer | Nicht signiert |
 | Linux-`.AppImage` | Nicht signiert |
 
-Die signierte Installation auf jedem Betriebssystem ist `pip install provisa`: das Sigstore-attestierte PyPI-Paket. Ein Prüfer, der ein signiertes Artefakt unter Linux oder Windows braucht, installiert mit pip. Der Windows-Build signiert mit Authenticode, wenn ein Code-Signing-Zertifikat konfiguriert ist (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, gelesen von `packaging/windows/build-sfx.ps1`); keines ist konfiguriert, daher wird er unsigniert ausgeliefert.
+Installieren Sie den Server mit `pip install provisa`; unter Linux fügen Sie für das reine CPU-torch `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu. Jedes Wheel hängt außerdem für die Installer am GitHub-Release. Der Windows-Build signiert mit Authenticode, wenn ein Code-Signing-Zertifikat konfiguriert ist (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, gelesen von `packaging/windows/build-sfx.ps1`); keines ist konfiguriert, daher wird er unsigniert ausgeliefert.
 
 Abhängigkeiten und CVE-Gates:
 

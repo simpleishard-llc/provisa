@@ -122,8 +122,11 @@ _GENERIC_TERMS = frozenset(
         "description",
         "email",
         "first name",
+        "full name",
+        "fullname",
         "identifier",
         "index",
+        "label",
         "last name",
         "location",
         "max",
@@ -138,6 +141,8 @@ _GENERIC_TERMS = frozenset(
         "quantity",
         "reference",
         "role",
+        "short name",
+        "shortname",
         "status",
         "sum",
         "tag",
@@ -171,6 +176,71 @@ _CONNECTIVE_TOKENS = frozenset({"by"})
 # here as 'identifier' and ref as 'reference'.
 _PROXY_TOKENS = frozenset({"identifier", "code", "index", "reference"})
 
+# Name-kind suffixes (REQ-1387 amended 2026-12-01, "table sync folds a thing's name and ids onto
+# one term"; REQ-2281 amended 2026-12-01, "every name-like column of a class grounds to the class
+# term"): a trailing name of the thing folds like a proxy token, so breed_name lands on "breed"
+# with breed_id and breed_code. Token sequences, post-expansion, longest first. The maintainer's
+# list (2026-12-01): name, label, title, full name / fullname, short name / shortname -- never
+# nickname, which names a person's first name rather than the thing.
+_NAME_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("full", "name"),
+    ("short", "name"),
+    ("fullname",),
+    ("shortname",),
+    ("name",),
+    ("label",),
+    ("title",),
+)
+
+# A bare ``name`` after one of these is a part or a variant of a person's name (first name, last
+# name, nick name, display name), not the thing's own name: it does not fold (the deterministic
+# layer may under-merge, never over-merge).
+_NAME_PART_QUALIFIERS = frozenset(
+    {"first", "last", "middle", "given", "family", "nick", "display", "maiden", "sur"}
+)
+
+
+def _name_suffix(tokens: "list[str]") -> int:
+    """How many trailing ``tokens`` are a foldable name-kind suffix (0: none)."""
+    for suffix in _NAME_SUFFIXES:
+        n = len(suffix)
+        if tuple(tokens[-n:]) != suffix:
+            continue
+        if suffix == ("name",) and len(tokens) > 1 and tokens[-2] in _NAME_PART_QUALIFIERS:
+            return 0
+        return n
+    return 0
+
+
+def _shed(tokens: "list[str]") -> "list[str]":
+    """``tokens`` without their trailing proxy tokens and name-kind suffixes, never emptied."""
+    out = list(tokens)
+    while True:
+        n = _name_suffix(out)
+        if n and len(out) > n:
+            del out[-n:]
+        elif len(out) > 1 and out[-1] in _PROXY_TOKENS:
+            out.pop()
+        else:
+            return out
+
+
+def name_role(physical_name: str) -> str | None:
+    """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
+    for a code, ``surrogate`` for an id or key, ``name`` for a name-kind suffix, ``attribute`` for
+    a nickname (a person's first name, not the thing's); None when the name says nothing."""
+    tokens = _phrase(physical_name, shed=False).split(" ")
+    if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
+        return "attribute"
+    if _name_suffix(tokens):
+        return "name"
+    if tokens[-1] == "code":
+        return "identifier"
+    if tokens[-1] in ("identifier", "index", "reference"):
+        return "surrogate"
+    return None
+
+
 # camelCase word boundary: a lower/digit character followed by an Upper starts a new word.
 _CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
 # Acronym boundary: a run of capitals followed by a capitalized word (XMLParser → XML Parser).
@@ -179,7 +249,7 @@ _SEPARATORS = re.compile(r"[_\-.\s/]+")
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 
 
-def _phrase(physical_name: str, *, cut_at_connective: bool = False) -> str:
+def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool = True) -> str:
     spaced = _CAMEL_2.sub(r"\1 \2", physical_name)
     spaced = _CAMEL_1.sub(r"\1 \2", spaced)
     spaced = _SEPARATORS.sub(" ", spaced).lower()
@@ -195,9 +265,7 @@ def _phrase(physical_name: str, *, cut_at_connective: bool = False) -> str:
     kept = [t for t in expanded if t not in _CONNECTIVE_TOKENS]
     if kept:
         expanded = kept
-    while len(expanded) > 1 and expanded[-1] in _PROXY_TOKENS:
-        expanded.pop()
-    return " ".join(expanded)
+    return " ".join(_shed(expanded) if shed else expanded)
 
 
 def table_concept(table_name: str) -> str:
@@ -232,10 +300,7 @@ def normalize_term(physical_name: str, *, table_context: str | None = None) -> s
     """
     phrase = _phrase(physical_name)
     if table_context is not None and phrase in _GENERIC_TERMS:
-        tokens = f"{table_concept(table_context)} {phrase}".split(" ")
-        while len(tokens) > 1 and tokens[-1] in _PROXY_TOKENS:
-            tokens.pop()
-        return " ".join(tokens)
+        return " ".join(_shed(f"{table_concept(table_context)} {phrase}".split(" ")))
     return phrase
 
 

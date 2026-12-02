@@ -24,7 +24,6 @@ import pytest
 from provisa.codesource import wheel_build, wheel_source
 
 VERSION = "0.1.0a510"
-TAG = "v0.1.0-alpha.510"
 
 TOOLCHAIN = Path("/rustup/toolchains/1.95.0/bin")
 TOOLS = {"rustup": "/bin/rustup", "cargo-zigbuild": "/bin/cargo-zigbuild", "zig": "/bin/zig"}
@@ -188,15 +187,15 @@ def test_the_built_wheel_is_the_one_build_image_takes(
 # -- The ordered sources: cache, release, build from source (maintainer 2026-11-26) -----------
 
 
-def test_the_sources_are_the_cache_then_the_release_then_the_source_build():
-    cache, release, build = wheel_source.SOURCES
+def test_the_sources_are_the_cache_then_pypi_then_the_source_build():
+    cache, pypi, build = wheel_source.SOURCES
     assert cache is wheel_source.cached
-    assert release.__qualname__ == "from_release.<locals>.source"
+    assert pypi.__qualname__ == "from_pypi.<locals>.source"
     assert build is wheel_build.build_wheel
 
 
 class _NoRelease:
-    """The release source with no published release of the version."""
+    """The PyPI source with no such version."""
 
     def __init__(self) -> None:
         self.listed: list[str] = []
@@ -216,7 +215,7 @@ def _sources(crate: Path, run, which=None, release: _NoRelease | None = None):
         )
 
     release = release or _NoRelease()
-    return (wheel_source.cached, wheel_source.from_release(release.list, release.fetch), build)
+    return (wheel_source.cached, wheel_source.from_pypi(release.list, release.fetch), build)
 
 
 @pytest.fixture
@@ -235,7 +234,7 @@ def test_a_version_with_no_release_is_built_from_source(tmp_path: Path, checkout
     found = wheel_source.provisa_wheel(
         VERSION, "arm64", house, _sources(checkout, cargo, release=release)
     )
-    assert release.listed == [TAG]
+    assert release.listed == [VERSION]
     assert found == house / f"provisa-{VERSION}-cp312-cp312-manylinux_2_28_aarch64.whl"
     assert len(cargo.calls) == 1
     assert wheel_build.built_from(found) == wheel_build.source_hash(checkout.parent)

@@ -22,7 +22,10 @@ A mention is a link-table row in the table's columns (``build.LINK_COLUMNS``):
   governs a mention by the text it was found in;
 * ``raw_value`` -- the text the mention is in: a row rule on the text's table admits the mention
   only where it admits that text, and a mask on the text's column masks it;
-* ``norm_value`` -- the words that matched, lowercased; ``score`` -- the mention's score.
+* ``norm_value`` -- the words that matched, lowercased; ``score`` -- the mention's score;
+* ``role`` and ``match`` -- :data:`MENTION`, so no resolution reads it as an observation and no
+  generated relationship joins it (REQ-2281 relates a table through its groundings' roles alone);
+  ``key_space`` and ``row_key`` are NULL: a mention is of a text, not of a resolved source row.
 
 An item's mentions are replaced whole when it is scanned again.
 """
@@ -40,6 +43,10 @@ from provisa.entities.text.patterns import COLUMN, ENTITY, TABLE, TERM, PatternK
 from provisa.entities.text.scope import ScanTarget
 
 TEXT_PREFIX = "text:"
+#: A mention's ``role`` and ``match`` in the link table.
+MENTION = "mention"
+#: Where a link row's score is (``LINK_COLUMNS``).
+_SCORE = [name for name, _ in LINK_COLUMNS].index("score")
 TERM_MENTION = f"{TEXT_PREFIX}term"
 SCHEMA_MENTION = f"{TEXT_PREFIX}schema"
 _INSERT_BATCH = 200
@@ -76,7 +83,7 @@ def link_rows(
             kind = mention_kind(m.key)
             key = (row.text, kind, m.key.key)
             held = seen.get(key)
-            if held is not None and held[7] >= m.score:
+            if held is not None and held[_SCORE] >= m.score:
                 continue
             seen[key] = (
                 kind,
@@ -86,8 +93,11 @@ def link_rows(
                 target.column_name,
                 row.text,
                 phrase_of(m.surface),
+                MENTION,
+                None,
+                None,
                 float(m.score),
-                False,
+                MENTION,
                 now,
             )
     return [seen[k] for k in sorted(seen)]
@@ -97,9 +107,9 @@ def _lit(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _value(v: str | float | bool) -> str:
-    if isinstance(v, bool):
-        return "TRUE" if v else "FALSE"
+def _value(v: str | float | None) -> str:
+    if v is None:
+        return "CAST(NULL AS TEXT)"
     if isinstance(v, float):
         return f"CAST({v!r} AS DOUBLE PRECISION)"
     assert isinstance(v, str)

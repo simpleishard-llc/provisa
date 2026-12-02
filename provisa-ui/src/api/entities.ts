@@ -15,7 +15,7 @@ import { requestFailed, serverMessage } from "../i18n/serverMessage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** The normalization rules an entity may declare (provisa/entities/normalize.py). */
+/** The normalization rules an entity may declare (provisa/entities/normalize.py _ORDER). */
 export const ENTITY_RULES = [
   "trim",
   "collapse_whitespace",
@@ -23,20 +23,93 @@ export const ENTITY_RULES = [
   "digits_only",
   "e164",
   "lowercase",
+  "uppercase",
+  "fold_name",
 ] as const;
 export type EntityRule = (typeof ENTITY_RULES)[number];
+
+/** REQ-2281 (amended 2026-12-01): the name rules an entity keeps unless it declares its own
+ * (normalize.NAME_RULES). */
+export const NAME_RULES: readonly EntityRule[] = ["trim", "fold_name"];
+/** The identifier kinds whose rules the requirement states (normalize.IDENTIFIER_KIND_RULES); an
+ * entity's own rules for the kind replace them, and every other kind's are the entity's to declare. */
+export const IDENTIFIER_KIND_RULES: Readonly<Record<string, readonly EntityRule[]>> = {
+  lei: ["strip_punctuation", "uppercase"],
+  email_address: ["trim", "lowercase"],
+};
+
+/** An entity's normalization as stored: name rules, and rules per identifier kind; a part left out
+ * keeps the requirement's rules. */
+export interface EntityNormalization {
+  name?: EntityRule[];
+  identifier?: Record<string, EntityRule[]>;
+}
 
 export const ENTITY_DISCLOSURES = ["count", "hidden"] as const;
 export type EntityDisclosure = (typeof ENTITY_DISCLOSURES)[number];
 
-export const ENTITY_SURVIVORSHIP = ["preferred_source", "most_complete", "most_recent"] as const;
+/** How a hub row's display name and attribute values are chosen (provisa/entities/model.py). */
+export const ENTITY_SURVIVORSHIP = ["most_complete", "most_recent"] as const;
 export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 
-/** A tagged column feeding an entity, in a domain the caller reaches. */
+/** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
+ * (provisa/entities/model.py ROLES). */
+export const GROUNDING_ROLES = ["name", "identifier", "surrogate", "attribute"] as const;
+export type GroundingRole = (typeof GROUNDING_ROLES)[number];
+
+/** A confirmed grounding feeding an entity, in a domain the caller reaches. */
 export interface EntitySource {
   domain_id: string;
   table_id: number;
   table_name: string;
+  column_name: string;
+  term_id: number;
+  role: GroundingRole;
+  key_space: string | null;
+  survivorship: EntitySurvivorship | null;
+}
+
+/** A role, its key space (an identifier's kind, a surrogate's key space, an attribute's name) and
+ * an attribute's survivorship rule. */
+export interface GroundingRoleChoice {
+  role: GroundingRole;
+  key_space: string | null;
+  survivorship?: EntitySurvivorship | null;
+}
+
+/** A grounding of a term (or a narrower term), as Make an entity and the entity panel list it. */
+export interface TermGrounding {
+  term_id: number;
+  term_name: string;
+  domain_id: string;
+  table_id: number;
+  table_name: string;
+  column_name: string;
+  data_type: string | null;
+  /** Its confirmed role; null: none confirmed, so it feeds nothing. */
+  role: GroundingRole | null;
+  key_space: string | null;
+  survivorship: EntitySurvivorship | null;
+  /** The role suggested from the column. */
+  suggested: GroundingRoleChoice;
+  source: boolean;
+  not_a_source: "role_unconfirmed" | null;
+}
+
+/** A term's groundings with their roles, and whether it is an entity already. */
+export interface TermGroundings {
+  term_id: number;
+  /** The entity the term is, or null. */
+  entity: string | null;
+  groundings: TermGrounding[];
+  hidden_groundings: number;
+  /** The caller may make an entity (table registration in the Entities domain). */
+  can_create: boolean;
+}
+
+/** A canonical source: a name or identifier grounding, in precedence. */
+export interface EntityCanonical {
+  table_id: number;
   column_name: string;
 }
 
@@ -53,7 +126,10 @@ export interface EntitySummary {
   name: string;
   term_id: number;
   definition: string | null;
-  rules: EntityRule[];
+  normalization: EntityNormalization;
+  canonical: EntityCanonical[];
+  /** Only the canonical sources mint hub rows. */
+  closed: boolean;
   disclosure: EntityDisclosure;
   survivorship: EntitySurvivorship;
   /** REQ-2281 MATCHING: the similarity at which a value is also a scored candidate; null: none. */
@@ -89,8 +165,23 @@ export interface EntityExclusion {
 
 export interface EntityDetail extends EntitySummary {
   can_edit: boolean;
+  groundings: TermGrounding[];
+  hidden_groundings: number;
   aliases: EntityAlias[];
   exclusions: EntityExclusion[];
+}
+
+/** One link of an entity's references. */
+export interface EntityReferenceLink {
+  raw_value: string;
+  hub_key: string;
+  score: number;
+}
+
+/** An entity's references the caller may see, by domain, table and column; the rest a count. */
+export interface EntityReferences {
+  references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
+  hidden_count: number;
 }
 
 async function call<T>(op: string, path: string, init?: RequestInit): Promise<T> {
@@ -115,30 +206,62 @@ export const fetchEntity = (name: string) =>
 
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
-  call<Record<string, Record<string, string>>>("fetchEntityColumns", "/admin/entities/columns");
+  call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
 
+/** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
+export const fetchTermGroundings = (termId: number) =>
+  call<TermGroundings>("fetchTermGroundings", `/admin/entities/terms/${termId}/groundings`);
+
+export const fetchEntityReferences = (name: string) =>
+  call<EntityReferences>(
+    "fetchEntityReferences",
+    `/admin/entities/${encodeURIComponent(name)}/references`,
+  );
+
+/** Make the entity of a term, confirming the roles of the groundings listed as its sources; refused
+ * by name when the term then has no name or identifier grounding. */
 export const createEntity = (body: {
   term_id: number;
-  rules: EntityRule[];
-  disclosure: EntityDisclosure;
-  survivorship: EntitySurvivorship;
-  fuzzy_threshold: number | null;
+  sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 
 export const updateEntity = (
   name: string,
   body: {
-    rules?: EntityRule[];
+    normalization?: EntityNormalization;
     disclosure?: EntityDisclosure;
     survivorship?: EntitySurvivorship;
     /** null turns fuzzy matching off. */
     fuzzy_threshold?: number | null;
+    canonical?: EntityCanonical[];
+    closed?: boolean;
   },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
+
+/** Confirm a grounding's role: done at once ({entities}) by a steward of the column's domain, else
+ * a request to them ({requested}). */
+export const confirmGroundingRole = (
+  tableId: number,
+  column: string,
+  choice: GroundingRoleChoice,
+) =>
+  call<{ entities?: string[]; requested?: number }>(
+    "confirmGroundingRole",
+    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+    { method: "PUT", body: JSON.stringify(choice) },
+  );
+
+/** Withdraw a grounding's role: the column stays grounded and feeds nothing. */
+export const withdrawGroundingRole = (tableId: number, column: string) =>
+  call<{ entities: string[] }>(
+    "withdrawGroundingRole",
+    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+    { method: "DELETE" },
+  );
 
 export const addEntityAlias = (
   name: string,
@@ -170,4 +293,33 @@ export const reverseEntityExclusion = (id: number, reason: string) =>
     "reverseEntityExclusion",
     `/admin/entities/exclusions/${id}/reverse`,
     json({ reason }),
+  );
+
+/** REQ-2373: one row of a vetoed pair: its hub row, its table, its identifier column and value,
+ * and its name (null when it has none). */
+export interface VetoedRow {
+  hub_key: string | null;
+  source_table: string;
+  source_column: string;
+  raw_value: string;
+  name: string | null;
+}
+
+/** REQ-2373: two rows of one domain holding different values of one identifier kind, which no
+ * refresh merges; ``joined_by`` is the node that would have joined them. */
+export interface VetoedPair {
+  entity: string;
+  domain_id: string;
+  key_space: string;
+  joined_by: string;
+  score: number;
+  rows: [VetoedRow, VetoedRow];
+}
+
+/** REQ-2373 (Context Health): every entity's vetoed pairs in the domains the caller reaches; the
+ * others are counted in ``hidden_count``. */
+export const fetchEntityVetoes = () =>
+  call<{ vetoes: VetoedPair[]; hidden_count: number }>(
+    "fetchEntityVetoes",
+    "/admin/entities/vetoes",
   );

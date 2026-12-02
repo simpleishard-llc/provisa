@@ -652,18 +652,10 @@ jobs:
           uv run python -c \
             "import os; from tests.integration.snowflake_warehouse import set_auto_suspend as a; print('the Snowflake warehouse suspends after', a(os.environ['SNOWFLAKE_WAREHOUSE'], 60), 'idle seconds')"
 
-      # Through the REST API (gh), never the github.com download URL: github.com's edge caches that
-      # URL's redirect, whose signed URL can arrive expired (HTTP 618 jwt:expired; see
-      # provisa/runtime_deps/github_release.py).
-      - name: GovData engine jar (engine-v0.131.1)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p lib
-          gh release download engine-v0.131.1 --repo simpleishard-llc/calcite \
-            --pattern sih-govdata.jar --output lib/calcite-govdata-all.jar --clobber
-          echo "969343ced98ea1e368672165929b545173dbfa77d0b991910caf3bfa62f97279  lib/calcite-govdata-all.jar" \
-            | sha256sum -c -
+      # Maven Central's location is the pin in tests/trino_plugins.py; the script adds the jar's
+      # version and SHA-256 (maintainer 2026-12-01: runtime assets come from registries).
+      - name: GovData engine jar (io.simpleishard:govdata)
+        run: uv run python scripts/ci/fetch_govdata_jar.py lib/calcite-govdata-all.jar
 
       - name: Azure CLI login (Synapse provisioning)
         run: az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
@@ -842,7 +834,7 @@ jobs:
       - name: Stage the salesforce pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only salesforce
 
       - name: Restore Trino plugins
         id: trino-plugins
@@ -1033,7 +1025,7 @@ jobs:
       - name: Stage the servicenow pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only servicenow
 
       - name: Stack slots on this runner
         env:
@@ -1104,7 +1096,7 @@ jobs:
       - name: Stage the file pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py microsoft_365 --junitxml results/microsoft_365/junit.xml
@@ -1170,7 +1162,7 @@ jobs:
       - name: Stage the file pgwire bundle
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --github-release
+        run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file
 
       - name: Run lane
         run: uv run python scripts/ci/run_lane.py google_workspace --junitxml results/google_workspace/junit.xml

@@ -29,6 +29,9 @@
     "syncRunOk_one": "पिछला सिंक: {{count}} आइटम प्रकाशित",
     "syncRunOk_other": "पिछला सिंक: {{count}} आइटम प्रकाशित",
     "syncRunFailed_one": "पिछला सिंक: {{count}} विफलता",
-    "syncRunFailed_other": "पिछला सिंक: {{count}} विफलताएँ"
+    "syncRunFailed_other": "पिछला सिंक: {{count}} विफलताएँ",
+    "vetoesTitle": "पहचानकर्ता टकराव",
+    "vetoesCount": "अलग रखी गई पंक्ति जोड़ियाँ",
+    "vetoesPair": "{{domain}} में {{entity}}: भिन्न {{kind}}"
   }
 }

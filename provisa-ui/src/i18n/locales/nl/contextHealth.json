@@ -29,6 +29,9 @@
     "syncRunOk_one": "Laatste synchronisatie: {{count}} item gepubliceerd",
     "syncRunOk_other": "Laatste synchronisatie: {{count}} items gepubliceerd",
     "syncRunFailed_one": "Laatste synchronisatie: {{count}} fout",
-    "syncRunFailed_other": "Laatste synchronisatie: {{count}} fouten"
+    "syncRunFailed_other": "Laatste synchronisatie: {{count}} fouten",
+    "vetoesTitle": "Identificatieconflicten",
+    "vetoesCount": "Gescheiden gehouden rijparen",
+    "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}"
   }
 }

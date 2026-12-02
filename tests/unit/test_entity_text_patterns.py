@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import hashlib
 
+import duckdb
+
+from provisa.entities.build import hub_key_sql, node_sql
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.matcher import PhraseMatcher
 
@@ -68,7 +71,18 @@ def test_entity_patterns_are_keyed_to_the_hub_key_and_drop_negative_aliases():
 def test_an_alias_of_a_value_with_no_hub_row_is_keyed_as_the_build_mints_it():
     entity = pl.EntityValues(name="product", aliases={"gz": "gizmo"})
     (pattern,) = pl.entity_patterns(entity)
-    assert pattern.key.key == hashlib.md5(b"product|gizmo").hexdigest()
+    assert pattern.key.key == hashlib.md5(b"product|n||gizmo").hexdigest()
+
+
+def test_the_scanner_mints_a_name_hub_key_as_the_build_does():
+    # REQ-2281: the hub key is the entity and the hub row's least node, here the name node.
+    node = node_sql("name", None, "'widget pro'")
+    [(built,)] = (
+        duckdb.connect()
+        .execute(f"SELECT {hub_key_sql('product', node, dialect='duckdb')}")
+        .fetchall()
+    )
+    assert pl.hub_key("product", "widget pro") == built
 
 
 def test_term_patterns_are_its_name_and_synonyms_keyed_to_its_id():
@@ -138,3 +152,40 @@ def test_a_one_word_column_name_needs_its_table_in_the_same_sentence():
 
 def test_a_date_matches_no_pattern():
     assert _keys("Shipped on 2026-01-05.") == {}
+
+
+# -- every name a hub row holds (REQ-2282, amended 2026-12-01) -------------------------------------
+
+#: One hub row holding two names (its values table's name observations) and a confirmed alias of
+#: its second name; "acme" is a negative alias and also observed as a name of the row.
+_ORG = pl.EntityValues(
+    name="organization",
+    rows=(("k-acme", "acme corp", "Acme Corp"),),
+    names=(("k-acme", "acme corp"), ("k-acme", "acme corporation"), ("k-acme", "acme")),
+    aliases={"acme inc": "acme corporation"},
+    negative_aliases=frozenset({"acme"}),
+)
+
+
+def _org_keys(text: str) -> dict[tuple[str, str], float]:
+    found = PhraseMatcher(pl.build([_ORG], [], [])).match(text)
+    return {(m.key.kind, m.key.key): m.score for m in found}
+
+
+def test_every_name_of_a_hub_row_is_a_pattern_keyed_to_that_row():
+    by_phrase = {p.phrase: p.key.key for p in pl.entity_patterns(_ORG)}
+    assert by_phrase["acme corp"] == "k-acme"
+    assert by_phrase["acme corporation"] == "k-acme"
+    # An alias of a name other than the display name stands for the row holding that name.
+    assert by_phrase["acme inc"] == "k-acme"
+    assert "acme" not in by_phrase
+
+
+def test_text_naming_a_hub_row_by_any_of_its_names_or_alias_links_to_it():
+    assert _org_keys("Signed with Acme Corp today.") == {("entity", "k-acme"): 1.0}
+    assert _org_keys("Signed with ACME Corporation today.") == {("entity", "k-acme"): 1.0}
+    assert _org_keys("Signed with Acme Inc today.") == {("entity", "k-acme"): 1.0}
+
+
+def test_a_negative_alias_never_matches_even_when_observed_as_a_name():
+    assert _org_keys("Signed with Acme today.") == {}

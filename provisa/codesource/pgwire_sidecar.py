@@ -69,13 +69,13 @@ from provisa.codesource.worker import ABSENT, PROTOCOL, Worker, decode
 from provisa.federation.pgwire_replica import (
     SERVER_READY_SECONDS,
     SERVER_STOP_SECONDS,
-    PortAllocator,
     PortPair,
     ServerExited,
     ServerLifecycleError,
     _port_is_free,
     _tcp_health,
     engine_visible_host,
+    process_ports,
 )
 
 if TYPE_CHECKING:
@@ -425,9 +425,6 @@ class Sidecar:
 # -- the process's sidecars -------------------------------------------------------------------
 
 
-#: Each source's port, kept for the life of the process: a sidecar started again listens where an
-#: engine's catalog already dials it.
-_PORTS = PortAllocator()
 _sidecars: dict[tuple[str, str], Sidecar] = {}  # org, source
 _lock = threading.Lock()
 _atexit_registered = False
@@ -465,12 +462,13 @@ def ensure_sidecar(prepared: Prepared) -> Endpoint:
         if held is not None:
             held.stop()
             del _sidecars[key]
+        ports = process_ports().allocate(("code-sidecar", *key))
         sidecar = Sidecar(
             source_id=prepared.source_id,
             content_hash=prepared.content_hash,
             names=name_tables(prepared.manifest),
             worker=prepared.worker,
-            ports=_PORTS.allocate(key),
+            ports=ports,
             bounds=_bounds(),
             spill_dir=_spill_dir(prepared.org_id, prepared.source_id),
         )

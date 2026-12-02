@@ -14,7 +14,10 @@
 # (.github/actions/attach-release-assets); the publish leg copies nothing -- it checks the draft
 # has every asset and undrafts it. Every Python package goes to PyPI (maintainer 2026-12-01:
 # `pip install provisa` pulls only from PyPI): publish-pypi uploads provisa-client,
-# provisa-notebook, provisa-sdk, provisa-pyspark and provisa-duckdb-ext, then publish-provisa-pypi
+# provisa-notebook, provisa-sdk, provisa-pyspark and provisa-duckdb-ext; publish-python-runtime-pypi
+# uploads provisa-python-runtime (the pinned python-build-standalone, built by the prebuilt leg) and
+# publish-spacy-model-pypi the spaCy model (provisa-spacy-en-core-web-sm, REQ-2282), each from its
+# own environment; then publish-provisa-pypi
 # the server's platform wheels and sdist (provisa pins provisa-notebook at its own version).
 # provisa-pg-ext goes from build-pg-extensions.yml, which builds it.
 #
@@ -179,6 +182,60 @@ jobs:
           skip-existing: true
           attestations: true
 
+  # provisa-python-runtime has its own job and environment: PyPI allows one pending trusted
+  # publisher per repo+workflow+environment, and `pypi` is taken by provisa-pyspark's, so this
+  # project's pending publisher is registered with environment `pypi-python-runtime`.
+  publish-python-runtime-pypi:
+    name: Publish Python runtime to PyPI
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    runs-on: ubuntu-latest
+    environment: pypi-python-runtime
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: provisa-python-runtime-wheels
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true
+
+  # provisa-spacy-en-core-web-sm has its own job and environment, for the same reason: its pending
+  # publisher is registered with environment `pypi-spacy-model`, so the other uploads never depend
+  # on it.
+  publish-spacy-model-pypi:
+    name: Publish spaCy model to PyPI
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    runs-on: ubuntu-latest
+    environment: pypi-spacy-model
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: provisa-spacy-model-dist
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true
+
   # REQ-2071: provisa pins provisa-notebook at its own version, so the notebook is on PyPI before
   # the server: a `pip install provisa` never resolves to a provisa whose dependency is missing.
   publish-provisa-pypi:
@@ -255,7 +312,7 @@ jobs:
   # publication that failed or was cancelled.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-provisa-pypi, publish-connector-image]
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

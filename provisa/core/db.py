@@ -404,10 +404,11 @@ async def init_schema(
     # column added to schema_org reaches an org schema created before it (see add_missing_columns).
     if engine is not None:
         from provisa.core import schema_org
+        from provisa.core.database import bounded_connection
 
         with (
             step_clock.step(f"{stepped}: its columns, roles and stamps"),
-            engine.begin() as sa_conn,
+            bounded_connection(engine, begin=True) as sa_conn,
         ):
             add_missing_columns(sa_conn, schema_org.metadata.sorted_tables, schema_name)
             from provisa.core.repositories import standard_roles
@@ -422,6 +423,19 @@ async def init_schema(
                 schema_name,
                 advanced=config_stamp.TENANT_ADVANCED,
             )
+        # REQ-2371: relationships laid out before their kind existed are given the suggested kind,
+        # and the column then holds the NOT NULL schema.sql declares for a new plane.
+        with step_clock.step(f"{stepped}: its relationship kinds"):
+            async with pool.acquire() as conn:
+                from provisa.core import model_change
+                from provisa.core.repositories import relationship_kind
+
+                await conn.execute(f'SET search_path TO "{schema_name}"')
+                async with model_change.layout(), conn.transaction():
+                    await relationship_kind.suggest_unstated(conn)
+                    await conn.execute(
+                        "ALTER TABLE relationships ALTER COLUMN relation_kind SET NOT NULL"
+                    )
 
 
 def layout_digest(schema_sql: str, audit_sql: str) -> str:

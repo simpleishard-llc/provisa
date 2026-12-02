@@ -20,6 +20,8 @@ built-in view and the description must arrive with it.
 
 from __future__ import annotations
 
+import pytest
+
 import sqlglot
 
 from provisa.api._catalog_descriptions import COLUMN_DESCRIPTIONS, TABLE_DESCRIPTIONS
@@ -104,10 +106,12 @@ def test_no_description_is_written_for_a_column_that_is_not_exposed():
 class TestTheSeedCarriesTheDescriptions:
     """Curating the text is only half of it — the seed has to write it onto the catalog row."""
 
-    def _payloads(self, seeder, **kw):
+    def _payloads(self, seeder, monkeypatch, **kw):
         import asyncio
         from contextlib import asynccontextmanager
         from unittest.mock import AsyncMock
+
+        from provisa.api import startup_seed
 
         @asynccontextmanager
         async def _transaction():
@@ -123,7 +127,6 @@ class TestTheSeedCarriesTheDescriptions:
         # lock, both contexts on a real connection.
         conn.transaction = _transaction
         conn.advisory_lock = _advisory_lock
-        conn.upsert_returning = AsyncMock(return_value=7)
         # Reflect the columns the relation actually exposes: a view-backed registration (derived_tags)
         # has no surrogate id, so a fixed one-column stand-in would demand a description for a column
         # the seed never writes.
@@ -145,14 +148,16 @@ class TestTheSeedCarriesTheDescriptions:
 
         conn.reflect_columns = AsyncMock(side_effect=_reflect)
         conn.reflect_columns_many = AsyncMock(side_effect=_reflect_many)
-        asyncio.run(seeder(conn, **kw))
-        return (
-            [c.args[1] for c in conn.upsert_returning.await_args_list],
-            [c.args[1] for c in conn.upsert.await_args_list],
-            conn,
-        )
+        seen: list = []
 
-    def test_every_seeded_table_and_column_row_carries_its_description(self):
+        async def _register(conn, source_id, schema_name, tables, *, prune_columns):
+            seen.extend(tables)
+
+        monkeypatch.setattr(startup_seed, "_register_seeded_tables", _register)
+        asyncio.run(seeder(conn, **kw))
+        return seen
+
+    def test_every_seeded_table_and_column_row_carries_its_description(self, monkeypatch):
         from provisa.api.startup_seed import _seed_meta_domain, _seed_ops_domain, _seed_ops_pg
 
         for seeder, kw in (
@@ -160,23 +165,58 @@ class TestTheSeedCarriesTheDescriptions:
             (_seed_ops_domain, {"org_id": "default"}),
             (_seed_ops_pg, {}),
         ):
-            tables, columns, _ = self._payloads(seeder, **kw)
-            for payload in tables:
-                assert payload["description"], payload["table_name"]
-            for payload in columns:
-                if "column_name" not in payload:
-                    continue  # a relationship row, not a catalog column
-                assert payload["description"], payload["column_name"]
+            tables = self._payloads(seeder, monkeypatch, **kw)
+            assert tables, seeder.__name__
+            for table in tables:
+                assert table.description, table.table_name
+                for column in table.columns:
+                    assert column.description, f"{table.table_name}.{column.name}"
 
-    def test_a_description_edited_in_the_ui_survives_the_next_seed(self):
-        """The seed re-runs on every start; without COALESCE it would overwrite a steward's text."""
-        from provisa.api.startup_seed import _seed_ops_pg
 
-        _, _, conn = self._payloads(_seed_ops_pg)
-        for call in conn.upsert.await_args_list:
-            assignments = call.kwargs["set_extra"]
-            assert "description" in assignments
-            assert "coalesce" in str(assignments["description"]).lower()
+@pytest.mark.asyncio
+async def test_a_description_edited_in_the_ui_survives_the_next_seed(control_plane):
+    """The seed re-runs on every start; a steward's edited text is kept, a blank one is filled."""
+    from sqlalchemy import insert, select, update
+
+    from provisa.api.startup_seed import _register_seeded_tables, _SeededColumn, _SeededTable
+    from provisa.core.schema_org import registered_tables, sources, table_columns
+
+    table = _SeededTable(
+        domain_id="ops",
+        table_name="t",
+        description="seeded table",
+        visible_to=("org_admin",),
+        columns=(
+            _SeededColumn("a", "text", True, "seeded a"),
+            _SeededColumn("b", "text", False, "seeded b"),
+        ),
+    )
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(insert(sources).values(id="provisa-admin", type="postgresql"))
+        await _register_seeded_tables(conn, "provisa-admin", "s", [table], prune_columns=True)
+        await conn.execute_core(update(registered_tables).values(description="edited table"))
+        await conn.execute_core(
+            update(table_columns)
+            .where(table_columns.c.column_name == "a")
+            .values(description="edited a")
+        )
+        await conn.execute_core(
+            update(table_columns).where(table_columns.c.column_name == "b").values(description="")
+        )
+        await _register_seeded_tables(conn, "provisa-admin", "s", [table], prune_columns=True)
+        described = (
+            (await conn.execute_core(select(registered_tables.c.description))).scalars().all()
+        )
+        columns = dict(
+            (
+                await conn.execute_core(
+                    select(table_columns.c.column_name, table_columns.c.description)
+                )
+            ).all()
+        )
+    assert described == ["edited table"]
+    assert columns == {"a": "edited a", "b": "seeded b"}
 
 
 def test_every_built_in_table_says_it_is_provisas_own_record():

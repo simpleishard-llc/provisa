@@ -8,12 +8,12 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281, REQ-2277: Context > Entities lays its page out the way Context > Classification does:
-// the same page gutter on the left and right, and the same header row (title and help at the left,
-// the filter centred, the add button at the right, all on one line) at the same height. The intro and
-// the list and its "No entities yet." line start on that gutter too. Measured from bounding boxes at
-// 1280 and 1900 wide. The entities are the route's answer (none, the maintainer's empty state);
-// Classification is the harness's own.
+// REQ-2281 (amended 2026-12-01), REQ-2277: Context > Entities lays its page out the way Context >
+// Classification does: the same page gutter on the left and right, and the same header row (title
+// and help at the left, the filter on its line) at the same height. Entities has no add button: an
+// entity is made from its term on the Ontology page. Its tabs and its list and "No entities yet."
+// line start on that gutter too. Measured from bounding boxes at 1280 and 1900 wide. The entities
+// are the route's answer (none, the maintainer's empty state); Classification is the harness's own.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -24,17 +24,24 @@ type Box = { left: number; right: number; top: number; bottom: number; middle: n
 type Layout = {
   title: Box;
   filter: Box;
-  add: Box;
+  add: Box | null;
   intro: Box;
   list: Box;
   firstRow: Box;
   overflow: number;
 };
 
-/** The boxes of a page's header row, intro and list, measured once its add button is drawn. */
-async function measure(page: Page, route: string, addTestId: string, listSelector: string) {
+/** The boxes of a page's header row, intro and list, measured once ``readyTestId`` is drawn; the
+ * add button's when it has one. */
+async function measure(
+  page: Page,
+  route: string,
+  readyTestId: string,
+  addTestId: string | null,
+  listSelector: string,
+) {
   await page.goto(route);
-  await expect(page.getByTestId(addTestId), route).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId(readyTestId), route).toBeVisible({ timeout: 90_000 });
   await expect(page.locator(listSelector).first(), route).toBeVisible();
   return page.evaluate((addTestId) => {
     const box = (selector: string) => {
@@ -50,7 +57,7 @@ async function measure(page: Page, route: string, addTestId: string, listSelecto
     return {
       title: box(".page-header [data-testid='page-title']"),
       filter: box(".page-header .search-wrap"),
-      add: box(`[data-testid='${addTestId}']`),
+      add: addTestId === null ? null : box(`[data-testid='${addTestId}']`),
       intro: box(".page-header + *"),
       // The list's pane: its box, not the table's, which is as wide as its columns need.
       list: box(".split-pane"),
@@ -75,6 +82,7 @@ for (const width of [1280, 1900]) {
       page,
       "/context/classification",
       "classification-kinds-create",
+      "classification-kinds-create",
       "[data-testid='classification-kinds-list']",
     );
     await testInfo.attach(`classification-${width}.png`, {
@@ -84,10 +92,13 @@ for (const width of [1280, 1900]) {
     const ent = await measure(
       page,
       "/context/entities",
-      "entities-add",
+      "entities-filter",
+      null,
       "[data-testid='entities-table']",
     );
-    await expect(page.getByTestId("entities-empty")).toHaveText("No entities yet.");
+    await expect(page.getByTestId("entities-empty")).toContainText("No entities yet.");
+    // No + Entity: an entity is made from its term on the Ontology page.
+    await expect(page.getByTestId("entities-add")).toHaveCount(0);
     await testInfo.attach(`entities-${width}.png`, {
       body: await page.screenshot({ path: testInfo.outputPath(`entities-${width}.png`) }),
       contentType: "image/png",
@@ -106,31 +117,29 @@ for (const width of [1280, 1900]) {
       expect(l.overflow, `${name}: page wider than the window`).toBeLessThanOrEqual(0);
       // A gutter: nothing sits on the window's edge.
       expect(l.title.left, `${name}: title off the left edge`).toBeGreaterThan(8);
-      expect(width - l.add.right, `${name}: add button off the right edge`).toBeGreaterThan(8);
-      // One header row: title, filter and add button share a centre line.
+      // One header row: title and filter share a centre line.
       expect(
         Math.abs(l.filter.middle - l.title.middle),
         `${name}: filter on the title's line`,
       ).toBeLessThan(4);
-      expect(
-        Math.abs(l.add.middle - l.title.middle),
-        `${name}: add on the title's line`,
-      ).toBeLessThan(4);
-      // The filter centred between the gutters.
-      const centre = (l.title.left + l.add.right) / 2;
-      expect(
-        Math.abs((l.filter.left + l.filter.right) / 2 - centre),
-        `${name}: filter centred`,
-      ).toBeLessThan(20);
     }
+    // Classification's add button sits on that line, off the right edge, the filter centred.
+    const add = cls.add!;
+    expect(width - add.right, "classification: add button off the right edge").toBeGreaterThan(8);
+    expect(
+      Math.abs(add.middle - cls.title.middle),
+      "classification: add on the title's line",
+    ).toBeLessThan(4);
+    expect(
+      Math.abs((cls.filter.left + cls.filter.right) / 2 - (cls.title.left + add.right) / 2),
+      "classification: filter centred",
+    ).toBeLessThan(20);
 
     // Entities against Classification: the same gutters and the same header height.
     expect(Math.abs(ent.title.left - cls.title.left), "title left gutter").toBeLessThan(1);
-    expect(Math.abs(ent.add.right - cls.add.right), "add button right gutter").toBeLessThan(1);
     expect(Math.abs(ent.title.top - cls.title.top), "title top").toBeLessThan(1);
     expect(Math.abs(ent.title.middle - cls.title.middle), "header row centre line").toBeLessThan(1);
     expect(Math.abs(ent.filter.middle - cls.filter.middle), "filter centre line").toBeLessThan(1);
-    expect(Math.abs(ent.add.middle - cls.add.middle), "add centre line").toBeLessThan(1);
     expect(Math.abs(ent.intro.left - cls.intro.left), "intro left gutter").toBeLessThan(1);
     expect(Math.abs(ent.list.left - cls.list.left), "list left gutter").toBeLessThan(1);
     expect(Math.abs(ent.list.right - cls.list.right), "list right gutter").toBeLessThan(1);

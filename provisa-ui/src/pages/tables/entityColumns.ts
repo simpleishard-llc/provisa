@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 import { fetchEntityColumns } from "../../api/entities";
 
-type EntityColumns = Record<string, Record<string, string>>;
+type EntityColumns = Record<string, Record<string, string[]>>;
 
 let pending: Promise<EntityColumns> | null = null;
 
@@ -28,14 +28,14 @@ export function clearEntityColumnsCache(): void {
   pending = null;
 }
 
-/** The entity column ``columnName`` of table ``tableId`` feeds, or null. */
-export function useColumnEntity(tableId: number, columnName: string): string | null {
-  const [entity, setEntity] = useState<string | null>(null);
+/** The entities column ``columnName`` of table ``tableId`` grounds; empty when none. */
+export function useColumnEntity(tableId: number, columnName: string): string[] {
+  const [entities, setEntities] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
     load()
       .then((columns) => {
-        if (live) setEntity(columns[String(tableId)]?.[columnName] ?? null);
+        if (live) setEntities(columns[String(tableId)]?.[columnName] ?? []);
       })
       .catch((e: unknown) => {
         // The badge is an annotation: the column cell stands without it, and the failure is
@@ -46,5 +46,5 @@ export function useColumnEntity(tableId: number, columnName: string): string | n
       live = false;
     };
   }, [tableId, columnName]);
-  return entity;
+  return entities;
 }

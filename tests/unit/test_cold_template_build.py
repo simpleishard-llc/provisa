@@ -270,11 +270,12 @@ def test_a_landed_environments_runtime_is_built_again_cloned_once_bound(monkeypa
     monkeypatch.setattr(demo_synthetic, "_admin", object)
     monkeypatch.setattr(env_model, "bind_generated", _bind)
     monkeypatch.setattr("provisa.core.env_store.set_data", _set_data)
-    monkeypatch.setattr(
-        app.state,
-        "org_registry",
-        SimpleNamespace(invalidate=lambda key: done.append(("invalidate", key))),
-    )
+
+    async def _rebuild(org_id, env=None, *, model_cloned=False):
+        # In place: the runtime it replaces serves until it is registered (no RuntimeNotBuilt).
+        done.append(("rebuild", env, model_cloned))
+
+    monkeypatch.setattr(app, "rebuild_org_runtime", _rebuild)
     records = {table.name: [] for table in demo_synthetic._record_tables()}
     asyncio.run(
         demo_synthetic._land("sbxtplprofiling", "synthetic", "/s", "from", records, cloned=cloned)
@@ -282,8 +283,7 @@ def test_a_landed_environments_runtime_is_built_again_cloned_once_bound(monkeypa
     assert done == [
         ("build", "synthetic", cloned),
         ("bind", "synthetic"),
-        ("invalidate", "sbxtplprofiling_env_synthetic"),
-        ("build", "synthetic", True),
+        ("rebuild", "synthetic", True),
         ("ready", "synthetic"),
     ]
 
@@ -312,12 +312,13 @@ def test_a_generated_environments_runtime_is_built_again_cloned_once_bound(monke
         async def acquire(self):
             yield object()
 
-    state = SimpleNamespace(
-        model_db=_Db(),
-        admin_db=object(),
-        org_registry=SimpleNamespace(invalidate=lambda key: asked.append(("invalidate", key))),
-    )
+    async def _rebuild(org_id, env=None, *, model_cloned=False):
+        # In place: the runtime it replaces serves until it is registered (no RuntimeNotBuilt).
+        asked.append(("rebuild", env, model_cloned))
+
+    state = SimpleNamespace(model_db=_Db(), admin_db=object())
     monkeypatch.setattr(app, "ensure_org_runtime", _runtime)
+    monkeypatch.setattr(app, "rebuild_org_runtime", _rebuild)
     monkeypatch.setattr(run, "check_closure_of", _nothing)
     monkeypatch.setattr(run, "generate", _generate)
     monkeypatch.setattr(datasets, "define", _nothing)
@@ -337,6 +338,5 @@ def test_a_generated_environments_runtime_is_built_again_cloned_once_bound(monke
     )
     assert asked == [
         ("build", "synthetic", False),
-        ("invalidate", "sbxtplprofiling_env_synthetic"),
-        ("build", "synthetic", True),
+        ("rebuild", "synthetic", True),
     ]

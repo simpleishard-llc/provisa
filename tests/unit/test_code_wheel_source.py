@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """The build image's provisa wheel from its ordered sources (REQ-2194): the wheelhouse, the
-GitHub release of the running version, then the next source."""
+PyPI at the running version, then the next source."""
 
 # Requirements: REQ-2194
 from __future__ import annotations
@@ -28,8 +28,7 @@ from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 pytestmark = pytest.mark.unit
 
 VERSION = "0.1.0a510"
-TAG = "v0.1.0-alpha.510"
-DOWNLOAD = f"https://github.com/simpleishard-llc/provisa/releases/download/{TAG}"
+DOWNLOAD = "https://files.pythonhosted.org/packages/ab/cd/ef"
 
 
 @pytest.fixture(autouse=True)
@@ -54,23 +53,21 @@ def _name(version: str = VERSION, machine: str = "x86_64") -> str:
 
 
 def _listing(wheels: dict[str, bytes], digest: bool = True) -> dict[str, Any]:
-    """The release as the GitHub API lists it (GET /repos/simpleishard-llc/provisa/releases/tags/<tag>),
-    recorded and trimmed to the fields read, with the release's other assets beside the wheels."""
+    """The version as PyPI lists it (GET https://pypi.org/pypi/provisa/<version>/json), trimmed to
+    the fields read, with the version's other files beside the wheels."""
     others = ["provisa_client-0.1.0a510-py3-none-any.whl", _name(machine="win_amd64")]
     return {
-        "tag_name": TAG,
-        "draft": False,
-        "prerelease": False,
-        "assets": [
+        "info": {"name": "provisa", "version": VERSION},
+        "urls": [
             *(
-                {"name": n, "browser_download_url": f"{DOWNLOAD}/{n}", "digest": "sha256:00"}
+                {"filename": n, "url": f"{DOWNLOAD}/{n}", "digests": {"sha256": "00"}}
                 for n in others
             ),
             *(
                 {
-                    "name": name,
-                    "browser_download_url": f"{DOWNLOAD}/{name}",
-                    "digest": f"sha256:{hashlib.sha256(data).hexdigest()}" if digest else None,
+                    "filename": name,
+                    "url": f"{DOWNLOAD}/{name}",
+                    "digests": {"sha256": hashlib.sha256(data).hexdigest()},
                 }
                 for name, data in wheels.items()
             ),
@@ -79,7 +76,7 @@ def _listing(wheels: dict[str, bytes], digest: bool = True) -> dict[str, Any]:
 
 
 class _Release:
-    """A recorded release served to the release source: the listing and its assets' bytes."""
+    """A recorded PyPI version served to the PyPI source: the listing and its files' bytes."""
 
     def __init__(self, listing: dict[str, Any] | None, files: dict[str, bytes]):
         self.listing = listing
@@ -87,8 +84,8 @@ class _Release:
         self.listed: list[str] = []
         self.fetched: list[str] = []
 
-    def list(self, tag: str) -> dict[str, Any] | None:
-        self.listed.append(tag)
+    def list(self, version: str) -> dict[str, Any] | None:
+        self.listed.append(version)
         return self.listing
 
     def fetch(self, url: str) -> bytes:
@@ -99,12 +96,12 @@ class _Release:
         return self.files[name]
 
     def source(self) -> wheel_source.Source:
-        return wheel_source.from_release(self.list, self.fetch)
+        return wheel_source.from_pypi(self.list, self.fetch)
 
 
-def _published(**listing: Any) -> _Release:
+def _published() -> _Release:
     files = {_name(machine=m): _wheel(machine=m) for m in ("x86_64", "aarch64")}
-    return _Release(_listing(files, **listing), files)
+    return _Release(_listing(files), files)
 
 
 def test_release_tags_are_the_inverse_of_the_release_metadata():
@@ -129,7 +126,7 @@ def test_a_wheel_in_the_wheelhouse_is_taken_without_the_release(tmp_path: Path):
 
 
 @pytest.mark.parametrize("arch,machine", [("amd64", "x86_64"), ("arm64", "aarch64")])
-def test_a_miss_downloads_the_wheel_of_the_running_version_from_its_release(
+def test_a_miss_downloads_the_wheel_of_the_running_version_from_pypi(
     tmp_path: Path, arch: str, machine: str
 ):
     house = tmp_path / "wheels"
@@ -138,12 +135,12 @@ def test_a_miss_downloads_the_wheel_of_the_running_version_from_its_release(
     found = wheel_source.provisa_wheel(VERSION, arch, house, sources)
     assert found == house / _name(machine=machine)
     assert found.read_bytes() == release.files[_name(machine=machine)]
-    assert release.listed == [TAG]
+    assert release.listed == [VERSION]
     assert release.fetched == [f"{DOWNLOAD}/{_name(machine=machine)}"]
     # Nothing staged is left beside it; the next lookup is a cache hit.
     assert sorted(p.name for p in house.iterdir()) == [_name(machine=machine)]
     assert wheel_source.provisa_wheel(VERSION, arch, house, sources) == found
-    assert release.listed == [TAG]
+    assert release.listed == [VERSION]
 
 
 def test_the_image_is_built_with_the_encoders_of_the_downloaded_wheel(tmp_path: Path):
@@ -155,12 +152,6 @@ def test_the_image_is_built_with_the_encoders_of_the_downloaded_wheel(tmp_path: 
     }
     module = entries["/opt/provisa/frontlib/provisa/_encoders.cpython-312-linux.so"]
     assert module.data == b"encoders aarch64"
-
-
-def test_a_release_without_a_checksum_is_taken_by_its_version(tmp_path: Path):
-    release = _published(digest=False)
-    found = wheel_source.provisa_wheel(VERSION, "amd64", tmp_path, (release.source(),))
-    assert found == tmp_path / _name()
 
 
 def test_a_release_wheel_of_another_version_is_refused_by_name(tmp_path: Path):
@@ -193,13 +184,13 @@ def test_a_wheel_whose_checksum_is_not_the_releases_is_refused_and_not_kept(tmp_
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_published_release_missing_the_wheel_is_refused_by_name(tmp_path: Path):
+def test_a_pypi_version_missing_the_wheel_is_refused_by_name(tmp_path: Path):
     files = {_name(machine="aarch64"): _wheel(machine="aarch64")}
     release = _Release(_listing(files), files)
     with pytest.raises(wheel_source.WheelRefused) as refused:
         wheel_source.provisa_wheel(VERSION, "amd64", tmp_path, (release.source(),))
-    assert refused.value.code == "codesource.image_wheel_release"
-    assert TAG in str(refused.value) and "manylinux_2_28_x86_64" in str(refused.value)
+    assert refused.value.code == "codesource.image_wheel_pypi"
+    assert VERSION in str(refused.value) and "manylinux_2_28_x86_64" in str(refused.value)
 
 
 def test_a_failed_download_is_refused_not_handed_on(tmp_path: Path):
@@ -227,21 +218,21 @@ class _Later:
         return path
 
 
-def test_a_version_with_no_published_release_is_handed_to_the_next_source(tmp_path: Path):
+def test_a_version_not_on_pypi_is_handed_to_the_next_source(tmp_path: Path):
     release = _Release(None, {})
     later = _Later(tmp_path)
     found = wheel_source.provisa_wheel(
         VERSION, "arm64", tmp_path, (wheel_source.cached, release.source(), later)
     )
-    assert release.listed == [TAG] and later.asked == [(VERSION, "arm64")]
+    assert release.listed == [VERSION] and later.asked == [(VERSION, "arm64")]
     assert found == tmp_path / _name(machine="aarch64")
 
 
-def test_an_unreleased_version_is_handed_on_without_asking_for_a_release(tmp_path: Path):
+def test_an_unreleased_version_is_handed_on_when_pypi_has_none(tmp_path: Path):
     release = _Release(None, {})
     later = _Later(tmp_path)
     wheel_source.provisa_wheel("0.1.0a7+local", "amd64", tmp_path, (release.source(), later))
-    assert release.listed == [] and later.asked == [("0.1.0a7+local", "amd64")]
+    assert release.listed == ["0.1.0a7+local"] and later.asked == [("0.1.0a7+local", "amd64")]
 
 
 def test_when_no_source_has_the_wheel_the_build_is_refused_naming_each(tmp_path: Path):
@@ -252,7 +243,7 @@ def test_when_no_source_has_the_wheel_the_build_is_refused_naming_each(tmp_path:
     assert refused.value.code == "codesource.image_encoders"
     text = str(refused.value)
     assert f"no provisa {VERSION} wheel for linux/amd64" in text
-    assert "cache: no provisa" in text and f"release: no published release {TAG}" in text
+    assert "cache: no provisa" in text and f"pypi: no provisa {VERSION} on PyPI" in text
 
 
 def _plan(tmp_path: Path) -> image_build.Plan:

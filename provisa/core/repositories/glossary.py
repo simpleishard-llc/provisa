@@ -372,6 +372,60 @@ async def _key_targets(
     return out
 
 
+async def _class_targets(
+    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+) -> dict[str, int]:
+    """Where each column of ``table_id`` that a Class holds puts its ref: its keys
+    (:func:`_key_targets`), and every other column whose phrase names its own table's thing or the
+    thing one of its foreign keys refers to -- breeds.breed_code and breeds.breed_name on "breed"
+    with breeds.breed_id, a view's customer_name on "customer" beside its customer_id. REQ-1387
+    (amended 2026-12-01, "table sync folds a thing's name and ids onto one term"); REQ-2281
+    (amended 2026-12-01, "every name-like column of a class grounds to the class term, told apart
+    by role"). Unlike a key's, a name's ref is the steward's to move by hand."""
+    assume = assume or {}
+    out = await _key_targets(conn, table_id, assume=assume)
+
+    async def class_of(tid: int) -> int | None:
+        return assume[tid] if tid in assume else await _class_term_of(conn, tid)
+
+    # By the table's concept, not its Class term's name: a curated Class (customers grounded on
+    # "party") does not make a "party" column a name of the customer.
+    things: dict[str, int] = {}
+    for tid, class_id in [
+        (t, await class_of(t)) for t in (await _references(conn, table_id)).values()
+    ]:
+        if class_id is not None:
+            things[await _concept_of(conn, tid)] = class_id
+    own = await class_of(table_id)
+    if own is not None:
+        things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
+    if not things:
+        return out
+    table = (
+        await conn.execute_core(
+            select(registered_tables.c.alias, registered_tables.c.table_name).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).fetchone()
+    assert table is not None  # a registered table's columns are asked for
+    context = table.alias or table.table_name
+    rows = (
+        await conn.execute_core(
+            select(table_columns.c.column_name, table_columns.c.alias).where(
+                table_columns.c.table_id == table_id
+            )
+        )
+    ).fetchall()
+    for r in rows:
+        if r.column_name in out:
+            continue
+        thing = things.get(normalize_term(r.alias or r.column_name, table_context=context))
+        if thing is not None:
+            out[r.column_name] = thing
+    return out
+
+
 async def _property_term(
     conn: "Connection", business: str, table_context: str | None, domain: str
 ) -> int:
@@ -474,7 +528,7 @@ async def rehome_keys(
     graph = await _load_graph(conn)
     left: set[int] = set()
     for table_id in sorted(tables):
-        targets = await _key_targets(conn, table_id)
+        targets = await _class_targets(conn, table_id)
         rows = (
             await conn.execute_core(
                 select(
@@ -574,7 +628,7 @@ async def sync_table_refs(
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await _primary_keys(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
-    targets = await _key_targets(conn, table_id)
+    targets = await _class_targets(conn, table_id)
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
         target = targets.get(physical)
@@ -1365,7 +1419,7 @@ async def upsert_declared_term(
 
 class TermIsEntity(ValueError):
     """A rename of a term that is an entity (REQ-2281, amended 2026-11-30): the entity shares the
-    term's name, which is the value of every column tag declaring it a source."""
+    term's name, which names its hub and every link of it."""
 
     code = "glossary.term_is_entity"
 
@@ -2308,7 +2362,8 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 async def _non_key_refs(
     conn: "Connection", term_id: int, *, also_grounding: int | None = None
 ) -> list[str]:
-    """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the key
+    """The column refs ``term_id`` holds that a Class may not (REQ-2141): every ref but the names
+    it holds (:func:`_class_targets`, REQ-1387 amended 2026-12-01) and the key
     refs that target it -- its tables' primary keys (with ``also_grounding``, a table it is about
     to ground) and the foreign keys referring to them. As source.schema.table.column."""
     assume = {} if also_grounding is None else {also_grounding: term_id}
@@ -2328,7 +2383,7 @@ async def _non_key_refs(
     out = []
     for r in rows:
         if r.table_id not in targets:
-            targets[r.table_id] = await _key_targets(conn, r.table_id, assume=assume)
+            targets[r.table_id] = await _class_targets(conn, r.table_id, assume=assume)
         if targets[r.table_id].get(r.column_name) != term_id:
             out.append(f"{_address(r)}.{r.column_name}")
     return out

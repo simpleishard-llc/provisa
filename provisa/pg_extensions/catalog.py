@@ -35,7 +35,6 @@ from typing import Any
 
 import yaml
 
-
 # The host platform tags ``current_platform`` reports; a catalog bundle is published for a subset.
 PLATFORM_TAGS: frozenset[str] = frozenset(
     {"manylinux_x86_64", "manylinux_aarch64", "macos_arm64", "macos_x86_64", "windows_amd64"}

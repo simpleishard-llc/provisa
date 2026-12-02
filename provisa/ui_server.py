@@ -202,6 +202,62 @@ async def child_base_for(org: str) -> str:
     return base
 
 
+_STATUS_PREFIX = "public/demos/"
+_STATUS_SUFFIX = "/status"
+
+
+async def status_while_starting(method: str, full_path: str) -> Response | None:
+    """A demo's status, asked while its template's process waits to start or is starting, is
+    answered here: that process alone can answer it, and asking the supervisor for it would hold
+    the ask until it is ready. Waiting in the start queue, it is refused as ``sandbox.demo_queued``
+    with its place in line (REQ-2006: a visitor waiting for a demo slot sees their place in line);
+    started, as ``sandbox.demo_not_ready``. None when the ask goes on to the process: it is ready,
+    or not yet asked for, and started as any ask's is (:func:`child_base_for`). Each is a wait
+    that passes, not a fault: none is logged."""
+    if SANDBOX_SUPERVISOR_URL is None or method != "GET":
+        return None
+    if not (full_path.startswith(_STATUS_PREFIX) and full_path.endswith(_STATUS_SUFFIX)):
+        return None
+    demo = full_path[len(_STATUS_PREFIX) : -len(_STATUS_SUFFIX)]
+    if not demo or "/" in demo or demo in SANDBOX_REGIONS_DEMOS:
+        return None
+    from provisa.api.sandbox_tier import template_org_id
+
+    org = template_org_id(demo)
+    held = _child_routes.get(org)
+    if held is not None and held[1] > time.monotonic():
+        return None
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(UPSTREAM_CONNECT_TIMEOUT_S),
+        verify=not SANDBOX_SUPERVISOR_URL.startswith("https://"),
+    ) as client:
+        answer = await client.get(f"{SANDBOX_SUPERVISOR_URL}/children/{org}")
+    body = answer.json()
+    if answer.status_code == 404 and body.get("code") == "sandbox.no_process":
+        return None
+    if answer.status_code != 200:
+        raise SandboxProcessRefused(answer.status_code, body)
+    if body["ready"]:
+        return None
+    if body["queued"] is not None:
+        return JSONResponse(
+            {
+                "detail": f"The {demo} demo is waiting for a demo server to start it",
+                "code": "sandbox.demo_queued",
+                "params": {"demo": demo, **body["queued"]},
+            },
+            status_code=503,
+        )
+    return JSONResponse(
+        {
+            "detail": f"The {demo} demo is still being prepared; try again shortly",
+            "code": "sandbox.demo_not_ready",
+            "params": {"demo": demo},
+        },
+        status_code=503,
+    )
+
+
 def forget_child(base: str) -> None:
     """A process at ``base`` refused a connection: ask the supervisor again next time."""
     for org, (held, _expires) in list(_child_routes.items()):
@@ -565,6 +621,9 @@ async def handler(request: Request, full_path: str) -> Response:  # REQ-057, REQ
 
     # ── API proxy — forward to the provisa API, surfacing its real status ─────
     try:
+        waiting = await status_while_starting(request.method, full_path)
+        if waiting is not None:
+            return waiting
         base = await resolve_api_base(full_path, request.headers)
     except SandboxProcessRefused as exc:  # REQ-2006
         _log.error("%s: %s %s", exc, request.method, full_path)

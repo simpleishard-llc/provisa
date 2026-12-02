@@ -111,6 +111,7 @@ TENANT_TABLES: dict[str, str] = {
     "entities": MODEL,
     "entity_aliases": MODEL,
     "entity_column_rules": MODEL,
+    "entity_groundings": MODEL,
     "entity_exclusions": MODEL,
     # REQ-2282: the build reads which tables and columns found text mentions name (each role's
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
@@ -328,7 +329,9 @@ async def read(db: "Database") -> dict[str, int]:
 
 def read_sync(db: "Database") -> dict[str, int]:
     """:func:`read` for a caller that cannot await (the settings snapshot)."""
-    with db.engine.connect() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine) as conn:  # REQ-1900: through the pool gate
         enter = db.capabilities.enter_org_sql(db.search_path) if db.search_path else None
         if enter:
             conn.execute(text(enter))

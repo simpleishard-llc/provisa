@@ -376,6 +376,7 @@ def _run_install_cloned(
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -386,6 +387,7 @@ def _run_install_cloned(
         masking_rules=None,
         masked_columns=None,
         ruled_columns={},  # REQ-2278: the runtime's column rules, copied as masked_columns is
+        entity_link_inputs=[],  # REQ-2281
         tracked_functions=None,
         tracked_webhooks=None,
         column_transforms=None,
@@ -664,6 +666,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         mv_registry=None,
         bitemporal_view_reads=None,
         stored_view_reads=None,
+        owned_view_reads=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -674,6 +677,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         masking_rules=None,
         masked_columns=None,
         ruled_columns={},  # REQ-2278: the runtime's column rules, copied as masked_columns is
+        entity_link_inputs=[],  # REQ-2281
         tracked_functions=None,
         tracked_webhooks=None,
         column_transforms=None,
@@ -774,6 +778,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "owned_view_reads",
         "class_tables",
         "refused_classes",
         "class_bodies",
@@ -899,6 +904,7 @@ def _prod_rt_for_clone_test():
         "mv_registry",
         "bitemporal_view_reads",
         "stored_view_reads",
+        "owned_view_reads",
         "class_tables",
         "refused_classes",
         "class_bodies",

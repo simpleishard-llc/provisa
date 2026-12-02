@@ -101,6 +101,7 @@ async def test_a_table_something_refers_to_is_refused_naming_each_and_nothing_is
         await conn.execute_core(insert(table_columns).values(table_id=orders, column_name="id"))
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders_customers",
                 source_table_id=orders,
                 target_table_id=customers,

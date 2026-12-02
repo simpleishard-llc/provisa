@@ -12,7 +12,8 @@
 
 FOUND VALUES (``entity_found_values``). A mention of a type handled ``review`` or ``add`` that no
 value or alias of its mapped entity matches: normalized by the entity's rules, with its count and
-a few examples. ``add`` approves it at once (the hub then holds it, ``build.hub_statements``);
+a few examples. ``add`` approves it at once (the hub then resolves it as a name observation,
+``build.found_observations``);
 ``review`` offers it to the entity's stewards, who approve or reject it. Either way it is marked
 found by the model.
 

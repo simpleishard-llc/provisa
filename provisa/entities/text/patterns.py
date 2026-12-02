@@ -11,9 +11,11 @@
 """REQ-2282 PATTERNS: the custom pattern list, rebuilt each scan cycle. Three kinds, each keyed
 to what a mention of it links to:
 
-* ENTITY -- every in-service hub row's canonical and display value and every alias of the entity,
-  keyed to the hub key (``md5('<entity>|' || <normalized value>)``, as the build mints it). A
-  negative alias is never a pattern.
+* ENTITY -- every name an in-service hub row holds (its canonical and display value and each name
+  observation in its values table, normalized by the entity's name rules) and every confirmed
+  alias of the entity, keyed to the hub row holding that name; an alias of a name no hub row holds
+  is keyed as the build mints it (``md5('<entity>|n||' || <normalized value>)``). A negative alias
+  is never a pattern (REQ-2282, amended 2026-12-01).
 * TERM -- every glossary term's name and its synonyms' names (``SYNONYM_OF`` edges, either way),
   keyed to the term's id.
 * SCHEMA -- every registered table's and column's name and served alias, split at snake and camel
@@ -120,19 +122,23 @@ def forms(words: list[str]) -> dict[str, float]:
 
 
 def hub_key(entity_name: str, normalized: str) -> str:
-    """The hub key the build mints for ``normalized`` (``build.hub_key_sql``): md5 of the
-    entity's name, a bar and the value."""
-    return hashlib.md5(f"{entity_name}|{normalized}".encode(), usedforsecurity=False).hexdigest()
+    """The hub key the build mints for the hub row whose least node is the name ``normalized``
+    (``build.hub_key_sql`` over ``build.node_sql('name', None, ...)``): md5 of the entity's name,
+    a bar and the name node ``n||<value>``."""
+    node = f"n||{normalized}"
+    return hashlib.md5(f"{entity_name}|{node}".encode(), usedforsecurity=False).hexdigest()
 
 
 @dataclass(frozen=True)
 class EntityValues:
     """An entity as the pattern list reads it: its in-service hub rows (hub key, canonical value,
-    display value), its aliases (normalized alias -> normalized canonical value) and its negative
-    aliases."""
+    display value), every name those rows hold (hub key, normalized name: the name observations of
+    its values table), its aliases (normalized alias -> normalized canonical value) and its
+    negative aliases."""
 
     name: str
     rows: tuple[tuple[str, str, str], ...] = ()
+    names: tuple[tuple[str, str], ...] = ()
     aliases: dict[str, str] = field(default_factory=dict)
     negative_aliases: frozenset[str] = frozenset()
 
@@ -157,14 +163,18 @@ class SchemaTable:
 def entity_patterns(entity: EntityValues) -> list[Pattern]:
     negatives = {phrase_of(n) for n in entity.negative_aliases}
     out: list[Pattern] = []
-    keys: dict[str, str] = {}
+    # The hub rows holding each normalized name: an alias stands for every row its name is a name of.
+    keys: dict[str, set[str]] = {}
     for key, canonical, display in entity.rows:
-        keys[canonical] = key
+        keys.setdefault(canonical, set()).add(key)
         for value in (canonical, display):
             out.append(Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name)))
+    for key, name in entity.names:
+        keys.setdefault(name, set()).add(key)
+        out.append(Pattern(phrase_of(name), PatternKey(ENTITY, key, entity=entity.name)))
     for alias, canonical in entity.aliases.items():
-        key = keys.get(canonical, hub_key(entity.name, canonical))
-        out.append(Pattern(phrase_of(alias), PatternKey(ENTITY, key, entity=entity.name)))
+        for key in sorted(keys.get(canonical) or {hub_key(entity.name, canonical)}):
+            out.append(Pattern(phrase_of(alias), PatternKey(ENTITY, key, entity=entity.name)))
     return [p for p in out if p.phrase and p.phrase not in negatives]
 
 

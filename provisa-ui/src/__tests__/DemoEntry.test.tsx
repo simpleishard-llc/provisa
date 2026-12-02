@@ -126,7 +126,7 @@ describe("the live demo link", () => {
     at("/demos/weblogs");
     renderApp();
     await waitFor(() => expect(assign).toHaveBeenCalledWith(SANDBOX_ADDRESS));
-    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs");
+    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs", expect.any(String));
     // What mounting the shell does on its first render, before any modal shows.
     expect(sessionStorage.getItem(TOUR_OFFERED_KEY)).toBeNull();
     expect(screen.queryByTestId("demo-open-loading")).toBeInTheDocument();

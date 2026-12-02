@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Invalid AskAmerica API Key: {{error}}",
       "invalid_calendar": "invalid calendar: {{error}}",
       "invalid_cardinality": "Invalid cardinality: '{{cardinality}}'",
+      "invalid_relation_kind": "Invalid relationship kind: '{{kind}}'",
       "invalid_off_peak_window": "invalid off-peak window: {{error}}",
       "load_protection_gate_required": "{{who}}: load protection requires at least one refresh gate. Set an off-peak window, a cache_ttl cadence, or a probing change_signal (probe/ttl_probe)",
       "metric_deleted": "Metric '{{metric}}' deleted",
@@ -797,6 +798,7 @@
       "wrong_tier": "This sandbox is served elsewhere; open it from its own address.",
       "unknown_demo": "There is no published demo named {{demo}}.",
       "demo_not_ready": "This demo is still being prepared. Try again shortly.",
+      "demo_queued": "Our demos are popular right now. You're #{{position}} in line; your demo starts by itself.",
       "demo_stores_failed": "This demo could not be started. Try again in a few minutes.",
       "demo_failed": "This demo could not be prepared. Try again in a few minutes.",
       "failed_to_start": "The demo server could not be started. Try again later.",
@@ -977,7 +979,9 @@
       "bad_column_type": "Column types not offered for a Wikidata property: {{types}}",
       "filter_required": "This class has {{count}} instances, more than {{limit}}: choose a filter",
       "filter_too_wide": "The filter leaves more than {{limit}} instances",
-      "unreachable": "Wikidata could not be reached: {{reason}}"
+      "unreachable": "Wikidata could not be reached: {{reason}}",
+      "rate_limited": "Wikidata is rate-limiting requests: retry in {{seconds}} seconds",
+      "rate_limited_unstated": "Wikidata is rate-limiting requests and named no time to wait: retry later"
     },
     "access_review": {
       "not_found": "No such access review",

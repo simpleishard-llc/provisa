@@ -412,6 +412,7 @@ def test_the_bundle_smoke_imports_need_only_the_bundle_runtime() -> None:
         from provisa.fakes.duckdb_functions import fake_method
         from provisa.fakes.pg_functions import FUNCTIONS_SQL
         from provisa.pg_extensions.staging import link_interpreter, plpython_environment
+        from provisa.pg_extensions.catalog import load_catalog
         print("ok")
         """
     )

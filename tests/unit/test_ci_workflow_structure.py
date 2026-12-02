@@ -1039,7 +1039,12 @@ _LEAVES_THE_RUN = re.compile(
 #: The orchestrator's own jobs, not legs: PyPI trusted publishing does not accept a token issued
 #: to a reusable workflow (pypa/gh-action-pypi-publish#166). Every Python package of the release
 #: goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
-_RELEASE_PYPI = ("publish-pypi", "publish-provisa-pypi")
+_RELEASE_PYPI = (
+    "publish-pypi",
+    "publish-python-runtime-pypi",
+    "publish-spacy-model-pypi",
+    "publish-provisa-pypi",
+)
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
 _RELEASE_IMAGE_PUSH = "publish-connector-image"
@@ -2473,12 +2478,6 @@ def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb
     py = "${{ needs.metadata.outputs.py_version }}"
     assert f"provisa_pyspark-{py}-py3-none-any.whl" in [r.strip() for r in required]
     assert f"provisa_pyspark-{py}.tar.gz" in [r.strip() for r in required]
-
-    script = (REPO / "scripts" / "release_wheel_index.py").read_text()
-    projects = script.split("PROJECTS = (")[1].split(")")[0]
-    assert '"provisa-duckdb-ext",' in projects and '"provisa-pyspark",' in projects
-    index_job = legs["release-publish.yml"]["jobs"]["publish-wheel-index"]
-    assert "scripts/release_wheel_index.py" in str(index_job["steps"])
 
 
 def test_the_release_builds_the_vscode_extension_and_attaches_the_vsix_to_the_draft():

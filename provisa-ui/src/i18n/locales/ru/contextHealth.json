@@ -29,6 +29,9 @@
     "syncRunOk_one": "Последняя синхронизация: опубликовано элементов — {{count}}",
     "syncRunOk_other": "Последняя синхронизация: опубликовано элементов — {{count}}",
     "syncRunFailed_one": "Последняя синхронизация: сбоев — {{count}}",
-    "syncRunFailed_other": "Последняя синхронизация: сбоев — {{count}}"
+    "syncRunFailed_other": "Последняя синхронизация: сбоев — {{count}}",
+    "vetoesTitle": "Конфликты идентификаторов",
+    "vetoesCount": "Пары строк, оставленные раздельно",
+    "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}"
   }
 }

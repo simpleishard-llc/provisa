@@ -31,6 +31,19 @@ Provisa 支援六條部署路徑。請依你的受眾與營運脈絡選擇：
 
 **Helm / Kubernetes 路徑：** 把各個映像推送到叢集能存取的映像登錄庫。這條路徑與基於映像登錄庫的掃描（Prisma Cloud、Aqua、Trivy、AWS Inspector）最契合，因為映像本來就是掃描器理解的物件。對於隔離叢集，把映像同步到內部映像登錄庫，並在 `values.yaml` 中覆寫參照。
 
+### 每次安裝都包含嵌入程式庫 {: #embedding-library-in-every-install }
+
+每次安裝都附帶預設嵌入模型所運行的程式庫：基於純 CPU 版 PyTorch 的 sentence-transformers。這涵蓋 macOS 及 Windows 安裝程式、Linux AppImage、容器映像以及 `pip install 'provisa[embedded]'`。詞彙表術語嵌入、目錄搜尋和參考庫無需再安裝任何東西。
+
+請為此預留約 700 MB 的額外磁碟空間，其中大部分是 PyTorch。任何安裝都不含 CUDA 建置。Linux 安裝程式和容器映像從 PyTorch 的 CPU 索引（`https://download.pytorch.org/whl/cpu`）取得 PyTorch，在 Linux 上從 PyPI 用 pip 安裝也需要該索引（參見 [CLI 參考](cli.md)）：
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+模型權重（約 180 MB）不隨安裝打包。Provisa 在首次使用該模型時從 Hugging Face hub 下載。在隔離網絡中，請將 `embedding.hub_endpoint` 設為內部鏡像；參見 [Runtime Settings](admin.md#runtime-settings)。
+
 ---
 
 ## 開發（從原始碼） {: #development-from-source }

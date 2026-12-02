@@ -84,6 +84,7 @@ jobs:
         ports:
           - 15432:5432
         options: >-
+          --shm-size=264m
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -206,6 +207,7 @@ jobs:
         ports:
           - 15432:5432
         options: >-
+          --shm-size=264m
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s

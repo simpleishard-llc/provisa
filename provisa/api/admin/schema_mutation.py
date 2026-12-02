@@ -57,13 +57,13 @@ if TYPE_CHECKING:
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.api.admin.types import AvailableColumnType
     from provisa.core.database import Connection
+    from provisa.core.models import RelationKind
 
 from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
-from provisa.api.admin import entity_tag_gate  # REQ-2281
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
 from provisa.api.admin._retired_objects import retired_name_result
@@ -288,12 +288,16 @@ async def _create_relationships_as_caller(
 
 
 async def _save_relationship_as_caller(
-    info: StrawberryInfo, input: RelationshipInput, *, creating: bool
+    info: StrawberryInfo,
+    input: RelationshipInput,
+    *,
+    creating: bool,
+    proposed_kind: "RelationKind | None" = None,
 ) -> MutationResult:  # REQ-019, REQ-020, REQ-366, REQ-434
     """Shared body of the createRelationship and updateRelationship mutations. Module-level so
     register_fact can create its dimension links directly — strawberry invokes root mutations
     with self=None, so a self.create_relationship call never works from inside another
-    resolver."""
+    resolver. ``proposed_kind``: see :func:`save_relationship`."""
     from provisa.api.admin.capabilities import has_capability, require_capability
 
     # REQ-434/366: a user lacking create_relationship queues a request instead of erroring. A
@@ -349,6 +353,7 @@ async def _save_relationship_as_caller(
         changer=_changer(info),
         needs_review=_cross_domain,
         creating=creating,
+        proposed_kind=proposed_kind,
     )
 
 
@@ -1360,6 +1365,23 @@ def _cardinality_problem(input: RelationshipInput) -> "MutationResult | None":
     return None
 
 
+def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":  # REQ-2371
+    from provisa.core.models import RelationKind
+
+    if input.relation_kind is None:
+        return None
+    try:
+        RelationKind(input.relation_kind)
+    except ValueError:
+        return MutationResult(
+            success=False,
+            message=f"Invalid relationship kind: {input.relation_kind!r}",
+            code="schema.invalid_relation_kind",
+            params={"kind": input.relation_kind},
+        )
+    return None
+
+
 @dataclass
 class _HeldBuild:  # REQ-1914
     """The relationship saves of one batch: how many were stored, the batch's end building once
@@ -1414,15 +1436,18 @@ async def save_relationship(
     changer: Any,
     needs_review: bool,
     creating: bool,
-) -> MutationResult:  # REQ-019, REQ-020, REQ-1948
+    proposed_kind: "RelationKind | None" = None,
+) -> MutationResult:  # REQ-019, REQ-020, REQ-1948, REQ-2371
     """Store a relationship whose author has already been authorized: by holding the right in
     the source table's domain (the mutation above), or by the approvals of the domains the
     relationship touches (REQ-1948). ``needs_review`` flags an edge the target's domain has not
     seen (REQ-1531). ``creating``: a new relationship, whose id must be free; else one that
     exists, changed. ``set_by``: who the owner rows its Owner field writes are recorded as set
     by (REQ-2219); ``changer`` who changes it (``entitlements.owners.Changer``): only an org admin
-    or a current owner changes it (REQ-2219, amended 2026-11-23)."""
-    from provisa.core.models import Relationship as RelModel, Cardinality
+    or a current owner changes it (REQ-2219, amended 2026-11-23). ``proposed_kind``
+    (REQ-2371): a kind proposed for a relationship the caller makes, given to it unconfirmed
+    when it is new in place of the suggested kind."""
+    from provisa.core.models import Relationship as RelModel, Cardinality, RelationKind
     from provisa.core.repositories import relationship as rel_repo
     from provisa.entitlements.owners import (
         OwnerChangeRefused,
@@ -1437,7 +1462,7 @@ async def save_relationship(
         tag_changes_of_moves,
     )
 
-    _invalid = _cardinality_problem(input)
+    _invalid = _cardinality_problem(input) or _relation_kind_problem(input)
     if _invalid is not None:
         return _invalid
     pool = await _get_pool()
@@ -1475,6 +1500,9 @@ async def save_relationship(
         graphql_alias=getattr(input, "graphql_alias", None) or None,
         disable_cypher=getattr(input, "disable_cypher", False),
         same_entity=input.same_entity,  # REQ-2141
+        # REQ-2371: a kind the steward states confirms it; none stated keeps the stored one.
+        relation_kind=None if input.relation_kind is None else RelationKind(input.relation_kind),
+        relation_kind_confirmed=input.relation_kind is not None,
         # REQ-1586: the junction declaration travels with the edge on save.
         via_table=input.via_table,
         via_source_column=input.via_source_column,
@@ -1503,7 +1531,7 @@ async def save_relationship(
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
-                await rel_repo.upsert(_conn, model)
+                await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
                 await relationship_fake_refusal(_conn, input.id)
@@ -1707,12 +1735,18 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 
         return await carry_out_domains_request(req["payload"])
-    if kind == entity_tag_gate.REQUEST_TYPE:  # REQ-2281: the column's stewards approved the tag
-        return await entity_tag_gate.carry_out_request(info, req["payload"])
+    if kind == "entity_grounding":  # REQ-2281: the column's stewards approved the grounding
+        from provisa.api.admin import entities_router
+
+        return await entities_router.carry_out_request(info, req["payload"])
     if kind == "entity_edge":  # REQ-2281: the table's stewards approved its edge declaration
         from provisa.api.admin import entity_graph_router
 
         return await entity_graph_router.carry_out_request(info, req["payload"])
+    if kind == "entity_exclusion":  # REQ-2281: an entity steward approved the exclusion
+        from provisa.api.admin import entities_router
+
+        return await entities_router.carry_out_exclusion_request(info, req["payload"])
     if kind == "relationship":
         return await save_relationship(
             _rebuild_relationship_input(req["payload"]),
@@ -2321,8 +2355,7 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
 
     from provisa.core.schema_org import glossary_terms
     from provisa.entities import store as entity_store
-    from provisa.entities.declare import column_type
-    from provisa.entities.text.scope import ScopeRefused, narrowing, unknown_names
+    from provisa.entities.text.scope import ScopeRefused, column_type, narrowing, unknown_names
     from provisa.security.masking import is_text_type
 
     try:
@@ -4815,24 +4848,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         code="schema.tag_filter_misfit",
                         params={"tag": input.tag_id, "reason": misfit},
                     )
-            if entity_tag_gate.governs(model):  # REQ-2281: varchar, and the column's domain
-                answer = await entity_tag_gate.assign_gate(
-                    info, cast("Connection", conn), model, input
-                )
-                if answer is not None:
-                    return answer
-            else:
-                await _require_tag_assignment_right(
-                    info,
-                    cast("Connection", conn),
-                    tag_row,
-                    model.object_type,
-                    model.table_id,
-                    model.term_id,
-                    model.product_id,
-                    await _rule_domains_of(cast("Connection", conn), model),
-                    model,
-                )
+            await _require_tag_assignment_right(
+                info,
+                cast("Connection", conn),
+                tag_row,
+                model.object_type,
+                model.table_id,
+                model.term_id,
+                model.product_id,
+                await _rule_domains_of(cast("Connection", conn), model),
+                model,
+            )
             for citation in citations or []:  # REQ-2208: a document the caller reads
                 refused = await _unread_document(
                     info, cast("Connection", conn), citation.document_id
@@ -4846,8 +4872,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return refused
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
-        if not await entity_tag_gate.after_change(model):  # REQ-2281: the relationship, the links
-            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4896,7 +4921,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_capability(
                     info, _CURATING_RIGHT.get(model.object_type, "table_registration")
                 )
-            elif not entity_tag_gate.governs(model):
+            else:
                 # REQ-1943: removing a sensitive tag from a column stops it being sensitive.
                 await _require_tag_assignment_right(
                     info,
@@ -4909,8 +4934,6 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     await _rule_domains_of(cast("Connection", conn), model),
                     model,
                 )
-            if entity_tag_gate.governs(model):  # REQ-2281: removing it retires the relationship
-                await entity_tag_gate.require_unassign(info, cast("Connection", conn), model)
             if model.object_type == "column":  # REQ-2145
                 from provisa.core.term_tags import inherited_from
 
@@ -4946,8 +4969,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 params={"tag": input.tag_id, "objectKey": model.object_key()},
             )
         await _refresh_config_tags()
-        if not await entity_tag_gate.after_change(model):  # REQ-2281: retires the relationship
-            await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _rebuild_if_tag_governs(model.tag_id, model.object_type)
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",

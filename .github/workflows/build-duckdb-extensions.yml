@@ -497,8 +497,8 @@ jobs:
             -o sbom/provisa-duckdb-ext-sbom.cdx.json
           /tmp/toolchain-venv/bin/pip-audit --timeout 60 -f json | tee sbom/provisa-duckdb-ext-cve-report.json
 
-      # The wheels are attached to the draft by this job; the publish leg verifies them and the
-      # Pages index (scripts/release_wheel_index.py) links them. PyPI gets them from build-dmg.yml.
+      # The wheels are attached to the draft by this job; the publish leg verifies them. PyPI
+      # gets them from build-dmg.yml.
       - name: Attach the wheels, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets

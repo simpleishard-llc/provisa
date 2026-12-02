@@ -104,6 +104,8 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 });
 const REVENUE_DETAIL: GlossaryTermDetail = {
   ...detailOf(REVENUE),

@@ -1542,8 +1542,8 @@ def test_the_warehouse_lane_stages_the_govdata_bundle_and_has_the_key():
     script = (REPO / "scripts" / "ci" / "lanes" / "suite-prepare.sh").read_text()
     block = script.split('if [ "${1:-}" = warehouse ]; then', 1)[1].split("fi", 1)[0]
     assert (
-        "uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only govdata "
-        "--github-release" in block
+        "uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only govdata"
+        in block
     )
     job = _lanes_workflow()["jobs"]["warehouse"]
     assert job["env"]["ASKAMERICA_API_KEY"] == "${{ secrets.ASKAMERICA_API_KEY }}"
@@ -1566,5 +1566,5 @@ def test_every_suite_lane_stages_the_file_and_splunk_bundles_before_it_runs():
     unconditional = script.split("\ncase ", 1)[0]
     assert (
         "uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles "
-        "--only file --only splunk --github-release" in unconditional
+        "--only file --only splunk" in unconditional
     )

@@ -31,6 +31,19 @@ Toda ruta de producción necesita los artefactos de Provisa antes de que pueda e
 
 **Ruta Helm / Kubernetes:** Suba las imágenes individuales a un registro al que llegue el clúster. Esta ruta es la que mejor encaja con el escaneo basado en registro (Prisma Cloud, Aqua, Trivy, AWS Inspector), porque las imágenes son objetos que los escáneres ya entienden. Para un clúster aislado, replique las imágenes en un registro interno y sobrescriba las referencias en `values.yaml`.
 
+### Biblioteca de embeddings en cada instalación {: #embedding-library-in-every-install }
+
+Cada instalación incluye la biblioteca sobre la que se ejecuta el modelo de embeddings predeterminado: sentence-transformers sobre un PyTorch solo para CPU. Esto abarca los instaladores de macOS y Windows, el AppImage de Linux, la imagen de contenedor y `pip install 'provisa[embedded]'`. Los embeddings de términos del glosario, la búsqueda en el catálogo y la biblioteca de referencia no necesitan nada más instalado.
+
+Reserve unos 700 MB de disco adicional, casi todo PyTorch. Ninguna instalación incluye una compilación con CUDA. Los instaladores de Linux y la imagen de contenedor toman PyTorch del índice de CPU de PyTorch (`https://download.pytorch.org/whl/cpu`), y una instalación con pip desde PyPI en Linux también necesita ese índice (consulte [Referencia de la CLI](cli.md)):
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+Los pesos del modelo (unos 180 MB) no vienen incluidos. Provisa los descarga del hub de Hugging Face la primera vez que se usa el modelo. En una red aislada, establezca `embedding.hub_endpoint` en un espejo interno; consulte [Runtime Settings](admin.md#runtime-settings).
+
 ---
 
 ## Desarrollo (desde el código fuente) {: #development-from-source }

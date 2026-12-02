@@ -47,6 +47,7 @@ import asyncio
 import concurrent.futures
 import contextvars
 import logging
+import queue
 import threading
 import time
 import weakref
@@ -434,7 +435,7 @@ class CrossLoopLock:
 DEFAULT_BACKGROUND_WORKERS = 16
 _bg_lock = threading.Lock()
 _bg_workers = DEFAULT_BACKGROUND_WORKERS
-_bg_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_bg_pool: "_BackgroundPool | None" = None
 _bg_inflight: "dict[concurrent.futures.Future[Any], tuple[str, _TaskSlot]]" = {}
 _bg_timer: "_TimerThread | None" = None
 _bg_long_lived: "set[LongLived]" = set()
@@ -490,14 +491,86 @@ def configure_background_workers(workers: int) -> None:
         _bg_workers = workers
 
 
-def _pool(name: str) -> concurrent.futures.ThreadPoolExecutor:
+class _BackgroundPool:
+    """The background worker threads: up to ``max_workers``, started as work arrives, each taking
+    the next queued submission. Like ``ThreadPoolExecutor`` but for one thing: the workers are
+    daemon threads. ``ThreadPoolExecutor`` joins every worker it ever started at interpreter exit,
+    so a task still blocked in a driver call when :func:`shutdown_background` gave up on it (it is
+    logged there by name) kept the process alive until that call returned -- a stop that never
+    completed. Shutdown is where the bound is kept; exit does not wait past it."""
+
+    def __init__(self, max_workers: int, thread_name_prefix: str) -> None:
+        self._max = max_workers
+        self._prefix = thread_name_prefix
+        self._queue: queue.SimpleQueue[
+            tuple[concurrent.futures.Future[Any], Callable[..., Any], tuple[Any, ...]] | None
+        ] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._idle = 0
+        self._shut = False
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any) -> concurrent.futures.Future[Any]:
+        fut: concurrent.futures.Future[Any] = concurrent.futures.Future()
+        with self._lock:
+            if self._shut:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            self._queue.put((fut, fn, args))
+            if self._idle > 0:
+                self._idle -= 1
+            elif len(self._threads) < self._max:
+                thread = threading.Thread(
+                    target=self._work,
+                    name=f"{self._prefix}_{len(self._threads)}",
+                    daemon=True,
+                )
+                self._threads.append(thread)
+                thread.start()
+        return fut
+
+    def _work(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            fut, fn, args = item
+            if fut.set_running_or_notify_cancel():
+                try:
+                    result = fn(*args)
+                except (
+                    BaseException
+                ) as exc:  # allow-ble: handed to the submitter's future, as ThreadPoolExecutor does
+                    fut.set_exception(exc)
+                else:
+                    fut.set_result(result)
+            with self._lock:
+                self._idle += 1
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        with self._lock:
+            self._shut = True
+            threads = list(self._threads)
+        if cancel_futures:
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    item[0].cancel()
+        for _ in threads:
+            self._queue.put(None)
+        if wait:
+            for thread in threads:
+                thread.join()
+
+
+def _pool(name: str) -> _BackgroundPool:
     global _bg_pool
     with _bg_lock:
         _refuse_while_stopping(name)
         if _bg_pool is None:
-            _bg_pool = concurrent.futures.ThreadPoolExecutor(
-                max_workers=_bg_workers, thread_name_prefix="provisa-bg"
-            )
+            _bg_pool = _BackgroundPool(max_workers=_bg_workers, thread_name_prefix="provisa-bg")
         return _bg_pool
 
 

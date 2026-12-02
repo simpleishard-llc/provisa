@@ -17,8 +17,14 @@ import type { Page } from "@playwright/test";
  * Nothing is stubbed. The e2e config registers the PetStore/Shelter tables, and
  * table registration derives glossary terms from column names via normalize_term
  * (provisa/core/glossary.py): employee_id → "employee", species → "species",
- * breed_name → "breed name". Those rooted terms are guaranteed present before any
+ * breed_name → "breed" (a thing's name folds onto the thing, REQ-1387 amended 2026-12-01). Those
+ * rooted terms are guaranteed present before any
  * test runs, because global-setup waits for the schema rebuild.
+ *
+ * The term list is paged (the shared pager, 50 rows a page): a term's page depends on how many
+ * terms sort before it, which every newly registered table changes. "species" sorts past the
+ * first page of this model. So the spec reaches a term the way a curator does, by searching for
+ * it (the server-side web-search syntax, REQ-2143), never by its place in the unfiltered list.
  *
  * Retry safety (retries: 1 re-runs a failed test against the already-mutated
  * backend): the rename test locates the term under either its original or its
@@ -29,33 +35,46 @@ import type { Page } from "@playwright/test";
 // Rooted terms derived from the seeded model's columns.
 const DERIVED_EMPLOYEE = "employee"; // employee_id
 const DERIVED_SPECIES = "species"; // species
-const DERIVED_BREED_NAME = "breed name"; // breed_name
+const DERIVED_BREED_NAME = "breed"; // breed_name
 
 const RENAMED_EMPLOYEE = "workforce member";
 const EMPLOYEE_DEFINITION = "A person employed by the shelter to care for animals.";
-
-/**
- * Open /context/ontology and wait for the term list to be populated. The page
- * is a lazily-compiled Vite chunk, so the first navigation of the run can exceed
- * the 5 s default expect timeout — the generous wait is on first paint only.
- */
-async function openGlossary(page: Page) {
-  await page.goto("/context/ontology");
-  await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 60000 });
-  // The list has loaded once at least one derived term row is rendered.
-  await expect(
-    page.getByTestId("glossary-list").getByText(DERIVED_SPECIES, { exact: true }),
-  ).toBeVisible({ timeout: 30000 });
-}
 
 /** A wait on what follows a server round-trip (a term read, a save and the reads after it). With
  * the suite's specs sharing one server, one read has taken 3 s and a save's two reads after it
  * over 3 s together: 5 s was not enough. */
 const ROUND_TRIP = { timeout: 30_000 };
 
-/** Click a term in the left-hand list and wait for its detail panel, read. */
+/** Rows of the term list as shown: the current page of the current search. */
+const TERM_ROWS = '[data-testid^="glossary-item-"]';
+
+/** Search the term list (server-side, REQ-2143) so that it shows ``query``'s terms. */
+async function searchTerms(page: Page, query: string) {
+  await page.getByTestId("glossary-search").fill(query);
+}
+
+/**
+ * Open /context/ontology and wait for the term list to be populated. The page
+ * is a lazily-compiled Vite chunk, so the first navigation of the run can exceed
+ * the 5 s default expect timeout — the generous wait is on first paint only.
+ * The derived term is found by search, since the list is paged; the search is then
+ * cleared so each test starts from the unfiltered list.
+ */
+async function openGlossary(page: Page) {
+  await page.goto("/context/ontology");
+  await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 60000 });
+  await searchTerms(page, DERIVED_SPECIES);
+  await expect(
+    page.getByTestId("glossary-list").getByText(DERIVED_SPECIES, { exact: true }),
+  ).toBeVisible({ timeout: 30000 });
+  await searchTerms(page, "");
+  await expect(page.getByTestId("glossary-list").locator(TERM_ROWS).nth(1)).toBeVisible(ROUND_TRIP);
+}
+
+/** Search for a term, click it in the left-hand list and wait for its detail panel, read. */
 async function selectTerm(page: Page, name: string) {
-  await page.getByTestId("glossary-list").getByText(name, { exact: true }).click();
+  await searchTerms(page, `"${name}"`);
+  await page.getByTestId("glossary-list").getByText(name, { exact: true }).click(ROUND_TRIP);
   await expect(page.getByTestId("glossary-read-fields")).toContainText(name, ROUND_TRIP);
 }
 
@@ -82,8 +101,9 @@ test.describe("REQ-1387 glossary curation", () => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");
-    // species (Breeds.species) and breed name (EmployeeAssignments.breed_name) are
+    // species (Breeds.species) and breed (EmployeeAssignments.breed_name) are
     // stable across this spec; employee may carry the renamed name on a retry.
+    await searchTerms(page, `${DERIVED_SPECIES} or ${DERIVED_BREED_NAME}`);
     await expect(list.getByText(DERIVED_SPECIES, { exact: true })).toBeVisible();
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();
 
@@ -96,14 +116,16 @@ test.describe("REQ-1387 glossary curation", () => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");
+    await searchTerms(page, `${DERIVED_SPECIES} or ${DERIVED_BREED_NAME}`);
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();
 
-    await page.getByTestId("glossary-search").fill(DERIVED_SPECIES);
+    await searchTerms(page, DERIVED_SPECIES);
     await expect(list.getByText(DERIVED_SPECIES, { exact: true })).toBeVisible();
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toHaveCount(0);
 
-    await page.getByTestId("glossary-search").fill("");
-    await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();
+    // Cleared, the list is unfiltered again: more than the one term the search left.
+    await searchTerms(page, "");
+    await expect(list.locator(TERM_ROWS).nth(1)).toBeVisible(ROUND_TRIP);
   });
 
   test("rename and definition persist across a reload", async ({ page }) => {
@@ -111,6 +133,7 @@ test.describe("REQ-1387 glossary curation", () => {
 
     // On a retry the rename has already happened; select whichever name is live.
     const list = page.getByTestId("glossary-list");
+    await searchTerms(page, `"${RENAMED_EMPLOYEE}" or ${DERIVED_EMPLOYEE}`);
     const item = list
       .getByText(RENAMED_EMPLOYEE, { exact: true })
       .or(list.getByText(DERIVED_EMPLOYEE, { exact: true }))
@@ -170,7 +193,9 @@ test.describe("REQ-1387 glossary curation", () => {
 
     // Creation selects the new term; it is a concept, so it has no refs.
     await expect(page.getByTestId("glossary-read-fields")).toContainText(abstractName, ROUND_TRIP);
-    await expect(page.getByTestId("glossary-detail").getByText("Grounded in no column")).toBeVisible();
+    await expect(
+      page.getByTestId("glossary-detail").getByText("Grounded in no column"),
+    ).toBeVisible();
 
     // KIND_OF edge to the rooted "species" term, in the term's Edit form.
     await editTerm(page);

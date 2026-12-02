@@ -45,6 +45,7 @@ def test_the_stage_command_stages_both_and_checks_the_extensions(tmp_path):
         "provisa.federation.stage_duckdb_extensions",
         "provisa.federation.duckdb_extensions",
         "provisa.runtime_deps.stage_pgwire_bundles",
+        "provisa.entities.text.stage_model",
     ]
     for _args, env in ran:
         assert env["PROVISA_DUCKDB_EXT_DIR"] == str(tmp_path / "duckdb-ext")
@@ -225,8 +226,8 @@ def test_the_cloud_deploy_stages_every_bundle_before_recreating_the_stack():
 
 def test_the_ci_lanes_stage_what_they_read():
     text = (_REPO / ".github/workflows/integration-suite-lanes.yml").read_text()
-    assert "stage_pgwire_bundles --only salesforce --github-release" in text
-    assert "stage_pgwire_bundles --only servicenow --github-release" in text
+    assert "stage_pgwire_bundles --only salesforce" in text
+    assert "stage_pgwire_bundles --only servicenow" in text
 
 
 def test_the_embedded_extra_holds_no_extension_wheels_and_pip():

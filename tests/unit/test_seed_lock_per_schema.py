@@ -124,19 +124,44 @@ def test_one_schema_bootstraps_under_one_key_and_two_under_two():
 
 async def test_a_seeded_tables_columns_are_written_in_one_commit(monkeypatch):
     """REQ-2006: a sandbox's build seeds about 270 system tables, and each of their columns
-    committed alone, to a control plane on another machine: the silent two minutes of an open."""
-    commits = {"open": 0, "columns": 0, "outside": 0}
+    committed alone, to a control plane on another machine: the silent two minutes of an open.
+    Then each column was still three statements of its own (42 s of a template's cold boot on
+    cloud, every template booting at once): the set is now written in a fixed number of
+    statements, in one commit, however many columns it has."""
+    commits = {"open": 0, "outside": 0}
+    batches: list[list[dict]] = []
+
+    class _Rows:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
 
     class _Writer:
-        async def upsert_returning(self, *args, **kwargs):
-            return 7
+        def __init__(self) -> None:
+            self.table_ids: dict[str, int] = {}
 
         async def execute_core(self, stmt):
-            return None
-
-        async def upsert(self, table, row, **kwargs):
-            commits["columns"] += 1
             commits["outside"] += 0 if commits["open"] else 1
+            text = str(stmt)
+            if "registered_tables" in text and "table_columns" not in text:
+                from types import SimpleNamespace
+
+                return _Rows(
+                    [
+                        SimpleNamespace(id=i, table_name=n, domain_id="meta", description="a table")
+                        for n, i in self.table_ids.items()
+                    ]
+                )
+            return _Rows([])
+
+        async def execute_core_many(self, stmt, rows):
+            commits["outside"] += 0 if commits["open"] else 1
+            if rows and "table_name" in rows[0]:
+                for row in rows:
+                    self.table_ids[row["table_name"]] = 7
+            batches.append(rows)
 
         @asynccontextmanager
         async def transaction(self):
@@ -152,8 +177,12 @@ async def test_a_seeded_tables_columns_are_written_in_one_commit(monkeypatch):
             for name in ("a", "b", "c")
         ]
     }
-    await startup_seed._register_admin_view(
-        _Writer(), "meta", "org_acme", "t", base_table=None, view_name="t", reflected=reflected
+    table = startup_seed._admin_view_table(
+        "meta", "t", base_table=None, view_name="t", reflected=reflected
     )
-    assert commits["columns"] == 3
+    await startup_seed._register_seeded_tables(
+        _Writer(), "provisa-admin", "org_acme", [table], prune_columns=True
+    )
+    columns = [rows for rows in batches if rows and "column_name" in rows[0]]
+    assert [[row["column_name"] for row in rows] for rows in columns] == [["a", "b", "c"]]
     assert commits["outside"] == 0

@@ -23,10 +23,12 @@ built, refreshed on the serving engine, and the schema rebuilt when a refresh fi
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -34,7 +36,7 @@ from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanB
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
-    from provisa.entities.plans import DeclaredEdges, TaggedColumn
+    from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
 
@@ -84,39 +86,50 @@ def entity_store(state: Any, reason: str) -> EntityStore:
     return EngineStore(runtime, catalog=backend.replica_read_catalog(state), reason=reason)
 
 
-async def register_entity_tables(
+@dataclass(frozen=True)
+class EntityRows:
+    """What the entities add to a schema build: the table and relationship rows, and the served
+    tables and declarations they came from (for the routes and the governance inputs)."""
+
+    tables: list[dict]
+    relationships: list[dict]
+    served: "list[ServedTable]"
+    declared: list[dict]
+    declarations: list[dict]
+    links: "list[ServedTable]"
+    edges: "list[ServedTable]"
+
+
+async def entity_rows(
     conn: "Connection",
-    tables: list[dict],
     relationships: list[dict],
     naming_rules: list[dict],
     role_ids: list[str],
-) -> None:
-    """Add each built hub and link table to ``tables``, and each relationship the entity tags
-    generate to ``relationships``; publish them for the replica routes."""
-    from provisa.api.app import state
-    from provisa.entities import served, store
+    built: "Callable[[ServedTable], bool]",
+) -> EntityRows:
+    """Each hub, values, link and edge table ``built`` holds, and each relationship the entities'
+    groundings and edge declarations generate, as ``conn`` reads the model. Publishes nothing:
+    the schema build's step (:func:`register_entity_tables`) and its dry run
+    (``apply_dry_run.check_model_build``) read the same rows."""
+    from provisa.entities import graph_store, served, store
+    from provisa.entities.groundings import entity_sources
 
     entities = await store.list_entities(conn)
-    declared = await store.declared_columns(conn)
+    declared = await entity_sources(conn)
     hubs, links = await _candidates(conn, entities, declared)
-    built = await _built_ids(state, conn)
     rows, rels = served.build_rows(
         entities,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
         role_ids=role_ids,
-        built=lambda t: t.id in built,
+        built=built,
     )
     # REQ-2282: a domain whose only inputs are scanned text columns has a link table too.
     listed = {r["id"] for r in rows}
-    rows.extend(t.row(role_ids) for t in links if t.id in built and t.id not in listed)
-    tables.extend(rows)
-    relationships.extend(rels)
+    rows.extend(t.row(role_ids) for t in links if built(t) and t.id not in listed)
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
     # its declarations state.
-    from provisa.entities import graph_store
-
     declarations = await graph_store.list_declarations(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
@@ -124,13 +137,38 @@ async def register_entity_tables(
         declarations,
         naming_rules=naming_rules,
         role_ids=role_ids,
-        built=lambda t: t.id in built,
+        built=built,
     )
-    tables.extend(edge_rows)
-    relationships.extend(edge_rels)
     edges = served.served_edge_candidates(declarations)
+    return EntityRows(
+        tables=[*rows, *edge_rows],
+        relationships=[*rels, *edge_rels],
+        served=[t for t in [*hubs, *links, *edges] if built(t)],
+        declared=declared,
+        declarations=declarations,
+        links=[t for t in links if built(t)],
+        edges=[t for t in edges if built(t)],
+    )
+
+
+async def register_entity_tables(
+    conn: "Connection",
+    tables: list[dict],
+    relationships: list[dict],
+    naming_rules: list[dict],
+    role_ids: list[str],
+) -> None:
+    """Add each built hub, values and link table to ``tables``, and each relationship the entities'
+    groundings generate to ``relationships``; publish them for the replica routes."""
+    from provisa.api.app import state
+    from provisa.entities import served
+
+    stood = await _built_ids(state, conn)
+    found = await entity_rows(conn, relationships, naming_rules, role_ids, lambda t: t.id in stood)
+    tables.extend(found.tables)
+    relationships.extend(found.relationships)
     org_id, env = _bound()
-    served.publish(org_id, env, [t for t in [*hubs, *links, *edges] if t.id in built])
+    served.publish(org_id, env, found.served)
     # REQ-2281 GOVERNANCE: the inputs each served link and edge table draws on, which its row
     # rules and masks are derived from once the build's own are resolved. REQ-2282: each scanned
     # text column is an input of its domain's link table, so its mentions are governed by the text.
@@ -139,18 +177,19 @@ async def register_entity_tables(
 
     state.entity_link_inputs = [
         *link_inputs(
-            [*declared, *link_input_rows(await load_targets(conn))],
-            [t.domain_id for t in links if t.id in built],
+            [*found.declared, *link_input_rows(await load_targets(conn))],
+            [t.domain_id for t in found.links],
         ),
-        *edge_inputs(declarations, [t.domain_id for t in edges if t.id in built]),
+        *edge_inputs(found.declarations, [t.domain_id for t in found.edges]),
     ]
 
 
 async def _candidates(
     conn: "Connection", entities: list[dict], declared: list[dict]
 ) -> "tuple[list[ServedTable], list[ServedTable]]":
-    """Every hub, and the link table of every domain with a declared entity column or (REQ-2282)
-    a scanned text column, built or not."""
+    """Every hub and values table, and the link table of every domain with a grounding of an
+    entity (``groundings.entity_sources`` rows) or (REQ-2282) a scanned text column, built or
+    not."""
     from provisa.entities import served
     from provisa.entities.text.scope import load_targets
 
@@ -161,9 +200,9 @@ async def _candidates(
 
 
 async def _signal(
-    state: Any, domain_id: str, tagged: "list[TaggedColumn] | list[DeclaredEdges]"
+    state: Any, domain_id: str, tagged: "list[GroundedColumn] | list[DeclaredEdges]"
 ) -> str | None:
-    """The domain's change signal: its tagged (or declared) tables' input token
+    """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
     from provisa.mv.input_signals import gather_input_signals, input_token
     from provisa.mv.models import TableIdentity
@@ -174,11 +213,12 @@ async def _signal(
 
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
-    """The ids of the hubs and link tables standing in the store now."""
+    """The ids of the hubs, values, link and edge tables standing in the store now."""
     from provisa.entities import graph_store, served, store
+    from provisa.entities.groundings import entity_sources
 
     hubs, links = await _candidates(
-        conn, await store.list_entities(conn), await store.declared_columns(conn)
+        conn, await store.list_entities(conn), await entity_sources(conn)
     )
     edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
     writer = entity_store(state, "built tables")
@@ -193,7 +233,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     them; True then."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.entities.plans import load_edge_plan, load_plans
-    from provisa.entities.runner import refresh_edges, refresh_plan
+    from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
     from provisa.mv.models import TableIdentity
 
     runtime = state.federation_engine
@@ -222,9 +262,14 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
                 now=now,
                 signals=lambda d, tagged: _signal(state, d, tagged),
             )
+    # REQ-2281 (amended 2026-12-01): a narrower entity's hub rows mapped to its broader
+    # entities', once both are refreshed.
+    if any(names is None or p.entity.name in names for p in plans):
+        async with held(_LOCKS, (*_bound(), "")):
+            await map_broader(plans, entity_store(state, "broader entities"))
     if edge_plan is not None:
-        # REQ-2281 (amended 2026-11-30): the edges' keys are the hubs' keys of the values, so
-        # they are refreshed after the hubs, from their own declarations.
+        # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
+        # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
             await refresh_edges(
                 edge_plan,
@@ -244,13 +289,13 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
 
 async def _declared() -> list[dict]:
-    """Every column tagged with an entity, as the bound org environment's model holds it."""
+    """Every grounding feeding an entity, as the bound org environment's model holds it."""
     from provisa.api.app import state
-    from provisa.entities import store
+    from provisa.entities.groundings import entity_sources
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
-        return await store.declared_columns(conn)
+        return await entity_sources(conn)
 
 
 async def _declarations() -> list[dict]:
@@ -265,7 +310,7 @@ async def _declarations() -> list[dict]:
 
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
     """REQ-2281: the table ``key`` (source, schema, table) changed, as its change signal reported:
-    refresh each entity one of its columns feeds, and the edges when it states some."""
+    refresh each entity one of its grounded columns feeds, and the edges when it states some."""
     from provisa.entities.schedule import entities_fed_by
 
     names = entities_fed_by(await _declared(), key)
@@ -292,6 +337,23 @@ async def entity_links(name: str, domains: list[str]) -> "list[Link]":
     return await read_links(entity_store(state, f"references of {name}"), name, domains)
 
 
+async def unmatched(name: str, domains: list[str]) -> list[dict]:
+    """A closed entity's unmatched rows in the link tables of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_unmatched
+
+    return await read_unmatched(entity_store(state, f"unmatched of {name}"), name, domains)
+
+
+async def vetoes(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2373: entity ``name``'s vetoed pairs in the veto tables of ``domains``, read as the
+    system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_vetoes
+
+    return await read_vetoes(entity_store(state, f"vetoes of {name}"), name, domains)
+
+
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":
     """REQ-2281 GOVERNANCE: entity ``name``'s links in the link tables of ``domains``, each read
     through the governed pipeline as ``role_id``: the rules, masks and column visibility derived
@@ -306,3 +368,42 @@ async def governed_links(name: str, domains: list[str], role_id: str) -> "list[L
         )
         out.extend(link_of(domain_id, row) for row in result.rows)
     return out
+
+
+#: The entity refreshes grounding changes started that have not finished. Each runs on a
+#: background worker (``connection_loop.spawn_background``), never as a task of the request's own
+#: loop, which is cancelled when the request ends.
+_REFRESHES: set["concurrent.futures.Future[None]"] = set()
+
+
+def running_refreshes() -> list["asyncio.Future[None]"]:
+    """The entity refreshes grounding changes started that have not finished, awaitable here."""
+    return [asyncio.wrap_future(f) for f in list(_REFRESHES)]
+
+
+async def _refresh_named(names: set[str]) -> None:
+    try:
+        await refresh_entities(names)
+    except Exception:
+        # The change has its answer; the refresh's failure is each entity's scan status
+        # (runner.refresh_plan records it), shown on the Entities page, and logged here.
+        log.exception("entities %s: refresh after a grounding change failed", sorted(names))
+
+
+async def after_grounding_change(names: set[str]) -> bool:
+    """REQ-2281 (amended 2026-12-01): after a grounding feeding entities ``names`` was made,
+    moved, confirmed or withdrawn: the schema is rebuilt at once, so the generated relationship is
+    served or retired, and the entities are refreshed in the background, so their links follow.
+    False, doing nothing, when no entity is fed."""
+    if not names:
+        return False
+    from provisa.api.admin import schema_helpers
+    from provisa.core.connection_loop import spawn_background
+
+    await schema_helpers._rebuild_schemas()
+    future = spawn_background(
+        _refresh_named(set(names)), name=f"entities:grounding:{','.join(sorted(names))}"
+    )
+    _REFRESHES.add(future)
+    future.add_done_callback(_REFRESHES.discard)
+    return True

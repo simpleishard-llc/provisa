@@ -14,6 +14,11 @@
     "connecting": "Connessione al server…",
     "elapsed": "{{time}} finora",
     "coldStart": "Una demo inattiva impiega circa un minuto ad avviarsi.",
-    "gaveUp": "La demo non si è aperta in {{minutes}} minuti. Riprova più tardi."
+    "gaveUp": "La demo non si è aperta in {{minutes}} minuti. Riprova più tardi.",
+    "queuedHeadline": "Le nostre demo sono molto richieste in questo momento.",
+    "queuedPlaceEta_one": "Sei il n. {{position}} in coda: la tua demo si avvierà da sola tra circa {{count}} minuto.",
+    "queuedPlaceEta_other": "Sei il n. {{position}} in coda: la tua demo si avvierà da sola tra circa {{count}} minuti.",
+    "queuedPlace": "Sei il n. {{position}} in coda: la tua demo si avvierà da sola.",
+    "queuedKeepOpen": "Tieni aperta questa pagina; non devi fare nulla."
   }
 }

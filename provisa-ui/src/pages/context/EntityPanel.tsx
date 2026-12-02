@@ -1,0 +1,582 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 6d2b8f40-3a1e-4c7b-9e25-b4f1a8c3d769
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-01): an entity's panel on the Entities page: its term (linked), its
+// groundings and their roles, its canonical setting (an ordered list of domain.table.column
+// groundings), its normalization, scan, references grouped by domain, aliases, exclusions, and
+// its edges -- a read-only list of the registered relationships that state them, each linking to
+// its relationship. A steward edits the rules (EntityEditForm); nothing here declares an edge.
+
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { Alert, Badge, Button, Code, Group, List, Stack, Text, TextInput } from "@mantine/core";
+import { X } from "lucide-react";
+import {
+  IDENTIFIER_KIND_RULES,
+  NAME_RULES,
+  addEntityAlias,
+  fetchEntityReferences,
+  refreshEntity,
+  removeEntityAlias,
+  reverseEntityExclusion,
+  type EntityDetail,
+  type EntityReferences,
+  type EntityScan,
+} from "../../api/entities";
+import {
+  fetchEdgeDeclarations,
+  fetchEdgeTypes,
+  type EdgeDeclaration,
+  type EdgeType,
+} from "../../api/entityGraph";
+import { EntityLink } from "../../components/EntityLink";
+import { DetailFields } from "../../components/detail/DetailFields";
+import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
+import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { PanelActions } from "../../components/list/SplitPane";
+import { identifierKinds, placeOf } from "./entityPlaces";
+
+const SCAN_COLOR: Record<EntityScan["state"], string> = {
+  never: "gray",
+  running: "blue",
+  built: "green",
+  failed: "red",
+};
+
+/** An entity's last refresh: its state, when, and why it failed. */
+export function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2} data-testid={`entity-scan-${name}`}>
+      <Badge variant="light" color={SCAN_COLOR[scan.state]}>
+        {t(`entitiesPage.scan.${scan.state}`)}
+      </Badge>
+      {scan.refreshed_at && (
+        <Text fz="xs" c="dimmed">
+          {scan.refreshed_at}
+        </Text>
+      )}
+      {scan.error && (
+        <Text fz="xs" c="red">
+          {scan.error}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** The rules as a list of their names. */
+const ruleNames = (t: TFunction, rules: readonly string[]) =>
+  rules.map((r) => t(`entitiesPage.rule.${r}`)).join(", ");
+
+/** The declarations whose edges are of a type that starts or ends at entity ``name``. */
+function edgesOf(
+  name: string,
+  types: EdgeType[],
+  declarations: EdgeDeclaration[],
+): { declaration: EdgeDeclaration; types: string[] }[] {
+  const touching = new Set(
+    types.filter((ty) => ty.from_entity === name || ty.to_entity === name).map((ty) => ty.name),
+  );
+  return declarations.flatMap((d) => {
+    const named = [
+      ...new Set(d.edge_type !== null ? [d.edge_type] : Object.values(d.kind_map ?? {})),
+    ];
+    const mine = named.filter((n) => touching.has(n));
+    return mine.length > 0 ? [{ declaration: d, types: mine }] : [];
+  });
+}
+
+function AliasForm({ entity, onAdded }: { entity: string; onAdded: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const [alias, setAlias] = useState("");
+  const [canonical, setCanonical] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const required = useRequiredFields({ alias, canonical });
+  const save = async () => {
+    if (!required.validate()) return;
+    setSaving(true);
+    setProblem(null);
+    try {
+      await addEntityAlias(entity, { alias, canonical });
+      setAlias("");
+      setCanonical("");
+      await onAdded();
+    } catch (e) {
+      setProblem(String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <FormLayout data-testid="entity-alias-form">
+      <FormField size="medium">
+        <TextInput
+          label={t("entitiesPage.aliasLabel")}
+          value={alias}
+          onChange={(e) => setAlias(e.currentTarget.value)}
+          {...required.field("alias")}
+        />
+      </FormField>
+      <FormField hint={t("entitiesPage.canonicalHelp")} size="medium">
+        <TextInput
+          label={t("entitiesPage.canonicalLabel")}
+          value={canonical}
+          onChange={(e) => setCanonical(e.currentTarget.value)}
+          {...required.field("canonical")}
+        />
+      </FormField>
+      <FormFooter
+        onSave={save}
+        saving={saving}
+        problem={problem ?? undefined}
+        saveProps={{ "data-testid": "entity-alias-submit" }}
+      />
+    </FormLayout>
+  );
+}
+
+function ReverseForm({
+  onCancel,
+  onReverse,
+}: {
+  onCancel: () => void;
+  onReverse: (reason: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const required = useRequiredFields({ reason });
+  const save = async () => {
+    if (!required.validate()) return;
+    setSaving(true);
+    try {
+      await onReverse(reason);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <FormLayout data-testid="entity-reverse-form">
+      <FormField size="long">
+        <TextInput
+          label={t("entitiesPage.reverseReasonLabel")}
+          value={reason}
+          onChange={(e) => setReason(e.currentTarget.value)}
+          {...required.field("reason")}
+        />
+      </FormField>
+      <FormFooter
+        onCancel={onCancel}
+        saving={saving}
+        action={
+          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+            {t("entitiesPage.reverse")}
+          </Button>
+        }
+      />
+    </FormLayout>
+  );
+}
+
+/** The entity's references the reader may see, as counts of links per column, by domain. */
+function ReferencesSection({ entity }: { entity: EntityDetail }) {
+  const { t } = useTranslation();
+  const [refs, setRefs] = useState<EntityReferences | null>(null);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    fetchEntityReferences(entity.name)
+      .then(setRefs)
+      .catch((e) => setProblem(String(e)));
+  }, [entity.name, entity.scan.refreshed_at]);
+  const domains =
+    refs === null ? [] : Object.entries(refs.references).sort(([a], [b]) => (a < b ? -1 : 1));
+  return (
+    <PanelSection title={t("entitiesPage.referencesTitle")} data-testid="entity-references">
+      {problem && <Alert color="red">{problem}</Alert>}
+      {refs === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {refs !== null && domains.length === 0 && refs.hidden_count === 0 && (
+        <Text c="dimmed" fz="sm">
+          {t("entitiesPage.noReferences")}
+        </Text>
+      )}
+      {domains.map(([domain, byTable]) => (
+        <div key={domain} data-testid={`entity-references-${domain}`}>
+          <Badge variant="light">
+            <EntityLink kind="domain" id={domain}>
+              {domain}
+            </EntityLink>
+          </Badge>
+          <List size="sm">
+            {Object.entries(byTable).flatMap(([table, byColumn]) =>
+              Object.entries(byColumn).map(([column, links]) => (
+                <List.Item key={`${table}.${column}`}>
+                  <Code>{`${table}.${column}`}</Code>{" "}
+                  {t("entitiesPage.linkCount", { count: links.length })}
+                </List.Item>
+              )),
+            )}
+          </List>
+        </div>
+      ))}
+      {refs !== null && refs.hidden_count > 0 && (
+        <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
+          {t("entitiesPage.hiddenReferences", { count: refs.hidden_count })}
+        </Text>
+      )}
+    </PanelSection>
+  );
+}
+
+/** The entity's edges: the registered relationships that state them, read only. */
+function EdgesSection({ name }: { name: string }) {
+  const { t } = useTranslation();
+  const [edges, setEdges] = useState<{
+    rows: ReturnType<typeof edgesOf>;
+    hidden: number;
+  } | null>(null);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    Promise.all([fetchEdgeTypes(), fetchEdgeDeclarations()])
+      .then(([ty, de]) =>
+        setEdges({ rows: edgesOf(name, ty.types, de.declarations), hidden: de.hidden_count }),
+      )
+      .catch((e) => setProblem(String(e)));
+  }, [name]);
+  return (
+    <PanelSection
+      title={t("entitiesPage.edgesTitle")}
+      description={t("entitiesPage.edgesIntro")}
+      data-testid="entity-edges"
+    >
+      {problem && <Alert color="red">{problem}</Alert>}
+      {edges === null && !problem && <Text fz="sm">{t("entitiesPage.loading")}</Text>}
+      {edges !== null && edges.rows.length === 0 && (
+        <Text c="dimmed" fz="sm" data-testid="entity-edges-empty">
+          {t("entitiesPage.noEdges")}
+        </Text>
+      )}
+      {edges !== null && edges.rows.length > 0 && (
+        <List size="sm">
+          {edges.rows.map(({ declaration: d, types }) => (
+            <List.Item key={d.id} data-testid={`entity-edge-${d.id}`}>
+              <EntityLink
+                kind="relationship"
+                id={d.relationship_id}
+                testId={`entity-edge-relationship-${d.id}`}
+              >
+                {`${d.domain_id}.${d.table_name}.${d.source_column} → ${d.target_table_name}.${d.target_column}`}
+              </EntityLink>{" "}
+              {types.map((ty) => (
+                <Code key={ty}>{ty}</Code>
+              ))}
+            </List.Item>
+          ))}
+        </List>
+      )}
+      {edges !== null && edges.hidden > 0 && (
+        <Text fz="xs" c="dimmed">
+          {t("entitiesPage.hiddenEdges", { count: edges.hidden })}
+        </Text>
+      )}
+    </PanelSection>
+  );
+}
+
+export function EntityPanel({
+  entity,
+  onEdit,
+  onChanged,
+}: {
+  entity: EntityDetail;
+  onEdit: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [problem, setProblem] = useState("");
+  const [reversing, setReversing] = useState<number | null>(null);
+  const act = async (fn: () => Promise<unknown>) => {
+    setProblem("");
+    try {
+      await fn();
+      await onChanged();
+    } catch (e) {
+      setProblem(String(e));
+    }
+  };
+  const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
+  const kinds = identifierKinds(entity.groundings);
+  const declaredName = entity.normalization.name;
+  return (
+    <PanelBody data-testid={`entity-detail-${entity.name}`}>
+      {entity.can_edit && (
+        <PanelActions>
+          <fieldset className="panel-action-set">
+            <Group gap="xs">
+              <Button data-testid={`entity-edit-${entity.name}`} onClick={onEdit}>
+                {t("entitiesPage.edit")}
+              </Button>
+              <Button
+                data-testid={`entity-refresh-${entity.name}`}
+                onClick={() => void act(() => refreshEntity(entity.name))}
+              >
+                {t("entitiesPage.refresh")}
+              </Button>
+            </Group>
+          </fieldset>
+        </PanelActions>
+      )}
+      {problem && <Alert color="red">{problem}</Alert>}
+      <DetailFields
+        testId={`entity-read-${entity.name}`}
+        fields={[
+          {
+            label: t("entitiesPage.termLabel"),
+            value: (
+              <EntityLink kind="term" id={entity.term_id} testId={`entity-term-${entity.name}`}>
+                {entity.name}
+              </EntityLink>
+            ),
+          },
+          { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
+          {
+            label: t("entitiesPage.disclosureLabel"),
+            value: t(`entitiesPage.disclosure.${entity.disclosure}`),
+          },
+          {
+            label: t("entitiesPage.survivorshipLabel"),
+            value: t(`entitiesPage.survivorship.${entity.survivorship}`),
+          },
+          {
+            label: t("entitiesPage.fuzzyThresholdLabel"),
+            value:
+              entity.fuzzy_threshold === null
+                ? t("entitiesPage.fuzzyThresholdNone")
+                : String(entity.fuzzy_threshold),
+          },
+          {
+            label: t("entitiesPage.closedLabel"),
+            value: entity.closed ? t("entitiesPage.closedYes") : t("entitiesPage.closedNo"),
+          },
+          { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
+        ]}
+      />
+      <PanelSection
+        title={t("entitiesPage.groundingsTitle")}
+        description={t("entitiesPage.groundingsIntro")}
+        data-testid="entity-groundings"
+      >
+        {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noGroundings")}
+          </Text>
+        )}
+        <List size="sm">
+          {entity.groundings.map((g) => (
+            <List.Item
+              key={`${g.table_id}.${g.column_name}`}
+              data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
+            >
+              <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+                {placeOf(g)}
+              </EntityLink>{" "}
+              {g.role !== null ? (
+                <>
+                  <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
+                  {g.key_space && (
+                    <Text span fz="xs" c="dimmed">
+                      {" "}
+                      {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
+                    </Text>
+                  )}
+                </>
+              ) : (
+                <Text span fz="xs" c="dimmed">
+                  {t("entitiesPage.notASource", {
+                    suggested: t(`groundingRoles.role.${g.suggested.role}`),
+                  })}
+                </Text>
+              )}
+              {g.term_id !== entity.term_id && (
+                <Text span fz="xs" c="dimmed">
+                  {" "}
+                  {t("entitiesPage.viaTerm", { term: g.term_name })}
+                </Text>
+              )}
+            </List.Item>
+          ))}
+        </List>
+        {entity.hidden_groundings > 0 && (
+          <Text fz="xs" c="dimmed" data-testid="entity-hidden-groundings">
+            {t("entitiesPage.hiddenSources", { count: entity.hidden_groundings })}
+          </Text>
+        )}
+      </PanelSection>
+      <PanelSection
+        title={t("entitiesPage.canonicalTitle")}
+        description={t("entitiesPage.canonicalIntro")}
+        data-testid="entity-canonical"
+      >
+        {entity.canonical.length === 0 ? (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noCanonical", {
+              rule: t(`entitiesPage.survivorship.${entity.survivorship}`),
+            })}
+          </Text>
+        ) : (
+          <List type="ordered" size="sm" data-testid="entity-canonical-list">
+            {entity.canonical.map((c) => {
+              const g = byKey.get(`${c.table_id}.${c.column_name}`);
+              return (
+                <List.Item key={`${c.table_id}.${c.column_name}`}>
+                  {g !== undefined ? (
+                    <Code>{placeOf(g)}</Code>
+                  ) : (
+                    <Text span fz="sm" c="dimmed">
+                      {t("entitiesPage.canonicalHidden")}
+                    </Text>
+                  )}
+                </List.Item>
+              );
+            })}
+          </List>
+        )}
+      </PanelSection>
+      <PanelSection title={t("entitiesPage.normalizationTitle")} data-testid="entity-normalization">
+        <DetailFields
+          fields={[
+            {
+              label: t("entitiesPage.nameRulesLabel"),
+              value:
+                declaredName === undefined
+                  ? t("entitiesPage.rulesStated", { rules: ruleNames(t, NAME_RULES) })
+                  : ruleNames(t, declaredName),
+            },
+            ...kinds.map((kind) => {
+              const declared = entity.normalization.identifier?.[kind];
+              const stated = IDENTIFIER_KIND_RULES[kind];
+              return {
+                label: t("entitiesPage.identifierRulesLabel", { kind }),
+                value:
+                  declared !== undefined
+                    ? ruleNames(t, declared)
+                    : stated !== undefined
+                      ? t("entitiesPage.rulesStated", { rules: ruleNames(t, stated) })
+                      : t("entitiesPage.noRules"),
+              };
+            }),
+          ]}
+        />
+      </PanelSection>
+      <PanelSection title={t("entitiesPage.columnScan")}>
+        <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
+      </PanelSection>
+      {/* Read afresh for each entity and each refresh. */}
+      <ReferencesSection key={`${entity.name}:${entity.scan.refreshed_at}`} entity={entity} />
+      <PanelSection title={t("entitiesPage.aliasesTitle")} data-testid="entity-aliases-section">
+        {entity.aliases.length === 0 ? (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noAliases")}
+          </Text>
+        ) : (
+          <List size="sm" data-testid="entity-aliases">
+            {entity.aliases.map((a) => (
+              <List.Item key={a.alias}>
+                <Group gap="xs">
+                  <Code>{a.alias}</Code>
+                  <Text fz="sm">
+                    {a.negative
+                      ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
+                      : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
+                  </Text>
+                  {entity.can_edit && (
+                    <Button
+                      variant="subtle"
+                      size="compact-xs"
+                      aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
+                      data-testid={`entity-alias-remove-${a.alias}`}
+                      onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
+                    >
+                      <X size={12} />
+                    </Button>
+                  )}
+                </Group>
+              </List.Item>
+            ))}
+          </List>
+        )}
+        {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
+      </PanelSection>
+      <PanelSection
+        title={t("entitiesPage.exclusionsTitle")}
+        data-testid="entity-exclusions-section"
+      >
+        {entity.exclusions.length === 0 ? (
+          <Text c="dimmed" fz="sm">
+            {t("entitiesPage.noExclusions")}
+          </Text>
+        ) : (
+          <List size="sm" data-testid="entity-exclusions">
+            {entity.exclusions.map((x) => (
+              <List.Item key={x.id}>
+                <Group gap="xs">
+                  <Text fz="sm">
+                    {x.hidden
+                      ? t("entitiesPage.exclusionHidden")
+                      : x.domain_id === null
+                        ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
+                        : t("entitiesPage.exclusionLink", {
+                            place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
+                            value: x.raw_value ?? "",
+                          })}
+                  </Text>
+                  <Text fz="xs" c="dimmed">
+                    {x.reason}
+                  </Text>
+                  {x.reversed ? (
+                    <Badge color="gray" variant="light">
+                      {t("entitiesPage.reversed")}
+                    </Badge>
+                  ) : (
+                    entity.can_edit && (
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        data-testid={`entity-reverse-${x.id}`}
+                        onClick={() => setReversing(reversing === x.id ? null : x.id)}
+                      >
+                        {t("entitiesPage.reverse")}
+                      </Button>
+                    )
+                  )}
+                </Group>
+                {reversing === x.id && (
+                  <ReverseForm
+                    onCancel={() => setReversing(null)}
+                    onReverse={(reason) =>
+                      act(async () => {
+                        await reverseEntityExclusion(x.id, reason);
+                        setReversing(null);
+                      })
+                    }
+                  />
+                )}
+              </List.Item>
+            ))}
+          </List>
+        )}
+      </PanelSection>
+      <EdgesSection key={entity.name} name={entity.name} />
+    </PanelBody>
+  );
+}

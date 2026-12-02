@@ -189,6 +189,7 @@ async def test_a_suggestion_named_as_a_registered_relationship_is_told_apart(tmp
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="neighbourhood",
                 source_table_id=_LISTINGS,
                 target_table_id=_NEIGHBOURHOODS,

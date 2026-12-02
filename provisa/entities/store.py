@@ -8,15 +8,16 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281: the entities model store -- entities, their aliases, the formatting rules columns add
-and the exclusions stewards made. The control plane holds what was declared; the hubs and links
-are built from it on the serving engine (:mod:`provisa.entities.build`).
+"""REQ-2281: the entities model store -- entities, their rules, canonical sources, aliases, the
+formatting rules columns add and the exclusions stewards made. The control plane holds what was
+declared; the hubs and links are built from it on the serving engine
+(:mod:`provisa.entities.build`).
 
-An entity is created from a glossary term and shares its name and definition. Its name is
-org-wide: it is the key, and the value the ``entity`` tag takes (``entity:<name>``), so creating
-an entity adds it to that tag's closed value list (REQ-1467).
+An entity is created from a glossary term and shares its name and definition; its name is
+org-wide. Its value sources are its term's groundings (:mod:`provisa.entities.groundings`), so a
+term becomes an entity only once it has a name or identifier grounding (amended 2026-12-01).
 
-Aliases are stored normalized by the entity's rules. The rules are one PostgreSQL expression
+Aliases are stored normalized by the entity's name rules. The rules are one PostgreSQL expression
 (:func:`provisa.entities.normalize.normalize_sql`); the control plane is PostgreSQL (REQ-2014),
 so an alias is normalized by the same expression its values meet on the engine.
 """
@@ -30,17 +31,21 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select, update
 
-from provisa.core.models import TagParamValue
-from provisa.core.repositories import tag as tag_repo
 from provisa.core.schema_org import (
     entities,
     entity_aliases,
     entity_column_rules,
     entity_exclusions,
     glossary_terms,
+    registered_tables,
 )
-from provisa.entities.model import DISCLOSURES, ENTITY_TAG, SURVIVORSHIP, Entity, EntityRefused
-from provisa.entities.normalize import effective_rules, normalize_sql, validate_rules
+from provisa.entities.model import DISCLOSURES, SURVIVORSHIP, Entity, EntityRefused
+from provisa.entities.normalize import (
+    NAME_RULES,
+    effective_rules,
+    normalize_sql,
+    validate_rules,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -77,28 +82,54 @@ def _check_survivorship(rule: str) -> None:
         )
 
 
+def normalization_of(raw: Any) -> dict:
+    """An entity's normalization in its stored shape, each list validated:
+    ``{"name": [...], "identifier": {kind: [...]}}``; a role it leaves out keeps the rules the
+    requirement states (``normalize.NAME_RULES``, ``IDENTIFIER_KIND_RULES``)."""
+    if not isinstance(raw, dict) or set(raw) - {"name", "identifier"}:
+        raise EntityRefused(
+            'Normalization is {"name": [rules], "identifier": {kind: [rules]}}',
+            "entity.bad_normalization",
+        )
+    out: dict[str, Any] = {}
+    if "name" in raw:
+        out["name"] = list(validate_rules(raw["name"] or []))
+    identifiers = raw.get("identifier") or {}
+    if not isinstance(identifiers, dict):
+        raise EntityRefused(
+            "Identifier rules are declared per identifier kind", "entity.bad_normalization"
+        )
+    out["identifier"] = {
+        str(kind): list(validate_rules(rules or [])) for kind, rules in sorted(identifiers.items())
+    }
+    return out
+
+
 async def create_entity(
     conn: "Connection",
     term_id: int,
     *,
-    rules: "list[str] | None" = None,
+    normalization: "dict | None" = None,
     disclosure: str = "count",
-    survivorship: str = "preferred_source",
+    survivorship: str = "most_complete",
     fuzzy_threshold: float | None = None,
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
-    term does not exist or is retired, or when an entity of that name exists (names are org-wide,
-    and a term is one entity at most). Returns the entity's name."""
-    ordered = validate_rules(rules or [])
+    term does not exist or is retired, when an entity of that name exists (names are org-wide,
+    and a term is one entity at most), or when the term has no name or identifier grounding
+    (REQ-2281, amended 2026-12-01). Returns the entity's name."""
+    from provisa.entities.groundings import refuse_without_name_or_identifier
+
+    stored = normalization_of(normalization or {})
     _check_disclosure(disclosure)
     _check_survivorship(survivorship)
     _check_fuzzy_threshold(fuzzy_threshold)
     term = (
         await conn.execute_core(
-            select(
-                glossary_terms.c.name, glossary_terms.c.definition, glossary_terms.c.retired
-            ).where(glossary_terms.c.id == term_id)
+            select(glossary_terms.c.name, glossary_terms.c.retired).where(
+                glossary_terms.c.id == term_id
+            )
         )
     ).fetchone()
     if term is None or term.retired:
@@ -120,30 +151,28 @@ async def create_entity(
             "entity.name_taken",
             name=taken.name,
         )
-    async with conn.transaction():
-        await conn.execute_core(
-            entities.insert().values(
-                name=term.name,
-                term_id=term_id,
-                normalization=list(ordered),
-                disclosure=disclosure,
-                survivorship=survivorship,
-                fuzzy_threshold=fuzzy_threshold,
-                created_by=by,
-                created_at=_now(),
-            )
+    await refuse_without_name_or_identifier(conn, term_id)
+    await conn.execute_core(
+        entities.insert().values(
+            name=term.name,
+            term_id=term_id,
+            normalization=stored,
+            disclosure=disclosure,
+            survivorship=survivorship,
+            fuzzy_threshold=fuzzy_threshold,
+            canonical=[],
+            closed=False,
+            created_by=by,
+            created_at=_now(),
         )
-        # REQ-1467: the entity tag's values are a closed list; an entity is one of them.
-        await tag_repo.upsert_param_value(
-            conn,
-            TagParamValue(tag_id=ENTITY_TAG, value=term.name, description=term.definition or ""),
-        )
+    )
     return term.name
 
 
 def _entity_row(row: Any) -> dict:
     out = dict(row._mapping)
-    out["rules"] = list(out.pop("normalization") or [])
+    out["normalization"] = dict(out["normalization"] or {})
+    out["canonical"] = list(out["canonical"] or [])
     return out
 
 
@@ -181,18 +210,21 @@ async def update_entity(
     conn: "Connection",
     name: str,
     *,
-    rules: "list[str] | None" = None,
+    normalization: "dict | None" = None,
     disclosure: str | None = None,
     survivorship: str | None = None,
     fuzzy_threshold: float | None = None,
     no_fuzzy: bool = False,
+    canonical: "list[dict] | None" = None,
+    closed: bool | None = None,
 ) -> None:
-    """Change an entity's rules, disclosure, survivorship rule or fuzzy-matching threshold; None
-    leaves one as it is. ``no_fuzzy`` turns fuzzy matching off."""
+    """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
+    canonical sources or whether it is closed; None leaves one as it is. ``no_fuzzy`` turns fuzzy
+    matching off."""
     await _require(conn, name)
     values: dict[str, Any] = {}
-    if rules is not None:
-        values["normalization"] = list(validate_rules(rules))
+    if normalization is not None:
+        values["normalization"] = normalization_of(normalization)
     if disclosure is not None:
         _check_disclosure(disclosure)
         values["disclosure"] = disclosure
@@ -204,8 +236,53 @@ async def update_entity(
     elif fuzzy_threshold is not None:
         _check_fuzzy_threshold(fuzzy_threshold)
         values["fuzzy_threshold"] = fuzzy_threshold
+    if canonical is not None:
+        values["canonical"] = await _check_canonical(conn, name, canonical)
+    if closed is not None:
+        values["closed"] = bool(closed)
+    if closed is not None or canonical is not None:
+        held = await _require(conn, name)
+        if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):
+            raise EntityRefused(
+                f"Entity {name!r} is closed only with canonical sources to mint its hub rows",
+                "entity.closed_without_canonical",
+                entity=name,
+            )
     if values:
         await conn.execute_core(update(entities).where(entities.c.name == name).values(**values))
+
+
+async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) -> list[dict]:
+    """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
+    entity, in precedence, each once. Anything else is refused by name."""
+    from provisa.entities.groundings import entity_sources
+
+    sources = {
+        (s["table_id"], s["column_name"]): s
+        for s in await entity_sources(conn, name)
+        if s["role"] in ("name", "identifier")
+    }
+    out: list[dict] = []
+    for item in listed:
+        key = (int(item["table_id"]), str(item["column_name"]))
+        if key not in sources:
+            raise EntityRefused(
+                f"Column {key[1]!r} of table {key[0]} is no name or identifier source of "
+                f"entity {name!r}",
+                "entity.canonical_not_source",
+                entity=name,
+                tableId=key[0],
+                column=key[1],
+            )
+        if any((o["table_id"], o["column_name"]) == key for o in out):
+            raise EntityRefused(
+                f"Column {key[1]!r} of table {key[0]} is listed twice",
+                "entity.canonical_repeated",
+                tableId=key[0],
+                column=key[1],
+            )
+        out.append({"table_id": key[0], "column_name": key[1]})
+    return out
 
 
 async def _normalized(conn: "Connection", rules: list[str], value: str) -> str:
@@ -217,12 +294,19 @@ async def _normalized(conn: "Connection", rules: list[str], value: str) -> str:
     return out
 
 
+def _name_rules(entity: dict) -> list[str]:
+    # REQ-2281 (amended 2026-12-01): the requirement's name rules, unless the entity declares
+    # its own.
+    return list(entity["normalization"].get("name", NAME_RULES))
+
+
 async def add_alias(
     conn: "Connection", name: str, alias: str, *, canonical: str, by: str | None
 ) -> None:
-    """``alias`` matches as ``canonical`` does; both are stored normalized."""
+    """Name ``alias`` matches as name ``canonical`` does; both are stored normalized by the
+    entity's name rules."""
     entity = await _require(conn, name)
-    rules = entity["rules"]
+    rules = _name_rules(entity)
     await conn.upsert(
         entity_aliases,
         {
@@ -248,7 +332,7 @@ async def add_negative_alias(
         entity_aliases,
         {
             "entity": name,
-            "alias": await _normalized(conn, entity["rules"], alias),
+            "alias": await _normalized(conn, _name_rules(entity), alias),
             "canonical": None,
             "negative": True,
             "reason": _reason(reason),
@@ -368,52 +452,41 @@ async def column_rules(conn: "Connection") -> dict[tuple[str, str], list[str]]:
     return {(r.table_name, r.column_name): list(r.rules or []) for r in rows}
 
 
+async def canonical_refs(conn: "Connection", canonical: list[dict]) -> tuple[str, ...]:
+    """The canonical sources as ``<table>.<column>`` source refs, in precedence."""
+    if not canonical:
+        return ()
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.table_name).where(
+                registered_tables.c.id.in_(sorted({int(c["table_id"]) for c in canonical}))
+            )
+        )
+    ).fetchall()
+    names = {r.id: r.table_name for r in rows}
+    return tuple(
+        f"{names[int(c['table_id'])]}.{c['column_name']}"
+        for c in canonical
+        if int(c["table_id"]) in names
+    )
+
+
 async def entity_for_build(conn: "Connection", name: str) -> Entity:
     """Entity ``name`` as a build reads it."""
     entity = await _require(conn, name)
     listed = await aliases(conn, name)
+    normalization = entity["normalization"]
     return Entity(
         name=name,
-        rules=tuple(entity["rules"]),
+        name_rules=tuple(_name_rules(entity)),
+        identifier_rules={
+            kind: tuple(rules) for kind, rules in (normalization.get("identifier") or {}).items()
+        },
         aliases={a["alias"]: a["canonical"] for a in listed if not a["negative"]},
         negative_aliases=frozenset(a["alias"] for a in listed if a["negative"]),
         disclosure=entity["disclosure"],
         survivorship=entity["survivorship"],
         fuzzy_threshold=entity["fuzzy_threshold"],
+        canonical=await canonical_refs(conn, entity["canonical"]),
+        closed=bool(entity["closed"]),
     )
-
-
-async def declared_columns(conn: "Connection", name: str | None = None) -> list[dict]:
-    """Every column tagged ``entity:<name>`` (of entity ``name``, or of every entity): its entity,
-    its table's id, registered name, source, schema and domain, the column that dates its rows
-    (``watermark_column``, None where it declares none), and the column."""
-    from provisa.core.schema_org import registered_tables, tag_assignments
-
-    stmt = (
-        select(
-            tag_assignments.c.tag_id,
-            tag_assignments.c.column_name,
-            registered_tables.c.id.label("table_id"),
-            registered_tables.c.table_name,
-            registered_tables.c.source_id,
-            registered_tables.c.schema_name,
-            registered_tables.c.domain_id,
-            # REQ-2281 (amended 2026-11-30): the column that dates the table's rows, if declared.
-            registered_tables.c.watermark_column,
-        )
-        .join(registered_tables, tag_assignments.c.table_id == registered_tables.c.id)
-        .where(
-            (tag_assignments.c.base_tag_id == ENTITY_TAG)
-            & (tag_assignments.c.object_type == "column")
-        )
-        .order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
-    )
-    if name is not None:
-        stmt = stmt.where(tag_assignments.c.tag_id == f"{ENTITY_TAG}:{name}")
-    rows = (await conn.execute_core(stmt)).fetchall()
-    out = []
-    for r in rows:
-        row = dict(r._mapping)
-        row["entity"] = row.pop("tag_id").split(":", 1)[1]
-        out.append(row)
-    return out

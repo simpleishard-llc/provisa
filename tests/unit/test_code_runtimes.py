@@ -15,6 +15,7 @@ again once cached. No network: the archives are built here and the fetcher is a 
 # Requirements: REQ-1984, REQ-2227
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -26,11 +27,15 @@ import pytest
 from provisa.runtime_deps import code_runtimes
 from provisa.runtime_deps.code_runtimes import (
     DARWIN_ARM64,
+    LINUX_ARM64,
     LINUX_X64,
+    NPM_TARBALL,
+    WINDOWS_X64,
     Asset,
     CodeRuntimeResolver,
     RuntimePin,
     RuntimeUnavailable,
+    npm_asset,
 )
 from provisa.rustlang.toolchain import HOSTS as RUST_HOSTS
 
@@ -111,8 +116,14 @@ def test_every_pinned_runtime_names_an_archive_for_each_platform_provisa_runs_on
                 code_runtimes.LINUX_ARM64,
             }
         for asset in pin.assets.values():
-            assert len(asset.sha256) == 64 and int(asset.sha256, 16) >= 0
-            assert pin.url(asset).startswith("https://")
+            width = {"sha256": 64, "sha512": 128}[asset.algorithm]
+            assert len(asset.digest) == width and int(asset.digest, 16) >= 0
+            # A wheel-carried archive comes through pip from the configured index
+            # (test_python_runtime_wheel); every other archive from its https URL.
+            if asset.wheel is None:
+                assert pin.url(asset).startswith("https://")
+            else:
+                assert pin.url_template == code_runtimes.PYPI_WHEEL
 
 
 def test_a_pinned_wheel_is_unpacked_as_the_zip_it_is(tmp_path, monkeypatch):
@@ -245,3 +256,133 @@ def test_two_resolutions_at_once_in_one_process_each_extract_whole(tmp_path, mon
     home = marker.parent.parent
     assert sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file()) == sorted(names)
     assert [p.name for p in home.parent.iterdir()] == ["9.9.9"]  # no staging left behind
+
+
+# --- Bun from the npm registry (maintainer 2026-12-01: runtime assets from registries enterprise
+# mirrors allow). Oven publishes each platform's Bun as @oven/bun-<platform>; the tarball holds
+# package/bin/bun (package/bin/bun.exe on Windows). Each pin is npm's published dist.integrity.
+
+_REGISTRY_ENV = ("npm_config_registry", "NPM_CONFIG_REGISTRY")
+
+#: `npm view @oven/bun-<platform>@1.4.2 dist.integrity`, verbatim.
+_BUN_NPM = {
+    DARWIN_ARM64: (
+        "@oven/bun-darwin-aarch64",
+        "sha512-MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag==",
+        "package/bin/bun",
+    ),
+    LINUX_X64: (
+        "@oven/bun-linux-x64",
+        "sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==",
+        "package/bin/bun",
+    ),
+    LINUX_ARM64: (
+        "@oven/bun-linux-aarch64",
+        "sha512-3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ==",
+        "package/bin/bun",
+    ),
+    WINDOWS_X64: (
+        "@oven/bun-windows-x64",
+        "sha512-+bN6OuVld/9diT/RLSXSW7JE6CvNE3gL9XsAEjULi1nUsXd6DNO6GuA9jNdNb3r8PdJFnYHr5aypNV1Oj3Rd9g==",
+        "package/bin/bun.exe",
+    ),
+}
+
+
+def _integrity(data: bytes) -> str:
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+@pytest.fixture
+def public_registry(monkeypatch):
+    for name in _REGISTRY_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize("key", sorted(_BUN_NPM))
+def test_bun_is_pinned_to_oven_npm_packages_by_their_published_integrity(key, public_registry):
+    package, integrity, executable = _BUN_NPM[key]
+    pin = code_runtimes.RUNTIMES["bun"]
+    assert pin.version == "1.4.2"
+    asset = pin.asset(key)
+    basename = package.split("/")[1]
+    assert pin.url(asset) == (f"https://registry.npmjs.org/{package}/-/{basename}-1.4.2.tgz")
+    assert asset.algorithm == "sha512"
+    assert asset.digest == base64.b64decode(integrity.removeprefix("sha512-")).hex()
+    assert asset.executable == executable
+
+
+def test_no_bun_url_names_github(public_registry):
+    pin = code_runtimes.RUNTIMES["bun"]
+    assert "github" not in pin.url_template
+    for asset in pin.assets.values():
+        assert "github" not in pin.url(asset)
+
+
+@pytest.mark.parametrize("variable", _REGISTRY_ENV)
+@pytest.mark.parametrize(
+    "configured",
+    ["https://art.example.test/api/npm/npm-remote", "https://art.example.test/api/npm/npm-remote/"],
+)
+def test_an_npm_runtime_comes_from_the_configured_registry(monkeypatch, variable, configured):
+    """An Artifactory npm mirror serves the same <package>/-/<tarball> paths under its own base."""
+    for name in _REGISTRY_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(variable, configured)
+    pin = code_runtimes.RUNTIMES["bun"]
+    assert pin.url(pin.asset(LINUX_X64)) == (
+        "https://art.example.test/api/npm/npm-remote/@oven/bun-linux-x64/-/bun-linux-x64-1.4.2.tgz"
+    )
+
+
+def _npm_pin(monkeypatch, key, package: str, data: bytes, executable: str) -> None:
+    pin = RuntimePin(
+        "bun",
+        "9.9.9",
+        NPM_TARBALL,
+        {key: npm_asset(package, "9.9.9", _integrity(data), executable)},
+    )
+    monkeypatch.setitem(code_runtimes.RUNTIMES, "bun", pin)
+
+
+@pytest.mark.parametrize("key", sorted(_BUN_NPM))
+def test_an_npm_runtime_is_fetched_from_the_registry_checked_by_sha512_and_extracted(
+    tmp_path, monkeypatch, key
+):
+    package, _, executable = _BUN_NPM[key]
+    monkeypatch.setenv("npm_config_registry", "https://mirror.example.test/npm/")
+    monkeypatch.delenv("NPM_CONFIG_REGISTRY", raising=False)
+    data = _tgz({executable: b"bun", "package/package.json": b"{}"})
+    _npm_pin(monkeypatch, key, package, data, executable)
+    fetch = _Fetcher(data)
+    resolver = CodeRuntimeResolver(cache_root=tmp_path, fetcher=fetch, host=key)
+    exe = resolver.resolve("bun")
+    basename = package.split("/")[1]
+    assert fetch.urls == [f"https://mirror.example.test/npm/{package}/-/{basename}-9.9.9.tgz"]
+    assert exe == tmp_path / "code" / "bun" / "9.9.9" / executable
+    assert exe.read_bytes() == b"bun"
+    assert os.access(exe, os.X_OK)
+    # REQ-2098: an image's layer reads the checked tarball, cached under its digest.
+    assert resolver.archive("bun")[1] == data and len(fetch.urls) == 2
+    assert resolver.archive("bun")[1] == data and len(fetch.urls) == 2
+
+
+def test_an_npm_tarball_whose_sha512_is_not_the_published_integrity_is_refused(
+    tmp_path, monkeypatch, public_registry
+):
+    good = _tgz({"package/bin/bun": b"bun"})
+    _npm_pin(monkeypatch, LINUX_X64, "@oven/bun-linux-x64", good, "package/bin/bun")
+    tampered = _tgz({"package/bin/bun": b"something else"})
+    resolver = CodeRuntimeResolver(cache_root=tmp_path, fetcher=_Fetcher(tampered), host=LINUX_X64)
+    with pytest.raises(RuntimeUnavailable, match="SHA-512 .* not the pinned"):
+        resolver.resolve("bun")
+    with pytest.raises(RuntimeUnavailable, match="SHA-512 .* not the pinned"):
+        resolver.archive("bun")
+    assert not (tmp_path / "code" / "bun").exists() or not any(
+        (tmp_path / "code" / "bun").iterdir()
+    )
+
+
+def test_an_npm_integrity_other_than_sha512_is_refused_at_pin_time():
+    with pytest.raises(ValueError, match="sha512"):
+        npm_asset("@oven/bun-linux-x64", "1.4.2", "sha1-AAAA", "package/bin/bun")

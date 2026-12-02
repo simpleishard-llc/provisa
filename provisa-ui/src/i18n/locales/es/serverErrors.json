@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Clave de API de AskAmerica no válida: {{error}}",
       "invalid_calendar": "calendario no válido: {{error}}",
       "invalid_cardinality": "Cardinalidad no válida: '{{cardinality}}'",
+      "invalid_relation_kind": "Tipo de relación no válido: '{{kind}}'",
       "invalid_off_peak_window": "ventana de baja demanda no válida: {{error}}",
       "load_protection_gate_required": "{{who}}: la protección de carga requiere al menos una condición de actualización. Defina una ventana fuera de horas punta, una cadencia cache_ttl o un change_signal de sondeo (probe/ttl_probe)",
       "metric_deleted": "Métrica '{{metric}}' eliminada",
@@ -797,6 +798,7 @@
       "wrong_tier": "Este sandbox se sirve en otro lugar; ábralo desde su propia dirección.",
       "unknown_demo": "No hay ninguna demostración publicada llamada {{demo}}.",
       "demo_not_ready": "Esta demostración todavía se está preparando. Inténtelo de nuevo en breve.",
+      "demo_queued": "Nuestras demos están muy solicitadas ahora mismo. Eres el n.º {{position}} en la fila; tu demo se iniciará sola.",
       "demo_stores_failed": "No se pudo iniciar esta demostración. Inténtelo de nuevo en unos minutos.",
       "demo_failed": "No se pudo preparar esta demostración. Inténtelo de nuevo en unos minutos.",
       "failed_to_start": "No se pudo iniciar el servidor de demostración. Inténtelo de nuevo más tarde.",
@@ -977,7 +979,9 @@
       "bad_column_type": "Tipos de columna no ofrecidos para una propiedad de Wikidata: {{types}}",
       "filter_required": "Esta clase tiene {{count}} instancias, más de {{limit}}: elija un filtro",
       "filter_too_wide": "El filtro deja más de {{limit}} instancias",
-      "unreachable": "No se pudo acceder a Wikidata: {{reason}}"
+      "unreachable": "No se pudo acceder a Wikidata: {{reason}}",
+      "rate_limited": "Wikidata está limitando la frecuencia de solicitudes: vuelva a intentarlo en {{seconds}} segundos",
+      "rate_limited_unstated": "Wikidata está limitando la frecuencia de solicitudes y no indicó cuánto esperar: vuelva a intentarlo más tarde"
     },
     "access_review": {
       "not_found": "No existe esa revisión de accesos",

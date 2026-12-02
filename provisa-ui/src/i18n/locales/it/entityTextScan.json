@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "Scansione del testo",
+    "command": "Scegli come trattare i tipi di entità che il modello statistico trova nel testo",
+    "title": "Scansione del testo",
+    "loading": "Caricamento dell'impostazione di scansione del testo...",
+    "intro": "Nelle colonne con tag natural_language si cercano entità, termini del glossario e nomi di tabelle e colonne. Ogni tipo rilevato dal modello statistico può essere associato a un'entità: ignorarlo, collegarlo solo ai valori esistenti di quell'entità, proporre nuovi valori per la revisione o aggiungerli. Un tipo senza entità viene ignorato. Date, importi e numeri non vengono mai usati.",
+    "typesTitle": "Tipi di entità",
+    "runTitle": "Dove viene eseguito",
+    "noEntity": "Nessuna entità",
+    "handlingLabel": "Gestione",
+    "handling": {
+      "ignore": "Ignora",
+      "link_only": "Solo collegamento",
+      "review": "Revisione",
+      "add": "Aggiungi"
+    },
+    "type": {
+      "PERSON": "Persona",
+      "NORP": "Nazionalità o gruppo",
+      "ORG": "Organizzazione",
+      "GPE": "Paese, città o stato",
+      "LOC": "Luogo",
+      "FAC": "Edificio o struttura",
+      "PRODUCT": "Prodotto",
+      "EVENT": "Evento",
+      "WORK_OF_ART": "Opera d'arte",
+      "LAW": "Legge",
+      "LANGUAGE": "Lingua"
+    },
+    "placementLabel": "Posizionamento",
+    "placementHelp": "Dove viene eseguito il modello statistico.",
+    "placement": {
+      "server": "Server Provisa",
+      "remote": "Worker remoto associato"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Testi riscansionati per ciclo.",
+    "saved": "Impostazione di scansione del testo salvata",
+    "scanNow": "Scansiona ora"
+  }
+}

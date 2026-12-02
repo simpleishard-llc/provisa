@@ -109,17 +109,19 @@ def serve_base() -> str:
     """The base a result kept here is served under: the HTTP request's own base URI, so the link
     reaches this server the way the caller did (REQ-1191). A request on a protocol that is not
     HTTP (pgwire, Flight SQL, Bolt, gRPC) has no base URI of its own; its link names the address
-    HTTP clients reach this server at, ``server.public_url`` (REQ-1191, REQ-2135), and with that
-    unset the result is refused by name (:class:`ResultAddressUnknown`)."""
+    HTTP clients reach this org at, the one its subject IRIs start with
+    (:func:`provisa.gql.iri.public_address`): under a declared base domain the bound org's own
+    host, ``<org>.<base>`` (REQ-1276), otherwise ``server.public_url`` (REQ-1191, REQ-2135). With
+    that unset the result is refused by name (:class:`ResultAddressUnknown`)."""
     bound = _request_base.get()
     if bound is not None:
         return bound
-    from provisa.core import settings_registry
+    from provisa.gql.iri import public_address
 
-    public = settings_registry.value("server.public_url")
-    if not public:
+    public = public_address()
+    if public is None:
         raise ResultAddressUnknown()
-    return public.rstrip("/")
+    return public
 
 
 def results_dir() -> Path:

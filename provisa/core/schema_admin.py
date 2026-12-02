@@ -1148,7 +1148,9 @@ async def init_registry_schema(db: "Database", org_id: str) -> None:  # REQ-696,
     control plane's resolved org id — the same value that names the tenant schema
     ``org_<id>``. Seeding a different literal here strands the registry row on an org
     whose schema does not exist, and every org-runtime resolution for it then fails."""
-    with db.engine.begin() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine, begin=True) as conn:
         # REQ-1900: `uvicorn --workers N` runs this in N processes at once. PostgreSQL's
         # CREATE TABLE IF NOT EXISTS is not atomic across sessions — two of them race in the
         # catalog and the loser dies on pg_type_typname_nsp_index — so the registry DDL runs under

@@ -108,7 +108,7 @@ def compose_file(ports: dict[str, int], tmp: Path) -> Path:
     pg.update(
         image=CONTROL_PLANE_PG_IMAGE,
         volumes=[],
-        shm_size="256m",
+        shm_size="464m",
         command=["postgres", "-c", "max_connections=200"],
     )
     pg["ports"] = [f"127.0.0.1:{ports['bench-postgresql']}:5432"]

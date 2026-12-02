@@ -16,8 +16,11 @@ installed Provisa into, or the installer's bundled one -- in a virtual environme
 by uv, which comes from PyPI as a dependency of Provisa (:func:`uv_executable`): a pip-installed
 Provisa fetches nothing for Python from GitHub (maintainer 2026-11-22, docs/arch/fetch-sources.md).
 The other runtimes do not ship with Provisa. Each is
-fetched on first use from its project's own release, at the version pinned here, checked against
-the SHA-256 recorded here (the project's published sum) BEFORE anything is extracted, and cached
+fetched on first use from its project's own release -- or, for python-build-standalone, which has
+no registry home, from its PyPI republication (python_runtime_wheels) -- at the version pinned
+here, checked against
+the digest recorded here (the project's published sum, or for an npm package the registry's
+published sha512 integrity) BEFORE anything is extracted, and cached
 under the runtime-deps cache root beside the pgwire bundles, version-namespaced. A cache hit never
 downloads.
 
@@ -29,12 +32,14 @@ executable raises ``RuntimeUnavailable``. There is no unpinned or unchecked fall
 # Requirements: REQ-1984, REQ-1993, REQ-2200, REQ-2227
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
 import platform
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -45,7 +50,8 @@ from pathlib import Path
 from typing import Callable
 
 from provisa.core.http_failure import describe_http_failure
-from provisa.runtime_deps import github_release
+from provisa.runtime_deps import github_release, python_runtime_wheels
+from provisa.runtime_deps.python_runtime_wheels import RuntimeWheel, WheelRefused
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
 
 #: The release platforms Provisa runs on (the same three the pgwire bundles are built for).
@@ -66,10 +72,26 @@ class Asset:
     """One platform's archive of a pinned runtime release."""
 
     filename: str
-    #: The project's published SHA-256 of ``filename``.
-    sha256: str
+    #: The project's published digest of ``filename``, hex, in ``algorithm``.
+    digest: str
     #: The runtime's executable, relative to the extracted archive's root.
     executable: str
+    #: The hashlib name of ``digest``'s algorithm: sha256, or sha512 for an npm package (the
+    #: registry publishes no other sum of a tarball).
+    algorithm: str = "sha256"
+    #: The PyPI wheel ``filename`` is republished in, for a runtime with no registry home of its
+    #: own (python-build-standalone): fetched with pip from the configured package index, its own
+    #: pinned sum checked, then ``filename`` taken out of it and checked against ``digest``.
+    wheel: RuntimeWheel | None = None
+
+    def check(self, url: str, data: bytes) -> None:
+        """Refuse ``data`` unless it has the pinned digest; run before anything is extracted."""
+        found = hashlib.new(self.algorithm, data).hexdigest()
+        if found != self.digest:
+            raise RuntimeUnavailable(
+                f"{self.filename} from {url} has {self.algorithm.upper().replace('SHA', 'SHA-')} "
+                f"{found}, not the pinned {self.digest}"
+            )
 
 
 @dataclass(frozen=True)
@@ -90,12 +112,59 @@ class RuntimePin:
         return found
 
     def url(self, asset: Asset) -> str:
+        """Where ``asset`` comes from: its URL, or for a wheel-carried asset the pinned wheel."""
+        if self.url_template == PYPI_WHEEL:
+            if asset.wheel is None:
+                raise RuntimeUnavailable(f"{self.name}'s {asset.filename} names no wheel")
+            return asset.wheel.describe()
+        if self.url_template.startswith("{npm_registry}"):
+            return self.url_template.format(npm_registry=npm_registry(), filename=asset.filename)
         return self.url_template.format(version=self.version, filename=asset.filename)
 
 
+#: npm's own default registry. Maintainer 2026-12-01: runtime assets come from the registries
+#: enterprise mirrors allow; a configured registry (an Artifactory mirror) replaces this one.
+NPM_PUBLIC = "https://registry.npmjs.org/"
+#: The environment variables npm reads its registry from, in npm's order.
+NPM_REGISTRY_ENV = ("npm_config_registry", "NPM_CONFIG_REGISTRY")
+#: An npm package's tarball: ``{filename}`` is ``<package>/-/<basename>-<version>.tgz``, the path
+#: every npm registry (and Artifactory's npm repositories) serves it under.
+NPM_TARBALL = "{npm_registry}{filename}"
+
+
+#: A runtime whose archives are republished in PyPI wheels (Asset.wheel), fetched with pip from the
+#: package index pip is configured for: PyPI, or ``pip.conf``/``PIP_INDEX_URL``'s Artifactory proxy.
+PYPI_WHEEL = "{pypi_wheel}"
+
+
+def npm_registry() -> str:
+    """The npm registry runtime tarballs are fetched from: the one npm itself is configured with
+    (``npm_config_registry``), else npm's default, the public registry."""
+    for name in NPM_REGISTRY_ENV:
+        configured = os.environ.get(name)
+        if configured:
+            return configured if configured.endswith("/") else configured + "/"
+    return NPM_PUBLIC
+
+
+def npm_asset(package: str, version: str, integrity: str, executable: str) -> Asset:
+    """The tarball of npm ``package`` at ``version``, pinned by the registry's published
+    ``dist.integrity`` (``npm view <package>@<version> dist.integrity``), verbatim."""
+    algorithm, _, digest = integrity.partition("-")
+    if algorithm != "sha512" or not digest:
+        raise ValueError(f"{package}@{version}: integrity {integrity!r} is not a sha512 integrity")
+    basename = package.rsplit("/", 1)[-1]
+    return Asset(
+        f"{package}/-/{basename}-{version}.tgz",
+        base64.b64decode(digest, validate=True).hex(),
+        executable,
+        algorithm="sha512",
+    )
+
+
 # The pinned releases. A bump changes the version and every sum together; each sum is the one the
-# project publishes (Node: SHASUMS256.txt; Bun: the release's SHASUMS256.txt; Deno: the asset's
-# .sha256sum).
+# project publishes (Node: SHASUMS256.txt; Bun: npm's dist.integrity of each @oven/bun-<platform>
+# package; Deno: the asset's .sha256sum).
 RUNTIMES: dict[str, RuntimePin] = {
     "node": RuntimePin(
         "node",
@@ -124,30 +193,35 @@ RUNTIMES: dict[str, RuntimePin] = {
             ),
         },
     ),
+    # Oven's per-platform npm packages; each tarball holds package/bin/bun.
     "bun": RuntimePin(
         "bun",
         "1.4.2",
-        "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
+        NPM_TARBALL,
         {
-            DARWIN_ARM64: Asset(
-                "bun-darwin-aarch64.zip",
-                "90987a3a16d7db556d886ac3d551e7b6d3edf0a1cf43acaed622e8676be1d12f",
-                "bun-darwin-aarch64/bun",
+            DARWIN_ARM64: npm_asset(
+                "@oven/bun-darwin-aarch64",
+                "1.4.2",
+                "sha512-MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag==",
+                "package/bin/bun",
             ),
-            LINUX_X64: Asset(
-                "bun-linux-x64.zip",
-                "36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913",
-                "bun-linux-x64/bun",
+            LINUX_X64: npm_asset(
+                "@oven/bun-linux-x64",
+                "1.4.2",
+                "sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==",
+                "package/bin/bun",
             ),
-            LINUX_ARM64: Asset(
-                "bun-linux-aarch64.zip",
-                "54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7",
-                "bun-linux-aarch64/bun",
+            LINUX_ARM64: npm_asset(
+                "@oven/bun-linux-aarch64",
+                "1.4.2",
+                "sha512-3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ==",
+                "package/bin/bun",
             ),
-            WINDOWS_X64: Asset(
-                "bun-windows-x64.zip",
-                "ce4c17497b2f29712a99d3d53f028de28cd42e3bacb8589599e7f000e49b6405",
-                "bun-windows-x64/bun.exe",
+            WINDOWS_X64: npm_asset(
+                "@oven/bun-windows-x64",
+                "1.4.2",
+                "sha512-+bN6OuVld/9diT/RLSXSW7JE6CvNE3gL9XsAEjULi1nUsXd6DNO6GuA9jNdNb3r8PdJFnYHr5aypNV1Oj3Rd9g==",
+                "package/bin/bun.exe",
             ),
         },
     ),
@@ -179,35 +253,22 @@ RUNTIMES: dict[str, RuntimePin] = {
         },
     ),
     # REQ-2098: the Python an image's Python source runs under, for the image's platform
-    # (python-build-standalone's install_only build; SHA256SUMS in the release). Only an image
-    # built for a remote host takes it: on the server a Python source runs on the interpreter
-    # Provisa runs on (running_interpreter).
+    # (python-build-standalone's install_only build, republished on PyPI as
+    # provisa-python-runtime: python_runtime_wheels). Only an image built for a remote host takes
+    # it: on the server a Python source runs on the interpreter Provisa runs on
+    # (running_interpreter).
     "python": RuntimePin(
         "python",
-        "3.12.14+20260924",
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/"
-        "{filename}",
+        python_runtime_wheels.VERSION,
+        PYPI_WHEEL,
         {
-            DARWIN_ARM64: Asset(
-                "cpython-3.12.14%2B20260924-aarch64-apple-darwin-install_only.tar.gz",
-                "9763f43db2481a6af36af82ec40302aab7a73632f880129d07a6e81aec846277",
-                "python/bin/python3.12",
-            ),
-            LINUX_X64: Asset(
-                "cpython-3.12.14%2B20260924-x86_64-unknown-linux-gnu-install_only.tar.gz",
-                "5eae8cf79dd47fc2496a4fccc892936be831ce7a84d984b2299dfb1cdb592682",
-                "python/bin/python3.12",
-            ),
-            LINUX_ARM64: Asset(
-                "cpython-3.12.14%2B20260924-aarch64-unknown-linux-gnu-install_only.tar.gz",
-                "c0574c9c9fec561eb192ad510e4e79aaad039929b3531b3bb873e2f630fb14a9",
-                "python/bin/python3.12",
-            ),
-            WINDOWS_X64: Asset(
-                "cpython-3.12.14%2B20260924-x86_64-pc-windows-msvc-install_only.tar.gz",
-                "c5303174bc29f5205decf6721ac549d4eb41c448f9b8c46cbc562d00348865bb",
-                "python/python.exe",
-            ),
+            key: Asset(
+                wheel.archive,
+                wheel.archive_sha256,
+                "python/python.exe" if key == WINDOWS_X64 else "python/bin/python3.12",
+                wheel=wheel,
+            )
+            for key, wheel in python_runtime_wheels.WHEELS.items()
         },
     ),
     # REQ-2200: the Go toolchain a Go source is read and compiled with (go.dev/dl; each sum the
@@ -495,6 +556,30 @@ def uv_executable() -> Path:  # REQ-1993
 
 #: Fetch an archive's bytes. Injected so tests never touch the network.
 Fetcher = Callable[[str], bytes]
+#: Fetch a pinned runtime wheel's bytes. Injected so tests never reach an index.
+WheelFetcher = Callable[[RuntimeWheel], bytes]
+
+
+def pip_download_wheel(wheel: RuntimeWheel) -> bytes:
+    """``pip download`` the pinned wheel, hash-checked (``--require-hashes``), from the index pip
+    is configured for and no other, for the wheel's platform whatever this machine's is."""
+    with tempfile.TemporaryDirectory(prefix="provisa-runtime-wheel-") as work:
+        requirements = Path(work) / "requirements.txt"
+        requirements.write_text(wheel.requirement + "\n", encoding="utf-8")
+        dest = Path(work) / "wheels"
+        command = [
+            sys.executable, "-m", "pip", "download", "--no-deps", "--only-binary=:all:",
+            "--platform", wheel.platform_tag, "--require-hashes",
+            "--dest", str(dest), "-r", str(requirements),
+        ]  # fmt: skip
+        try:
+            subprocess.run(command, check=True)  # nosec B603 - fixed argv, pinned requirement
+        except subprocess.CalledProcessError as failed:
+            raise RuntimeUnavailable(
+                f"pip could not fetch {wheel.describe()}: exit {failed.returncode}. Check the "
+                "package index pip is configured for."
+            ) from failed
+        return (dest / wheel.filename).read_bytes()
 
 
 def fetch_https(url: str) -> bytes:
@@ -551,10 +636,12 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         *,
         cache_root: str | Path | None = None,
         fetcher: Fetcher | None = None,
+        wheel_fetcher: WheelFetcher | None = None,
         host: tuple[str, str] | None = None,
     ) -> None:
         self._root = Path(cache_root) if cache_root is not None else default_cache_root()
         self._fetch = fetcher if fetcher is not None else fetch_https
+        self._fetch_wheel = wheel_fetcher if wheel_fetcher is not None else pip_download_wheel
         self._host = host
 
     def pin(self, name: str) -> RuntimePin:
@@ -568,6 +655,20 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         pin = self.pin(name)
         return self._root / "code" / pin.name / pin.version
 
+    def _download(self, pin: RuntimePin, asset: Asset) -> bytes:
+        """``asset``'s archive, fetched and checked against its pinned digest. A wheel-carried
+        archive is taken out of its wheel, whose own pinned sum is checked first."""
+        source = pin.url(asset)
+        if asset.wheel is None:
+            data = self._fetch(source)
+        else:
+            try:
+                data = asset.wheel.archive_of(self._fetch_wheel(asset.wheel))
+            except WheelRefused as exc:
+                raise RuntimeUnavailable(str(exc)) from exc
+        asset.check(source, data)
+        return data
+
     def executable(self, name: str) -> Path:
         pin = self.pin(name)
         return self.home(name) / pin.asset(self._host).executable
@@ -578,16 +679,10 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         never from files extracted here, which another platform's file names may not suit)."""
         pin = self.pin(name)
         asset = pin.asset(self._host)
-        cached = self._root / "code" / "archives" / asset.sha256
+        cached = self._root / "code" / "archives" / asset.digest
         if cached.is_file():
             return asset, cached.read_bytes()
-        url = pin.url(asset)
-        data = self._fetch(url)
-        found = hashlib.sha256(data).hexdigest()
-        if found != asset.sha256:
-            raise RuntimeUnavailable(
-                f"{asset.filename} from {url} has SHA-256 {found}, not the pinned {asset.sha256}"
-            )
+        data = self._download(pin, asset)
         cached.parent.mkdir(parents=True, exist_ok=True)
         # Staged under a name of its own: two threads of one process fetch at once.
         fd, staged = tempfile.mkstemp(dir=cached.parent, prefix=f".{cached.name}.")
@@ -603,13 +698,7 @@ class CodeRuntimeResolver:  # REQ-1984, REQ-1993
         executable = self.executable(name)
         if executable.exists():
             return executable
-        url = pin.url(asset)
-        data = self._fetch(url)
-        found = hashlib.sha256(data).hexdigest()
-        if found != asset.sha256:
-            raise RuntimeUnavailable(
-                f"{asset.filename} from {url} has SHA-256 {found}, not the pinned {asset.sha256}"
-            )
+        data = self._download(pin, asset)
         home = self.home(name)
         home.parent.mkdir(parents=True, exist_ok=True)
         # A staging directory of this resolution's own: two threads of one process (two code

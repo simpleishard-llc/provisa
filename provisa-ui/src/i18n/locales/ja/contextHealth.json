@@ -29,6 +29,9 @@
     "syncRunOk_one": "前回の同期: {{count}} 件を公開",
     "syncRunOk_other": "前回の同期: {{count}} 件を公開",
     "syncRunFailed_one": "前回の同期: {{count}} 件の失敗",
-    "syncRunFailed_other": "前回の同期: {{count}} 件の失敗"
+    "syncRunFailed_other": "前回の同期: {{count}} 件の失敗",
+    "vetoesTitle": "識別子の競合",
+    "vetoesCount": "分離されたままの行のペア",
+    "vetoesPair": "{{domain}} の {{entity}}: {{kind}} が異なる"
   }
 }

@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Ongeldige AskAmerica API-sleutel: {{error}}",
       "invalid_calendar": "ongeldige kalender: {{error}}",
       "invalid_cardinality": "Ongeldige kardinaliteit: '{{cardinality}}'",
+      "invalid_relation_kind": "Ongeldige relatiesoort: '{{kind}}'",
       "invalid_off_peak_window": "ongeldig dalurenvenster: {{error}}",
       "load_protection_gate_required": "{{who}}: belastingbescherming vereist minstens één verversingsvoorwaarde. Stel een daluurvenster, een cache_ttl-cadans of een pollend change_signal (probe/ttl_probe) in",
       "metric_deleted": "Metric '{{metric}}' verwijderd",
@@ -797,6 +798,7 @@
       "wrong_tier": "Deze sandbox wordt elders geserveerd; open hem via zijn eigen adres.",
       "unknown_demo": "Er is geen gepubliceerde demo met de naam {{demo}}.",
       "demo_not_ready": "Deze demo wordt nog voorbereid. Probeer het zo meteen opnieuw.",
+      "demo_queued": "Onze demo's zijn op dit moment erg populair. U bent nr. {{position}} in de wachtrij; uw demo start vanzelf.",
       "demo_stores_failed": "Deze demo kon niet worden gestart. Probeer het over een paar minuten opnieuw.",
       "demo_failed": "Deze demo kon niet worden voorbereid. Probeer het over een paar minuten opnieuw.",
       "failed_to_start": "De demoserver kon niet worden gestart. Probeer het later opnieuw.",
@@ -977,7 +979,9 @@
       "bad_column_type": "Kolomtypen die niet worden aangeboden voor een Wikidata-eigenschap: {{types}}",
       "filter_required": "Deze klasse heeft {{count}} instanties, meer dan {{limit}}: kies een filter",
       "filter_too_wide": "Het filter laat meer dan {{limit}} instanties over",
-      "unreachable": "Wikidata is niet bereikbaar: {{reason}}"
+      "unreachable": "Wikidata is niet bereikbaar: {{reason}}",
+      "rate_limited": "Wikidata beperkt het aantal verzoeken: probeer het over {{seconds}} seconden opnieuw",
+      "rate_limited_unstated": "Wikidata beperkt het aantal verzoeken en noemt geen wachttijd: probeer het later opnieuw"
     },
     "access_review": {
       "not_found": "Geen dergelijke toegangsreview",

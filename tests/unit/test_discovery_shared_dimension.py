@@ -159,6 +159,7 @@ async def _joined_to_dimension(db: Database) -> None:
         for source in (1, 2):
             await conn.execute_core(
                 insert(so.relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=f"edge-{source}",
                     source_table_id=source,
                     source_column="neighborhood",
@@ -202,6 +203,7 @@ async def test_a_side_joining_a_table_that_is_no_derived_table_is_not_joined_to_
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="to-permits",
                 source_table_id=3,
                 source_column="neighborhood",
@@ -233,6 +235,7 @@ async def test_a_pair_whose_sides_join_two_different_dimensions_is_refused_namin
         )
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="edge-3",
                 source_table_id=3,
                 source_column="neighborhood",
@@ -277,6 +280,7 @@ async def test_a_side_joining_a_registered_dimension_table_reuses_it():
         )
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="to-neighborhoods",
                 source_table_id=1,
                 source_column="neighborhood",

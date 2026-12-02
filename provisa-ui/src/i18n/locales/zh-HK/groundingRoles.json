@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "名稱",
+      "identifier": "識別碼",
+      "surrogate": "代理鍵",
+      "attribute": "屬性"
+    },
+    "none": "不是來源",
+    "columnOf": "錨定 {{term}} · {{type}} · 建議：{{suggested}}",
+    "typeUnknown": "類型不明",
+    "keySpace": {
+      "identifier": "識別碼類型",
+      "surrogate": "鍵空間",
+      "attribute": "屬性名稱"
+    },
+    "keySpaceHelp": {
+      "identifier": "同一類型的值（如 lei 或 email_address）在各來源間精確配對。",
+      "surrogate": "此鍵定位列所在的鍵空間；留空：其自身欄的鍵空間。",
+      "attribute": "中心表列保存此值所用的名稱。"
+    },
+    "survivorshipLabel": "選擇方式",
+    "noGroundings": "該術語未錨定到您可讀取的任何欄。"
+  }
+}

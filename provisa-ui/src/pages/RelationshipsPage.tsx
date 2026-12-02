@@ -268,6 +268,8 @@ export function RelationshipsPage() {
             graphqlAlias: form.graphqlAlias || null,
             disableCypher: form.disableCypher,
             sameEntity: form.sameEntity,
+            // REQ-2371: a picked kind confirms it; none picked takes the suggested kind.
+            relationKind: form.relationKind || null,
             // REQ-1586: the junction declaration saves with the edge.
             viaTable: form.viaTable,
             viaSourceColumn: form.viaSourceColumn,
@@ -331,6 +333,8 @@ export function RelationshipsPage() {
             graphqlAlias: editingRel.graphqlAlias || null,
             disableCypher: editingRel.disableCypher,
             sameEntity: editingRel.sameEntity,
+            // REQ-2371: a picked kind confirms it; none picked keeps the stored kind.
+            relationKind: editingRel.relationKind || null,
             // REQ-1586: the junction declaration saves with the edge.
             viaTable: editingRel.viaTable,
             viaSourceColumn: editingRel.viaSourceColumn,
@@ -457,6 +461,8 @@ export function RelationshipsPage() {
         graphqlAlias: rel.graphqlAlias ?? "",
         disableCypher: rel.disableCypher ?? false,
         sameEntity: rel.sameEntity,
+        // REQ-2371: a suggested kind is not the steward's pick; the form shows it until one is.
+        relationKind: rel.relationKindConfirmed ? rel.relationKind : "",
         viaTable: rel.viaTableId != null ? tableRefById[rel.viaTableId] : "",
         viaSourceColumn: rel.viaSourceColumn ?? "",
         viaTargetColumn: rel.viaTargetColumn ?? "",

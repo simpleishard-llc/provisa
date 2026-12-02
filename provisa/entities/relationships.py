@@ -11,12 +11,19 @@
 """REQ-2281: the relationships an entity generates, from each source table to the entity's hub
 through its domain's link table as a junction.
 
-The tag is the approval: tagging a column ``entity:<name>`` declares its table a source and
-generates its relationship; taking the tag off retires it (the next build generates none). Each is
-an ordinary governed relationship marked generated. The junction's discriminator is the link's
-``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from its own column,
-and the link's other columns -- the score among them -- are the edge's properties. None is
-generated where a registered relationship already joins the same tables on the same columns.
+The grounding is the approval (amended 2026-12-01): grounding the entity's term to a column, with
+its role confirmed, declares its table a source and generates its relationship; removing the
+grounding retires it (the next build generates none). Each is an ordinary governed relationship
+marked generated.
+
+One per table and entity: a source row resolves to one hub row whichever of its grounded columns
+resolved it, so its table relates to the entity once, however many of its columns are grounded.
+The relationship joins through the table's most decisive grounded column -- an identifier before
+a name before a surrogate, then by column name -- and its junction discriminator is that column's
+link ``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from that
+column. The link's other columns -- the score and how it matched among them -- are the edge's
+properties. None is generated for a table a registered relationship already joins to the hub on
+one of its grounded columns.
 """
 
 # Requirements: REQ-2281
@@ -31,7 +38,7 @@ from provisa.compiler.naming import entity_relationship_type
 
 
 class Tagged(Protocol):
-    """A column tagged with an entity, as a generated relationship names it."""
+    """A column grounded to an entity's term, as a generated relationship names it."""
 
     @property
     def table_id(self) -> int: ...
@@ -41,6 +48,8 @@ class Tagged(Protocol):
     def table_name(self) -> str: ...
     @property
     def column_name(self) -> str: ...
+    @property
+    def role(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -52,18 +61,19 @@ class GeneratedRelationship:
     source_column: str
     target_table_id: int
     target_column: str
-    via_table_id: int
-    via_source_column: str
-    via_target_column: str
-    via_type_column: str
-    via_type_value: str
-    alias: str
+    alias: str | None
+    # A direct relationship (a values table to its hub) has no junction: every via_ field None.
+    via_table_id: int | None = None
+    via_source_column: str | None = None
+    via_target_column: str | None = None
+    via_type_column: str | None = None
+    via_type_value: str | None = None
     cardinality: str = "many-to-one"
-    via_label_source: str = "fixed"
+    via_label_source: str | None = "fixed"
     generated: bool = True
 
     def as_row(
-        self, *, target_table_name: str, via_table_name: str, naming_rules: list[dict]
+        self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
     ) -> dict[str, Any]:
         """The relationship in the shape the schema build reads a registered one in
         (``db_queries.fetch_relationships``), with its effective names derived as a stored
@@ -119,14 +129,19 @@ class GeneratedRelationship:
             "graphql_field": field,
             "target_table_name": target_table_name,
             "via_table_name": via_table_name,
-            # The alias is pinned: the stored type is served, none derived (fetch_relationships).
-            "computed_cypher_alias": None,
+            # The stored type where no alias is pinned, as fetch_relationships serves it.
+            "computed_cypher_alias": None if self.alias else cypher_type,
             "generated": self.generated,
         }
 
 
-def relationship_id(entity_name: str, table_name: str, column_name: str) -> str:
-    return f"entity:{entity_name}:{table_name}.{column_name}"
+def relationship_id(entity_name: str, table_name: str) -> str:
+    return f"entity:{entity_name}:{table_name}"
+
+
+#: The order a table's grounded columns are chosen in to join it to the hub: the most decisive
+#: role first. A surrogate only locates a row, so it joins only a table with nothing else grounded.
+JOIN_ROLE_ORDER: tuple[str, ...] = ("identifier", "name", "surrogate")
 
 
 def _joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:
@@ -147,16 +162,26 @@ def generated_relationships(
     link_table_id: Callable[[str], int],
     registered: Iterable[dict],
 ) -> list[GeneratedRelationship]:
-    """The relationships ``entity_name``'s tagged columns generate, one per column, except where a
-    ``registered`` relationship already joins that table and the hub on the same columns."""
+    """The relationships ``entity_name``'s grounded columns generate: one per table, through its
+    most decisive grounded column (:data:`JOIN_ROLE_ORDER`), except for a table a ``registered``
+    relationship already joins to the hub on one of its grounded columns."""
     held = list(registered)
-    out: list[GeneratedRelationship] = []
+    by_table: dict[int, list[Tagged]] = {}
     for s in tagged:
-        if any(_joins(r, s.table_id, s.column_name, hub_table_id, "hub_key") for r in held):
+        by_table.setdefault(s.table_id, []).append(s)
+    out: list[GeneratedRelationship] = []
+    for table_id in sorted(by_table):
+        columns = by_table[table_id]
+        if any(
+            _joins(r, table_id, c.column_name, hub_table_id, "hub_key")
+            for r in held
+            for c in columns
+        ):
             continue
+        s = min(columns, key=lambda c: (JOIN_ROLE_ORDER.index(c.role), c.column_name))
         out.append(
             GeneratedRelationship(
-                id=relationship_id(entity_name, s.table_name, s.column_name),
+                id=relationship_id(entity_name, s.table_name),
                 source_table_id=s.table_id,
                 source_column=s.column_name,
                 target_table_id=hub_table_id,

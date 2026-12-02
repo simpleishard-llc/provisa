@@ -77,7 +77,7 @@ def _held(path: Path) -> list[dict]:
             "target_column": tgt_col,
             "cardinality": cardinality,
         }
-        for rel_id, src, tgt, src_col, tgt_col, cardinality, _alias in _DEMO_GRAPHQL_RELATIONSHIPS
+        for rel_id, src, tgt, src_col, tgt_col, cardinality, _alias, _kind in _DEMO_GRAPHQL_RELATIONSHIPS
     ]
     by_id = {r["id"]: r for r in [*declared, *seeded]}
     kept = {_key(r) for r in by_id.values()}

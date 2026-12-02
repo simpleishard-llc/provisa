@@ -370,7 +370,7 @@ glossary_terms:
   definition: When nginx served a request, as its access log records it.
   domains:
   - shop
-- name: application name
+- name: application
   approve: true
   definition: The application name the shop's database connection reported. The shop names each request's
     connection by the request's id, so it ties a database log record to its request.
@@ -409,7 +409,8 @@ glossary_terms:
   - shop
 - name: customer
   approve: true
-  definition: A person with an account at the shop, who browses, searches and places orders.
+  definition: 'A person with an account at the shop, who browses, searches and places orders. Its name
+    is as the shop shows it: a first name and a last initial, such as Ada B., unique to the customer.'
   domains:
   - shop
   edges:
@@ -418,12 +419,6 @@ glossary_terms:
 - name: customer email
   approve: true
   definition: The email address a customer signed up with.
-  domains:
-  - shop
-- name: customer name
-  approve: true
-  definition: 'A customer''s name as the shop shows it: a first name and a last initial, such as Ada B.,
-    unique to the customer.'
   domains:
   - shop
 - name: db log message
@@ -477,9 +472,9 @@ glossary_terms:
   definition: Any field of a log record that none of its table's columns holds.
   domains:
   - shop
-- name: file name
+- name: file
   approve: true
-  definition: The path of the log file a record was read from.
+  definition: The log file a record was read from, named by its path.
   domains:
   - shop
 - name: hint
@@ -596,7 +591,8 @@ glossary_terms:
   - shop
 - name: product
   approve: true
-  definition: An item the shop sells.
+  definition: 'An item the shop sells. Its name is the one it is sold under: a style and a thing, such
+    as Trail Pack, unique to the product.'
   domains:
   - shop
 - name: product category
@@ -607,12 +603,6 @@ glossary_terms:
 - name: product description
   approve: true
   definition: The shop's description of a product.
-  domains:
-  - shop
-- name: product name
-  approve: true
-  definition: 'The name a product is sold under: a style and a thing, such as Trail Pack, unique to the
-    product.'
   domains:
   - shop
 - name: product price
@@ -715,7 +705,7 @@ glossary_terms:
   definition: How many units of a product the shop has on hand.
   domains:
   - shop
-- name: table name
+- name: table
   approve: true
   definition: The table a SQL statement read from or wrote to.
   domains:
@@ -848,16 +838,16 @@ glossary_terms:
   - to: product
     rel_type: RELATED_TO
 relationships:
-- {id: access-to-customer, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: access-to-product, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
-- {id: access-to-order, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: order-to-customer, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-to-order, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: item-to-product, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
-- {id: db-log-to-request, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
-- {id: sql-to-request, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: page-to-sql, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
-- {id: error-to-request, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: error-to-customer, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: erroring-customer, alias: IS_CUSTOMER, cardinality: many-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: unbought-product, alias: IS_PRODUCT, cardinality: many-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-customer, relation_kind: association, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: access-to-product, relation_kind: association, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-order, relation_kind: association, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: item-to-order, relation_kind: association, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: item-to-product, relation_kind: association, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
+- {id: db-log-to-request, relation_kind: association, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
+- {id: sql-to-request, relation_kind: association, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: page-to-sql, relation_kind: association, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
+- {id: error-to-request, relation_kind: association, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: error-to-customer, relation_kind: association, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: erroring-customer, relation_kind: association, alias: IS_CUSTOMER, cardinality: many-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: unbought-product, relation_kind: association, alias: IS_PRODUCT, cardinality: many-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}

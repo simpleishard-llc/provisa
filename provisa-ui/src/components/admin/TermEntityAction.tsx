@@ -1,0 +1,178 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 8a3c5e71-2f4b-4d9a-b6c1-7e0d3f5a2b84
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-01): a term's entity, from its panel on the Ontology page. A term that
+// is an entity shows Open entity, its panel on the Entities page. Otherwise a holder of the table
+// registration right in the Entities domain sees Make an entity: a dialog listing the term's
+// groundings (and those of every term that is a kind of it), each at its confirmed role or the one
+// suggested from its column, to confirm as the entity's sources. The server refuses a term with no
+// name or identifier grounding, and the dialog shows its reason.
+
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { ActionIcon, Text } from "@mantine/core";
+import { Fingerprint, SquareArrowOutUpRight } from "lucide-react";
+import type { GlossaryTermDetail } from "../../api/glossary";
+import {
+  createEntity,
+  fetchTermGroundings,
+  type GroundingRoleChoice,
+  type TermGroundings,
+} from "../../api/entities";
+import { useAuth } from "../../context/AuthContext";
+import { entityLink } from "../../lib/entityHref";
+import { Tip } from "../Tip";
+import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { ModalLayout } from "../modal/ModalLayout";
+import { GroundingRolesFields } from "../entities/GroundingRolesFields";
+import { cleanChoice, groundingKey, initialChoice } from "../entities/groundingChoice";
+
+export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { capabilities } = useAuth();
+  const [making, setMaking] = useState(false);
+
+  if (term.entity) {
+    const href = entityLink(capabilities, "entity", term.entity);
+    if (href === undefined) return null;
+    const label = t("termEntity.open", { name: term.entity });
+    return (
+      <Tip text={label} named>
+        <ActionIcon
+          variant="subtle"
+          aria-label={label}
+          onClick={() => navigate(href)}
+          data-testid="term-open-entity"
+        >
+          <SquareArrowOutUpRight size={14} />
+        </ActionIcon>
+      </Tip>
+    );
+  }
+  if (!term.can_make_entity) return null;
+  return (
+    <>
+      <Tip text={t("termEntity.makeTip", { name: term.name })} named>
+        <ActionIcon
+          variant="subtle"
+          aria-label={t("termEntity.make")}
+          onClick={() => setMaking(true)}
+          data-testid="term-make-entity"
+        >
+          <Fingerprint size={14} />
+        </ActionIcon>
+      </Tip>
+      <ModalLayout
+        opened={making}
+        onClose={() => setMaking(false)}
+        title={t("termEntity.makeTitle", { name: term.name })}
+        size="xl"
+      >
+        {making && (
+          <MakeEntityForm
+            termId={term.id}
+            onCancel={() => setMaking(false)}
+            onMade={(name) => {
+              setMaking(false);
+              navigate(`/context/entities?entity=${encodeURIComponent(name)}`);
+            }}
+          />
+        )}
+      </ModalLayout>
+    </>
+  );
+}
+
+function MakeEntityForm({
+  termId,
+  onCancel,
+  onMade,
+}: {
+  termId: number;
+  onCancel: () => void;
+  onMade: (name: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [listing, setListing] = useState<TermGroundings | null>(null);
+  const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>({});
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchTermGroundings(termId)
+      .then((l) => {
+        setListing(l);
+        setChoices(
+          Object.fromEntries(l.groundings.map((g) => [groundingKey(g), initialChoice(g, true)])),
+        );
+      })
+      .catch((e) => setProblem(e instanceof Error ? e.message : String(e)));
+  }, [termId]);
+
+  const save = async () => {
+    // Save is offered only once the groundings are read.
+    if (listing === null) return;
+    setSaving(true);
+    setProblem(null);
+    try {
+      const sources = listing.groundings.flatMap((g) => {
+        const choice = choices[groundingKey(g)];
+        return choice
+          ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
+          : [];
+      });
+      const { name } = await createEntity({ term_id: termId, sources });
+      onMade(name);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <FormLayout data-testid="term-entity-form">
+      <FormField size="full">
+        <Text fz="sm" c="dimmed">
+          {t("termEntity.intro")}
+        </Text>
+      </FormField>
+      {listing === null && problem === null && (
+        <FormField size="full">
+          <Text fz="sm">{t("termEntity.loading")}</Text>
+        </FormField>
+      )}
+      {listing !== null && (
+        <GroundingRolesFields
+          groundings={listing.groundings}
+          choices={choices}
+          onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
+          testPrefix="term-entity"
+        />
+      )}
+      {listing !== null && listing.hidden_groundings > 0 && (
+        <FormField size="full">
+          <Text fz="xs" c="dimmed" data-testid="term-entity-hidden">
+            {t("termEntity.hidden", { count: listing.hidden_groundings })}
+          </Text>
+        </FormField>
+      )}
+      <FormFooter
+        onSave={save}
+        saving={saving}
+        onCancel={onCancel}
+        problem={problem ?? undefined}
+        saveProps={{ "data-testid": "term-entity-submit", disabled: listing === null }}
+      />
+    </FormLayout>
+  );
+}
