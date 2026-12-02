@@ -424,7 +424,7 @@ async def init_schema(
             )
         # REQ-2371: relationships laid out before their kind existed are given the suggested kind,
         # and the column then holds the NOT NULL schema.sql declares for a new plane.
-        with step_clock.step(f"{stepped}: relationship kinds"):
+        with step_clock.step(f"{stepped}: its relationship kinds"):
             async with pool.acquire() as conn:
                 from provisa.core import model_change
                 from provisa.core.repositories import relationship_kind
