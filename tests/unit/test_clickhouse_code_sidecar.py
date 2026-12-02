@@ -61,6 +61,7 @@ def _state(mode: str):
             engine=SimpleNamespace(scan_connectors={"python": connector})
         ),
         replica_routes=ReplicaRoutes(floored={}),
+        source_cache={"scores-src": {"cache_enabled": True, "cache_ttl": None}},
         tables=[],
     )
 

@@ -115,6 +115,20 @@ def cache_location(  # REQ-318, REQ-309, REQ-327
     return CacheLocation(catalog, cache_schema, backend)
 
 
+def source_read_catalog(state: Any, source_id: str) -> str | None:  # REQ-1730, REQ-2267
+    """The catalog the bound engine reads ``source_id`` through, as ``cache_location`` takes it
+    (``source_catalog``): ``state.source_catalogs``' -- unless the engine attaches the source's
+    type through a code host (REQ-2267: an OpenAPI source's pgwire sidecar), a read-only catalog,
+    when it is the engine's materialization store, where the source's rows land."""
+    from provisa.core.request_context import require_current_org
+
+    source_type = (getattr(state, "source_types", None) or {}).get(source_id)
+    engine = getattr(state.federation_engine, "engine", None)
+    if source_type in getattr(engine, "code_host_types", frozenset()):
+        return state.federation_engine.materialize_store_target(require_current_org())[0]
+    return (getattr(state, "source_catalogs", None) or {}).get(source_id)
+
+
 def org_cache_schema(state: Any, suffix: str = "_api_cache") -> str:  # REQ-1623, REQ-595
     """The schema the ACTING org's cache tables are written to, in the environment it is acting
     in: ``org_<id>[_env_<env>]<suffix>``. It is the acting org's and not the deployment's own

@@ -57,11 +57,16 @@ def test_pgwire_connector_source_is_virtual_on_duckdb():  # REQ-1690
     assert federate(splunk, build_sqlalchemy_engine("mysql://h/db")) is Strategy.MATERIALIZED
 
 
-def test_api_source_with_no_connector_is_materialized():
-    # OpenAPI has no live/scan representation on Trino → loaded into the store.
-    assert federate(_src("api", SourceType.openapi, base_url="http://x"), build_trino_engine()) is (
-        Strategy.MATERIALIZED
-    )
+def test_a_fetch_only_source_is_materialized():
+    # sqlite has no live/scan representation on Trino (FETCH) → loaded into the store.
+    assert federate(_src("lite", SourceType.sqlite), build_trino_engine()) is Strategy.MATERIALIZED
+
+
+def test_an_openapi_source_is_attached_live_on_trino():
+    # REQ-2267: a built-in code source asks for the code host attach of its sidecar.
+    api = _src("api", SourceType.openapi, base_url="http://x")
+    assert federate(api, build_trino_engine()) is Strategy.VIRTUAL
+    assert federate(api, build_trino_engine(), replicated=True) is Strategy.MATERIALIZED
 
 
 def test_nosql_source_is_virtual_on_trino():
