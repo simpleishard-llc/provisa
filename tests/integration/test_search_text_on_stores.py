@@ -1,0 +1,388 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: e22ab6b0-c5c2-4357-93ce-3ff2c31b9fab
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-427, REQ-2282 on real stores: the companion embedding table of a ``natural_language``
+column is built in the materialization store, and ``search_text`` reads it.
+
+The three stores an org's materialization store can be: the embedded DuckDB file store written
+through its broker (``BrokerStore``), a PostgreSQL store written as the engine's SQL
+(``EngineStore``), and PostgreSQL reached through a Trino catalog (``EngineStore`` with the
+store's catalog, the catalog registered as the product registers a store's, ``store_catalog_spec``).
+The tagged columns, their keys, the model and the caller's governance are stood in for as
+tests/unit/test_mcp_search_text.py does; everything from the refresh to the answer is the product's:
+``refresh_all`` (declare, reconcile, read the texts, embed by hash, write ``REAL[]`` vectors),
+``EngineTextSource``, and ``search_text_command`` (``search_as``). The embedding is a fixed vector
+per text: no model is called. A role's governed read runs on the same engine, against the view of
+the table that role reads.
+"""
+
+# Requirements: REQ-427, REQ-428, REQ-2282
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import psycopg
+import pytest
+
+from provisa.transpiler.transpile import transpile
+
+pytestmark = [pytest.mark.integration]
+
+_RUN = uuid.uuid4().hex[:8]
+DOMAIN = f"stx{_RUN}"
+SOURCE_SCHEMA = f"{DOMAIN}_src"
+ROLE_SCHEMA = f"{DOMAIN}_ro"
+CATALOG = f"stx_store_{_RUN}"
+MODEL = "stub-3d"
+
+# id, body, confidential, memo
+NOTES = [
+    (1, "the shipment arrived late and the customer was upset", False, "internal: expedite delay"),
+    (2, "ordered two widget pro units for the warehouse", False, "internal: reorder widgets"),
+    (3, "confidential: late payment from the board member", True, "internal: hold board payment"),
+]
+# Each text's vector: what it is about, on axes (delay, product, finance).
+MEANING: dict[str, list[float]] = {
+    NOTES[0][1]: [1.0, 0.0, 0.1],
+    NOTES[1][1]: [0.0, 1.0, 0.0],
+    NOTES[2][1]: [0.9, 0.0, 0.9],
+    NOTES[0][3]: [0.9, 0.1, 0.0],
+    NOTES[1][3]: [0.0, 1.0, 0.0],
+    NOTES[2][3]: [0.5, 0.0, 0.8],
+}
+QUESTION = "late deliveries"
+QUESTION_VECTOR = [1.0, 0.0, 0.2]
+TABLE_ID = 7
+
+
+def _pg_dsn(host: str | None = None) -> str:
+    return (
+        f"postgresql://{os.environ.get('PG_USER', 'provisa')}:"
+        f"{os.environ.get('PG_PASSWORD', 'provisa')}@{host or os.environ.get('PG_HOST', 'localhost')}:"
+        f"{os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
+    )
+
+
+class Engine:
+    """One store: how a statement is addressed to it, written for it and run on it."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.dialect = {"duckdb": "duckdb", "postgres": "postgres", "trino": "trino"}[kind]
+        self.broker: Any = None
+        self.trino: Any = None
+        self.catalog: str | None = CATALOG if kind == "trino" else None
+
+    def engine_ref(self, schema: str, table: str) -> str:
+        """``schema.table`` as a statement run on the engine names it."""
+        if self.kind == "duckdb":
+            return f'mat_store."{schema}"."{table}"'
+        if self.kind == "trino":
+            return f'"{CATALOG}"."{schema}"."{table}"'
+        return f'"{schema}"."{table}"'
+
+    def setup(self, pg_sql: str) -> None:
+        """A statement that builds the test's own tables, written as PostgreSQL."""
+        if self.kind == "duckdb":
+            self.broker.execute(transpile(pg_sql, "duckdb", generated=False))
+            return
+        with psycopg.connect(_pg_dsn(), autocommit=True) as conn:
+            conn.execute(pg_sql)  # type: ignore[arg-type]
+
+    def run(self, sql: str) -> list[tuple]:
+        """An engine-dialect statement, run on the engine."""
+        if self.kind == "duckdb":
+            return [tuple(r) for r in self.broker.execute(sql)]
+        if self.kind == "postgres":
+            with psycopg.connect(_pg_dsn(), autocommit=True) as conn:
+                cur = conn.execute(sql)  # type: ignore[arg-type]
+                return [tuple(r) for r in cur.fetchall()] if cur.description else []
+        cur = self.trino.cursor()
+        cur.execute(sql)
+        return [tuple(r) for r in cur.fetchall()]
+
+
+class Runtime:
+    """The federation runtime the entity store and the text readers address: the engine's
+    addressing, its dialect, its statements and, for DuckDB, its store broker."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.e = engine
+        backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
+        self.engine = SimpleNamespace(backend=backend)
+
+    def mv_store_broker(self) -> Any:
+        return self.e.broker
+
+    def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
+        return SimpleNamespace(schema=schema_name, table=table_name)
+
+    def engine_physical(self, pg_sql: str) -> str:
+        return transpile(pg_sql, self.e.dialect, generated=False)
+
+    async def read_ref(self, identity: Any) -> str:
+        return self.e.engine_ref(identity.schema_name, identity.table_name)
+
+    async def execute_engine(self, sql: str, *, authorization: Any = None) -> Any:
+        return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, sql))
+
+
+class _Pool:
+    def acquire(self):
+        class Ctx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return Ctx()
+
+
+def _target(column: str):
+    from provisa.entities.text.scope import ScanTarget
+
+    return ScanTarget(
+        table_id=TABLE_ID,
+        source_id="notes_src",
+        schema_name=SOURCE_SCHEMA,
+        table_name="notes",
+        domain_id=DOMAIN,
+        column_name=column,
+    )
+
+
+TARGETS = [_target("body"), _target("memo")]
+
+
+def _seed(engine: Engine) -> None:
+    for schema in (SOURCE_SCHEMA, ROLE_SCHEMA):
+        if engine.kind == "duckdb":
+            engine.setup(f'CREATE SCHEMA IF NOT EXISTS mat_store."{schema}"')
+        else:
+            engine.setup(f'CREATE SCHEMA "{schema}"')
+    src = (
+        f'mat_store."{SOURCE_SCHEMA}"."notes"'
+        if engine.kind == "duckdb"
+        else f'"{SOURCE_SCHEMA}"."notes"'
+    )
+    view = (
+        f'mat_store."{ROLE_SCHEMA}"."notes"'
+        if engine.kind == "duckdb"
+        else f'"{ROLE_SCHEMA}"."notes"'
+    )
+    engine.setup(
+        f'CREATE TABLE {src} ("id" INTEGER PRIMARY KEY, "body" TEXT, "confidential" BOOLEAN, "memo" TEXT)'
+    )
+    values = ", ".join(f"({i}, '{b}', {'TRUE' if c else 'FALSE'}, '{m}')" for i, b, c, m in NOTES)
+    engine.setup(f"INSERT INTO {src} VALUES {values}")
+    # What a role whose row rule hides the confidential notes reads.
+    engine.setup(
+        f'CREATE VIEW {view} AS SELECT "id", "body", "confidential", "memo" FROM {src} '
+        'WHERE NOT "confidential"'
+    )
+
+
+def _teardown(engine: Engine) -> None:
+    if engine.kind == "duckdb":
+        return
+    with psycopg.connect(_pg_dsn(), autocommit=True) as conn:
+        for schema in (DOMAIN, SOURCE_SCHEMA, ROLE_SCHEMA):
+            conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')  # type: ignore[arg-type]
+        found = conn.execute("SELECT to_regclass('embeddings.companions')").fetchone()
+        if found is not None and found[0] is not None:
+            conn.execute(  # type: ignore[arg-type]
+                f"DELETE FROM embeddings.companions WHERE domain_id = '{DOMAIN}'"
+            )
+
+
+@pytest.fixture(
+    scope="module",
+    params=["duckdb", "postgres", pytest.param("trino", marks=pytest.mark.requires_trino)],
+)
+def built(request, tmp_path_factory):
+    """The store of one kind, the tables the test tags, and one ``refresh_all`` over them."""
+    from provisa.api.mcp import column_state as column_state_mod
+    from provisa.api.mcp import tools
+    from provisa.entities.text import scope
+    from provisa.federation.materialize_broker import get_broker
+    from provisa.pgwire import _pipeline
+    from provisa.vector import providers, text_runtime
+
+    engine = Engine(request.param)
+    if engine.kind == "duckdb":
+        engine.broker = get_broker(str(tmp_path_factory.mktemp("store") / "store.duckdb"))
+    else:
+        request.getfixturevalue("docker_postgres")
+    if engine.kind == "trino":
+        import trino.dbapi
+
+        from provisa.core.trino_system_catalogs import register_catalog, store_catalog_spec
+
+        engine.trino = trino.dbapi.connect(
+            host=os.environ.get("TRINO_HOST", "localhost"),
+            port=int(os.environ["TRINO_PORT"]),
+            user="itest",
+        )
+        # The test stack's own coordinator reaches the stack's PostgreSQL by its service name.
+        register_catalog(engine.trino, store_catalog_spec(CATALOG, _pg_dsn("postgres")))
+    runtime = Runtime(engine)
+    state = SimpleNamespace(
+        model_db=_Pool(),
+        federation_engine=runtime,
+        contexts={role: _context() for role in ("analyst", "restricted")},
+    )
+    mp = pytest.MonkeyPatch()
+
+    async def load_targets(_conn):
+        return TARGETS
+
+    async def declared_keys(_conn, _ids):
+        return {TABLE_ID: ["id"]}
+
+    async def model(_state, *, purpose):
+        return SimpleNamespace(id=MODEL, provider="stub", dimensions=3)
+
+    class Provider:
+        async def embed(self, texts, _model):
+            return [QUESTION_VECTOR if t == QUESTION else MEANING[t] for t in texts]
+
+    async def execute_sql_batch(sql, role, _state, buffered):
+        """A role's governed read, on the engine: the role reads its own view of the table."""
+        assert buffered
+        schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
+        read = sql.replace(f'"{DOMAIN}"."notes"', engine.engine_ref(schema, "notes"))
+        result = await runtime.execute_engine(runtime.engine_physical(read))
+        return SimpleNamespace(rows=result.rows)
+
+    def state_of(gov, _table_id, column):
+        return "masked" if (gov, column) == ("restricted", "memo") else "plain"
+
+    mp.setattr(scope, "load_targets", load_targets)
+    mp.setattr(text_runtime, "declared_keys", declared_keys)
+    mp.setattr(column_state_mod, "column_state", state_of)
+    mp.setattr(tools, "_role_governance", lambda _state, role: role)
+    mp.setattr(tools, "resolve_embedding_model", model)
+    mp.setattr(providers, "get_provider", lambda name: Provider())
+    mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
+    try:
+        _seed(engine)
+        counts = asyncio.run(text_runtime.refresh_all(state))
+        yield SimpleNamespace(engine=engine, runtime=runtime, state=state, counts=counts)
+    finally:
+        mp.undo()
+        _teardown(engine)
+        if engine.kind == "trino":
+            cur = engine.trino.cursor()
+            cur.execute(f"DROP CATALOG IF EXISTS {CATALOG}")
+            cur.fetchall()
+            engine.trino.close()
+
+
+def _context() -> Any:
+    meta = SimpleNamespace(
+        table_id=TABLE_ID, domain_id=DOMAIN, display_name="notes", field_name="notes"
+    )
+    return SimpleNamespace(
+        tables={1: meta},
+        physical_to_sql={
+            (TABLE_ID, "id"): "id",
+            (TABLE_ID, "body"): "body",
+            (TABLE_ID, "memo"): "memo",
+        },
+    )
+
+
+def _companion(column: str):
+    from provisa.vector.text_runtime import companion_of
+
+    return companion_of(_target(column))
+
+
+async def test_each_tagged_column_builds_its_companion_table(built):
+    from provisa.vector.text_embedding import companion_name, declared
+    from provisa.vector.text_runtime import companion_store
+
+    assert built.counts["columns"] == 2 and built.counts["dropped"] == 0
+    assert built.counts["embedded"] == 2 * len(NOTES) and built.counts["keyless"] == 0
+    store = companion_store(built.state)
+    assert [c.name for c in await declared(store)] == [
+        companion_name("notes", "body"),
+        companion_name("notes", "memo"),
+    ]
+    for column in ("body", "memo"):
+        rows = built.engine.run(
+            built.runtime.engine_physical(
+                "SELECT row_key, text_hash, model FROM "
+                f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} ORDER BY row_key"
+            )
+        )
+        assert [r[0] for r in rows] == ["1", "2", "3"]
+        assert {r[2] for r in rows} == {MODEL}
+
+
+async def test_real_array_embeddings_round_trip(built):
+    from provisa.vector.text_embedding import vectors
+    from provisa.vector.text_runtime import companion_store
+
+    store = companion_store(built.state)
+    for column, position in (("body", 1), ("memo", 3)):
+        held = await vectors(store, _companion(column), MODEL)
+        assert sorted(held) == ["1", "2", "3"]
+        for key, row in zip(sorted(held), NOTES):
+            assert held[key] == pytest.approx(MEANING[row[position]], abs=1e-6)
+
+
+async def test_the_text_source_reads_the_table_with_its_keys(built):
+    from provisa.api._entity_text import EngineTextSource
+    from provisa.vector.text_runtime import read_texts
+
+    keyed = await read_texts(built.state, _target("body"), ["id"])
+    assert {k.row_key: k.text for k in keyed} == {str(i): b for i, b, _, _ in NOTES}
+    assert all(k.text_hash for k in keyed)
+    rows = await EngineTextSource(built.state).read(_target("memo"))
+    assert sorted(r.text for r in rows) == sorted(m for _, _, _, m in NOTES)
+
+
+async def test_search_text_returns_ranked_rows(built):
+    from provisa.vector.text_runtime import ROW_COLUMNS, search_text_command
+
+    rows = await search_text_command(
+        {"question": QUESTION, "k": 10, "domains": "", "tables": "notes"}, built.state, "analyst"
+    )
+    assert all(set(r) == set(ROW_COLUMNS) for r in rows)
+    body = [r for r in rows if r["column"] == "body"]
+    assert [r["row_key"] for r in body] == ["1", "3", "2"]
+    assert [r["score"] for r in body] == sorted((r["score"] for r in body), reverse=True)
+    assert body[0]["ranked_by"] == "meaning+keyword"
+    assert body[0]["snippet"] == NOTES[0][1] and json.loads(body[0]["mentions"]) == []
+    assert {r["domain"] for r in rows} == {DOMAIN} and {r["table"] for r in rows} == {"notes"}
+    assert [r["not_searched"] for r in rows] == [None] * len(rows)
+    assert {r["column"] for r in rows} == {"body", "memo"}
+
+
+async def test_a_restricted_role_reads_neither_the_hidden_rows_nor_the_masked_column(built):
+    from provisa.vector.text_runtime import MASKED, search_text_command
+
+    rows = await search_text_command(
+        {"question": QUESTION, "k": 10, "domains": "", "tables": ""}, built.state, "restricted"
+    )
+    hits = [r for r in rows if r["not_searched"] is None]
+    assert [r["row_key"] for r in hits] == ["1", "2"]
+    assert {r["column"] for r in hits} == {"body"}
+    assert "board member" not in json.dumps(rows) and "internal" not in json.dumps(rows)
+    skipped = [r for r in rows if r["not_searched"] is not None]
+    assert [(r["column"], r["not_searched"]) for r in skipped] == [("memo", MASKED)]
