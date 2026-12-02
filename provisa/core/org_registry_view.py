@@ -143,8 +143,19 @@ async def refresh_org_registry_view(
     model_db: "Database",
     admin_db: "Database",
     with_view: Callable[["Connection"], Awaitable[None]] | None = None,
+    dropping: str | None = None,
 ) -> str:
     """(Re)create the registry view in the root org's schema and return the SQL that made it.
+
+    The view is replaced in one transaction, so no other session ever finds it missing: every
+    process of a deployment rebuilds it at its boot, and each reads it back (its columns, its keys:
+    startup_seed._resolve_pk_from_sources) on a connection of its own. Replaced by a DROP and a
+    CREATE that each committed on their own, a peer's read between the two found no relation, and
+    that process's boot failed.
+
+    ``dropping``: an org whose schema goes in that same transaction, before the view is made
+    without it. Dropped on its own (DROP SCHEMA ... CASCADE), the schema takes the view with it,
+    and the view stays missing until a rebuild after; a read in between fails the same way.
 
     ``with_view`` runs on the view's connection once the view is made, under the same hold of the
     lock: the view reads every org's schema, so an org's schema dropped the moment the lock is let
@@ -155,6 +166,10 @@ async def refresh_org_registry_view(
     separate databases (the tenant connection cannot see the admin tables, and
     PostgreSQL has no cross-database view).
     """
+    if dropping is not None:
+        from provisa.core.db import _validate_org_id
+
+        _validate_org_id(dropping)
     admin_schema = await _admin_schema_name(admin_db)
     root_schema = root_schema_name(model_db)
 
@@ -163,7 +178,7 @@ async def refresh_org_registry_view(
         # deleted after keeps its schema until this rebuild is done.
         async with admin_db.acquire() as admin_conn:
             rows = await admin_conn.fetch("SELECT id FROM orgs")
-        org_ids = [r[0] for r in rows]
+        org_ids = [r[0] for r in rows if r[0] != dropping]
         visible = await conn.fetchval(f"SELECT to_regclass('{admin_schema}.orgs')")
         if visible is None:
             raise RegistryViewUnavailable(
@@ -190,10 +205,13 @@ async def refresh_org_registry_view(
         )
         # The view's column list changes shape between the empty and populated forms only in the
         # subquery, but PostgreSQL still refuses CREATE OR REPLACE across a column-type change, so
-        # drop first. The view holds no data, and it is rebuilt in the same statement batch.
-        await conn.execute(f"DROP VIEW IF EXISTS {root_schema}.{VIEW_NAME}")
-        await conn.execute(sql)
-        if with_view is not None:
-            await with_view(conn)
+        # drop first -- in the transaction that makes it again, with what grants and registers it.
+        async with conn.transaction():
+            if dropping is not None:
+                await conn.execute(f"DROP SCHEMA IF EXISTS org_{dropping} CASCADE")
+            await conn.execute(f"DROP VIEW IF EXISTS {root_schema}.{VIEW_NAME}")
+            await conn.execute(sql)
+            if with_view is not None:
+                await with_view(conn)
     log.info("org registry view %s.%s rebuilt over %d org(s)", root_schema, VIEW_NAME, len(org_ids))
     return sql

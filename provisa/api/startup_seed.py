@@ -1351,9 +1351,10 @@ def views_script(ddls: list[str]) -> str:
     return "\n".join(f"{ddl.strip().removesuffix(';')}\n;" for ddl in ddls)
 
 
-async def seed_org_registry_view() -> bool:  # REQ-1301
+async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ-1301
     """Build the root org's org-registry view and register it in the meta domain. Returns whether
-    it landed.
+    it landed. ``dropping``: an org whose schema is dropped in the transaction that makes the view
+    without it (refresh_org_registry_view), so the view is never missing to another session.
 
     A deployment whose two control planes live in separate databases (or on a non-PostgreSQL
     backend) cannot carry this view — PostgreSQL has no cross-database join. That topology is
@@ -1423,7 +1424,10 @@ async def seed_org_registry_view() -> bool:  # REQ-1301
         # connection's own scope — not a name recomposed from the org id.
         schema_name = root_schema_name(model_db)
         await refresh_org_registry_view(
-            model_db=model_db, admin_db=state.admin_db, with_view=_grant_and_register
+            model_db=model_db,
+            admin_db=state.admin_db,
+            with_view=_grant_and_register,
+            dropping=dropping,
         )
     except RegistryViewUnavailable as exc:
         logging.getLogger(__name__).info(

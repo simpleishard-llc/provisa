@@ -392,8 +392,7 @@ async def _generate(
 ) -> None:
     import time
 
-    from provisa.api.app import ensure_org_runtime
-    from provisa.api.org_runtime import runtime_key
+    from provisa.api.app import ensure_org_runtime, rebuild_org_runtime
     from provisa.core.env_store import set_data
     from provisa.core.request_context import (
         reset_current_env,
@@ -433,8 +432,7 @@ async def _generate(
             # again, it was 16.8 s of the profiling template's build on cloud.
             bound = await bind_generated(state, org_id, env)
             log.info("whole-model generation of %s/%s bound sources %s", org_id, env, bound)
-            state.org_registry.invalidate(runtime_key(org_id, env))
-            await ensure_org_runtime(org_id, env, model_cloned=True)
+            await rebuild_org_runtime(org_id, env, model_cloned=True)
 
         await generate(state, DATASET_ID, bind=bind)
         async with state.model_db.acquire() as conn:
