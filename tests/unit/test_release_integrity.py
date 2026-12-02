@@ -52,10 +52,18 @@ _LEGS = {
 # PyPI's own jobs are the orchestrator's: PyPI trusted publishing does not accept a token issued
 # to a reusable workflow (pypa/gh-action-pypi-publish#166), which every leg is. Every Python package
 # goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
-_PYPI = ("publish-pypi", "publish-python-runtime-pypi", "publish-provisa-pypi")
+_PYPI = (
+    "publish-pypi",
+    "publish-python-runtime-pypi",
+    "publish-spacy-model-pypi",
+    "publish-provisa-pypi",
+)
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
-#: provisa-pyspark's, so provisa-python-runtime's job has its own environment.
-_PYPI_ENV = {"publish-python-runtime-pypi": "pypi-python-runtime"}
+#: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
+_PYPI_ENV = {
+    "publish-python-runtime-pypi": "pypi-python-runtime",
+    "publish-spacy-model-pypi": "pypi-spacy-model",
+}
 #: REQ-2269: legs that run on a dry run alone (every job gated `!inputs.publish`). They build and
 #: publish nothing, and no build or publication waits for one: on a release they are skipped, and a
 #: job that needed one would be skipped with them.
@@ -414,6 +422,7 @@ def test_no_publication_is_reachable_without_every_build():
     assert where == {
         "publish-pypi": "orchestrator",
         "publish-python-runtime-pypi": "orchestrator",
+        "publish-spacy-model-pypi": "orchestrator",
         "publish-provisa-pypi": "orchestrator",
         _IMAGE_PUSH: "orchestrator",
         "publish-release": "publish",
@@ -506,6 +515,7 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
     assert uploaders == {
         ("build-dmg.yml", "publish-pypi"),
         ("build-dmg.yml", "publish-python-runtime-pypi"),
+        ("build-dmg.yml", "publish-spacy-model-pypi"),
         ("build-dmg.yml", "publish-provisa-pypi"),
         ("build-pg-extensions.yml", "publish-pypi"),
     }
@@ -543,6 +553,9 @@ def test_every_python_package_of_the_release_is_uploaded_to_pypi():
     # Maintainer 2026-12-01: the pinned python-build-standalone, republished on PyPI from its own job.
     assert "provisa-python-runtime-wheels" not in deps
     assert downloaded("publish-python-runtime-pypi") == "provisa-python-runtime-wheels"
+    # The spaCy model's pending publisher is registered with environment pypi-spacy-model.
+    assert "provisa-spacy-model-dist" not in deps
+    assert downloaded("publish-spacy-model-pypi") == "provisa-spacy-model-dist"
     assert downloaded("publish-provisa-pypi") == "provisa-wheel-*-dist"
     pg = _load("build-pg-extensions.yml")["jobs"]["publish-pypi"]
     assert pg["if"] == "inputs.publish"
