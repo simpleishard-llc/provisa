@@ -93696,7 +93696,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     off at its limit splits its batch in half, down to one passage, then names that passage. A resolve cut
     off fails by name. An answer that is not JSON is asked once more, then named. (Amended 2026-11-04, THE
     MENU ITEM IS FIND TERMS:) Maintainer 2026-11-04: the menu item and its dialog are named ''Find terms'',
-    since they read a document or a table (REQ-2202). (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2339.)'
+    since they read a document or a table (REQ-2202). (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2339.) (Amended 2026-12-01, maintainer) Find terms proposes one term per thing, grounding both the columns that describe it (name, label, title) and the columns that identify it (id, key, code) to that term with their suggested roles, rather than a separate term such as breed name beside breed. A steward removes a wrong grounding by hand.'
   scenario: 'Given a policy document that defines "Client" in its definitions section and also calls clients "customers"
     and "CX" elsewhere
     When a steward runs From a document
