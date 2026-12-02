@@ -33651,7 +33651,7 @@
     largest curated+transaction ~1.4M column chunks), well inside DuckDB VSS's range, which is why no
     pgvector/multi-million fallback is needed. Phase 2 (search_catalog semantic explore) is implemented
     with full rebuild-on-reload; incremental re-embed (keyed off MV/catalog refresh) remains a future
-    optimization.
+    optimization. (Amended 2026-12-02, maintainer) Every MCP tool that reads or changes data is backed by a built-in command or table function, so the same capability is a standard database feature on every protocol (SQL, pgwire, Flight SQL, GraphQL, Cypher, REST) under the same governance, and the MCP tool only calls it.
   use_case: Makes Provisa pluggable into Claude and other MCP-speaking agents for governed metadata discovery
     and SQL execution, without exposing a second ungoverned surface. Extends the governed-surface-for-AI-planners
     motivation of REQ-884 from "queryable telemetry" to an agent-facing protocol of its own. Bottom-up
