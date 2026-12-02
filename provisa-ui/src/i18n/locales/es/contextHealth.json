@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} en {{domain}}: {{kind}} distintos",
     "unresolvableTitle": "Tablas de entidades sin clave",
     "unresolvableCount": "Tablas cuyas filas no se pueden localizar",
-    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave"
+    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave",
+    "blocksTitle": "Bloques demasiado grandes",
+    "blocksCount": "Bloques nunca comparados",
+    "blocksBlock": "{{entity}} en {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} filas, límite {{limit}}"
   }
 }

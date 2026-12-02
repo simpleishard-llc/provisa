@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}",
     "unresolvableTitle": "Entiteitstabellen zonder sleutel",
     "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel",
+    "blocksTitle": "Te grote blokken",
+    "blocksCount": "Nooit vergeleken blokken",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} rijen, limiet {{limit}}"
   }
 }

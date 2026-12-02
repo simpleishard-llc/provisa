@@ -40,6 +40,26 @@ Solange auf einer Tabelle eine Dieselbe-Entität-Beziehung besteht, kann ihre Kl
 
 Eine Klasse, die in mehreren Tabellen verankert ist, die nicht alle durch Dieselbe-Entität-Beziehungen verbunden sind, wird unter **Zu prüfen** als *unverbundene Tabellen* gemeldet.
 
+### Geschlossene Entitäten und kanonische Quellen {: #closed-entities-and-canonical-sources }
+
+Die Hub-Zeile einer Entität bündelt die Zeilen, die dasselbe Ding über ihre Tabellen hinweg beschreiben. Eine kanonische Quelle ist eine Namens- oder Kennungsverankerung, die Sie in eine Rangfolge bringen. Die erste eingestufte Verankerung, die mit einer Hub-Zeile verknüpft ist, gibt der Zeile ihren Anzeigenamen und ihre Referenzkennungen. Ist keine eingestuft, folgt der Anzeigename der Survivorship-Regel der Entität.
+
+Eine Entität ist standardmäßig **offen**: Die Zeilen jeder Quelle können eine Hub-Zeile erzeugen. Schalten Sie **Geschlossen** ein, erzeugen nur die kanonischen Quellen Hub-Zeilen. Die Zeilen jeder anderen Quelle verknüpfen sich mit einer Hub-Zeile aus einer kanonischen Quelle oder werden als nicht zugeordnet aufgeführt.
+
+### Kennungsarten und Fremdschlüssel {: #identifier-kinds-and-foreign-keys }
+
+Eine Verankerung übernimmt eine Rolle: Name, Kennung, Surrogat oder Attribut. Eine Kennungsverankerung erhält zusätzlich eine Art, etwa `lei` oder `email_address`. Werte einer Art stimmen quellenübergreifend exakt überein. Wählen Sie eine bekannte Art, oder geben Sie eine neue ein, um sie anzulegen. Eine Integer-Spalte akzeptiert nur eine numerische Code-Art.
+
+Eine Spalte, die ein Fremdschlüssel auf die eigene Hub-Zeile der Entität ist, erhält keine Rolle. Die Entitätsseite listet sie als Verweis auf, über die Beziehung, die den Schlüssel trägt.
+
+### Identitäts- und Assoziationsbeziehungen {: #identity-and-association-relationships }
+
+Eine Beziehung zwischen zwei Tabellen hat eine Art. **Identität** besagt, dass die Quellspalte dasselbe benennt wie die Zielspalte. **Assoziation** besagt, dass die Beziehung zwei verschiedene Dinge miteinander in Beziehung setzt. Provisa schlägt für jede Beziehung eine Art vor, und der Vorschlag bleibt unbestätigt, bis Sie eine wählen. Die Auswahl bestätigt ihn, und ein Speichern ohne Auswahl behält den Vorschlag.
+
+### Beziehungstypen zwischen Entitäten {: #relationship-types-between-entities }
+
+Ein Entitätsbeziehungstyp benennt, wie zwei Entitäten zueinander in Beziehung stehen. Sein Name ist ein Cypher-Beziehungstyp: eine Verbalphrase in Großbuchstaben mit Unterstrichen, gelesen von der Von-Entität zur Zu-Entität, etwa `PARENT_OF` oder `EMPLOYS`. Sein Inverses benennt dieselbe Beziehung, gelesen von der Zu-Entität zur Von-Entität, etwa `CHILD_OF` oder `EMPLOYED_BY`. Eine Cypher-Abfrage trifft auf beide Namen.
+
 ## Wie Begriffe abgeleitet werden {: #how-terms-are-derived }
 
 Provisa erzeugt aus jedem Spaltennamen automatisch einen Begriff im Entwurf, nach einer deterministischen Normalisierungsregel: Vereinheitlichung der Groß- und Kleinschreibung, Zerlegung an Trennzeichen und camelCase, Auflösung von Abkürzungen und Entfernen nachgestellter Stellvertreter-Token.

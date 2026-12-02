@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}",
     "unresolvableTitle": "Entity tables without a key",
     "unresolvableCount": "Tables whose rows cannot be located",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key",
+    "blocksTitle": "Oversized blocks",
+    "blocksCount": "Blocks never compared",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} rows, limit {{limit}}"
   }
 }

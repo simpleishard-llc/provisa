@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   fetchReview: vi.fn(),
   fetchEntityVetoes: vi.fn(),
   fetchUnresolvableTables: vi.fn(),
+  fetchEntityBlocks: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -48,6 +49,7 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   fetchEntityVetoes: api.fetchEntityVetoes,
   fetchUnresolvableTables: api.fetchUnresolvableTables,
+  fetchEntityBlocks: api.fetchEntityBlocks,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/referenceLibrary")>()),
@@ -203,6 +205,19 @@ beforeEach(() => {
         table_id: 4,
         table_name: "contacts",
         columns: ["full_name"],
+      },
+    ],
+    hidden_count: 1,
+  });
+  api.fetchEntityBlocks.mockResolvedValue({
+    blocks: [
+      {
+        entity: "party",
+        domain_id: "crm",
+        block_key: "first_token",
+        block_value: "john",
+        size: 1200,
+        size_limit: 1000,
       },
     ],
     hidden_count: 1,
@@ -527,6 +542,26 @@ describe("Context Health's identifier conflicts (REQ-2373)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-vetoes")).not.toBeInTheDocument();
     expect(api.fetchEntityVetoes).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's oversized blocks (REQ-2374)", () => {
+  it("lists each block past its limit with its key, value and size to an entity steward", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-blocks-total")).toHaveTextContent("2");
+    const block = screen.getByTestId("health-blocks-block-0");
+    expect(block).toHaveTextContent("party in crm: first_token = john");
+    expect(block).toHaveTextContent("1200 rows, limit 1000");
+    expect(screen.getByTestId("health-blocks-hidden")).toHaveTextContent("1 more you cannot read");
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchEntityBlocks.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
+    expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
   });
 });
 

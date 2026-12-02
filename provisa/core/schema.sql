@@ -1404,6 +1404,11 @@ CREATE TABLE IF NOT EXISTS entities (
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PRECISION
     CHECK (name_frequency_threshold IS NULL
            OR (name_frequency_threshold > 0 AND name_frequency_threshold < 1));
+-- REQ-2374: the keys fuzzy matching blocks by (NULL: the defaults of the groundings' roles), and
+-- the most rows a block may hold and still be compared; a block past it is reported.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
+    CHECK (block_size_limit >= 2);
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is

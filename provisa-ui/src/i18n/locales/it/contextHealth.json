@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} in {{domain}}: {{kind}} diversi",
     "unresolvableTitle": "Tabelle di entità senza chiave",
     "unresolvableCount": "Tabelle le cui righe non possono essere individuate",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) non ha una chiave"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) non ha una chiave",
+    "blocksTitle": "Blocchi troppo grandi",
+    "blocksCount": "Blocchi mai confrontati",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} righe, limite {{limit}}"
   }
 }

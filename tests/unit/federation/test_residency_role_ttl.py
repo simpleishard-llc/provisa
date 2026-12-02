@@ -290,6 +290,7 @@ def _state(tables, backend, states, *, source=None, attaches=False):
             replica_store_backend=lambda: "postgres",  # as FederationEngine: its native store
             connectors=connectors,
             asks_in_place=FederationEngine.asks_in_place,  # REQ-1867, REQ-2100: as the engine asks
+            computes=FederationEngine.computes,  # REQ-2251: as the engine computes its derived type
             materialize_store=lambda: "postgresql://localhost/materialize",
         )
     )

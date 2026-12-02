@@ -61,6 +61,14 @@ entity's name rows, m is estimated from the rows sharing an identifier value, an
 own row alone, so it merges nothing, and each row holding it is a scored candidate of every other
 hub row holding it. Each domain's weights table holds the weights of its names.
 
+BLOCKING (REQ-2374). Fuzzy matching compares rows only within blocks
+(:mod:`provisa.entities.blocking`). Each row's blocks are its values under the entity's blocking
+keys (its declared ones, else its roles' defaults), and its candidate hub rows are found by an
+equi-join on them: the hub rows holding a row in one of its blocks. A pair sharing no block is
+never compared. A block holding more rows than the entity's block size limit is never compared
+whole: it is written, with its key, value and size, to each domain's blocks table that holds a row
+of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
+
 LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
 a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
 row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
@@ -79,13 +87,14 @@ after the canonical sources, and the broader entities' hub rows a narrower entit
 to. A row locator is never one of them, nor written to a link table.
 """
 
-# Requirements: REQ-2281, REQ-2372, REQ-2373
+# Requirements: REQ-2281, REQ-2372, REQ-2373, REQ-2374
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from provisa.entities.blocking import effective_keys
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
 from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
@@ -147,6 +156,7 @@ class BuildTargets:
     values_ref: Callable[[str], str]
     veto_ref: Callable[[str], str]
     weights_ref: Callable[[str], str]
+    blocks_ref: Callable[[str], str]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -236,6 +246,16 @@ WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
 #: it joins rows and is never an entity value, a link or a hub row's value.
 LOCATOR = "locator"
 
+#: REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
+#: declared, its value, how many rows it holds and the limit it passed.
+BLOCK_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("block_key", "TEXT"),
+    ("block_value", "TEXT"),
+    ("size", "BIGINT"),
+    ("size_limit", "BIGINT"),
+)
+
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
 #: this many is refused by the entity's name, never left half-resolved.
 MAX_ROUNDS = 200
@@ -269,9 +289,13 @@ def _cols(columns: tuple[tuple[str, str], ...], prefix: str = "") -> str:
 def _transpile(sql: str, dialect: str) -> str:
     if dialect == "postgres":
         return sql
-    from provisa.transpiler.transpile import transpile
+    from provisa.transpiler.transpile import transpile, transpile_to_trino
 
     # Provisa's transpiler, not sqlglot's: PostgreSQL's regexp_replace flag is no other engine's.
+    # Trino's entry also writes a replacement's group reference as Trino does ($1, REQ-2374's
+    # phonetic key).
+    if dialect == "trino":
+        return transpile_to_trino(sql, generated=False)
     return transpile(sql, dialect, generated=False)
 
 
@@ -560,6 +584,8 @@ class Resolution:
                 "row",
                 "link",
                 "hub",
+                "blk",
+                "cand",
             )
         ]
 
@@ -824,6 +850,7 @@ class Resolution:
         out.extend(self._vetoes())
         out.extend(self._weights())
         out.extend(self._common())
+        out.extend(self._blocking())
         if e.closed:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
@@ -1038,9 +1065,66 @@ class Resolution:
             )
         return out
 
+    def _blocking(self) -> list[str]:
+        """REQ-2374: each row's blocks (``blk``: row, domain, key, value), the candidate hub rows
+        of each row (``cand``: the hub rows holding a row of a block of its, by an equi-join on
+        the block, within blocks no larger than the entity's limit), and each domain's blocks past
+        the limit, replacing the entity's last ones. Only fuzzy matching and a closed entity's
+        unmatched rows read the candidates, so an entity with neither only clears its blocks."""
+        e = self.entity
+        obs, blk, cand, link = self._st("obs"), self._st("blk"), self._st("cand"), self._st("link")
+        limit = int(e.block_size_limit)
+        roles = {g.role for g in self.groundings} | ({"name"} if self.found else set())
+        keys = effective_keys(e.blocking_keys, roles)
+        selects = [
+            f"SELECT row_key, domain_id, {_lit(k.spec)} AS block_key, {k.sql('norm_value')} "
+            f"AS block_value FROM {obs} WHERE role = {_lit(k.role)}"
+            + ("" if k.kind is None else f" AND key_space = {_lit(k.kind)}")
+            for k in keys
+        ]
+        if not selects:
+            selects = [
+                "SELECT CAST(NULL AS TEXT) AS row_key, CAST(NULL AS TEXT) AS domain_id, "
+                "CAST(NULL AS TEXT) AS block_key, CAST(NULL AS TEXT) AS block_value WHERE 1 = 0"
+            ]
+        within = (
+            f"SELECT block_key, block_value FROM {blk} GROUP BY block_key, block_value "
+            f"HAVING COUNT(*) <= {limit}"
+        )
+        over = (
+            f"SELECT block_key, block_value, COUNT(*) AS size FROM {blk} "
+            f"GROUP BY block_key, block_value HAVING COUNT(*) > {limit}"
+        )
+        compared = e.fuzzy_threshold is not None or e.closed
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.blocks_ref(d)
+            out.append(_create(ref, BLOCK_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+        if not compared:
+            return out
+        out += [
+            f"CREATE TABLE {blk} AS SELECT DISTINCT row_key, domain_id, block_key, block_value "
+            f"FROM ({' UNION ALL '.join(selects)}) b "
+            "WHERE block_value IS NOT NULL AND block_value <> ''",
+            f"CREATE TABLE {cand} AS SELECT DISTINCT a.row_key, l.hub_key FROM {blk} a "
+            f"JOIN ({within}) k ON k.block_key = a.block_key AND k.block_value = a.block_value "
+            f"JOIN {blk} b ON b.block_key = a.block_key AND b.block_value = a.block_value "
+            f"JOIN (SELECT DISTINCT row_key, hub_key FROM {link}) l ON l.row_key = b.row_key",
+        ]
+        for d in self.domains:
+            out.append(
+                f"INSERT INTO {self.targets.blocks_ref(d)} ({_cols(BLOCK_COLUMNS)}) SELECT {_lit(e.name)}, s.block_key, "
+                f"s.block_value, s.size, {limit} FROM ({over}) s WHERE EXISTS (SELECT 1 FROM {blk} "
+                "x WHERE x.block_key = s.block_key AND x.block_value = s.block_value "
+                f"AND x.domain_id = {_lit(d)})"
+            )
+        return out
+
     def _unmatched(self) -> list[str]:
         """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
-        row, each listed with its best candidate (by name similarity) and that score."""
+        row, each listed with its best candidate (by name similarity) among the hub rows sharing
+        a block with it (REQ-2374) and that score."""
         e = self.entity
         obs, row = self._st("obs"), self._st("row")
         hub = self.targets.hub_ref(e.name)
@@ -1054,8 +1138,9 @@ class Resolution:
             "SELECT row_key, hub_key, score FROM (SELECT u.row_key, h.hub_key, "
             f"{pair_score_sql(sim, 'w')} AS score, ROW_NUMBER() OVER "
             f"(PARTITION BY u.row_key ORDER BY {sim} DESC, h.hub_key) AS rn "
-            f"FROM ({rows}) u JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON TRUE "
+            f"FROM ({rows}) u JOIN {self._st('cand')} p ON p.row_key = u.row_key "
+            f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
             f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name "
             "WHERE u.role = 'name') c WHERE rn = 1"
         )
@@ -1076,7 +1161,8 @@ class Resolution:
 
     def _fuzzy(self) -> list[str]:
         """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
-        every other in-service hub row whose name is similar enough (``fuzzy_threshold``), scored
+        every other in-service hub row sharing a block with its row (REQ-2374) whose name is
+        similar enough (``fuzzy_threshold``), scored
         by the Levenshtein similarity band the two names agree in against the frequency of the
         candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
         as one, nor one between rows that conflict (REQ-2373)."""
@@ -1089,8 +1175,10 @@ class Resolution:
             "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
             f"CAST({pair_score_sql(sim, 'w')} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
             f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
+            f"JOIN {self._st('cand')} p ON p.row_key = l.row_key "
             f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
-            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key <> l.hub_key "
+            "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key = p.hub_key "
+            "AND h.hub_key <> l.hub_key "
             f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name'"
         )
         where = (

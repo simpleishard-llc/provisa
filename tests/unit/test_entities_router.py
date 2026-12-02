@@ -744,6 +744,73 @@ async def test_context_health_lists_the_tables_without_a_key_in_the_domains_the_
         await entities_router.unresolvable_tables(_request("entity_reader"))  # type: ignore[arg-type]
 
 
+async def test_context_health_lists_the_oversized_blocks_in_the_domains_the_caller_reaches(
+    plane, monkeypatch
+):
+    # REQ-2374: each block past its entity's limit with its key, value and size; another
+    # domain's counted.
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+    asked: list[object] = []
+
+    def block(domain):
+        return {
+            "entity": "party",
+            "domain_id": domain,
+            "block_key": "first_token",
+            "block_value": "john",
+            "size": 1200,
+            "size_limit": 1000,
+        }
+
+    async def blocks(name, domains):
+        asked.append((name, domains))
+        return [block(d) for d in domains]
+
+    monkeypatch.setattr(_entity_tables, "blocks", blocks)
+    out = await entities_router.oversized_blocks(_request("entity_steward"))  # type: ignore[arg-type]
+    assert asked == [("party", ["billing", "crm"])]
+    assert out == {"blocks": [block("crm")], "hidden_count": 1}
+    with pytest.raises(ApiError):
+        await entities_router.oversized_blocks(_request("entity_reader"))  # type: ignore[arg-type]
+
+
+async def test_a_steward_sets_the_blocking_keys_and_limit_and_a_reader_sees_them(plane):
+    # REQ-2374: null blocks by the roles' defaults.
+    term_id, _ids = plane
+    await _create(term_id)
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert (read["blocking_keys"], read["block_size_limit"]) == (None, 1000)
+    await entities_router.update_entity(
+        _request(
+            "entity_steward", {"blocking_keys": ["phonetic", "prefix:3"], "block_size_limit": 50}
+        ),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert (read["blocking_keys"], read["block_size_limit"]) == (["phonetic", "prefix:3"], 50)
+    await entities_router.update_entity(
+        _request("entity_steward", {"blocking_keys": None}),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert (read["blocking_keys"], read["block_size_limit"]) == (None, 50)
+    for body, code in (
+        ({"blocking_keys": "phonetic"}, "entity.bad_blocking_key"),
+        ({"blocking_keys": ["soundex"]}, "entity.bad_blocking_key"),
+        ({"block_size_limit": 1.5}, "entity.bad_block_size_limit"),
+        ({"block_size_limit": 1}, "entity.bad_block_size_limit"),
+    ):
+        with pytest.raises(ApiError) as refused:
+            await entities_router.update_entity(
+                _request("entity_steward", body),  # type: ignore[arg-type]
+                "party",
+            )
+        assert refused.value.code == code
+
+
 # -- REQ-2372: a name pair's explanation ----------------------------------------------------------
 
 

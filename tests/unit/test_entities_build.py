@@ -14,13 +14,14 @@ survive by their own rule after the canonical sources, a closed entity mints hub
 canonical sources alone and lists the rest as unmatched, the key stays stable across refreshes, a
 retired hub row is never deleted, and exclusions and negative aliases survive every refresh."""
 
-# Requirements: REQ-2281, REQ-2282, REQ-2373
+# Requirements: REQ-2281, REQ-2282, REQ-2373, REQ-2374
 
 from __future__ import annotations
 
 import duckdb
 import pytest
 
+from provisa.entities.blocking import effective_keys, parse_key, phonetic_sql, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
     MAX_ROUNDS,
@@ -28,6 +29,7 @@ from provisa.entities.build import (
     Exclusion,
     Grounding,
     Resolution,
+    _lit,
     broader_statements,
     hub_key_sql,
     observation_select,
@@ -45,6 +47,7 @@ TARGETS = BuildTargets(
     values_ref=lambda entity: f'"values_{entity}"',
     veto_ref=lambda domain: f'"vetoes_{domain}"',
     weights_ref=lambda domain: f'"weights_{domain}"',
+    blocks_ref=lambda domain: f'"blocks_{domain}"',
 )
 PARTY = Entity(name="party")
 
@@ -476,16 +479,14 @@ def test_a_closed_entity_mints_hub_rows_only_from_its_canonical_sources(con, ref
     assert set(hubs) == {"Alphabet Inc.", "Beta GmbH", "Gamma Corp"}
     alphabet = hubs["Alphabet Inc."][0]
     crm = {r[2]: r for r in _links(con, "crm") if r[1] == "cname"}
-    # The CRM's Alphabet links by name to the canonical row; its Delta is listed as unmatched
-    # with its best candidate and that score, below a name match.
+    # The CRM's Alphabet links by name to the canonical row; its Delta is listed as unmatched,
+    # with no candidate: it shares no block with any canonical row (REQ-2374).
     # REQ-2372: three of the six name rows are Alphabet's; GLEIF's and Wikidata's Alphabet rows
     # share an LEI and agree on the name, the one confirmed pair moving m above the declared value.
     m = (1 + DECLARED_M * 10) / (1 + 10)
     assert crm["ALPHABET INC"][3:] == (alphabet, pytest.approx(_score(m, 0.5)), "name")
     _t, _c, _raw, candidate, score, match = crm["Delta LLC"]
-    assert match == "unmatched"
-    assert candidate in {h[0] for h in hubs.values()}
-    assert 0 < score < crm["ALPHABET INC"][4]
+    assert (candidate, score, match) == (None, None, "unmatched")
 
 
 # -- retirement, exclusions and aliases -----------------------------------------------------------
@@ -1064,3 +1065,194 @@ def test_the_weight_statements_reach_trino_and_postgres():
         sql = transpiled(plan, dialect)
         assert any("LN(" in s.upper() and "frequency <= 0.2" in s for s in sql)
         assert any("'candidate'" in s for s in sql)
+
+
+# -- blocking (REQ-2374) ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def blocked(con):
+    """Acme Widgets in the CRM; Acme Widget and Acne Widgets (both similar enough to it) and
+    Zenith Partners in AP."""
+    con.execute("UPDATE customers SET name = 'Acme Widgets'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('Acme Widget'), ('Acne Widgets'), ('Zenith Partners')")
+    return [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")]
+
+
+def _fuzzy(con, domain):
+    hubs = {h[0]: h[1] for h in _hub(con)}
+    return sorted((r[2], hubs[r[3]]) for r in _links(con, domain) if r[5] == "fuzzy")
+
+
+def _blocks(con, domain, entity="party"):
+    return con.execute(
+        "SELECT block_key, block_value, size, size_limit "
+        f"FROM \"blocks_{domain}\" WHERE entity = '{entity}' ORDER BY block_key, block_value"
+    ).fetchall()
+
+
+def test_a_pair_sharing_no_block_is_never_compared(con, blocked):
+    # Acne Widgets is as similar to Acme Widgets as Acme Widget is, but blocked by first word it
+    # shares no block with it, so the pair is never compared.
+    entity = Entity(name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",))
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acme Widget", "Acme Widgets")]
+    assert ("Acne Widgets", "Acme Widgets") not in _fuzzy(con, "ap")
+
+
+def test_the_role_defaults_block_a_name_by_its_phonetic_key_and_first_word(con, blocked):
+    # Acme and Acne sound alike (A25): with no declared keys, the phonetic key blocks all three
+    # together, so each is compared with the other two; Zenith Partners with none of them.
+    _refresh(con, blocked, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert _fuzzy(con, "ap") == [
+        ("Acme Widget", "Acme Widgets"),
+        ("Acme Widget", "Acne Widgets"),
+        ("Acne Widgets", "Acme Widget"),
+        ("Acne Widgets", "Acme Widgets"),
+    ]
+
+
+def test_a_block_past_the_limit_is_reported_and_never_compared(con, blocked):
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    entity = Entity(
+        name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",), block_size_limit=2
+    )
+    _refresh(con, blocked, entity=entity)
+    # Three rows begin with acme: the block is past the limit of 2, so none of it is compared.
+    assert _fuzzy(con, "ap") == []
+    assert _fuzzy(con, "crm") == []
+    # It is listed with its key and size in each domain holding a row of it; the blocks within
+    # the limit are not.
+    assert _blocks(con, "ap") == [("first_token", "acme", 3, 2)]
+    assert _blocks(con, "crm") == [("first_token", "acme", 3, 2)]
+
+
+def test_a_block_at_the_limit_is_compared_and_not_reported(con, blocked):
+    entity = Entity(
+        name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",), block_size_limit=2
+    )
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acme Widget", "Acme Widgets")]
+    assert _blocks(con, "ap") == []
+
+
+def test_an_over_limit_block_leaves_another_keys_small_block_compared(con, blocked):
+    # Limit 2: the acme block (Acme Widgets, Acme Widget, Acme Widgetz) is past it; the widgets
+    # block (Acme Widgets, Acne Widgets) is within it, so only that pair is compared.
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    entity = Entity(
+        name="party",
+        fuzzy_threshold=0.8,
+        blocking_keys=("first_token", "last_token"),
+        block_size_limit=2,
+    )
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acne Widgets", "Acme Widgets")]
+    assert _fuzzy(con, "crm") == [("Acme Widgets", "Acne Widgets")]
+    assert _blocks(con, "ap") == [("first_token", "acme", 3, 2)]
+
+
+def test_a_closed_entitys_unmatched_row_takes_its_best_candidate_within_its_blocks(con, reference):
+    con.execute("INSERT INTO crm VALUES ('Betta AG', 'Germany')")
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL, closed=True)
+    _refresh(con, reference, entity=entity)
+    hubs = _by_display(con)
+    crm = {r[2]: r for r in _links(con, "crm") if r[1] == "cname"}
+    # Betta sounds as Beta does (B3): its best candidate is Beta GmbH's hub row, scored.
+    _t, _c, _raw, candidate, score, match = crm["Betta AG"]
+    assert (candidate, match) == (hubs["Beta GmbH"][0], "unmatched")
+    assert 0 < score < 1
+    # Delta shares no block with any canonical row: it is listed, with no candidate.
+    assert crm["Delta LLC"][3:] == (None, None, "unmatched")
+
+
+def test_an_identifier_prefix_blocks_rows_by_their_identifiers(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('5493001KJTIIGC8Y1R12', 'Acme Widgets')")
+    con.execute("CREATE TABLE clients (lei VARCHAR, cname VARCHAR)")
+    con.execute(
+        "INSERT INTO clients VALUES ('5493001KJTIIGC8Y1R99', 'Zcme Widgets'), "
+        "('9695001KJTIIGC8Y1R12', 'Acme Widgetz')"
+    )
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "lei", "identifier", "lei"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    entity = Entity(name="party", fuzzy_threshold=0.8, blocking_keys=("identifier_prefix:lei:4",))
+    _refresh(con, groundings, entity=entity)
+    # Only the two 5493 rows share a block; Acme Widgetz, as similar, holds another prefix.
+    assert _fuzzy(con, "reg") == [("Acme Widgets", "Zcme Widgets")]
+    assert _fuzzy(con, "crm") == [("Zcme Widgets", "Acme Widgets")]
+
+
+def test_turning_fuzzy_matching_off_clears_the_reported_blocks(con, blocked):
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    limited = dict(blocking_keys=("first_token",), block_size_limit=2)
+    _refresh(con, blocked, entity=Entity(name="party", fuzzy_threshold=0.8, **limited))
+    assert _blocks(con, "ap") != []
+    _refresh(con, blocked, entity=Entity(name="party", **limited))
+    assert _blocks(con, "ap") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("Robert", "r163"),
+        ("Rupert", "r163"),
+        ("Ashcraft", "a261"),
+        ("Tymczak", "t522"),
+        ("Acme", "a25"),
+        ("Acne", "a25"),
+        ("Lee", "l"),
+    ],
+)
+def test_the_phonetic_key_codes_a_name_by_sound(con, name, key):
+    [(got,)] = con.execute(
+        transpiled([f"SELECT {phonetic_sql(_lit(name))}"], "duckdb")[0]
+    ).fetchall()
+    assert got == key
+
+
+def test_a_blocking_key_is_parsed_and_an_unknown_one_refused_by_name():
+    assert parse_key("prefix:3").length == 3
+    lei = parse_key("identifier_prefix:lei:4")
+    assert (lei.role, lei.kind, lei.length) == ("identifier", "lei", 4)
+    for bad in ("prefix", "prefix:0", "prefix:x", "soundex", "identifier_prefix:4", ""):
+        with pytest.raises(EntityRefused) as refused:
+            parse_key(bad)
+        assert refused.value.code == "entity.bad_blocking_key"
+    with pytest.raises(EntityRefused) as empty:
+        validate_keys([])
+    assert empty.value.code == "entity.no_blocking_keys"
+    assert validate_keys(["phonetic", "phonetic", "prefix:2"]) == ("phonetic", "prefix:2")
+
+
+def test_the_role_defaults_are_the_names_keys_and_none_for_identifiers():
+    assert [k.spec for k in effective_keys(None, ["identifier", "name"])] == [
+        "phonetic",
+        "first_token",
+    ]
+    # REQ-2281 (amended 2026-12-02): the roles are name, identifier and attribute.
+    assert effective_keys(None, ["identifier", "attribute"]) == []
+    assert [k.spec for k in effective_keys(("prefix:2",), ["name"])] == ["prefix:2"]
+
+
+def test_the_blocking_statements_reach_trino_and_postgres():
+    # REQ-2374: blocking is ordinary SQL on the serving engine: an equi-join and a HAVING.
+    entity = Entity(
+        name="party",
+        fuzzy_threshold=0.8,
+        blocking_keys=("phonetic", "first_token", "last_token", "prefix:3"),
+        block_size_limit=50,
+    )
+    names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
+    resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
+    plan = [*resolution.setup(), *resolution.finish()]
+    for dialect in ("trino", "postgres"):
+        sql = transpiled(plan, dialect)
+        assert any("HAVING COUNT(*) <= 50" in s for s in sql)
+        assert any("HAVING COUNT(*) > 50" in s for s in sql)
+        assert all("'g'" not in s for s in sql) or dialect == "postgres"

@@ -207,8 +207,10 @@ async def states(control_plane, monkeypatch):
 
     dbs = {}
     for org in (_TEMPLATE, _SANDBOX):
+        # The layout is written through a handle holding no side (region_stores): it reads the
+        # model's relationships table, which a state handle refuses (REQ-1922).
+        await init_schema(control_plane.org(org), SCHEMA_SQL, org_id=org)
         dbs[org] = control_plane.org(org, holds="state")
-        await init_schema(dbs[org], SCHEMA_SQL, org_id=org)
     monkeypatch.setattr(demo_region_seed, "regional", lambda: False)
     monkeypatch.setattr(demo_replicas, "_state_db", lambda org: dbs[org])
     return dbs

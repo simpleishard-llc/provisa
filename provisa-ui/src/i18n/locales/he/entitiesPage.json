@@ -109,6 +109,18 @@
     "hiddenEdges": "בתחומים שאין לך הרשאת קריאה בהם: {{count}}",
     "saved": "נשמר.",
     "savedRequested_one": "נשמר. שינוי תפקיד {{count}} נשלח לאחראי התחום שלו.",
-    "savedRequested_other": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
+    "savedRequested_other": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
+    "blockingKeysLabel": "מפתחות חסימה",
+    "blockingKeysHelp": "התאמה מקורבת משווה שורה רק לשורות שחולקות איתה בלוק: אותו ערך של אחד מהמפתחות האלה. אם לא נבחר אף אחד: המפתח הפונטי והמילה הראשונה של שם.",
+    "blockingKeysDefault": "מפתח פונטי ומילה ראשונה",
+    "blockSizeLimitLabel": "מגבלת גודל בלוק",
+    "blockSizeLimitHelp": "בלוק שמכיל יותר שורות מזה לעולם אינו מושווה; הוא מופיע ב-Context Health כדי שאפשר יהיה לצמצם את המפתח שלו.",
+    "blockingKey": {
+      "phonetic": "מפתח פונטי",
+      "first_token": "מילה ראשונה",
+      "last_token": "מילה אחרונה",
+      "prefix": "{{n}} התווים הראשונים",
+      "identifierPrefix": "{{n}} התווים הראשונים של {{kind}}"
+    }
   }
 }

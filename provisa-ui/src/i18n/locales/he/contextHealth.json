@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} ב-{{domain}}: {{kind}} שונים",
     "unresolvableTitle": "טבלאות ישויות ללא מפתח",
     "unresolvableCount": "טבלאות שלא ניתן לאתר את שורותיהן",
-    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח"
+    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח",
+    "blocksTitle": "בלוקים גדולים מדי",
+    "blocksCount": "בלוקים שלא הושוו מעולם",
+    "blocksBlock": "{{entity}} ב-{{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} שורות, מגבלה {{limit}}"
   }
 }

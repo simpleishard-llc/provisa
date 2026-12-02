@@ -1089,6 +1089,10 @@ entities = Table(
     Column("fuzzy_threshold", Float),
     # REQ-2372: the name frequency above which an equal name is a scored candidate, not a merge.
     Column("name_frequency_threshold", Float),
+    # REQ-2374: the keys fuzzy matching blocks by (NULL: the roles' defaults), and the most rows a
+    # block may hold and still be compared.
+    Column("blocking_keys", JSON(none_as_null=True)),
+    Column("block_size_limit", Integer, nullable=False, server_default="1000"),
     # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
     Column("canonical", JSON, nullable=False, server_default="[]"),
     Column("closed", Boolean, nullable=False, server_default=false()),
@@ -1110,6 +1114,7 @@ entities = Table(
         "(name_frequency_threshold > 0 AND name_frequency_threshold < 1)",
         name="entities_name_frequency_threshold_check",
     ),
+    CheckConstraint("block_size_limit >= 2", name="entities_block_size_limit_check"),
 )
 
 # REQ-2281 (amended 2026-12-01): the role of a column grounding of a term that feeds an entity

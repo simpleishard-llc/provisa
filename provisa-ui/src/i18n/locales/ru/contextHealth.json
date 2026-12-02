@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} в {{domain}}: разные {{kind}}",
     "unresolvableTitle": "Таблицы сущностей без ключа",
     "unresolvableCount": "Таблицы, строки которых нельзя найти",
-    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа"
+    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа",
+    "blocksTitle": "Слишком большие блоки",
+    "blocksCount": "Блоки, которые не сравниваются",
+    "blocksBlock": "{{entity}} в {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "Строк: {{size}}, предел {{limit}}"
   }
 }

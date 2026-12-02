@@ -35,6 +35,10 @@
     "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}",
     "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
     "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel",
+    "blocksTitle": "Übergroße Blöcke",
+    "blocksCount": "Nie verglichene Blöcke",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} Zeilen, Grenze {{limit}}"
   }
 }

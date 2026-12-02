@@ -212,10 +212,12 @@ PAGES: dict[str, PollyPage] = {
     "/admin/spark-cluster": PollyPage("the org's default Spark cluster"),
     "/context/health": PollyPage(
         "context health: the steward summary, whose bulk approval is the page's one action, and a "
-        "card per health signal (terms, documents, classification, drift, tags lost, identifier "
-        "conflicts, entity tables without a key (health-unresolvable: tables feeding an entity "
-        "whose rows cannot be located, each health-unresolvable-table-<i>), and sync for a "
-        "holder of the Context Sync right)"
+        "card per health signal (terms, documents, classification, drift, tags lost, sync for a "
+        "holder of the Context Sync right, and for an entity steward identifier conflicts "
+        "health-vetoes, oversized blocks health-blocks: each entity's blocks past its block "
+        "size limit, never compared by fuzzy matching, with key, value and size "
+        "health-blocks-block-<n>, and entity tables without a key health-unresolvable: tables "
+        "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>)"
     ),
     "/context/sync": PollyPage(
         "context sync: the outside systems kept in step with Provisa (data catalogs, ontologies, "
@@ -246,7 +248,8 @@ PAGES: dict[str, PollyPage] = {
         "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
         "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>. The panel "
         "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
-        "survivorship, fuzzy threshold, common-name threshold, closed, owner); entity-groundings, "
+        "survivorship, fuzzy threshold, common-name threshold, blocking keys, block size limit, "
+        "closed, owner); entity-groundings, "
         "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
         "attribute) or not a source, and entity-hidden-groundings counting those in domains the "
         "reader cannot read; entity-canonical, the canonical setting as the ordered list "
@@ -263,7 +266,10 @@ PAGES: dict[str, PollyPage] = {
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
-        "merges), the canonical sources in order of precedence as picked, "
+        "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
+        "an identifier kind's first characters; none picked: a name's phonetic key and first "
+        "word), the canonical sources in order of precedence as picked, "
         "entity-closed, and each grounding's role entity-edit-role-<table id>.<column> (in "
         "entity-edit-grounding-<table id>.<column>, with an identifier's kind "
         "entity-edit-kind-<table id>.<column>, an attribute's entity-edit-attribute-name-<table "

@@ -399,7 +399,7 @@ def test_trino_reads_another_regions_replicas_through_a_catalog_of_that_store(mo
         "CREATE CATALOG org_acme__region_eu USING postgresql WITH ("
         "\"connection-url\" = 'jdbc:postgresql://eu-replicas:5433/replicas', "
         "\"connection-user\" = 'reader', \"connection-password\" = 'pw', "
-        "\"statistics.enabled\" = 'false')",
+        "\"statistics.enabled\" = 'false', \"postgresql.array-mapping\" = 'AS_ARRAY')",
     ]
 
 

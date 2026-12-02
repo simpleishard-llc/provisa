@@ -145,6 +145,8 @@ def _state() -> SimpleNamespace:
         # REQ-1266/1529: each registered source's catalog name, which the engine names its
         # attach objects after.
         source_catalogs={"pg": "pg", "api": "api", "pg2": "pg2"},
+        # as app_loaders registers it: each source id's type name
+        source_types={"pg": "postgresql", "api": "openapi", "pg2": "postgresql"},
     )
 
 
