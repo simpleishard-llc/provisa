@@ -11,7 +11,7 @@
 """REQ-2281 (amended 2026-12-01), a party entity on one real server with auth enforced: its
 sources are its term's groundings, each with a role.
 
-* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (its own key space), ``name`` a
+* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (no relationship: rows of its own table), ``name`` a
   name, ``sub`` a foreign key to ``customers.id`` that is grounded to nothing;
 * a GLEIF-shaped table ``gleif(lei, legal_name)``: ``lei`` an identifier of kind ``lei``,
   ``legal_name`` a name and the entity's canonical source.
@@ -191,7 +191,8 @@ def party(server):
     graphql = _steward(server, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
     tables = {t["tableName"]: t["id"] for t in graphql["data"]["tables"]}
     sources = [
-        # A surrogate's key space is by default its own column: customers.id.
+        # A surrogate has no key space (REQ-2281 amended 2026-12-02); with no relationship it
+        # identifies rows of customers only.
         {"table_id": tables["customers"], "column_name": "id", "role": "surrogate"},
         {"table_id": tables["customers"], "column_name": "name", "role": "name"},
         {

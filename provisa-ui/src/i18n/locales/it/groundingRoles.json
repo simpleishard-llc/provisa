@@ -9,17 +9,16 @@
     "none": "Non è una fonte",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
     "typeUnknown": "tipo sconosciuto",
-    "keySpace": {
-      "identifier": "Tipo di identificatore",
-      "surrogate": "Spazio delle chiavi",
-      "attribute": "Nome dell'attributo"
-    },
-    "keySpaceHelp": {
-      "identifier": "I valori di uno stesso tipo, come lei o email_address, corrispondono esattamente tra le fonti.",
-      "surrogate": "Lo spazio delle chiavi in cui questa chiave individua le righe; vuoto: quello della sua colonna.",
-      "attribute": "Il nome con cui la riga dell'hub porta questo valore."
-    },
+    "kindLabel": "Tipo di identificatore",
+    "kindPlaceholder": "Scegli o digita un tipo",
+    "kindHelp": "I valori di un tipo, come lei o email_address, corrispondono esattamente tra le origini. Una colonna di interi accetta solo un tipo di codice numerico.",
+    "kindNone": "Nessun tipo noto corrisponde",
+    "createKind": "Crea il tipo {{kind}}",
+    "attributeLabel": "Nome dell'attributo",
+    "attributeHelp": "Il nome con cui la riga dell'hub porta questo valore.",
     "survivorshipLabel": "Scelto da",
+    "references": "Fa riferimento a {{entity}} tramite {{relationship}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
     "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere."
   }
 }

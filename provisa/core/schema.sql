@@ -1407,10 +1407,11 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
--- matched (an identifier exactly within its kind, key_space); a surrogate (key_space: the column
--- whose rows it locates, '<table>.<column>') only locates a row; an attribute (key_space: its
--- attribute name) is carried for survivorship by its own rule. A row is read only while the
--- column is still grounded to term_id.
+-- matched (an identifier exactly within its kind, key_space); a surrogate only locates a row and
+-- has no key space (amended 2026-12-02: which surrogate values denote the same row comes from the
+-- relationships between their columns); an attribute (key_space: its attribute name) is carried
+-- for survivorship by its own rule. A row is read only while the column is still grounded to
+-- term_id.
 CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
@@ -1422,10 +1423,16 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
-    CONSTRAINT entity_groundings_key_space CHECK ((role = 'name') = (key_space IS NULL)),
+    CONSTRAINT entity_groundings_role_key_space
+        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
 );
+
+-- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
+-- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
+-- surrogates' stored key spaces stay and are never read (entities/groundings.py).
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.

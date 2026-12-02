@@ -405,6 +405,61 @@ async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(pl
     assert out["entity"] == "party"
 
 
+async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plane):
+    """REQ-2281 (amended 2026-12-02): a foreign-key column is shown as referencing its entity
+    through its relationship, takes no role and is no source; the identifier kinds offered are the
+    org's known kinds, each saying whether it is a declared numeric code kind."""
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="referrer_email",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=ids["customers"], column_name="referrer_email"
+            )
+        )
+        await conn.execute_core(
+            insert(relationships).values(
+                id="customer-referrer",
+                source_table_id=ids["customers"],
+                source_column="referrer_email",
+                target_table_id=ids["accounts"],
+                target_column="email",
+                cardinality="many-to-one",
+                relation_kind="association",
+                relation_kind_confirmed=True,
+            )
+        )
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    rows = {g["column_name"]: g for g in out["groundings"]}
+    referrer = rows["referrer_email"]
+    assert (referrer["role"], referrer["source"], referrer["not_a_source"]) == (
+        None,
+        False,
+        "foreign_key",
+    )
+    assert referrer["references"] == {
+        "entity": "party",
+        "relationship": "customer-referrer",
+        "table_name": "accounts",
+        "column_name": "email",
+    }
+    assert rows["email"]["references"] is None
+    kinds = {k["id"]: k for k in out["kinds"]}
+    assert kinds["email_address"]["numeric"] is False
+    assert kinds["us_ssn"]["numeric"] is True
+    assert "lei" in kinds
+
+
 async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monkeypatch):
     """REQ-2281 (amended 2026-12-01): the Ontology page's term panel shows Make an entity to a holder
     of table registration in the Entities domain, and Open entity once the term is one."""

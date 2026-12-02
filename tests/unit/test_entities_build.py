@@ -236,7 +236,7 @@ def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
     assert _values(con, "identifier") == [(key, "lei", "54930012", False, "linked")]
 
 
-# -- surrogates and key spaces --------------------------------------------------------------------
+# -- surrogates and their spaces -------------------------------------------------------------------
 
 
 def test_a_surrogate_locates_its_row_and_is_never_a_value(con):
@@ -247,11 +247,14 @@ def test_a_surrogate_locates_its_row_and_is_never_a_value(con):
         _g("crm", "customers", "id", "surrogate", "customers.id"),
         _g("crm", "customers", "name", "name"),
     ]
+    # REQ-2281 (amended 2026-12-02): orders.customer_id shares customers.id's space because an
+    # identity relationship joins the two columns (groundings.surrogate_spaces); an association
+    # would make it a foreign key, no source at all.
     orders = _g("sales", "orders", "customer_id", "surrogate", "customers.id")
     _refresh(con, [*customers, orders])
     [(key, display, *_)] = _hub(con)
     assert display == "Acme Corp"
-    # Order rows locate customer 1 in its key space: the same hub row, exactly. Customer 7 is
+    # Order rows locate customer 1 in the shared space: the same hub row, exactly. Customer 7 is
     # located in no row with a name or identifier, so it is no hub row.
     assert _links(con, "sales") == [("orders", "customer_id", "1", key, 1.0, "exact")]
     stored = con.execute('SELECT DISTINCT role FROM "values_party"').fetchall()
@@ -269,7 +272,8 @@ def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
         _g("crm", "customers", "name", "name"),
         _g("ref", "gleif", "lei", "identifier", "lei"),
         _g("ref", "gleif", "legal_name", "name"),
-        # The crosswalk grounds crm_id in the customers' key space, beside an LEI.
+        # An identity relationship from xwalk.crm_id to customers.id puts the crosswalk's
+        # surrogate in the customers' space (REQ-2281 amended 2026-12-02), beside an LEI.
         _g("mdm", "xwalk", "crm_id", "surrogate", "customers.id"),
         _g("mdm", "xwalk", "lei", "identifier", "lei"),
     ]
@@ -284,6 +288,7 @@ def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
 
 
 def test_without_the_crosswalk_the_two_key_spaces_stay_apart(con):
+    # A surrogate with no relationship identifies rows of its own table only.
     con.execute("UPDATE customers SET name = 'Acme Corp'")
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")

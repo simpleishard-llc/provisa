@@ -1139,7 +1139,11 @@ entity_groundings = Table(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    CheckConstraint("(role = 'name') = (key_space IS NULL)", name="entity_groundings_key_space"),
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    CheckConstraint(
+        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        name="entity_groundings_role_key_space",
+    ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",

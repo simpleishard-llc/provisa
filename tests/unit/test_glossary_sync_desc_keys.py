@@ -208,7 +208,8 @@ async def test_a_unique_id_is_the_key_of_a_table_declaring_none(control_plane):
         suggested = await _suggested(conn, "launch")
     assert cls == "launch"
     assert terms["id"] == "launch"
-    assert suggested["id"] == {"role": "surrogate", "key_space": "launches.id"}
+    # REQ-2281 (amended 2026-12-02): a surrogate grounding has no key space.
+    assert suggested["id"] == {"role": "surrogate", "key_space": None}
 
 
 @pytest.mark.asyncio
