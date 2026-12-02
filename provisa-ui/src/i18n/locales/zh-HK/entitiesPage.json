@@ -71,6 +71,7 @@
     "tab": {
       "entities": "實體",
       "types": "關係類型",
+      "review": "審核",
       "settings": "設定"
     },
     "emptyOntology": "請在本體頁面的術語面板中建立。",

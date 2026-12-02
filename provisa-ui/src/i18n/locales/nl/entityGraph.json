@@ -22,6 +22,64 @@
     "toLabel": "Doelentiteit",
     "toHelp": "De entiteit waar een rand van dit type eindigt. Het kan dezelfde entiteit zijn.",
     "hierarchicalHelp": "De randen vormen een boom: een vernieuwing weigert een cyclus bij naam. Verbindt een entiteit met zichzelf.",
-    "transitiveHelp": "Een keten van de randen vermeldt de relatie ook. Verbindt een entiteit met zichzelf."
+    "transitiveHelp": "Een keten van de randen vermeldt de relatie ook. Verbindt een entiteit met zichzelf.",
+    "review": {
+      "title": "Voorgestelde randtypen",
+      "intro": "Associatierelaties waarvan beide uiteinden oplossen naar entiteiten die meerdere relatietypen, geen enkel type, of een type dat een entiteit met zichzelf verbindt, verbinden. Het model raadt een type uit de naam van de relatie; de score bepaalt de volgorde. Kies een type en accepteer de geselecteerde rijen, of wijs ze af met een reden.",
+      "thresholdsLine": "Automatisch toegepast vanaf {{auto}}%; niet voorgesteld onder {{floor}}%. In te stellen op het tabblad Instellingen.",
+      "columnScore": "Score",
+      "columnRelationship": "Relatie",
+      "columnEntities": "Entiteiten",
+      "columnType": "Type",
+      "typeLabel": "Randtype van relatie {{id}}",
+      "guessFailed": "Geen gok: {{error}}",
+      "noType": "Geen type verbindt deze entiteiten",
+      "unscored": "Nog niet gescoord",
+      "addType": "Type toevoegen",
+      "accept": "Accepteren ({{count}})",
+      "reject": "Afwijzen ({{count}})",
+      "reasonLabel": "Reden van afwijzing",
+      "reasonPlaceholder": "Reden",
+      "accepted": "Randtypen van {{count}} relaties geaccepteerd.",
+      "rejected": "Randen van {{count}} relaties afgewezen.",
+      "empty": "Niets wacht op beoordeling.",
+      "appliedTitle": "Automatisch toegepast",
+      "appliedIntro": "Randtypen die een score op of boven de automatische drempel toepaste. Ongedaan maken stuurt er een terug naar de beoordeling; die wordt nooit meer automatisch toegepast.",
+      "appliedEmpty": "Niets is automatisch toegepast.",
+      "undo": "Ongedaan maken",
+      "undone": "Teruggestuurd naar de beoordeling.",
+      "rejectedTitle": "Afgewezen",
+      "rejectedEmpty": "Niets is afgewezen.",
+      "reopen": "Heropenen",
+      "reopened": "Heropend: de randen volgen weer.",
+      "hidden": "In domeinen die u niet kunt lezen: {{count}}",
+      "signal": {
+        "confidence": "Modelvertrouwen",
+        "domain_fit": "Entiteitsfit",
+        "shape_fit": "Vormfit",
+        "resolution": "Opgeloste rijen",
+        "agreement": "Overeenstemming"
+      }
+    },
+    "thresholds": {
+      "title": "Beoordeling van randtypen",
+      "intro": "Hoe het voorgestelde randtype van een relatie door de score wordt bepaald.",
+      "autoLabel": "Automatisch toepassen vanaf",
+      "autoHelp": "Een gok met deze score of hoger wordt toegepast, gelogd en kan ongedaan worden gemaakt.",
+      "floorLabel": "Niet voorstellen onder",
+      "floorHelp": "Een gok met een lagere score wordt niet ter beoordeling getoond.",
+      "saved": "Drempels opgeslagen."
+    },
+    "relationshipEdges": {
+      "title": "Entiteitsranden",
+      "identity": "Een identiteitsrelatie: ze voedt de entiteitsresolutie en levert geen randen op.",
+      "unresolved": "Niet beide uiteinden lossen op naar entiteiten, dus ze levert geen randen op.",
+      "waiting": "Van {{from}} naar {{to}}: wacht op een randtype in de",
+      "reviewLink": "beoordeling van entiteitsrelaties",
+      "rejected": "De randen zijn afgewezen ({{reason}}) in de",
+      "rule": "Van {{from}} naar {{to}}, door het enige type dat ze verbindt:",
+      "auto": "Van {{from}} naar {{to}}, automatisch toegepast door de score:",
+      "accepted": "Van {{from}} naar {{to}}, geaccepteerd door een beheerder:"
+    }
   }
 }

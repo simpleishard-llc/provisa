@@ -9,10 +9,11 @@
 # permission from the copyright holder.
 
 """REQ-2281 (amended 2026-11-30): the entity graph's endpoints. The list of relationship types is
-kept in the Entities domain (adding one is the entity steward's right there); a declaration names
-a registered relationship (amended 2026-12-01) and is made by a steward of its source table's
-domain, or asked of them; each end must resolve through a grounding; an edge exclusion is recorded
-with a reason and reversible."""
+kept in the Entities domain (adding one is the entity steward's right there); edges follow from the
+relationship kind (amended 2026-12-01, REQ-2371): an association whose ends resolve to entities
+yields edges of the one type connecting them, or waits in the entity relationship review, decided
+by an entity steward (accepted in bulk, rejected and reopened, an automatic application undone) and
+judged by the org's thresholds; an edge exclusion is recorded with a reason and reversible."""
 
 # Requirements: REQ-2281
 
@@ -56,6 +57,16 @@ ROLES = {
         "domain_access": ["gleif"],
     },
     "gleif_reader": {"id": "gleif_reader", "capabilities": [], "domain_access": ["gleif"]},
+    "graph_steward": {
+        "id": "graph_steward",
+        "capabilities": ["table_registration"],
+        "domain_access": ["gleif", "entities"],
+    },
+    "org_admin": {
+        "id": "org_admin",
+        "capabilities": ["org_settings"],
+        "domain_access": ["entities"],
+    },
 }
 
 
@@ -117,7 +128,7 @@ async def plane(monkeypatch, control_plane):
         ):
             await conn.execute_core(
                 insert(relationships).values(
-                    relation_kind="identity",  # REQ-2371
+                    relation_kind="association",  # REQ-2371
                     id=rel_id,
                     source_table_id=ids["level2"],
                     target_table_id=ids["level1"],
@@ -143,6 +154,19 @@ async def plane(monkeypatch, control_plane):
                 conn, ids[table], column, role=role, key_space=space, by="s"
             )
         await store.create_entity(conn, term_id, by="u-entity_steward")
+        # A second entity, grounded on level 1's region: level 2's kind references it.
+        region = await glossary_repo.create_abstract_term(
+            conn, "region", definition="A region", domains={"entities"}
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=region, table_id=ids["level1"], column_name="region"
+            )
+        )
+        await groundings.confirm_role(
+            conn, ids["level1"], "region", role="name", key_space=None, by="s"
+        )
+        await store.create_entity(conn, region, by="u-entity_steward")
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
@@ -169,15 +193,39 @@ async def _add_type(role: str = "entity_steward") -> dict:
     return await router.create_type(_request(role, _PARENT))  # type: ignore[arg-type]
 
 
-def _declaration(table_id: int, **over) -> dict:
-    """Level 2's parent foreign key to level 1's LEI: the row (its child) is the child."""
-    del table_id  # the relationship names its source table
-    return {
-        "relationship_id": "level2_parent",
-        "kind_column": "kind",
-        "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
-        **over,
-    }
+_LOCATED = {
+    "name": "located_in",
+    "from_entity": "lei",
+    "to_entity": "region",
+    "inverse_name": "location_of",
+}
+
+
+async def _add_located() -> dict:
+    return await router.create_type(_request("entity_steward", _LOCATED))  # type: ignore[arg-type]
+
+
+async def _stating(role: str = "gleif_steward") -> list[tuple[str, str, str]]:
+    listed = await router.list_stating(_request(role))  # type: ignore[arg-type]
+    return [(r["relationship_id"], r["edge_type"], r["origin"]) for r in listed["relationships"]]
+
+
+async def _review(role: str = "graph_steward") -> dict:
+    return await router.get_review(_request(role))  # type: ignore[arg-type]
+
+
+async def _waiting(rel_id: str) -> list[dict]:
+    """The review's waiting items of relationship ``rel_id``."""
+    return [i for i in (await _review())["items"] if i["relationship_id"] == rel_id]
+
+
+async def _set_kind(rel_id: str, kind: str) -> None:
+    from sqlalchemy import update
+
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(
+            update(relationships).where(relationships.c.id == rel_id).values(relation_kind=kind)
+        )
 
 
 async def test_an_entity_steward_adds_a_type_and_a_reader_of_the_domain_lists_it(plane):
@@ -205,83 +253,131 @@ async def test_a_type_the_rules_refuse_is_refused_by_name(plane):
     assert (refused.value.status_code, refused.value.code) == (409, "entity.edge_type_name_taken")
 
 
-async def test_a_steward_of_the_tables_domain_declares_its_edges(plane):
-    table_id, changes = plane
+async def test_the_one_type_connecting_two_entities_types_an_associations_edges_by_rule(plane):
+    await _add_located()
+    assert await _stating() == [("level2_region", "located_in", "rule")]
+    # A reader of the Entities domain alone sees no gleif relationship, only how many there are.
+    hidden = await router.list_stating(_request("entity_steward"))  # type: ignore[arg-type]
+    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 1)
+
+
+async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
+    await _add_located()
+    await _set_kind("level2_region", "identity")
+    assert await _stating() == []
+    await _set_kind("level2_region", "association")
+    assert await _stating() == [("level2_region", "located_in", "rule")]
+
+
+async def test_a_type_relating_an_entity_to_itself_waits_in_review_for_its_direction(plane):
     await _add_type()
-    made = await router.declare(_request("gleif_steward", _declaration(table_id)))  # type: ignore[arg-type]
-    assert made["scan"]["state"] == "built" and changes == ["refreshed"]
-    listed = await router.list_declarations(_request("gleif_steward"))  # type: ignore[arg-type]
-    [d] = listed["declarations"]
-    assert (d["relationship_id"], d["table_name"], d["kind_map"], d["can_withdraw"]) == (
+    review = await _review()
+    [item] = await _waiting("level2_parent")
+    assert (item["relationship_id"], item["options"], item["state"]) == (
         "level2_parent",
-        "level2",
-        {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
-        True,
+        ["parent_of", "child_of"],
+        "review",
     )
-    assert (d["source_column"], d["target_table_name"], d["target_column"]) == (
-        "parent",
-        "level1",
-        "lei",
+    assert review["can_decide"] is True and await _stating() == []
+
+
+async def test_a_steward_accepts_types_in_bulk_and_the_edges_follow(plane):
+    _table_id, changes = plane
+    await _add_type()
+    await _add_located()
+    done = await router.accept(
+        _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
     )
-    assert sorted(r["id"] for r in listed["relationships"]) == ["level2_parent", "level2_region"]
+    assert done["accepted"] == ["level2_parent"] and changes == ["refreshed"]
+    assert await _stating() == [
+        ("level2_parent", "child_of", "accepted"),
+        ("level2_region", "located_in", "rule"),
+    ]
+    assert (await _review())["items"] == []
 
 
-async def test_a_holder_of_the_tag_right_alone_asks_the_domains_stewards(plane, monkeypatch):
-    table_id, changes = plane
-    await _add_type()
-    raised: list[tuple[str, dict]] = []
-
-    async def raise_request(conn, kind, payload, by, *, state):
-        raised.append((kind, payload))
-        return 17
-
-    from provisa.api.admin import request_queue
-
-    monkeypatch.setattr(request_queue, "raise_request", raise_request)
-    answer = await router.declare(_request("gleif_tagger", _declaration(table_id)))  # type: ignore[arg-type]
-    assert answer == {"requested": 17}
-    assert [k for k, _ in raised] == ["entity_edge"] and changes == []
-    listed = await router.list_declarations(_request("gleif_steward"))  # type: ignore[arg-type]
-    assert listed["declarations"] == []
-
-
-async def test_with_neither_right_there_is_nothing_to_ask_for(plane):
-    table_id, _changes = plane
+async def test_accepting_needs_the_entity_stewards_right(plane):
     await _add_type()
     with pytest.raises(ApiError) as refused:
-        await router.declare(_request("gleif_reader", _declaration(table_id)))  # type: ignore[arg-type]
-    assert refused.value.code == "entity.edge_request_needs_tag_right"
+        await router.accept(
+            _request("gleif_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+        )
+    assert refused.value.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "over, code",
-    [
-        ({"relationship_id": "nope"}, "entity.edge_relationship_not_found"),
-        ({"kind_column": "nope"}, "entity.edge_column_not_found"),
-        ({"kind_map": {"X": "sibling_of"}}, "entity.edge_type_not_found"),
-        # level 1's region is no grounding of the entity: the foreign key's end resolves nowhere.
-        ({"relationship_id": "level2_region"}, "entity.edge_end_not_grounded"),
-    ],
-)
-async def test_a_declaration_is_refused_by_name(plane, over, code):
-    table_id, _changes = plane
+async def test_a_type_outside_a_relationships_options_is_refused_by_name(plane):
     await _add_type()
+    await _add_located()
     with pytest.raises(ApiError) as refused:
-        await router.declare(_request("gleif_steward", _declaration(table_id, **over)))  # type: ignore[arg-type]
-    assert refused.value.code == code
+        await router.accept(
+            _request("entity_steward", {"choices": {"level2_parent": "located_in"}})  # type: ignore[arg-type]
+        )
+    assert refused.value.code == "entity.edge_type_not_connecting"
+    assert await _stating() == [("level2_region", "located_in", "rule")]
 
 
-async def test_a_type_a_declaration_states_stays_on_the_list(plane):
-    table_id, _changes = plane
-    await _add_type()
-    made = await router.declare(_request("gleif_steward", _declaration(table_id)))  # type: ignore[arg-type]
+async def test_a_rejected_relationship_yields_no_edges_until_reopened(plane):
+    await _add_located()
     with pytest.raises(ApiError) as refused:
-        await router.remove_type(_request("entity_steward"), "parent_of")  # type: ignore[arg-type]
+        await router.reject(
+            _request("entity_steward", {"relationship_ids": ["level2_region"]})  # type: ignore[arg-type]
+        )
+    assert refused.value.code == "entity.reason_required"
+    await router.reject(
+        _request(  # type: ignore[arg-type]
+            "entity_steward", {"relationship_ids": ["level2_region"], "reason": "not a location"}
+        )
+    )
+    assert await _stating() == []
+    [rejected] = (await _review())["rejected"]
+    assert (rejected["relationship_id"], rejected["reason"]) == ("level2_region", "not a location")
+    await router.reopen(_request("entity_steward"), "level2_region")  # type: ignore[arg-type]
+    assert await _stating() == [("level2_region", "located_in", "rule")]
+
+
+async def test_a_type_whose_edges_follow_stays_on_the_list(plane):
+    await _add_located()
+    with pytest.raises(ApiError) as refused:
+        await router.remove_type(_request("entity_steward"), "located_in")  # type: ignore[arg-type]
     assert refused.value.code == "entity.edge_type_in_use"
-    await router.withdraw(_request("gleif_steward"), made["id"])  # type: ignore[arg-type]
-    assert await router.remove_type(_request("entity_steward"), "parent_of") == {  # type: ignore[arg-type]
-        "removed": "parent_of"
+    await _set_kind("level2_region", "identity")
+    assert await router.remove_type(_request("entity_steward"), "located_in") == {  # type: ignore[arg-type]
+        "removed": "located_in"
     }
+
+
+async def test_the_thresholds_are_an_org_setting_saved_by_its_administrators(plane):
+    shown = await router.get_thresholds(_request("entity_steward"))  # type: ignore[arg-type]
+    assert shown == {"auto_threshold": 0.9, "floor": 0.3, "can_edit": False}
+    with pytest.raises(ApiError) as refused:
+        await router.put_thresholds(
+            _request("entity_steward", {"auto_threshold": 0.8, "floor": 0.2})  # type: ignore[arg-type]
+        )
+    assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as refused:
+        await router.put_thresholds(
+            _request("org_admin", {"auto_threshold": 0.5, "floor": 0.6})  # type: ignore[arg-type]
+        )
+    assert refused.value.code == "entity.edge_threshold_order"
+    saved = await router.put_thresholds(
+        _request("org_admin", {"auto_threshold": 0.8, "floor": 0.2})  # type: ignore[arg-type]
+    )
+    assert saved == {"auto_threshold": 0.8, "floor": 0.2, "can_edit": True}
+    again = await router.get_thresholds(_request("entity_steward"))  # type: ignore[arg-type]
+    assert (again["auto_threshold"], again["floor"]) == (0.8, 0.2)
+
+
+async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane):
+    await _add_located()
+    shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
+    assert (shown["relation_kind"], shown["edges"]["state"], shown["edges"]["edge_type"]) == (
+        "association",
+        "rule",
+        "located_in",
+    )
+    await _set_kind("level2_region", "identity")
+    shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
+    assert (shown["relation_kind"], shown["edges"]) == ("identity", None)
 
 
 async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane):
@@ -301,3 +397,86 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]
     [e] = (await router.list_exclusions(_request(steward)))["exclusions"]  # type: ignore[arg-type]
     assert (e["reason"], e["reversed"], e["reversal_reason"]) == ("ended", True, "resumed")
+
+
+# -- the hybrid score ------------------------------------------------------------------------------
+
+
+def _guesser(choice: str | None, confidence: float, calls: list | None = None):
+    from provisa.entities.edge_derivation import Guess
+
+    async def guess(ask):
+        if calls is not None:
+            calls.append(ask)
+        return Guess(choice, confidence)
+
+    return guess
+
+
+async def _score(guesser) -> Any:
+    from provisa.entities.edge_derivation import score_pending
+
+    async with appmod.state.model_db.acquire() as conn:
+        return await score_pending(conn, guesser)
+
+
+async def _thresholds(auto: float, floor: float) -> None:
+    await router.put_thresholds(
+        _request("org_admin", {"auto_threshold": auto, "floor": floor})  # type: ignore[arg-type]
+    )
+
+
+async def test_a_guess_scored_at_the_auto_threshold_is_applied_logged_and_undoable(plane):
+    from provisa.entities.edge_derivation import edge_log
+
+    await _add_type()
+    # child_of: confidence 0.95, it connects the two LEIs (1.0), level 2 to level 1 is no
+    # self-reference so a hierarchical type fits its shape poorly (0.25): (0.95 x 0.25)^(1/3).
+    await _thresholds(0.6, 0.3)
+    calls: list = []
+    done = await _score(_guesser("child_of", 0.95, calls))
+    assert done.applied == ["level2_parent"]
+    assert calls[0].options == ("parent_of", "child_of")
+    assert await _stating() == [("level2_parent", "child_of", "auto")]
+    [applied] = (await _review())["applied"]
+    assert applied["score"] == pytest.approx(0.6193, abs=1e-4)
+    assert applied["signals"]["shape_fit"] == 0.25
+    await router.undo(_request("entity_steward"), "level2_parent")  # type: ignore[arg-type]
+    assert await _stating() == []
+    [item] = await _waiting("level2_parent")
+    assert (item["relationship_id"], item["guess"], item["auto_undone"]) == (
+        "level2_parent",
+        "child_of",
+        True,
+    )
+    # Its guess stands against the same options: scored again, it is never applied again.
+    assert (await _score(_guesser("child_of", 0.95))).applied == []
+    async with appmod.state.model_db.acquire() as conn:
+        assert [r["action"] for r in await edge_log(conn)] == ["auto", "undo"]
+
+
+async def test_a_guess_between_the_thresholds_waits_and_one_below_the_floor_is_not_proposed(
+    plane,
+):
+    await _add_type()
+    await _score(_guesser("child_of", 0.95))  # 0.6193, under the default auto threshold
+    [item] = await _waiting("level2_parent")
+    assert (item["state"], item["guess"]) == ("review", "child_of")
+    await _thresholds(0.9, 0.7)
+    assert await _waiting("level2_parent") == []
+    # Level 2's kind references a region no type connects a LEI to: it waits for a type to be
+    # added, whatever the floor.
+    [typeless] = await _waiting("level2_region")
+    assert typeless["options"] == []
+
+
+async def test_a_guess_the_model_could_not_give_is_listed_with_its_error_and_retried(plane):
+    await _add_type()
+
+    async def failing(ask):
+        raise RuntimeError("anthropic:claude cannot run: no key")
+
+    assert "level2_parent" in (await _score(failing)).failed
+    [item] = await _waiting("level2_parent")
+    assert (item["guess_error"], item["score"]) == ("anthropic:claude cannot run: no key", None)
+    assert "level2_parent" in (await _score(_guesser("child_of", 0.95))).proposed

@@ -22,7 +22,7 @@
       "e164": "Telefonnummer (E.164)",
       "lowercase": "Kleinbuchstaben",
       "uppercase": "Großbuchstaben",
-      "fold_name": "Namen falten (Schreibung, Satzzeichen, Rechtsformzusätze)"
+      "fold_name": "Namen normalisieren (Schreibung, Satzzeichen, Rechtsformzusätze)"
     },
     "disclosureLabel": "Verweise in nicht lesbaren Domänen",
     "disclosureHelp": "Was ein Leser von Verweisen in Domänen sieht, die er nicht lesen kann.",
@@ -71,6 +71,7 @@
     "tab": {
       "entities": "Entitäten",
       "types": "Beziehungstypen",
+      "review": "Prüfung",
       "settings": "Einstellungen"
     },
     "emptyOntology": "Erstellen Sie eine im Bereich eines Begriffs auf der Ontologie-Seite.",

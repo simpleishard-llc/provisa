@@ -343,6 +343,7 @@ _ENTITY_PAGES = {
         "pages/context/EntityEditForm.tsx",
         "pages/context/EntityTypesTab.tsx",
         "pages/context/EntityTextScan.tsx",
+        "pages/context/EntityEdgeReview.tsx",
     ),
     "/context/ontology": ("components/admin/TermEntityAction.tsx",),
 }

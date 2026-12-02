@@ -9,17 +9,17 @@
 # permission from the copyright holder.
 
 """REQ-2281 (amended 2026-11-30) entity graph admin surface: the closed list of relationship
-types, the declarations that tables state edges, and edge exclusions.
+types, the relationships whose kind yields edges and their review, the review's thresholds, and
+edge exclusions.
 
 * The list is kept in the Entities domain: reading it is reaching that domain; adding or removing
-  a type, and excluding an edge, is the right that registers a hub there (``table_registration``
-  in the Entities domain), as creating an entity is.
-* A declaration names a registered relationship (amended 2026-12-01) and is made by a steward of
-  its source table's domain with the same right as an entity grounding: ``create_relationship``
-  there declares it; a holder of only the ordinary tag right there raises an ``entity_edge``
-  request to that domain's stewards, whose approval declares it; with neither right there is
-  nothing to ask for.
-* A declaration in a domain the caller cannot reach is counted, never shown.
+  a type, excluding an edge, and deciding a relationship's edge type in the review (accept, reject,
+  reopen, undo) is the right that registers a hub there (``table_registration`` in the Entities
+  domain), as creating an entity is.
+* Edges follow from the relationship kind (amended 2026-12-01, :mod:`provisa.entities.edge_derivation`):
+  nothing is declared on a relationship. A relationship in a domain the caller cannot reach is
+  counted, never shown.
+* The review's thresholds are an org setting (``entity_edges``), saved by the org's administrators.
 """
 
 # Requirements: REQ-2281
@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, cast
 from fastapi import APIRouter, Request
 
 from provisa.api.admin._guards import require_active_org_id
+from provisa.api.admin._platform_guard import has_right, require_org_settings
 from provisa.api.admin.capabilities import (
     allowed_domains_request,
     require_domain_request,
@@ -38,8 +39,7 @@ from provisa.api.admin.capabilities import (
     right_domain_refusal,
 )
 from provisa.api.errors import ApiError
-from provisa.entities import graph_store
-from provisa.entities.groundings import GROUNDING_RIGHT as DECLARE_RIGHT
+from provisa.entities import edge_derivation, graph_store
 from provisa.entities.graph import EdgeCycle, EdgeType
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.security.rights import Capability
@@ -49,11 +49,6 @@ if TYPE_CHECKING:
 
 #: The right of an entity steward, in the Entities domain (as entities_router.ENTITY_RIGHT).
 STEWARD_RIGHT = Capability.TABLE_REGISTRATION.value
-#: The request type of a declaration raised by someone without :data:`DECLARE_RIGHT`.
-REQUEST_TYPE = "entity_edge"
-#: The ordinary right to tag a column (``schema_mutation._require_tag_assignment_right``): who
-#: holds it in the source table's domain without :data:`DECLARE_RIGHT` raises a request.
-TAG_RIGHT = Capability.TABLE_REGISTRATION.value
 
 router = APIRouter(prefix="/admin/entity-graph", tags=["admin", "entities"])
 
@@ -64,9 +59,6 @@ _STATUS = {
     "entity.edge_type_name_taken": 409,
     "entity.edge_type_in_use": 409,
 }
-
-#: The declaration fields a request carries.
-_DECLARATION_FIELDS = graph_store.DECLARATION_FIELDS
 
 
 async def _pool() -> "Database":
@@ -171,67 +163,31 @@ async def remove_type(request: Request, name: str) -> dict:
     return {"removed": name}
 
 
-def _declaration_row(d: dict) -> dict:
-    return {
-        "id": d["id"],
-        "relationship_id": d["relationship_id"],
-        "table_id": d["table_id"],
-        "table_name": d["table_name"],
-        "domain_id": d["domain_id"],
-        "source_column": d["source_column"],
-        "target_table_id": d["target_table_id"],
-        "target_table_name": d["target_table_name"],
-        "target_column": d["target_column"],
-        "edge_type": d["edge_type"],
-        "kind_column": d["kind_column"],
-        "kind_map": d["kind_map"],
-        "valid_from_column": d["valid_from_column"],
-        "valid_to_column": d["valid_to_column"],
-        "declared_by": d["declared_by"],
-    }
-
-
-@router.get("/declarations")
-async def list_declarations(request: Request) -> dict:
-    """The declarations in domains the caller reaches, how many others there are, and the
-    registered relationships the caller may declare edges of."""
-    require_active_org_id(request)
+def _reached(request: Request, rows: list[dict]) -> tuple[list[dict], int]:
+    """The rows (each naming its ``domain_id``) in domains the caller reaches, and how many
+    others there are."""
     allowed = allowed_domains_request(request)
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return shown, len(rows) - len(shown)
+
+
+@router.get("/stating")
+async def list_stating(request: Request) -> dict:
+    """The relationships whose edges follow from their kind, in domains the caller reaches, each
+    with its edge type and how it follows (rule, auto or accepted), and how many others there
+    are."""
+    require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
-        rows = await graph_store.list_declarations(cast("Connection", conn))
-        rels = await graph_store.declarable_relationships(cast("Connection", conn), allowed)
-    shown = [d for d in rows if allowed is None or d["domain_id"] in allowed]
-    return {
-        # The relationships the caller may declare (or ask to declare) edges of.
-        "relationships": [
-            t
-            for t in rels
-            if _holds(request, DECLARE_RIGHT, t["domain_id"])
-            or _holds(request, TAG_RIGHT, t["domain_id"])
-        ],
-        "declarations": [
-            {**_declaration_row(d), "can_withdraw": _holds(request, DECLARE_RIGHT, d["domain_id"])}
-            for d in shown
-        ],
-        "hidden_count": len(rows) - len(shown),
-    }
-
-
-def _payload(body: dict) -> dict:
-    return {k: body.get(k) for k in _DECLARATION_FIELDS}
-
-
-async def _table_domain(conn: "Connection", table_id: int) -> str:
-    from provisa.api.admin.domain_guard import table_domain
-
-    return await table_domain(conn, table_id)
+        rows = await edge_derivation.stating_relationships(cast("Connection", conn))
+    shown, hidden = _reached(request, rows)
+    return {"relationships": shown, "hidden_count": hidden}
 
 
 async def _after_change() -> dict:
-    """After a declaration was made or withdrawn: the edges are refreshed, and the schema rebuilt,
-    so the relationships it states are served or retired. A hierarchical type's cycle is the
-    graph's scan status, returned to the caller by name."""
+    """After a decision: the edges are refreshed, and the schema rebuilt, so the relationships
+    it yields are served or retired. A hierarchical type's cycle is the graph's scan status,
+    returned to the caller by name."""
     from provisa.api import _entity_tables
     from provisa.api.admin import schema_helpers
 
@@ -244,112 +200,190 @@ async def _after_change() -> dict:
     return _scan()
 
 
-async def _relationship_domain(conn: "Connection", payload: dict) -> str:
-    """The domain of the declared relationship's source table; an unknown one is refused."""
-    if payload["relationship_id"] is None:
-        raise ApiError(
-            400, "entity.edge_relationship_not_found", "A declaration names its relationship"
-        )
-    try:
-        await graph_store.check_declaration(conn, payload)
-    except EntityRefused as exc:
-        raise _refused(exc) from exc
-    rel = await graph_store._relationship(conn, str(payload["relationship_id"]))
-    return await _table_domain(conn, rel.source_table_id)
+def _thresholds_view(t: edge_derivation.Thresholds, can_edit: bool) -> dict:
+    return {**t.as_dict(), "can_edit": can_edit}
 
 
-@router.post("/declarations")
-async def declare(request: Request) -> dict:
-    """Declare that a registered relationship states edges: as a steward of its source table's
-    domain, or as a request to them."""
-    from provisa.api.admin.request_queue import raise_request
-    from provisa.api.app import state
-
+@router.get("/review")
+async def get_review(request: Request) -> dict:
+    """The entity relationship review: the relationships waiting for a type by score, the
+    automatic applications (undoable), the rejected ones (reversible), every relationship whose
+    edges follow, and the thresholds."""
     require_active_org_id(request)
-    payload = _payload(await request.json())
+    require_domain_request(request, ENTITIES_DOMAIN_ID)
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        domain = await _relationship_domain(c, payload)
-        if not _holds(request, DECLARE_RIGHT, domain):
-            if not _holds(request, TAG_RIGHT, domain):
-                raise ApiError(
-                    403,
-                    "entity.edge_request_needs_tag_right",
-                    f"Declaring a relationship's edges needs {DECLARE_RIGHT!r} in domain {domain!r}, "
-                    f"or {TAG_RIGHT!r} there to ask its stewards",
-                    domain=domain,
-                )
-            rid = await raise_request(c, REQUEST_TYPE, payload, _by(request), state=state)
-            return {"requested": rid}
+        derived = await edge_derivation.derived_relationships(c)
+        thresholds = await edge_derivation.load_thresholds(c)
+        types = await graph_store.list_types(c)
+    listed = edge_derivation.review(derived, thresholds)
+    out: dict[str, Any] = {}
+    hidden = 0
+    for key, rows in listed.items():
+        out[key], n = _reached(request, rows)
+        hidden += n
+    return {
+        **out,
+        "hidden_count": hidden,
+        "thresholds": _thresholds_view(
+            thresholds, has_right(request, Capability.ORG_SETTINGS.value)
+        ),
+        "types": [_type_row(t) for t in types],
+        "can_decide": _holds(request, STEWARD_RIGHT, ENTITIES_DOMAIN_ID),
+    }
+
+
+async def _decide(request: Request) -> "Database":
+    require_active_org_id(request)
+    require_right_in_domains_request(request, STEWARD_RIGHT, {ENTITIES_DOMAIN_ID})
+    return await _pool()
+
+
+@router.post("/review/accept")
+async def accept(request: Request) -> dict:
+    """Accept a type for each relationship named (``choices``: relationship id -> a type's name or
+    inverse name among its options), in one step."""
+    pool = await _decide(request)
+    body = await request.json()
+    choices = {str(k): str(v) for k, v in dict(body.get("choices") or {}).items()}
+    if not choices:
+        raise ApiError(400, "entity.edge_review_empty", "Name a relationship and its type")
+    async with pool.acquire() as conn:
         try:
-            declaration_id = await graph_store.declare(c, payload, by=_by(request))
+            done = await edge_derivation.accept(cast("Connection", conn), choices, by=_by(request))
         except EntityRefused as exc:
             raise _refused(exc) from exc
-    return {"id": declaration_id, "scan": await _after_change()}
+    return {"accepted": done, "scan": await _after_change()}
 
 
-@router.delete("/declarations/{declaration_id}")
-async def withdraw(request: Request, declaration_id: int) -> dict:
+@router.post("/review/reject")
+async def reject(request: Request) -> dict:
+    """Reject the edges of each relationship named, with a reason: it yields none until
+    reopened."""
+    pool = await _decide(request)
+    body = await request.json()
+    ids = [str(i) for i in body.get("relationship_ids") or []]
+    if not ids:
+        raise ApiError(400, "entity.edge_review_empty", "Name a relationship")
+    async with pool.acquire() as conn:
+        try:
+            done = await edge_derivation.reject(
+                cast("Connection", conn),
+                ids,
+                reason=str(body.get("reason") or ""),
+                by=_by(request),
+            )
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+    return {"rejected": done, "scan": await _after_change()}
+
+
+def _not_found(relationship_id: str, what: str) -> ApiError:
+    return ApiError(
+        404,
+        "entity.edge_decision_not_found",
+        f"Relationship {relationship_id!r} has no {what}",
+        relationship=relationship_id,
+    )
+
+
+@router.post("/review/{relationship_id}/undo")
+async def undo(request: Request, relationship_id: str) -> dict:
+    """Undo an automatic application: back to the review, never applied automatically again."""
+    pool = await _decide(request)
+    async with pool.acquire() as conn:
+        done = await edge_derivation.undo(
+            cast("Connection", conn), relationship_id, by=_by(request)
+        )
+    if not done:
+        raise _not_found(relationship_id, "automatic application")
+    return {"undone": relationship_id, "scan": await _after_change()}
+
+
+@router.post("/review/{relationship_id}/reopen")
+async def reopen(request: Request, relationship_id: str) -> dict:
+    """Reverse a rejection: the relationship's edges follow again as derived."""
+    pool = await _decide(request)
+    async with pool.acquire() as conn:
+        done = await edge_derivation.reopen(
+            cast("Connection", conn), relationship_id, by=_by(request)
+        )
+    if not done:
+        raise _not_found(relationship_id, "rejection")
+    return {"reopened": relationship_id, "scan": await _after_change()}
+
+
+@router.get("/thresholds")
+async def get_thresholds(request: Request) -> dict:
+    require_active_org_id(request)
+    require_domain_request(request, ENTITIES_DOMAIN_ID)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        t = await edge_derivation.load_thresholds(cast("Connection", conn))
+    return _thresholds_view(t, has_right(request, Capability.ORG_SETTINGS.value))
+
+
+@router.put("/thresholds")
+async def put_thresholds(request: Request) -> dict:
+    """Replace the org's thresholds; refused by name when one is out of range or the floor is
+    above the auto threshold. The waiting relationships are judged by them at once."""
+    from provisa.core.org_settings import write_org_overrides
+
+    require_active_org_id(request)
+    require_org_settings(request)
+    body = await request.json()
+    block = {"auto_threshold": body.get("auto_threshold"), "floor": body.get("floor")}
+    try:
+        t = edge_derivation.parse_thresholds(block)
+    except EntityRefused as exc:
+        raise _refused(exc) from exc
+    pool = await _pool()
+    await write_org_overrides(
+        pool, {edge_derivation.SETTINGS_KEY: t.as_dict()}, updated_by=_by(request) or "anonymous"
+    )
+    return _thresholds_view(t, True)
+
+
+@router.get("/relationships/{relationship_id}")
+async def relationship_edges(request: Request, relationship_id: str) -> dict:
+    """What one relationship yields, for its form: its kind, and as an association whose ends
+    resolve to entities its edge type and how it follows, or the review it waits in."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables, relationships
+
     require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        found = await graph_store.get_declaration(c, declaration_id)
-        if found is None:
+        row = (
+            await c.execute_core(
+                select(
+                    relationships.c.relation_kind,
+                    relationships.c.relation_kind_confirmed,
+                    registered_tables.c.domain_id,
+                )
+                .join(registered_tables, relationships.c.source_table_id == registered_tables.c.id)
+                .where(relationships.c.id == relationship_id)
+            )
+        ).fetchone()
+        if row is None:
             raise ApiError(
                 404,
-                "entity.edge_declaration_not_found",
-                f"No declaration {declaration_id}",
-                id=declaration_id,
+                "entity.edge_relationship_not_found",
+                f"No relationship {relationship_id!r}",
+                relationship=relationship_id,
             )
-        require_right_in_domains_request(request, DECLARE_RIGHT, {found["domain_id"]})
-        await graph_store.withdraw(c, declaration_id)
-    return {"withdrawn": declaration_id, "scan": await _after_change()}
-
-
-async def carry_out_request(info: Any, payload: dict) -> Any:
-    """Declare what an approved ``entity_edge`` request asks for. The decider holds
-    :data:`DECLARE_RIGHT` in the table's domain, or nothing is declared."""
-    from provisa.api.admin.capabilities import _identity_from_info, holds_right_in_domains
-    from provisa.api.admin.types import MutationResult
-
-    pool = await _pool()
-    async with pool.acquire() as conn:
-        c = cast("Connection", conn)
-        try:
-            rel = await graph_store._relationship(c, str(payload["relationship_id"]))
-        except EntityRefused as exc:
-            return MutationResult(
-                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
-            )
-        domain = await _table_domain(c, rel.source_table_id)
-        if not holds_right_in_domains(info, DECLARE_RIGHT, {domain}):
-            return MutationResult(
-                success=False,
-                message=(
-                    f"Declaring a relationship's edges needs {DECLARE_RIGHT!r} in domain {domain!r}"
-                ),
-                code="auth.domain_denied",
-                params={"domain": domain, "right": DECLARE_RIGHT},
-            )
-        by = getattr(_identity_from_info(info), "user_id", None)
-        try:
-            declaration_id = await graph_store.declare(c, _payload(payload), by=by)
-        except EntityRefused as exc:
-            return MutationResult(
-                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
-            )
-    await _after_change()
-    return MutationResult(
-        success=True,
-        message=(
-            f"Declared edges of relationship {payload['relationship_id']} "
-            f"(declaration {declaration_id})"
-        ),
-        code="entity.edge_declared",
-        params={"id": declaration_id},
-    )
+        require_domain_request(request, row.domain_id)
+        state = edge_derivation.relationship_state(
+            await edge_derivation.derived_relationships(c), relationship_id
+        )
+    return {
+        "relation_kind": row.relation_kind,
+        "relation_kind_confirmed": bool(row.relation_kind_confirmed),
+        "edges": state,
+    }
 
 
 @router.get("/exclusions")

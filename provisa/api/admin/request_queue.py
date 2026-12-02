@@ -63,10 +63,6 @@ DECIDING_RIGHT: dict[str, str] = {
     # confirmed, decided by those who may create relationships (in the column's domain, which
     # carrying it out checks).
     "entity_grounding": "create_relationship",
-    # REQ-2281 (amended 2026-12-01): a registered relationship declared to state entity edges,
-    # decided as an entity grounding is (in its source table's domain, which carrying it out
-    # checks).
-    "entity_edge": "create_relationship",
     # REQ-2281 (amended 2026-12-01): an entity link or hub row excluded, asked for through the MCP
     # tool request_entity_exclusion, decided by the entity stewards (the right in the Entities
     # domain, which carrying it out checks).

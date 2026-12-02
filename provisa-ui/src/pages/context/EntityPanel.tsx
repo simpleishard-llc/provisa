@@ -31,12 +31,7 @@ import {
   type EntityReferences,
   type EntityScan,
 } from "../../api/entities";
-import {
-  fetchEdgeDeclarations,
-  fetchEdgeTypes,
-  type EdgeDeclaration,
-  type EdgeType,
-} from "../../api/entityGraph";
+import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import { EntityLink } from "../../components/EntityLink";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
@@ -78,22 +73,9 @@ export function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
 const ruleNames = (t: TFunction, rules: readonly string[]) =>
   rules.map((r) => t(`entitiesPage.rule.${r}`)).join(", ");
 
-/** The declarations whose edges are of a type that starts or ends at entity ``name``. */
-function edgesOf(
-  name: string,
-  types: EdgeType[],
-  declarations: EdgeDeclaration[],
-): { declaration: EdgeDeclaration; types: string[] }[] {
-  const touching = new Set(
-    types.filter((ty) => ty.from_entity === name || ty.to_entity === name).map((ty) => ty.name),
-  );
-  return declarations.flatMap((d) => {
-    const named = [
-      ...new Set(d.edge_type !== null ? [d.edge_type] : Object.values(d.kind_map ?? {})),
-    ];
-    const mine = named.filter((n) => touching.has(n));
-    return mine.length > 0 ? [{ declaration: d, types: mine }] : [];
-  });
+/** The relationships whose edges start or end at entity ``name``. */
+function edgesOf(name: string, stating: StatingRelationship[]): StatingRelationship[] {
+  return stating.filter((d) => d.row_entity === name || d.end_entity === name);
 }
 
 function AliasForm({ entity, onAdded }: { entity: string; onAdded: () => Promise<void> }) {
@@ -241,16 +223,11 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
 /** The entity's edges: the registered relationships that state them, read only. */
 function EdgesSection({ name }: { name: string }) {
   const { t } = useTranslation();
-  const [edges, setEdges] = useState<{
-    rows: ReturnType<typeof edgesOf>;
-    hidden: number;
-  } | null>(null);
+  const [edges, setEdges] = useState<{ rows: StatingRelationship[]; hidden: number } | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
-    Promise.all([fetchEdgeTypes(), fetchEdgeDeclarations()])
-      .then(([ty, de]) =>
-        setEdges({ rows: edgesOf(name, ty.types, de.declarations), hidden: de.hidden_count }),
-      )
+    fetchStatingRelationships()
+      .then((de) => setEdges({ rows: edgesOf(name, de.relationships), hidden: de.hidden_count }))
       .catch((e) => setProblem(String(e)));
   }, [name]);
   return (
@@ -268,7 +245,7 @@ function EdgesSection({ name }: { name: string }) {
       )}
       {edges !== null && edges.rows.length > 0 && (
         <List size="sm">
-          {edges.rows.map(({ declaration: d, types }) => (
+          {edges.rows.map((d) => (
             <List.Item key={d.id} data-testid={`entity-edge-${d.id}`}>
               <EntityLink
                 kind="relationship"
@@ -277,9 +254,7 @@ function EdgesSection({ name }: { name: string }) {
               >
                 {`${d.domain_id}.${d.table_name}.${d.source_column} → ${d.target_table_name}.${d.target_column}`}
               </EntityLink>{" "}
-              {types.map((ty) => (
-                <Code key={ty}>{ty}</Code>
-              ))}
+              <Code>{d.edge_type}</Code>
             </List.Item>
           ))}
         </List>

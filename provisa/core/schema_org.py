@@ -1257,32 +1257,58 @@ entity_edge_types = Table(
     CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
 )
 
-# REQ-2281 (amended 2026-12-01): a registered relationship declared to state edges of one type,
-# or of the types a kind column's values map to (schema.sql).
-entity_edge_declarations = Table(
-    "entity_edge_declarations",
+# REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): the decision
+# on an association relationship's entity edges -- accepted, applied by its hybrid score (auto),
+# rejected, or the model's scored guess waiting for review (proposed) (schema.sql).
+entity_relationship_edges = Table(
+    "entity_relationship_edges",
     metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
     Column(
         "relationship_id",
         Text,
         ForeignKey("relationships.id", ondelete="CASCADE"),
-        nullable=False,
+        primary_key=True,
     ),
+    Column("state", Text, nullable=False),
     Column("edge_type", Text),
-    Column("kind_column", Text),
-    # none_as_null: a declaration of one type (no kind map) is SQL NULL, which the typing check
-    # requires, never the JSON value null.
-    Column("kind_map", JSON(none_as_null=True)),
-    Column("valid_from_column", Text),
-    Column("valid_to_column", Text),
-    Column("declared_by", Text),
-    Column("declared_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("guess", Text),
+    Column("guess_confidence", Float),
+    Column("guess_error", Text),
+    Column("options", JSON(none_as_null=True)),
+    Column("signals", JSON(none_as_null=True)),
+    Column("score", Float),
+    Column("auto_undone", Boolean, nullable=False, server_default=false()),
+    Column("reason", Text),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "(edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)"
-        " OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)",
-        name="entity_edge_declarations_one_typing",
+        "state IN ('proposed', 'auto', 'accepted', 'rejected')",
+        name="entity_relationship_edges_state_check",
+    ),
+    CheckConstraint(
+        "(state IN ('auto', 'accepted')) = (edge_type IS NOT NULL)",
+        name="entity_relationship_edges_typed",
+    ),
+)
+
+# REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order
+# (schema.sql).
+entity_relationship_edge_log = Table(
+    "entity_relationship_edge_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("relationship_id", Text, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("edge_type", Text),
+    Column("score", Float),
+    Column("reason", Text),
+    Column("acted_by", Text),
+    Column("acted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "action IN ('auto', 'accept', 'reject', 'reopen', 'undo')",
+        name="entity_relationship_edge_log_action_check",
     ),
 )
 

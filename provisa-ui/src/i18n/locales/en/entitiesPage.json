@@ -22,7 +22,7 @@
       "e164": "Phone number (E.164)",
       "lowercase": "Lowercase",
       "uppercase": "Uppercase",
-      "fold_name": "Fold names (case, punctuation, legal suffixes)"
+      "fold_name": "Normalize names (case, punctuation, legal suffixes)"
     },
     "disclosureLabel": "References in unreadable domains",
     "disclosureHelp": "What a reader sees of references in domains they cannot read.",
@@ -71,6 +71,7 @@
     "tab": {
       "entities": "Entities",
       "types": "Relationship types",
+      "review": "Review",
       "settings": "Settings"
     },
     "emptyOntology": "Make one from a term's panel on the Ontology page.",

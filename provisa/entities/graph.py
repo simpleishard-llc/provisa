@@ -258,7 +258,7 @@ class EdgeSource:
     the source row that its entity is grounded in (what keys the row: ``build.row_key_sql``).
     Each source row is the edge's row end; the referenced row is the other."""
 
-    id: int
+    id: int | str
     domain_id: str
     table_name: str
     table_ref: str
