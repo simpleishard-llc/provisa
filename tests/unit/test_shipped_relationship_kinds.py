@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 7e501644-d944-410b-9b75-47b483e2d5de
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Every relationship a shipped demo or sample configuration declares states its kind (REQ-2371,
 amended 2026-12-01): identity or association, decided by cardinality. A unique referencing column
 (one-to-one) is identity; a repeating one (one-to-many), a self-reference and a junction are
