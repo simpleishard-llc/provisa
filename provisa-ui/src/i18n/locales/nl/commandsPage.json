@@ -68,6 +68,8 @@
       "column_value": "waarde",
       "table_ref": "tabelverwijzing",
       "result_set": "resultaatset"
-    }
+    },
+    "system": "Systeem",
+    "systemNote": "Een systeemopdracht die met Provisa wordt meegeleverd. De definitie kan niet worden bewerkt; ken deze toe aan rollen zoals elke opdracht."
   }
 }

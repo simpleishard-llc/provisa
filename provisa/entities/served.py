@@ -75,6 +75,9 @@ VETO_TABLE = "entity_vetoes"
 #: REQ-2372: the name of each domain's weights table: the weight of each name its rows of an
 #: entity hold, in the store, never served; a pair's explanation reads it.
 WEIGHTS_TABLE = "entity_name_weights"
+#: REQ-2374: the name of each domain's blocks table: the blocks of its rows past their entity's
+#: block size limit, never compared, in the store, never served; Context Health reads it.
+BLOCKS_TABLE = "entity_blocks"
 
 #: A build column's registered type, by the type the build writes it as.
 _REGISTERED_TYPE = {
@@ -253,8 +256,9 @@ def edge_relationships(
 ) -> list[dict]:
     """The relationships each domain's edge table yields (REQ-2281, amended 2026-11-30): per
     domain and type it states, a relationship from the type's from hub to its to hub through the
-    domain's edge table, discriminated by ``type``. ``ids`` are the registered views' ids
-    (:func:`served_ids`); a view not registered yields nothing."""
+    domain's edge table, discriminated by ``type`` and served under the type's name, and one the
+    other way round over the same edges served under its inverse name (REQ-2371). ``ids`` are the
+    registered views' ids (:func:`served_ids`); a view not registered yields nothing."""
     from provisa.entities.relationships import GeneratedRelationship
 
     listed = {t.name: t for t in types}
@@ -276,7 +280,7 @@ def edge_relationships(
             source, target = ids.get((HUB, t.from_entity)), ids.get((HUB, t.to_entity))
             if source is None or target is None:
                 continue
-            rel = GeneratedRelationship(
+            forward = GeneratedRelationship(
                 id=edge_relationship_id(name, domain_id),
                 source_table_id=source,
                 source_column="hub_key",
@@ -291,13 +295,31 @@ def edge_relationships(
                 cardinality="one-to-many",
                 via_label_source="column",
             )
-            rels.append(
-                rel.as_row(
-                    target_table_name=t.to_entity,
-                    via_table_name=EDGE_TABLE,
-                    naming_rules=naming_rules,
-                )
+            # REQ-2371 (amended 2026-12-02): the inverse name reads the same edges (those typed
+            # by the type's name) the other way round, so the two names cannot drift apart.
+            inverse = GeneratedRelationship(
+                id=edge_relationship_id(t.inverse_name, domain_id),
+                source_table_id=target,
+                source_column="hub_key",
+                target_table_id=source,
+                target_column="hub_key",
+                via_table_id=edge_id,
+                via_source_column="to_key",
+                via_target_column="from_key",
+                via_type_column="type",
+                via_type_value=name,
+                alias=t.inverse_name,
+                cardinality="one-to-many",
+                via_label_source="fixed",
             )
+            for rel, reached in ((forward, t.to_entity), (inverse, t.from_entity)):
+                rels.append(
+                    rel.as_row(
+                        target_table_name=reached,
+                        via_table_name=EDGE_TABLE,
+                        naming_rules=naming_rules,
+                    )
+                )
     return rels
 
 

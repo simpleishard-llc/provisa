@@ -17,7 +17,7 @@ over a GLEIF-shaped reference domain registered as ordinary tables.
   identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is an
   association (amended 2026-12-01: edges follow from the relationship kind, REQ-2371). The one
   type on the list relates a LEI to itself, so its direction waits in the entity relationship
-  review, where a steward accepts ``child_of`` (``parent_of`` from parent to child): every row
+  review, where a steward accepts ``CHILD_OF`` (``PARENT_OF`` from parent to child): every row
   states it.
 
 When the edges are built:
@@ -241,9 +241,9 @@ def _ground(boot, term_id: int, sources: list[tuple[int, str, str, str | None]])
 
 @pytest.fixture(scope="module")
 def graph(server):
-    """Entity lei, fed by level 1's LEI and name and level 2's child; type parent_of on the list;
+    """Entity lei, fed by level 1's LEI and name and level 2's child; type PARENT_OF on the list;
     level 2's parent relationship, an association, waiting in the review for its direction and
-    accepted as child_of; hubs and edges built."""
+    accepted as CHILD_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -270,22 +270,22 @@ def graph(server):
         "POST",
         "/admin/entity-graph/types",
         {
-            "name": "parent_of",
+            "name": "PARENT_OF",
             "from_entity": "lei",
             "to_entity": "lei",
-            "inverse_name": "child_of",
+            "inverse_name": "CHILD_OF",
             "hierarchical": True,
             "transitive": True,
         },
-    ) == {"name": "parent_of"}
+    ) == {"name": "PARENT_OF"}
     review = _steward(server, "GET", "/admin/entity-graph/review")
     [waiting] = [i for i in review["items"] if i["relationship_id"] == "level2-parent"]
-    assert waiting["options"] == ["parent_of", "child_of"], waiting
+    assert waiting["options"] == ["PARENT_OF", "CHILD_OF"], waiting
     accepted = _steward(
         server,
         "POST",
         "/admin/entity-graph/review/accept",
-        {"choices": {"level2-parent": "child_of"}},
+        {"choices": {"level2-parent": "CHILD_OF"}},
     )
     assert accepted["scan"]["state"] == "built", accepted
     return server
@@ -312,9 +312,9 @@ def test_the_domains_edge_table_holds_one_edge_per_row(graph):
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
         [
-            (k["B2"], "parent_of", k["A1"]),
-            (k["C3"], "parent_of", k["B2"]),
-            (k["A1"], "parent_of", k["Z9"]),
+            (k["B2"], "PARENT_OF", k["A1"]),
+            (k["C3"], "PARENT_OF", k["B2"]),
+            (k["A1"], "PARENT_OF", k["Z9"]),
         ]
     )
     assert {(r["score"], r["origin"], r["source_table"]) for r in rows} == {
@@ -399,7 +399,7 @@ def test_an_excluded_edge_leaves_the_walk_at_the_next_refresh(graph):
         "POST",
         "/admin/entity-graph/exclusions",
         {
-            "edge_type": "parent_of",
+            "edge_type": "PARENT_OF",
             "from_key": k["C3"],
             "to_key": k["B2"],
             "domain_id": "gleif",

@@ -10,6 +10,7 @@
 
 // REQ-2281 (amended 2026-12-01): how the Entities page names an entity's groundings.
 
+import type { TFunction } from "i18next";
 import type { TermGrounding } from "../../api/entities";
 
 /** A grounding's place, as the canonical setting names it: domain.table.column. */
@@ -23,4 +24,17 @@ export function identifierKinds(groundings: TermGrounding[]): string[] {
       groundings.flatMap((g) => (g.role === "identifier" && g.key_space ? [g.key_space] : [])),
     ),
   ].sort();
+}
+
+/** REQ-2374: a blocking key in words: ``prefix:<n>``, ``identifier_prefix:<kind>:<n>``, or a
+ * name key (phonetic, first_token, last_token). */
+export function blockingKeyLabel(key: string, t: TFunction): string {
+  const [head, ...rest] = key.split(":");
+  if (head === "prefix") return t("entitiesPage.blockingKey.prefix", { n: rest[0] });
+  if (head === "identifier_prefix")
+    return t("entitiesPage.blockingKey.identifierPrefix", {
+      kind: rest.slice(0, -1).join(":"),
+      n: rest[rest.length - 1],
+    });
+  return t(`entitiesPage.blockingKey.${head}`);
 }

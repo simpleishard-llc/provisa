@@ -12,8 +12,11 @@
 from a closed list.
 
 TYPES. The closed list of entity relationship types is kept in the Entities domain. Each type names its from and to entity (possibly the same), its inverse name
-(``parent_of`` and ``child_of``), and whether it is hierarchical (acyclic, walked as a tree) and
+(``PARENT_OF`` and ``CHILD_OF``), and whether it is hierarchical (acyclic, walked as a tree) and
 transitive. A name and an inverse name share one namespace, so a declaration may name either.
+REQ-2371 (amended 2026-12-02): names follow the Cypher convention for relationship types, an
+upper snake case verb phrase read from the from entity to the to entity; the name is the Cypher
+type its edges are served under, and the inverse name reads the same edges the other way round.
 
 DECLARATIONS (amended 2026-12-01). An edge is declared on a registered relationship (a foreign
 key such as customers.sub to customers.id) by a steward of its source table's domain, who maps it
@@ -75,7 +78,8 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
 ROW_SEPARATOR = "␟"
 
-_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+#: REQ-2371 (amended 2026-12-02): a type's name and inverse name, upper snake case (PARENT_OF).
+TYPE_NAME = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
 
 
 @dataclass(frozen=True)
@@ -92,15 +96,21 @@ class EdgeType:
 
     @property
     def cypher_type(self) -> str:
-        """The Cypher type its edges are served under (``parent_of`` is ``PARENT_OF``)."""
-        return self.name.upper()
+        """The Cypher type its edges are served under: its name (REQ-2371)."""
+        return self.name
+
+    @property
+    def inverse_cypher_type(self) -> str:
+        """The Cypher type its edges are served under read the other way round: its inverse
+        name (REQ-2371)."""
+        return self.inverse_name
 
 
 def _bad_name(name: str) -> EntityRefused | None:
-    if _NAME.match(name):
+    if TYPE_NAME.match(name):
         return None
     return EntityRefused(
-        f"A relationship type's name is lower snake case (parent_of), not {name!r}",
+        f"A relationship type's name is upper snake case (PARENT_OF), not {name!r}",
         "entity.edge_type_bad_name",
         name=name,
     )
@@ -145,7 +155,7 @@ def check_type(new: EdgeType, listed: Iterable[EdgeType], entities: Iterable[str
     # An entity's generated relationship to its hub is served as IS_<ENTITY>.
     for name in (new.name, new.inverse_name):
         for entity in known:
-            if name.upper() == entity_relationship_type(entity):
+            if name == entity_relationship_type(entity):
                 raise EntityRefused(
                     f"{name!r} is the type entity {entity!r}'s sources are related to its hub by",
                     "entity.edge_type_name_taken",

@@ -22,7 +22,7 @@ Aliases are stored normalized by the entity's name rules. The rules are one Post
 so an alias is normalized by the same expression its values meet on the engine.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2374
 
 from __future__ import annotations
 
@@ -39,7 +39,14 @@ from provisa.core.schema_org import (
     glossary_terms,
     registered_tables,
 )
-from provisa.entities.model import DISCLOSURES, SURVIVORSHIP, Entity, EntityRefused
+from provisa.entities.blocking import validate_keys
+from provisa.entities.model import (
+    DEFAULT_BLOCK_SIZE_LIMIT,
+    DISCLOSURES,
+    SURVIVORSHIP,
+    Entity,
+    EntityRefused,
+)
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
@@ -84,6 +91,17 @@ def _check_name_frequency_threshold(threshold: float | None) -> None:
         )
 
 
+def _check_block_size_limit(limit: int) -> None:
+    """REQ-2374: a block size limit is a count of rows, at least 2 (a block of one row compares
+    nothing)."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 2:
+        raise EntityRefused(
+            f"A block size limit is a whole number of rows of at least 2, not {limit!r}",
+            "entity.bad_block_size_limit",
+            limit=str(limit),
+        )
+
+
 def _check_survivorship(rule: str) -> None:
     if rule not in SURVIVORSHIP:
         raise EntityRefused(
@@ -125,6 +143,8 @@ async def create_entity(
     survivorship: str = "most_complete",
     fuzzy_threshold: float | None = None,
     name_frequency_threshold: float | None = None,
+    blocking_keys: "list[str] | None" = None,
+    block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT,
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
@@ -138,6 +158,8 @@ async def create_entity(
     _check_survivorship(survivorship)
     _check_fuzzy_threshold(fuzzy_threshold)
     _check_name_frequency_threshold(name_frequency_threshold)
+    keys = None if blocking_keys is None else list(validate_keys(blocking_keys))
+    _check_block_size_limit(block_size_limit)
     term = (
         await conn.execute_core(
             select(glossary_terms.c.name, glossary_terms.c.retired).where(
@@ -183,6 +205,8 @@ async def create_entity(
             survivorship=survivorship,
             fuzzy_threshold=fuzzy_threshold,
             name_frequency_threshold=name_frequency_threshold,
+            blocking_keys=keys,
+            block_size_limit=block_size_limit,
             canonical=[],
             closed=False,
             created_by=by,
@@ -240,12 +264,17 @@ async def update_entity(
     no_fuzzy: bool = False,
     name_frequency_threshold: float | None = None,
     no_name_frequency: bool = False,
+    blocking_keys: "list[str] | None" = None,
+    default_blocking: bool = False,
+    block_size_limit: int | None = None,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    name frequency threshold, canonical sources or whether it is closed; None leaves one as it is.
-    ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every equal name merge."""
+    name frequency threshold, blocking keys, block size limit, canonical sources or whether it is
+    closed; None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off,
+    ``no_name_frequency`` lets every equal name merge, ``default_blocking`` blocks by the roles'
+    defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -266,6 +295,13 @@ async def update_entity(
     elif name_frequency_threshold is not None:
         _check_name_frequency_threshold(name_frequency_threshold)
         values["name_frequency_threshold"] = name_frequency_threshold
+    if default_blocking:
+        values["blocking_keys"] = None
+    elif blocking_keys is not None:
+        values["blocking_keys"] = list(validate_keys(blocking_keys))
+    if block_size_limit is not None:
+        _check_block_size_limit(block_size_limit)
+        values["block_size_limit"] = block_size_limit
     if canonical is not None:
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
@@ -518,6 +554,9 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         survivorship=entity["survivorship"],
         fuzzy_threshold=entity["fuzzy_threshold"],
         name_frequency_threshold=entity["name_frequency_threshold"],
+        # REQ-2374: NULL is the design's "declares none": the roles' defaults block it.
+        blocking_keys=(None if entity["blocking_keys"] is None else tuple(entity["blocking_keys"])),
+        block_size_limit=int(entity["block_size_limit"]),
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
     )

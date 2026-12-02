@@ -32,6 +32,10 @@
     "syncRunFailed_other": "Ultima sincronizzazione: {{count}} errori",
     "vetoesTitle": "Conflitti di identificatori",
     "vetoesCount": "Coppie di righe tenute separate",
-    "vetoesPair": "{{entity}} in {{domain}}: {{kind}} diversi"
+    "vetoesPair": "{{entity}} in {{domain}}: {{kind}} diversi",
+    "blocksTitle": "Blocchi troppo grandi",
+    "blocksCount": "Blocchi mai confrontati",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} righe, limite {{limit}}"
   }
 }

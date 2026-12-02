@@ -24,6 +24,7 @@ import {
   Group,
   Stack,
   Table,
+  Text,
   TextInput,
   Title,
 } from "@mantine/core";
@@ -688,9 +689,15 @@ export function CommandsPage() {
                   />
                 </>
               )}
+              {fn.system && (
+                <Text size="sm" c="dimmed" data-testid="command-system-note">
+                  {t("commandsPage.systemNote")}
+                </Text>
+              )}
               <PanelActions>
                 <Group gap="sm" wrap="nowrap">
-                  {mayAuthor && (
+                  {/* REQ-1008: a system command's definition is Provisa's, never edited here. */}
+                  {mayAuthor && !fn.system && (
                     <ActionIcon
                       aria-label={t("commandsPage.editAria", { name: fn.name })}
                       onClick={(e) => {
@@ -701,7 +708,7 @@ export function CommandsPage() {
                       <Pencil size={14} />
                     </ActionIcon>
                   )}
-                  {mayAuthor && (
+                  {mayAuthor && !fn.system && (
                     <PanelDuplicate
                       name={fn.name}
                       onDuplicate={() => handleDuplicate("function", fn.name)}
@@ -709,7 +716,7 @@ export function CommandsPage() {
                     />
                   )}
                   {/* REQ-2198: resolves once the list is read again without it. */}
-                  {mayAuthor && (
+                  {mayAuthor && !fn.system && (
                     <PanelDelete
                       itemKey={`fn:${fn.name}`}
                       title={t("commandsPage.deleteFunctionTitle", { name: fn.name })}
@@ -907,6 +914,16 @@ export function CommandsPage() {
                           <Table.Td>
                             <Group gap="xs" wrap="wrap">
                               {fn.name}
+                              {fn.system && (
+                                <Badge
+                                  size="sm"
+                                  variant="light"
+                                  color="gray"
+                                  data-testid={`commands-fn-system-${fn.name}`}
+                                >
+                                  {t("commandsPage.system")}
+                                </Badge>
+                              )}
                               <TagControl objectType="command" commandName={fn.name} />
                             </Group>
                           </Table.Td>

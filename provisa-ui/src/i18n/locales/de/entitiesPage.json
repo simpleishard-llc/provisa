@@ -109,6 +109,18 @@
     "hiddenEdges": "In Domänen, die Sie nicht lesen können: {{count}}",
     "saved": "Gespeichert.",
     "savedRequested_one": "Gespeichert. {{count}} Rollenänderung wurde an die Stewards ihrer Domäne gesendet.",
-    "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet."
+    "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet.",
+    "blockingKeysLabel": "Blocking-Schlüssel",
+    "blockingKeysHelp": "Der unscharfe Abgleich vergleicht eine Zeile nur mit den Zeilen, die einen Block mit ihr teilen: denselben Wert eines dieser Schlüssel. Keiner gewählt: der phonetische Schlüssel und das erste Wort eines Namens.",
+    "blockingKeysDefault": "Phonetischer Schlüssel und erstes Wort",
+    "blockSizeLimitLabel": "Blockgrößengrenze",
+    "blockSizeLimitHelp": "Ein Block mit mehr Zeilen als diesen wird nie verglichen; er wird unter Context Health aufgeführt, damit sein Schlüssel eingegrenzt werden kann.",
+    "blockingKey": {
+      "phonetic": "Phonetischer Schlüssel",
+      "first_token": "Erstes Wort",
+      "last_token": "Letztes Wort",
+      "prefix": "Erste {{n}} Zeichen",
+      "identifierPrefix": "Erste {{n}} Zeichen von {{kind}}"
+    }
   }
 }

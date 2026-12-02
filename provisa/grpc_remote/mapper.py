@@ -13,11 +13,13 @@
 Pure logic — no I/O, no grpcio dependency.
 """
 
-# Requirements: REQ-322, REQ-323, REQ-324, REQ-325, REQ-326
+# Requirements: REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, REQ-2100
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
+from provisa.grpc_remote.by_keys import key_fetches
 
 # ---------------------------------------------------------------------------
 # Proto → SQL type map (REQ-324)
@@ -74,6 +76,9 @@ class GrpcQuery:  # REQ-325
     columns: list[ColumnDef] = field(default_factory=list)
     input_fields: list[ColumnDef] = field(default_factory=list)
     server_streaming: bool = False
+    # REQ-2100: the columns its rows are fetched by, a list of values in one call
+    # (grpc_remote.by_keys.key_fetches): {column: fetch}.
+    by_keys: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -226,6 +231,7 @@ def map_proto(  # REQ-322, REQ-323, REQ-325, REQ-326
                         columns=output_cols,
                         input_fields=input_cols,
                         server_streaming=server_streaming,
+                        by_keys={} if is_scalar_output else key_fetches(proto_dict, output_type),
                     )
                 )
             else:

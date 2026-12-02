@@ -90,8 +90,8 @@ async def entity_relationships(
     reads the model; with the groundings and declarations they came from. Publishes nothing: the
     schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
-    from provisa.entities import graph_store, served, store
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities import served, store
+    from provisa.entities.edge_derivation import in_force, stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -106,7 +106,7 @@ async def entity_relationships(
     )
     declarations = await stating_relationships(conn)
     rels += served.edge_relationships(
-        await graph_store.list_types(conn), declarations, naming_rules=naming_rules, ids=ids
+        await in_force(conn), declarations, naming_rules=naming_rules, ids=ids
     )
     return rels, declared, declarations
 
@@ -199,6 +199,15 @@ async def vetoes(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_vetoes
 
     return await read_vetoes(entity_store(state, f"vetoes of {name}"), name, domains)
+
+
+async def blocks(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: entity ``name``'s blocks past its block size limit in the blocks tables of
+    ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_blocks
+
+    return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":

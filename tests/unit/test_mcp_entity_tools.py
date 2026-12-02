@@ -34,7 +34,7 @@ from tests.role_state import RoleState
 pytestmark = pytest.mark.asyncio
 
 _A1, _B2, _C3, _X9 = "key-a1", "key-b2", "key-c3", "key-x9"
-_PARENT_OF = EdgeType("parent_of", "lei", "lei", "child_of", hierarchical=True, transitive=True)
+_PARENT_OF = EdgeType("PARENT_OF", "lei", "lei", "CHILD_OF", hierarchical=True, transitive=True)
 
 
 class _Acquire:
@@ -441,7 +441,7 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
         [
             (
                 "gleif.gleif_entity_edges",
-                [(_B2, "parent_of", _A1, 1.0, "level2"), (_C3, "parent_of", _B2, 0.9, "level2")],
+                [(_B2, "PARENT_OF", _A1, 1.0, "level2"), (_C3, "PARENT_OF", _B2, 0.9, "level2")],
             ),
             ("entities.lei", [(_B2, "B2"), (_C3, "C3")]),
         ]
@@ -456,8 +456,8 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
 
     system = _SystemStore(
         {
-            _stored(edge_table("crm")): [(_X9, "parent_of", _A1)],
-            _stored(edge_table("gleif")): [(_B2, "parent_of", _A1), (_C3, "parent_of", _B2)],
+            _stored(edge_table("crm")): [(_X9, "PARENT_OF", _A1)],
+            _stored(edge_table("gleif")): [(_B2, "PARENT_OF", _A1), (_C3, "PARENT_OF", _B2)],
         }
     )
     reader, allowed_patch = _readers(allowed)
@@ -468,7 +468,9 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
             "provisa.entities.store.get_entity",
             new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
         ),
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
         patch.object(entity_tools, "_governed", new=edges),
@@ -487,10 +489,10 @@ async def test_entity_neighbors_walks_with_path_confidence_and_counts_hidden_edg
     ]
     b2, c3 = answer["neighbors"]
     assert b2["confidence"] == 1.0 and c3["confidence"] == pytest.approx(0.9)
-    # Walked backward along parent_of: A1 is child_of B2, which is child_of C3.
+    # Walked backward along PARENT_OF: A1 is CHILD_OF B2, which is CHILD_OF C3.
     assert [(s["from_key"], s["rel"], s["to_key"]) for s in c3["path"]] == [
-        (_A1, "child_of", _B2),
-        (_B2, "child_of", _C3),
+        (_A1, "CHILD_OF", _B2),
+        (_B2, "CHILD_OF", _C3),
     ]
     assert answer["hidden_edges"] == 1
     assert all("crm" not in s for s in governed.statements)
@@ -508,9 +510,9 @@ async def test_entity_neighbors_drops_a_path_below_min_score():
 
 
 async def test_entity_neighbors_walks_one_direction_by_type_name():
-    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="parent_of")
+    forward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="PARENT_OF")
     assert forward["neighbors"] == []
-    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="child_of")
+    backward, _, _ = await _neighbors(frozenset({"entities", "gleif"}), rel_type="CHILD_OF")
     assert [n["hub_key"] for n in backward["neighbors"]] == [_B2]
 
 
@@ -530,7 +532,7 @@ async def test_entity_neighbors_refuses_a_type_not_on_the_list():
     from provisa.api.errors import ApiError
 
     with pytest.raises(ApiError, match="no relationship type"):
-        await _neighbors(None, rel_type="owns")
+        await _neighbors(None, rel_type="OWNS")
 
 
 async def test_entity_neighbors_refuses_a_depth_below_one():
@@ -570,14 +572,14 @@ _LISTED = {
 
 
 async def test_list_entities_carries_definitions_rules_and_relationship_types():
-    other = EdgeType("supplies", "duns", "duns", "supplied_by")
+    other = EdgeType("SUPPLIES", "duns", "duns", "SUPPLIED_BY")
     with (
         patch(
             "provisa.api.admin.entities_router.list_entities",
             new=AsyncMock(return_value={"can_create": False, "entities": [_LISTED]}),
         ),
         patch(
-            "provisa.entities.graph_store.list_types",
+            "provisa.entities.edge_derivation.in_force",
             new=AsyncMock(return_value=[_PARENT_OF, other]),
         ),
     ):
@@ -586,8 +588,8 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
     assert lei["definition"] == "A Legal Entity Identifier"
     assert lei["term_id"] == 7 and lei["normalization"] == {"name": ["trim"]}
     assert lei["sources"] == _LISTED["sources"] and lei["hidden_sources"] == 1
-    assert [t["name"] for t in lei["relationship_types"]] == ["parent_of"]
-    assert lei["relationship_types"][0]["inverse_name"] == "child_of"
+    assert [t["name"] for t in lei["relationship_types"]] == ["PARENT_OF"]
+    assert lei["relationship_types"][0]["inverse_name"] == "CHILD_OF"
     assert "scan" not in lei
 
 
@@ -604,13 +606,15 @@ async def test_describe_entity_adds_its_relationship_types():
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
         ) as get,
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
     ):
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"
     assert answer["aliases"] == [] and answer["exclusions"] == []
     assert answer["groundings"] == found["groundings"]
-    assert [t["name"] for t in answer["relationship_types"]] == ["parent_of"]
+    assert [t["name"] for t in answer["relationship_types"]] == ["PARENT_OF"]
     assert "can_edit" not in answer and "scan" not in answer
 
 

@@ -60,6 +60,7 @@ from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, Grounded
 from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
+    BLOCKS_TABLE,
     EDGE_OBS_TABLE,
     OBS_TABLE,
     VETO_TABLE,
@@ -103,6 +104,11 @@ def veto_table(domain_id: str) -> StoreTable:
 def weights_table(domain_id: str) -> StoreTable:
     """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
     return StoreTable(domain_id, WEIGHTS_TABLE)
+
+
+def blocks_table(domain_id: str) -> StoreTable:
+    """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
+    return StoreTable(domain_id, BLOCKS_TABLE)
 
 
 def edge_obs_table(domain_id: str) -> StoreTable:
@@ -414,6 +420,7 @@ def targets_of(store: EntityStore) -> BuildTargets:
         values_ref=lambda n: store.ref(values_table(n)),
         veto_ref=lambda d: store.ref(veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
+        blocks_ref=lambda d: store.ref(blocks_table(d)),
     )
 
 
@@ -490,7 +497,12 @@ async def refresh_plan(
             if await store.exists(obs):
                 for sql in observation_store_statements(entity, store.ref(obs), None):
                     await store.run(sql)
-            for gone in (link_table(domain_id), veto_table(domain_id), weights_table(domain_id)):
+            for gone in (
+                link_table(domain_id),
+                veto_table(domain_id),
+                weights_table(domain_id),
+                blocks_table(domain_id),
+            ):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
             book.tokens.pop((name, domain_id), None)
@@ -759,4 +771,32 @@ async def read_weights(
                 float(score),
                 bool(merges),
             )
+    return out
+
+
+async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: ``entity_name``'s blocks past its block size limit in the blocks tables of
+    ``domains`` that stand in the store, each with its key, value, size and the limit. Read as the
+    system; the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = blocks_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            f"SELECT block_key, block_value, size, size_limit FROM {store.ref(table)} "
+            f"WHERE entity = '{name}' ORDER BY block_key, block_value"
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "block_key": key,
+                "block_value": value,
+                "size": int(size),
+                "size_limit": int(limit),
+            }
+            for key, value, size, limit in rows
+        )
     return out

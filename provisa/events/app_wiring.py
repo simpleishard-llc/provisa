@@ -364,6 +364,7 @@ def build_keyed_adapter_loaders(state: Any, engine: Any = None) -> dict[str, Any
         make_druid_keyed_loader,
         make_elasticsearch_keyed_loader,
         make_graphql_remote_keyed_loader,
+        make_grpc_remote_keyed_loader,
         make_hive_s3_keyed_loader,
         make_kafka_keyed_loader,
         make_mongodb_keyed_loader,
@@ -382,6 +383,9 @@ def build_keyed_adapter_loaders(state: Any, engine: Any = None) -> dict[str, Any
     keyed_loaders["neo4j"] = make_neo4j_keyed_loader(state)
     # REQ-1865: a remote GraphQL table whose schema returns its rows for a list of its key.
     keyed_loaders["graphql_remote"] = make_graphql_remote_keyed_loader(state)
+    # REQ-2100: a remote gRPC table whose proto has a method returning its rows for a list of its
+    # key (a BatchGet, or a List with a repeated filter on the key).
+    keyed_loaders["grpc_remote"] = make_grpc_remote_keyed_loader(state)
     # sparql has no parser/AST to safely resolve a projected property or splice a filter
     # against (confirmed absent, no rdflib dependency either) -- stays on the loud
     # UnsupportedSourceFetch path in SourceRowLoader.load_keys until one exists.

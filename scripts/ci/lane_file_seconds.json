@@ -565,6 +565,7 @@
   "tests/integration/test_schema_gen.py": 1.6,
   "tests/integration/test_schema_mutation_api.py": 0.0,
   "tests/integration/test_schema_query_api.py": 0.0,
+  "tests/integration/test_search_text_on_stores.py": 60.0,
   "tests/integration/test_secrets_store.py": 4.4,
   "tests/integration/test_security_integration_extra.py": 0.0,
   "tests/integration/test_server_functions_refused_e2e.py": 88.0,
