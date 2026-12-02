@@ -1529,7 +1529,8 @@ async def save_relationship(
         if _refusal is not None:
             return _refusal
         # REQ-2281 (amended 2026-12-01): entity edges follow from the relationship kind, so a
-        # changed kind re-derives them once the save is built.
+        # changed kind re-derives them once the save is built; REQ-2371 (amended 2026-12-02): an
+        # association's edges carry its own name, so a changed alias re-derives them too.
         kind_before = await _relationship_kind(_conn, input.id)
         try:
             async with _conn.transaction():
@@ -1618,9 +1619,18 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
+        from provisa.core.models import RelationKind
+
         kind_after = await _relationship_kind(_conn, input.id)
-        # Without a relationship type on the list no relationship yields an entity edge.
-        rederive = kind_after != kind_before and await _entity_edge_types_listed(_conn)
+        rederive = (
+            kind_after != kind_before
+            or (
+                kind_after is not None
+                and kind_before is not None
+                and kind_after[0] == RelationKind.association.value
+                and kind_after[1] != kind_before[1]
+            )
+        ) and await _entities_grounded(_conn)
     await _build_saved_relationship()
     if rederive:
         from provisa.api import _entity_tables
@@ -1634,21 +1644,24 @@ async def save_relationship(
     )
 
 
-async def _entity_edge_types_listed(conn: "Connection") -> bool:
-    """Whether the org lists an entity relationship type (REQ-2281)."""
-    from provisa.entities import graph_store
+async def _entities_grounded(conn: "Connection") -> bool:
+    """Whether a term of the org is grounded to a column as an entity: without one no relationship
+    yields an entity edge (REQ-2371)."""
+    from provisa.entities.groundings import entity_sources
 
-    return bool(await graph_store.list_types(conn))
+    return bool(await entity_sources(conn))
 
 
-async def _relationship_kind(conn: "Connection", rel_id: str) -> str | None:
-    """The stored kind of relationship ``rel_id``, None when it is not stored."""
+async def _relationship_kind(conn: "Connection", rel_id: str) -> tuple[str, str | None] | None:
+    """The stored kind and alias of relationship ``rel_id``, None when it is not stored."""
     row = (
         await conn.execute_core(
-            select(relationships.c.relation_kind).where(relationships.c.id == rel_id)
+            select(relationships.c.relation_kind, relationships.c.alias).where(
+                relationships.c.id == rel_id
+            )
         )
     ).fetchone()
-    return None if row is None else row.relation_kind
+    return None if row is None else (row.relation_kind, row.alias)
 
 
 def _rule_refusal(code: str, message: str, params: "dict | None" = None) -> Any:

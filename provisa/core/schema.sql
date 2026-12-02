@@ -1536,7 +1536,7 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
 
 -- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
 -- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
--- the same), its inverse name (parent_of / child_of), and whether it is hierarchical (acyclic,
+-- the same), its inverse name (PARENT_OF / CHILD_OF), and whether it is hierarchical (acyclic,
 -- walked as a tree) and transitive. A name and an inverse name share one namespace.
 CREATE TABLE IF NOT EXISTS entity_edge_types (
     name          TEXT PRIMARY KEY,
