@@ -166,6 +166,8 @@ def test_a_patch_reaching_the_sandbox_vm_pushes_its_code_before_it_recreates_the
             *stubs,
             "sandbox_on_own_vm() { return 0; }",
             "sandbox_vm_ip() { echo 10.0.0.2; }",
+            # The pushes change what the tier runs: each digest differs from the one before.
+            'sandbox_tier_digest() { wc -l < "$LOG"; echo "sandbox_tier_digest" >> "$LOG"; }',
             # The tier's container is up, and the VM's env file already names its settings.
             'ssh_node() { case "$1" in *State.Status*) echo running ;; *) : ;; esac; }',
             _function("deploy_sandbox_vm"),
