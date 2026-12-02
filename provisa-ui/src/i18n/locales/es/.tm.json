@@ -1340,6 +1340,8 @@
   "es/commandsPage.json::commandsPage.savingButton": "Saving...",
   "es/commandsPage.json::commandsPage.statusApproved": "Approved",
   "es/commandsPage.json::commandsPage.statusPending": "Pending approval",
+  "es/commandsPage.json::commandsPage.system": "System",
+  "es/commandsPage.json::commandsPage.systemNote": "A system command Provisa ships. Its definition cannot be edited; grant it to roles as any command.",
   "es/commandsPage.json::commandsPage.title": "Commands",
   "es/commandsPage.json::commandsPage.typeFunction": "DB Function",
   "es/commandsPage.json::commandsPage.typeLabel": "Type",
