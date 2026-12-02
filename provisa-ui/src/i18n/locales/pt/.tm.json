@@ -2431,7 +2431,7 @@
   "pt/entitiesPage.json::entitiesPage.linkCount_one": "{{count}} link",
   "pt/entitiesPage.json::entitiesPage.linkCount_other": "{{count}} links",
   "pt/entitiesPage.json::entitiesPage.loading": "Loading entities...",
-  "pt/entitiesPage.json::entitiesPage.nameFrequencyHelp": "A name held by more than this share of the entity's name rows (0.01 is 1%) is too common to merge: rows sharing it are linked to each other's entities as scored candidates. Blank: every equal name merges, scored lower the more common it is.",
+  "pt/entitiesPage.json::entitiesPage.nameFrequencyHelp": "Names this common don't merge. If more than this share of the entity's rows have the same name (0.01 = 1%), rows with that name are kept apart and offered as possible matches instead. Leave blank to merge every exact name match, with a lower score the more common the name.",
   "pt/entitiesPage.json::entitiesPage.nameFrequencyLabel": "Common-name threshold",
   "pt/entitiesPage.json::entitiesPage.nameFrequencyNone": "None",
   "pt/entitiesPage.json::entitiesPage.nameRulesHelp": "Applied to every name before names are compared.",
