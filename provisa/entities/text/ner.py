@@ -8,27 +8,29 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2282 (amended 2026-11-30) STATISTICAL TYPES: an org setting with a UI surface.
+"""REQ-2282 (amended 2026-12-02) STATISTICAL TYPES: an org setting with a UI surface.
 
-Each standard entity type of the statistical model may be mapped to one entity, and handled one
-of four ways:
+Each type the statistical model detects is a built-in text entity of its own (:mod:`.builtin`),
+handled one of three ways:
 
-* ``ignore`` -- no mention is kept (every type with no setting, and the only handling a type with
-  no mapped entity may have);
-* ``link_only`` -- a mention links only to an existing hub row of the mapped entity, by its values
-  or aliases, scored by the model's confidence;
-* ``review`` -- also, an unmatched mention is offered to the entity's stewards to add as a hub row,
-  with its count and examples;
-* ``add`` -- an unmatched mention adds a hub row to the mapped entity, approved by default and
-  marked found by the model; its link is scored by the model's confidence. It stays subject to
-  exclusions and negative aliases.
+* ``add`` -- each name it finds is a hub row of its text entity, approved by default and marked
+  found by the model, its mention linked to that row by the model's confidence;
+* ``review`` -- each name it finds is offered to the review list; once approved it is a hub row,
+  and the next scan links its mentions (it is then one of the pattern list's names);
+* ``ignore`` -- no mention is kept.
 
-Value types (:data:`.matcher.VALUE_TYPES`) are never offered. A tag narrowed to some entities
-uses only the types mapped to them: it narrows the types, never widens them.
+By default organization, person, place and product add and every other type is ignored. A type
+may also be resolved against one table-based entity (organization against company): a mention
+matching one of that entity's values or aliases links to that entity's hub row, and the rest stay
+text-only rows or go to review as the handling says.
 
-The setting is the org's ``text_scan`` block (``org_settings``): ``{"types": {<type>: {"entity":
-<name>, "handling": <handling>}}, "placement": "server" | "remote", "budget": {<placement>:
-<texts per cycle>}}``.
+Value types (:data:`.matcher.VALUE_TYPES`) are never offered. A tag narrowed to some entities uses
+only the types whose text entity or resolve-against entity it names: it narrows the types, never
+widens them.
+
+The setting is the org's ``text_scan`` block (``org_settings``): ``{"types": {<type>: {"handling":
+<handling>, "resolve_against": <entity> | null}}, "placement": "server" | "remote", "budget":
+{<placement>: <texts per cycle>}}``. A type the block leaves out takes its default.
 """
 
 # Requirements: REQ-2282
@@ -41,15 +43,33 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from provisa.entities.text.matcher import ENTITY_TYPES, MODEL, VALUE_TYPES, Detected, Mention
+from provisa.entities.text.builtin import ADD, BY_KEY, BY_LABEL, IGNORE, REVIEW, TYPES, is_builtin
+from provisa.entities.text.matcher import MODEL, VALUE_TYPES, Detected, Mention
 from provisa.entities.text.patterns import ENTITY, PatternKey, hub_key, phrase_of
 
+__all__ = [
+    "ADD",
+    "DEFAULT_BUDGET",
+    "HANDLINGS",
+    "IGNORE",
+    "PLACEMENTS",
+    "REMOTE",
+    "REVIEW",
+    "SERVER",
+    "SETTINGS_KEY",
+    "Outcome",
+    "Proposal",
+    "SettingRefused",
+    "TextScanSettings",
+    "TypeSetting",
+    "added_mentions",
+    "default_types",
+    "handle",
+    "parse_settings",
+]
+
 SETTINGS_KEY = "text_scan"
-IGNORE = "ignore"
-LINK_ONLY = "link_only"
-REVIEW = "review"
-ADD = "add"
-HANDLINGS: tuple[str, ...] = (IGNORE, LINK_ONLY, REVIEW, ADD)
+HANDLINGS: tuple[str, ...] = (ADD, REVIEW, IGNORE)
 
 SERVER = "server"
 REMOTE = "remote"
@@ -71,12 +91,20 @@ class SettingRefused(ValueError):
 
 @dataclass(frozen=True)
 class TypeSetting:
-    entity: str | None
+    """A type's handling, and the table-based entity it also resolves against (None: none)."""
+
     handling: str
+    resolve_against: str | None = None
+
+
+def default_types() -> dict[str, TypeSetting]:
+    """Every type at its default handling, resolving against no entity."""
+    return {t.key: TypeSetting(t.default) for t in TYPES}
 
 
 @dataclass(frozen=True)
 class TextScanSettings:
+    #: Every built-in type, by its key.
     types: dict[str, TypeSetting]
     placement: str = SERVER
     budget: int = DEFAULT_BUDGET[SERVER]
@@ -85,62 +113,58 @@ class TextScanSettings:
     def fingerprint(self) -> str:
         """Changes when what the model's mentions become changes: part of the model
         fingerprint."""
-        listed = sorted((t, s.entity or "", s.handling) for t, s in self.types.items())
+        listed = sorted((t, s.handling, s.resolve_against or "") for t, s in self.types.items())
         return hashlib.sha256(json.dumps(listed).encode()).hexdigest()
 
     def used(self, names: frozenset[str] | None) -> dict[str, TypeSetting]:
-        """The types a target uses: every type not ignored, narrowed to those mapped to one of
-        ``names`` (None: every one)."""
+        """The types a target uses: every type not ignored, narrowed to those whose text entity
+        or resolve-against entity is one of ``names`` (None: every one)."""
         return {
-            t: s
-            for t, s in self.types.items()
-            if s.handling != IGNORE and (names is None or s.entity in names)
+            key: s
+            for key, s in self.types.items()
+            if s.handling != IGNORE
+            and (names is None or BY_KEY[key].entity in names or s.resolve_against in names)
         }
 
 
 def parse_settings(
     block: Mapping[str, Any] | None, entity_names: Iterable[str]
 ) -> TextScanSettings:
-    """The org's ``text_scan`` block as settings, every part checked: a known, non-value type; a
-    known handling; an entity that exists for every handling but ``ignore``; a known placement and
-    a positive budget. ``None`` (the org set none): every type ignored, on the server."""
+    """The org's ``text_scan`` block as settings, every part checked: a known type (a value type
+    never); a known handling; a resolve-against entity that is a table-based entity; a known
+    placement and a positive budget. A type the block leaves out takes its default; ``None`` (the
+    org set none): every type at its default, on the server."""
     raw = dict(block or {})
     known = set(entity_names)
-    types: dict[str, TypeSetting] = {}
-    for label, given in dict(raw.get("types") or {}).items():
-        if label in VALUE_TYPES:
+    types = default_types()
+    for key, given in dict(raw.get("types") or {}).items():
+        if str(key).upper() in VALUE_TYPES:
             raise SettingRefused(
-                f"{label} is a value type, never used", "text_scan.value_type", type=label
+                f"{key} is a value type, never used", "text_scan.value_type", type=key
             )
-        if label not in ENTITY_TYPES:
+        if key not in BY_KEY:
             raise SettingRefused(
-                f"{label!r} is not one of the model's entity types: {', '.join(ENTITY_TYPES)}",
+                f"{key!r} is not one of the model's entity types: {', '.join(BY_KEY)}",
                 "text_scan.unknown_type",
-                type=label,
+                type=key,
             )
         handling = given.get("handling")
         if handling not in HANDLINGS:
             raise SettingRefused(
-                f"Handling {handling!r} of {label} is not one of {', '.join(HANDLINGS)}",
+                f"Handling {handling!r} of {key} is not one of {', '.join(HANDLINGS)}",
                 "text_scan.unknown_handling",
-                type=label,
+                type=key,
                 handling=str(handling),
             )
-        entity = given.get("entity") or None
-        if handling != IGNORE and entity is None:
+        against = given.get("resolve_against") or None
+        if against is not None and (against not in known or is_builtin(against)):
             raise SettingRefused(
-                f"{label} has no mapped entity, so it can only be ignored",
-                "text_scan.unmapped_type",
-                type=label,
-            )
-        if entity is not None and entity not in known:
-            raise SettingRefused(
-                f"{label} is mapped to {entity!r}, which is no entity",
+                f"{key} resolves against {against!r}, which is no table-based entity",
                 "text_scan.unknown_entity",
-                type=label,
-                entity=entity,
+                type=key,
+                entity=against,
             )
-        types[label] = TypeSetting(entity, handling)
+        types[key] = TypeSetting(handling, against)
     placement = raw.get("placement") or SERVER
     if placement not in PLACEMENTS:
         raise SettingRefused(
@@ -161,8 +185,8 @@ def parse_settings(
 
 @dataclass(frozen=True)
 class Proposal:
-    """An unmatched mention of a type handled ``review`` or ``add``: offered to, or added for,
-    its mapped entity."""
+    """A name the model found for a text entity, under its type's handling (``add`` or
+    ``review``)."""
 
     entity: str
     surface: str
@@ -182,44 +206,55 @@ def handle(
     lookup: Callable[[str, str], str | None],
 ) -> Outcome:
     """What the model's ``detected`` spans become under the ``used`` type settings. ``lookup``
-    (entity, phrase) is the hub key the entity's values or aliases give the phrase, or None."""
+    (entity, phrase) is the hub key a table-based entity's values or aliases give the phrase, or
+    None. A span of a type resolved against an entity whose row it matches links to that row; any
+    other is a name of the type's text entity."""
     out = Outcome([], [])
     for d in detected:
-        setting = used.get(d.label)
-        if setting is None or d.label in VALUE_TYPES:
+        if d.label in VALUE_TYPES:
             continue
-        assert setting.entity is not None  # parse_settings: a used type has a mapped entity
-        key = lookup(setting.entity, phrase_of(d.text))
-        if key is not None:
-            out.mentions.append(
-                Mention(PatternKey(ENTITY, key, entity=setting.entity), d.text, d.confidence, MODEL)
-            )
-        elif setting.handling in (REVIEW, ADD):
-            out.proposals.append(Proposal(setting.entity, d.text, d.confidence, setting.handling))
+        builtin = BY_LABEL.get(d.label)
+        setting = None if builtin is None else used.get(builtin.key)
+        if builtin is None or setting is None:
+            continue
+        if setting.resolve_against is not None:
+            key = lookup(setting.resolve_against, phrase_of(d.text))
+            if key is not None:
+                out.mentions.append(
+                    Mention(
+                        PatternKey(ENTITY, key, entity=setting.resolve_against),
+                        d.text,
+                        d.confidence,
+                        MODEL,
+                    )
+                )
+                continue
+        out.proposals.append(Proposal(builtin.entity, d.text, d.confidence, setting.handling))
     return out
 
 
 def added_mentions(
     proposals: Iterable[Proposal],
     normalized: Mapping[tuple[str, str], str | None],
-    negatives: Mapping[str, frozenset[str]],
-    excluded: Mapping[str, frozenset[str]],
+    rejected: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[Mention]:
-    """The links of the ``add`` proposals: each to the hub key of its normalized value (by the
-    entity's rules, ``normalized[(entity, surface)]``), scored by the model's confidence. A value
-    that normalizes to nothing, a negative alias of the entity, and a hub key excluded whole are
-    never linked."""
+    """The links of the ``add`` proposals: each to the hub row of its normalized name (by the
+    type's name rules, ``normalized[(entity, surface)]``), scored by the model's confidence. A
+    name that normalizes to nothing, and one a steward rejected (``rejected``: (entity,
+    normalized)), is never linked."""
     out: list[Mention] = []
     for p in proposals:
         if p.handling != ADD:
             continue
         norm = normalized[(p.entity, p.surface)]
-        if norm is None or norm in negatives.get(p.entity, frozenset()):
-            continue
-        key = hub_key(p.entity, norm)
-        if key in excluded.get(p.entity, frozenset()):
+        if norm is None or (p.entity, norm) in rejected:
             continue
         out.append(
-            Mention(PatternKey(ENTITY, key, entity=p.entity), p.surface, p.confidence, MODEL)
+            Mention(
+                PatternKey(ENTITY, hub_key(p.entity, norm), entity=p.entity),
+                p.surface,
+                p.confidence,
+                MODEL,
+            )
         )
     return out

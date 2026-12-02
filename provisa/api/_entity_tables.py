@@ -113,12 +113,17 @@ async def entity_rows(
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import graph_store, served, store
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import served_rows
 
     entities = await store.list_entities(conn)
+    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are served
+    # in the Entities domain like any entity's, once built; it has no groundings, so no
+    # relationship is generated to a source table.
+    with_builtin = [*entities, *served_rows()]
     declared = await entity_sources(conn)
-    hubs, links = await _candidates(conn, entities, declared)
+    hubs, links = await _candidates(conn, with_builtin, declared)
     rows, rels = served.build_rows(
-        entities,
+        with_builtin,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
@@ -216,9 +221,10 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     """The ids of the hubs, values, link and edge tables standing in the store now."""
     from provisa.entities import graph_store, served, store
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import served_rows
 
     hubs, links = await _candidates(
-        conn, await store.list_entities(conn), await entity_sources(conn)
+        conn, [*await store.list_entities(conn), *served_rows()], await entity_sources(conn)
     )
     edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
     writer = entity_store(state, "built tables")
@@ -388,6 +394,18 @@ async def _refresh_named(names: set[str]) -> None:
         # The change has its answer; the refresh's failure is each entity's scan status
         # (runner.refresh_plan records it), shown on the Entities page, and logged here.
         log.exception("entities %s: refresh after a grounding change failed", sorted(names))
+
+
+def refresh_in_background(names: set[str]) -> None:
+    """Refresh entities ``names`` on a background worker, as a grounding change does: a failure
+    is each entity's scan status, shown on the Entities page, and logged."""
+    from provisa.core.connection_loop import spawn_background
+
+    future = spawn_background(
+        _refresh_named(set(names)), name=f"entities:refresh:{','.join(sorted(names))}"
+    )
+    _REFRESHES.add(future)
+    future.add_done_callback(_REFRESHES.discard)
 
 
 async def after_grounding_change(names: set[str]) -> bool:

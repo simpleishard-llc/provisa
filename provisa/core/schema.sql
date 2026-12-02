@@ -1473,14 +1473,14 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
--- REQ-2282: a value the statistical model found for an entity (its type handled 'review' or
--- 'add'): normalized by the entity's rules, with its display form, the model's best confidence,
--- how many texts it was found in and a few of them. An 'add' value is approved at once; a 'review'
--- value waits for the entity's stewards. An approved value is a name observation the hub resolves
--- (build.found_observations),
--- marked found by the model here; exclusions and negative aliases still apply to it.
-CREATE TABLE IF NOT EXISTS entity_found_values (
-    entity        TEXT NOT NULL REFERENCES entities(name) ON DELETE CASCADE,
+-- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
+-- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
+-- type's name rules, with its display form, the model's best confidence, how many texts it was
+-- found in and a few of them. An 'add' name is approved at once; a 'review' name waits in the
+-- review list. An approved name is a name observation the text entity's hub resolves
+-- (build.found_observations), marked found by the model here.
+CREATE TABLE IF NOT EXISTS text_entity_names (
+    entity        TEXT NOT NULL,
     norm_value    TEXT NOT NULL,
     display_value TEXT NOT NULL,
     confidence    DOUBLE PRECISION NOT NULL,
@@ -1494,7 +1494,7 @@ CREATE TABLE IF NOT EXISTS entity_found_values (
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
-    CONSTRAINT entity_found_values_one_decision CHECK (NOT (approved AND rejected))
+    CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
 );
 
 -- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text

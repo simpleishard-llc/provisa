@@ -10,12 +10,14 @@
 
 """REQ-2282 admin surface: entities found in text.
 
-* the statistical entity types' setting -- read by anyone reaching the Entities domain, changed by
-  the org's administrators (``org_settings``);
+* the statistical entity types' setting -- each type a built-in text entity with its handling and
+  the table-based entity it also resolves against; read by anyone reaching the Entities domain,
+  changed by the org's administrators (``org_settings``);
 * the scanner's status line, and a scan on demand (an Entities steward);
 * the found ontology edges a caller may see, each promoted or excluded by an Entities steward, and
   drilled down to its rows through the link table's governance as the caller;
-* the values the model offered for review, approved or rejected by an Entities steward.
+* the names the model found for the text entities, those offered for review approved or rejected
+  by an Entities steward (an approval refreshes the text entity's hub).
 """
 
 # Requirements: REQ-2282
@@ -37,7 +39,8 @@ from provisa.api.admin.entities_router import (
 )
 from provisa.api.errors import ApiError
 from provisa.entities.text import found
-from provisa.entities.text.matcher import ENTITY_TYPES, TextScanUnavailable
+from provisa.entities.text.builtin import TYPES
+from provisa.entities.text.matcher import TextScanUnavailable
 from provisa.entities.text.scanner import TextScanFailed
 from provisa.entities.text.ner import (
     DEFAULT_BUDGET,
@@ -67,14 +70,19 @@ def _by(request: Request) -> str | None:
 
 
 def _settings_view(settings: Any, names: list[str], can_edit: bool) -> dict:
+    """Each type as its built-in text entity (``text_<type>``), the model's labels it gathers,
+    its handling and the table-based entity it also resolves against; the table-based entities
+    it may resolve against."""
     return {
         "types": [
             {
-                "type": t,
-                "entity": settings.types[t].entity if t in settings.types else None,
-                "handling": settings.types[t].handling if t in settings.types else "ignore",
+                "type": t.key,
+                "entity": t.entity,
+                "labels": list(t.labels),
+                "handling": settings.types[t.key].handling,
+                "resolve_against": settings.types[t.key].resolve_against,
             }
-            for t in ENTITY_TYPES
+            for t in TYPES
         ],
         "placement": settings.placement,
         "budget": settings.budget,
@@ -101,8 +109,8 @@ async def get_settings(request: Request) -> dict:
 
 @router.put("/settings")
 async def put_settings(request: Request) -> dict:
-    """Replace the org's setting: each type's mapped entity and handling, the placement and its
-    budget. Refused by name when a part is not one the setting takes."""
+    """Replace the org's setting: each type's handling and the entity it also resolves against,
+    the placement and its budget. Refused by name when a part is not one the setting takes."""
     from provisa.core.org_settings import write_org_overrides
     from provisa.entities import store
 
@@ -110,9 +118,8 @@ async def put_settings(request: Request) -> dict:
     require_org_settings(request)
     body = await request.json()
     types = {
-        t["type"]: {"entity": t.get("entity") or None, "handling": t["handling"]}
+        t["type"]: {"handling": t["handling"], "resolve_against": t.get("resolve_against") or None}
         for t in body.get("types") or []
-        if t.get("handling") != "ignore" or t.get("entity")
     }
     placement = body.get("placement") or "server"
     block = {
@@ -315,8 +322,8 @@ async def edge_rows(request: Request, edge_id: int) -> dict:
 
 @router.get("/found-values")
 async def list_found_values(request: Request) -> dict:
-    """The values the model found for entities: approved ones (marked found by the model) and
-    those waiting for review, each with its count and examples."""
+    """The names the model found for the text entities: approved ones (marked found by the
+    model) and those waiting for review, each with its count and examples."""
     _require_reader(request)
     pool = await _pool()
     async with pool.acquire() as conn:
@@ -364,4 +371,10 @@ async def decide_found_value(request: Request) -> dict:
             "entity_text.value_not_found",
             f"No found value {body['norm_value']!r} of {body['entity']!r}",
         )
+    if body["approve"]:
+        # REQ-2282 (amended 2026-12-02): an approved name is a hub row of its text entity once the
+        # hub is refreshed, and its mentions are linked by the next scan.
+        from provisa.api._entity_tables import refresh_in_background
+
+        refresh_in_background({str(body["entity"])})
     return {"entity": body["entity"], "norm_value": body["norm_value"], "approved": body["approve"]}

@@ -66,8 +66,8 @@ class EntityPlan:
     exclusions: list[Exclusion]
     #: REQ-2281 (amended 2026-12-01): the entities whose terms this entity's term is a kind of.
     broader: tuple[str, ...] = field(default=())
-    #: REQ-2282: the approved values the statistical model found, (normalized, display), each
-    #: resolved as one more name observation (``build.found_observations``).
+    #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
+    #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -96,7 +96,8 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
 async def load_plans(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> list[EntityPlan]:
-    """Every entity in service, as a build reads it. ``table_ref(row)`` is the SQL reference that
+    """Every entity in service, and each built-in text entity holding a name
+    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
     reads the row's table on the serving engine (its source, schema and table)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
@@ -141,9 +142,23 @@ async def load_plans(
                 grounded,
                 exclusions,
                 broader,
-                tuple(await approved_values(conn, name)),
             )
         )
+    plans.extend(await builtin_plans(conn))
+    return plans
+
+
+async def builtin_plans(conn: "Connection") -> list[EntityPlan]:
+    """REQ-2282 (amended 2026-12-02): each built-in text entity holding an approved name, as a
+    build reads it: no groundings, its approved names its only observations, merged by the
+    normal build into one hub row per normalized name."""
+    from provisa.entities.text.builtin import TYPES
+
+    plans: list[EntityPlan] = []
+    for t in TYPES:
+        names = tuple(await approved_values(conn, t.entity))
+        if names:
+            plans.append(EntityPlan(t.term_id, t.as_entity(), [], [], (), names))
     return plans
 
 
