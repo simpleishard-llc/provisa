@@ -1565,7 +1565,6 @@ CREATE TABLE IF NOT EXISTS entity_relationship_edges (
     guess            TEXT,
     guess_confidence DOUBLE PRECISION,
     guess_error      TEXT,
-    guess_inverse    TEXT,
     options          JSONB,
     signals          JSONB,
     score            DOUBLE PRECISION,

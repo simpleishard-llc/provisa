@@ -11,7 +11,7 @@
 // REQ-2281 (amended 2026-12-01): the Entities page's Review tab (the entity relationship review in
 // relationship discovery's layout: the waiting relationships by score with their thresholds, the
 // bulk accept and reject bar once rows are selected, the automatic applications and the rejected
-// ones, a proposed type's name and inverse with its confirm, REQ-2371) and the Settings tab's
+// ones, each row's own name and a name conflict, REQ-2371) and the Settings tab's
 // thresholds lay out at 1280 and 1900 wide, with nothing pushing the
 // page wider than the window. The review is the route's answer, so every section shows whatever the
 // backend holds.
@@ -35,10 +35,12 @@ const item = (id: string, over: Record<string, unknown> = {}) => ({
   row_entity: "lei",
   end_entity: "lei",
   options: ["PARENT_OF", "CHILD_OF"],
+  own_type: `BELONGS_TO_${id.toUpperCase()}`,
+  own_inverse: `INVERSE_OF_BELONGS_TO_${id.toUpperCase()}`,
+  own_name: `BELONGS_TO_${id.toUpperCase()}`,
   state: "review",
   edge_type: null,
   guess: "CHILD_OF",
-  guess_inverse: null,
   confidence: 0.95,
   guess_error: null,
   signals: { confidence: 0.95, domain_fit: 1, shape_fit: 0.25, resolution: null, agreement: null },
@@ -56,8 +58,10 @@ const REVIEW = {
     item("region", {
       end_entity: "region",
       options: [],
-      guess: "LOCATED_IN",
-      guess_inverse: "LOCATION_OF",
+      state: "conflict",
+      own_type: null,
+      own_inverse: null,
+      guess: null,
       score: null,
     }),
   ],
@@ -102,8 +106,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-review-bulk")).toBeVisible();
     await expect(page.getByTestId("entity-review-applied-branch")).toBeVisible();
     await expect(page.getByTestId("entity-review-rejected-fund")).toBeVisible();
-    // REQ-2371: a proposed type's name and inverse, with the steward's confirm.
-    await expect(page.getByTestId("entity-review-confirm-type-region")).toBeVisible();
+    // REQ-2371 (amended 2026-12-02): each row's own name, and an own name another type holds.
+    await expect(page.getByTestId("entity-review-own-direct")).toBeVisible();
+    await expect(page.getByTestId("entity-review-conflict-region")).toBeVisible();
     await testInfo.attach(`entity-review-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",

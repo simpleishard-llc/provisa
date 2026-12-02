@@ -19,8 +19,9 @@ type Read = Awaited<ReturnType<typeof fetchRelationshipEdges>>;
 /**
  * REQ-2281 (amended 2026-12-01): what a relationship yields as entity edges, on its form. Edges
  * follow from its kind (REQ-2371): an identity feeds entity resolution and yields none; an
- * association whose ends resolve to entities yields edges of its type (by rule, applied by its
- * score, or accepted), or waits in the entity relationship review, or was rejected there. Read
+ * association whose ends resolve to entities is an edge under its own name and inverse (amended
+ * 2026-12-02), or under the listed type it was unified as (by its score, or by a steward); a
+ * proposed or declined unification links to the review, as does an own name another type holds. Read
  * again whenever the relationship (or its kind) is, so a changed kind shows what it re-derived.
  */
 export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string }) {
@@ -61,29 +62,35 @@ function describe(
       {t("entityGraph.relationshipEdges.reviewLink")}
     </EntityPageLink>
   );
-  if (edges.state === "review")
+  if (edges.state === "conflict")
     return (
       <>
-        {t("entityGraph.relationshipEdges.waiting", {
-          from: edges.row_entity,
-          to: edges.end_entity,
-        })}{" "}
-        {review}
+        {t("entityGraph.relationshipEdges.conflict", { name: edges.own_name })} {review}
       </>
     );
-  if (edges.state === "rejected")
+  const ends = { from: edges.row_entity, to: edges.end_entity };
+  if (edges.state === "auto" || edges.state === "accepted")
     return (
       <>
-        {t("entityGraph.relationshipEdges.rejected", { reason: edges.reason ?? "" })} {review}
+        {t(`entityGraph.relationshipEdges.${edges.state}`, ends)} <Code>{edges.edge_type}</Code>
       </>
     );
   return (
     <>
-      {t(`entityGraph.relationshipEdges.${edges.state}`, {
-        from: edges.row_entity,
-        to: edges.end_entity,
-      })}{" "}
-      <Code>{edges.edge_type}</Code>
+      {t("entityGraph.relationshipEdges.own", ends)} <Code>{edges.edge_type}</Code> (
+      {t("entityGraph.relationshipEdges.inverse")} <Code>{edges.own_inverse}</Code>)
+      {edges.state === "review" && (
+        <>
+          {" "}
+          {t("entityGraph.relationshipEdges.proposed")} {review}
+        </>
+      )}
+      {edges.state === "rejected" && (
+        <>
+          {" "}
+          {t("entityGraph.relationshipEdges.rejected", { reason: edges.reason ?? "" })} {review}
+        </>
+      )}
     </>
   );
 }

@@ -210,11 +210,12 @@ async def load_edge_plan(
     kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
     type."""
     from provisa.entities import graph_store
-    from provisa.entities.edge_derivation import stating_relationships
+    from provisa.entities.edge_derivation import in_force, stating_relationships
     from provisa.entities.graph import typings
     from provisa.entities.groundings import entity_sources
 
-    types = await graph_store.list_types(conn)
+    # REQ-2371 (amended 2026-12-02): the closed list and every association's own type.
+    types = await in_force(conn)
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
     named = {row["name"] for row in await store.list_entities(conn)}

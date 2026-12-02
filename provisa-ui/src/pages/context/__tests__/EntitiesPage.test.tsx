@@ -195,7 +195,7 @@ const STAFF: StatingRelationship = {
   target_table_name: "companies",
   target_column: "id",
   edge_type: "EMPLOYS",
-  origin: "rule",
+  origin: "accepted",
   row_entity: "party",
   end_entity: "company",
 };

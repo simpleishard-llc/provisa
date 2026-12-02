@@ -26,7 +26,6 @@ const api = vi.hoisted(() => ({
   rejectEdgeRelationships: vi.fn(),
   undoEdgeType: vi.fn(),
   reopenEdgeRelationship: vi.fn(),
-  createEdgeType: vi.fn(),
   fetchEdgeThresholds: vi.fn(),
   saveEdgeThresholds: vi.fn(),
 }));
@@ -53,10 +52,12 @@ function item(id: string, over: Partial<EdgeReviewItem> = {}): EdgeReviewItem {
     row_entity: "lei",
     end_entity: "lei",
     options: ["PARENT_OF", "CHILD_OF"],
+    own_type: `BELONGS_TO_${id.toUpperCase()}`,
+    own_inverse: `INVERSE_OF_BELONGS_TO_${id.toUpperCase()}`,
+    own_name: `BELONGS_TO_${id.toUpperCase()}`,
     state: "review",
     edge_type: null,
     guess: "CHILD_OF",
-    guess_inverse: null,
     confidence: 0.95,
     guess_error: null,
     signals: {
@@ -82,8 +83,10 @@ function review(over: Partial<EdgeReview> = {}): EdgeReview {
       item("region", {
         end_entity: "region",
         options: [],
-        guess: "LOCATED_IN",
-        guess_inverse: "LOCATION_OF",
+        state: "conflict",
+        own_type: null,
+        own_inverse: null,
+        guess: null,
         score: null,
         signals: null,
       }),
@@ -124,35 +127,13 @@ describe("EntityEdgeReview", () => {
     expect(score.textContent).toBe("62%");
     expect(score.getAttribute("title")).toContain("25%");
     expect(screen.getByTestId("entity-review-error-failed").textContent).toContain("no key");
-    expect(screen.getByTestId("entity-review-no-type-region")).toBeInTheDocument();
-    expect(screen.getByTestId("entity-review-guess-region").textContent).toBe("LOCATED_IN");
+    // REQ-2371 (amended 2026-12-02): each row shows its own name, the name its edges carry until
+    // it is unified; an own name a type relating other entities holds says it yields no edges.
+    expect(screen.getByTestId("entity-review-own-parent").textContent).toBe("BELONGS_TO_PARENT");
+    expect(screen.getByTestId("entity-review-conflict-region")).toBeInTheDocument();
+    expect(screen.getByTestId("entity-review-add-type-region")).toBeInTheDocument();
     expect(screen.getByTestId("entity-review-type-parent")).toHaveValue("CHILD_OF");
     expect(screen.getByTestId("entity-review-hidden").textContent).toContain("1");
-  });
-
-  // REQ-2371 (amended 2026-12-02): where no type connects the entities the model proposes a type's
-  // name and inverse; a steward confirms them, adding the type and accepting it for the row.
-  it("shows a proposed type with its inverse, and a steward confirms it", async () => {
-    api.createEdgeType.mockResolvedValue({ name: "LOCATED_IN" });
-    render(<EntityEdgeReview />);
-    await screen.findByTestId("entity-review-item-region");
-    expect(screen.getByTestId("entity-review-guess-inverse-region").textContent).toBe(
-      "LOCATION_OF",
-    );
-    await userEvent.click(screen.getByTestId("entity-review-confirm-type-region"));
-    expect(api.createEdgeType).toHaveBeenCalledWith({
-      name: "LOCATED_IN",
-      inverse_name: "LOCATION_OF",
-      from_entity: "lei",
-      to_entity: "region",
-      hierarchical: false,
-      transitive: false,
-      description: null,
-    });
-    expect(api.acceptEdgeTypes).toHaveBeenCalledWith({ region: "LOCATED_IN" });
-    expect(
-      await screen.findByText("Relationship type LOCATED_IN added and accepted."),
-    ).toBeInTheDocument();
   });
 
   it("accepts the rows selected in one step with the types chosen", async () => {
@@ -192,7 +173,6 @@ describe("EntityEdgeReview", () => {
     expect(screen.getByTestId("entity-review-type-parent")).toBeDisabled();
     expect(screen.queryByTestId("entity-review-undo-auto")).toBeNull();
     expect(screen.queryByTestId("entity-review-reopen-gone")).toBeNull();
-    expect(screen.queryByTestId("entity-review-confirm-type-region")).toBeNull();
   });
 });
 

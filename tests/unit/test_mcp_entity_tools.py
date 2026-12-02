@@ -462,7 +462,9 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
             "provisa.entities.store.get_entity",
             new=AsyncMock(return_value={"name": "lei", "disclosure": disclosure}),
         ),
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
         patch.object(entity_tools, "_built", return_value={"gleif", "crm"}),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
         patch.object(entity_tools, "_governed", new=edges),
@@ -571,7 +573,7 @@ async def test_list_entities_carries_definitions_rules_and_relationship_types():
             new=AsyncMock(return_value={"can_create": False, "entities": [_LISTED]}),
         ),
         patch(
-            "provisa.entities.graph_store.list_types",
+            "provisa.entities.edge_derivation.in_force",
             new=AsyncMock(return_value=[_PARENT_OF, other]),
         ),
     ):
@@ -598,7 +600,9 @@ async def test_describe_entity_adds_its_relationship_types():
         patch(
             "provisa.api.admin.entities_router.get_entity", new=AsyncMock(return_value=found)
         ) as get,
-        patch("provisa.entities.graph_store.list_types", new=AsyncMock(return_value=[_PARENT_OF])),
+        patch(
+            "provisa.entities.edge_derivation.in_force", new=AsyncMock(return_value=[_PARENT_OF])
+        ),
     ):
         answer = await entity_tools.describe_entity(_state(), "analyst", _request(), "lei")
     assert get.await_args.args[1] == "lei"
