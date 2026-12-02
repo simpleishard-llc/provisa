@@ -91,6 +91,7 @@ const PARTY: EntitySummary = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  name_frequency_threshold: null,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -342,6 +343,7 @@ describe("EntitiesPage", () => {
       disclosure: "count",
       survivorship: "most_complete",
       fuzzy_threshold: null,
+      name_frequency_threshold: null,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -351,6 +353,36 @@ describe("EntitiesPage", () => {
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();
     expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("shows the common-name threshold and lets a steward set and clear it (REQ-2372)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), name_frequency_threshold: 0.02 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const read = within(panel).getByTestId("entity-read-party");
+    expect(read.textContent).toContain("Common-name threshold");
+    expect(read.textContent).toContain("0.02");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const field = await screen.findByTestId("entity-name-frequency-threshold");
+    expect(field).toHaveValue("0.02");
+    await userEvent.clear(field);
+    await userEvent.type(field, "0.005");
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: 0.005, fuzzy_threshold: null }),
+    );
+    await userEvent.click(await screen.findByTestId("entity-edit-party"));
+    const again = await screen.findByTestId("entity-name-frequency-threshold");
+    await userEvent.clear(again);
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    // Blank lets every equal name merge.
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: null }),
+    );
   });
 
   it("confirms a grounding's role, and says when it went as a request", async () => {

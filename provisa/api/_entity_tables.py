@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
+    from provisa.entities.weights import NameWeight
 
 log = logging.getLogger(__name__)
 
@@ -362,6 +363,15 @@ async def unmatched(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_unmatched
 
     return await read_unmatched(entity_store(state, f"unmatched of {name}"), name, domains)
+
+
+async def name_weights(name: str, domains: list[str], names: list[str]) -> "dict[str, NameWeight]":
+    """REQ-2372: the weights of the normalized ``names`` of entity ``name`` in the weights tables
+    of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_weights
+
+    return await read_weights(entity_store(state, f"name weights of {name}"), name, domains, names)
 
 
 async def vetoes(name: str, domains: list[str]) -> list[dict]:

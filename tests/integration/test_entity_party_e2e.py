@@ -32,7 +32,7 @@ When the hub and edges are built:
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2372
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ import bcrypt
 import pytest
 import sqlalchemy as sa
 
+from provisa.entities.weights import DECLARED_M
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -55,8 +56,9 @@ _PASSWORD = "correct horse"
 _ROLES = ["org_admin"]
 _ALPHABET_LEI = "5493006MHB84DD0ZWV18"
 _GOOGLE_LEI = "7ZW8QJWVPR4P1J1KQY45"
-#: A CRM link reached by an equal normalized name scores this (model.NAME_SCORE).
-_NAME_SCORE = 0.9
+#: A CRM link reached by an equal normalized name scores m / (m + u) (REQ-2372): each name is held
+#: by 2 of the 4 name rows (u = 0.5), and no two rows share an identifier, so m is the declared one.
+_NAME_SCORE = DECLARED_M / (DECLARED_M + 0.5)
 
 
 def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:

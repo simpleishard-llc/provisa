@@ -1087,6 +1087,8 @@ entities = Table(
     Column("disclosure", Text, nullable=False, server_default="count"),
     Column("survivorship", Text, nullable=False, server_default="most_complete"),
     Column("fuzzy_threshold", Float),
+    # REQ-2372: the name frequency above which an equal name is a scored candidate, not a merge.
+    Column("name_frequency_threshold", Float),
     # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
     Column("canonical", JSON, nullable=False, server_default="[]"),
     Column("closed", Boolean, nullable=False, server_default=false()),
@@ -1102,6 +1104,11 @@ entities = Table(
     CheckConstraint(
         "fuzzy_threshold IS NULL OR (fuzzy_threshold > 0 AND fuzzy_threshold < 1)",
         name="entities_fuzzy_threshold_check",
+    ),
+    CheckConstraint(
+        "name_frequency_threshold IS NULL OR "
+        "(name_frequency_threshold > 0 AND name_frequency_threshold < 1)",
+        name="entities_name_frequency_threshold_check",
     ),
 )
 

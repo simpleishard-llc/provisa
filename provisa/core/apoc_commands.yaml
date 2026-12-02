@@ -9,7 +9,46 @@
 # Each is granted to viewer, the standard role every data role inherits (REQ-2155), and sits in the
 # meta domain every role reaches; an operator changes the grant as any other. The introspection procedures are built-ins answered from the acting role's label map; the
 # functions are SQL expression templates, transpiled per engine so they push down with the query.
+# search_text (REQ-2282) ships here too: the built-in behind the MCP and Polly tool of its name,
+# so the search is a table function in SQL on every SQL surface. It reads rows only through the
+# governed pipeline as the calling role.
 functions:
+- name: search_text
+  description: 'Prose searched by meaning and by keyword: every natural_language column the caller
+    reads (each domain''s library sections included), narrowed to domains and tables (comma-separated
+    names, empty for all). One row per hit (domain, table, column, row_key, snippet, score, ranked_by,
+    mentions as JSON), then one per column not searched with its reason in not_searched.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_text
+  returns: ''
+  binding:
+    callable: provisa.search_text
+  arguments:
+  - name: question
+    type: text
+  - name: k
+    type: integer
+    default: 10
+  - name: domains
+    type: text
+    default: ''
+  - name: tables
+    type: text
+    default: ''
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: apoc_meta_data
   description: 'The graph''s schema as APOC''s apoc.meta.data answers it: one row per node property, relationship
     and relationship property the acting role reads.'
