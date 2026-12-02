@@ -47,7 +47,10 @@ from provisa.core.glossary import (
     agent_view,
     approvals_that_ground,
     grounded_term_ids,
+    infer_key,
+    key_word,
     normalize_term,
+    own_key_rank,
     term_grounding,
     term_status,
     readable_term,
@@ -74,6 +77,8 @@ from provisa.core.schema_org import (
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from provisa.core.database import Connection
 
 
@@ -348,6 +353,104 @@ async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
     return out
 
 
+async def _profiled_unique(conn: "Connection", table_id: int) -> set[str]:
+    """The physical columns the table's latest profile run measured unique -- distinct non-null
+    values equal to the rows profiled; empty when it has never been profiled."""
+    from provisa.judgments.evidence import latest_run
+    from provisa.profiler.schema import result_sa_table
+
+    reg = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    assert reg is not None  # a registered table's key is asked for
+    run = await latest_run(conn, None, dict(reg._mapping))
+    if run is None:
+        return set()
+    tid, run_id = run
+    columns = result_sa_table(reg.table_name, tid, "columns")
+    rows = (
+        await conn.execute_core(
+            select(columns.c.physical_column, columns.c.row_count, columns.c.distinct_count).where(
+                columns.c.run_id == run_id
+            )
+        )
+    ).fetchall()
+    return profiled_unique_columns((r.physical_column, r.row_count, r.distinct_count) for r in rows)
+
+
+def profiled_unique_columns(rows: "Iterable[tuple[str, int | None, int | None]]") -> set[str]:
+    """The columns of profile rows ``(physical_column, row_count, distinct_count)`` measured
+    unique: as many distinct non-null values as rows, over at least one row."""
+    return {column for column, count, distinct in rows if count and distinct == count}
+
+
+async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | None:
+    """The key of a table declaring no primary key (REQ-2141 amended 2026-12-02, "keys are
+    inferred where a table declares none"): its first UNIQUE column -- declared unique, or measured
+    unique by the latest profile run -- in the ranked key words' order
+    (:data:`provisa.core.glossary.KEY_WORDS`). None for a table with a declared primary key, or
+    with no unique ranked column; else the physical column with its rank."""
+    table = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.unique_constraints,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    assert table is not None  # a registered table's key is asked for
+    rows = (
+        await conn.execute_core(
+            select(
+                table_columns.c.column_name,
+                table_columns.c.alias,
+                table_columns.c.is_primary_key,
+                table_columns.c.is_alternate_key,
+            )
+            .where(table_columns.c.table_id == table_id)
+            .order_by(table_columns.c.id)
+        )
+    ).fetchall()
+    if any(r.is_primary_key for r in rows):
+        return None
+    context = table.alias or table.table_name
+    business = {r.column_name: r.alias or r.column_name for r in rows}
+    declared = {r.column_name for r in rows if r.is_alternate_key}
+    # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
+    declared |= {c["columns"][0] for c in table.unique_constraints or [] if len(c["columns"]) == 1}
+    names = [r.column_name for r in rows]
+    ranked = [c for c in names if own_key_rank(business[c], context) is not None]
+    if not ranked:
+        return None
+    # The profile is read only when a ranked column is not declared unique.
+    unique = (
+        declared if set(ranked) <= declared else declared | await _profiled_unique(conn, table_id)
+    )
+    key = infer_key([business[c] for c in names], {business[c] for c in unique}, context)
+    if key is None:
+        return None
+    column = next(c for c in names if business[c] == key)
+    rank = own_key_rank(key, context)
+    assert rank is not None  # infer_key picks a ranked column
+    return column, rank
+
+
+async def _keys(conn: "Connection", table_id: int) -> set[str]:
+    """The table's own key columns: its declared primary key, else its inferred key."""
+    declared = await _primary_keys(conn, table_id)
+    if declared:
+        return declared
+    key = await inferred_key(conn, table_id)
+    return set() if key is None else {key[0]}
+
+
 async def _key_targets(
     conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
 ) -> dict[str, int]:
@@ -372,6 +475,85 @@ async def _key_targets(
     return out
 
 
+async def _undeclared_references(
+    conn: "Connection",
+    table_id: int,
+    rows: "list[Any]",
+    placed: "Mapping[str, int]",
+    assume: "Mapping[int, int]",
+) -> dict[str, tuple[str, int]]:
+    """Each column of ``table_id`` (``rows``: column_name, alias) named <concept>_<ranked key
+    word> that declares no foreign key and is not already ``placed``, with the concept and the
+    Class it keys (REQ-2141 amended 2026-12-02, "keys are inferred where a table declares none"):
+    the Class whose key an approved relationship joins it to, or else the one Class of a table
+    whose concept is the column's after the same folding as names -- preferring the column's
+    own domain; none where that is still ambiguous (the deterministic layer may under-merge,
+    never over-merge). A steward removes a wrong grounding by hand."""
+    wanted = {
+        r.column_name: found.concept
+        for r in rows
+        if r.column_name not in placed
+        and (found := key_word(r.alias or r.column_name)) is not None
+        and found.concept is not None
+    }
+    if not wanted:
+        return {}
+    out: dict[str, tuple[str, int]] = {}
+    joined = (
+        await conn.execute_core(
+            select(relationships).where(
+                (
+                    (relationships.c.source_table_id == table_id)
+                    | (relationships.c.target_table_id == table_id)
+                ),
+                relationships.c.retired.is_(False),
+                relationships.c.via_table_id.is_(None),
+                relationships.c.target_table_id.is_not(None),
+            )
+        )
+    ).fetchall()
+    for r in joined:
+        for here, there, col, other_col in (
+            (r.source_table_id, r.target_table_id, r.source_column, r.target_column),
+            (r.target_table_id, r.source_table_id, r.target_column, r.source_column),
+        ):
+            if here != table_id or there == table_id or col not in wanted or col in out:
+                continue
+            if other_col is None or other_col not in await _keys(conn, there):
+                continue
+            class_id = assume[there] if there in assume else await _class_term_of(conn, there)
+            if class_id is not None:
+                out[col] = (await _concept_of(conn, there), class_id)
+    domain = await _table_domain(conn, table_id)
+    tables = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+                registered_tables.c.class_term_id,
+            ).where(registered_tables.c.id != table_id)
+        )
+    ).fetchall()
+    by_concept: dict[str, list[tuple[str, int]]] = {}
+    for t in tables:
+        class_id = assume[t.id] if t.id in assume else t.class_term_id
+        if class_id is not None:
+            concept = table_concept(t.alias or t.table_name)
+            by_concept.setdefault(concept, []).append((t.domain_id, class_id))
+    for col, concept in wanted.items():
+        if col in out:
+            continue
+        candidates = by_concept.get(concept, [])
+        classes = {c for _, c in candidates}
+        if len(classes) > 1:
+            classes = {c for d, c in candidates if d == domain}
+        if len(classes) == 1:
+            out[col] = (concept, classes.pop())
+    return out
+
+
 async def _class_targets(
     conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
 ) -> dict[str, int]:
@@ -388,6 +570,12 @@ async def _class_targets(
     async def class_of(tid: int) -> int | None:
         return assume[tid] if tid in assume else await _class_term_of(conn, tid)
 
+    own = await class_of(table_id)
+    # REQ-2141 (amended 2026-12-02): a table declaring no primary key has its inferred key there.
+    if own is not None:
+        key = await inferred_key(conn, table_id)
+        if key is not None and key[0] not in out:
+            out[key[0]] = own
     # By the table's concept, not its Class term's name: a curated Class (customers grounded on
     # "party") does not make a "party" column a name of the customer.
     things: dict[str, int] = {}
@@ -396,11 +584,6 @@ async def _class_targets(
     ]:
         if class_id is not None:
             things[await _concept_of(conn, tid)] = class_id
-    own = await class_of(table_id)
-    if own is not None:
-        things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
-    if not things:
-        return out
     table = (
         await conn.execute_core(
             select(registered_tables.c.alias, registered_tables.c.table_name).where(
@@ -417,6 +600,15 @@ async def _class_targets(
             )
         )
     ).fetchall()
+    for col, (concept, class_id) in (
+        await _undeclared_references(conn, table_id, rows, out, assume)
+    ).items():
+        out[col] = class_id
+        things.setdefault(concept, class_id)
+    if own is not None:
+        things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
+    if not things:
+        return out
     for r in rows:
         if r.column_name in out:
             continue
@@ -524,6 +716,18 @@ async def rehome_keys(
         )
     ).fetchall()
     tables = set(table_ids) | {r.source_table_id for r in referring}
+    # REQ-2141 (amended 2026-12-02): and every table with an undeclared key naming their concept.
+    concepts = {await _concept_of(conn, t) for t in table_ids}
+    columns = (
+        await conn.execute_core(
+            select(table_columns.c.table_id, table_columns.c.column_name, table_columns.c.alias)
+        )
+    ).fetchall()
+    tables |= {
+        c.table_id
+        for c in columns
+        if (found := key_word(c.alias or c.column_name)) is not None and found.concept in concepts
+    }
     domains_before = await term_domains(conn)
     graph = await _load_graph(conn)
     left: set[int] = set()
@@ -626,7 +830,7 @@ async def sync_table_refs(
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
-        if await _primary_keys(conn, table_id):
+        if await _keys(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = await _class_targets(conn, table_id)
     graph = await _load_graph(conn) if existing else None
@@ -2669,7 +2873,7 @@ async def unground_table(conn: "Connection", term_id: int, table_id: int) -> boo
     ungrounded = (result.rowcount or 0) > 0
     if ungrounded:
         # REQ-2141: the table goes back to its draft class, as a sync would derive it.
-        if await _primary_keys(conn, table_id):
+        if await _keys(conn, table_id):
             await _derive_class(
                 conn,
                 table_id,
