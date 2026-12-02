@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' स्रोत '{{source_id}}' की पंजीकृत तालिका नहीं है",
       "function_exists": "फ़ंक्शन '{{name}}' पहले से मौजूद है",
       "webhook_exists": "वेबहुक '{{name}}' पहले से मौजूद है",
-      "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})"
+      "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' एक सिस्टम कमांड है: इसकी परिभाषा संपादित नहीं की जा सकती",
+      "system_command_not_found": "'{{name}}' सिस्टम कमांड नहीं है"
     },
     "ai_models": {
       "vector_model_fields_required": "प्रत्येक vector_models प्रविष्टि के लिए id, provider और dimensions आवश्यक हैं",

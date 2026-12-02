@@ -70,6 +70,10 @@
       "result_set": "jeu de résultats"
     },
     "system": "Système",
-    "systemNote": "Une commande système fournie avec Provisa. Sa définition ne peut pas être modifiée ; accordez-la aux rôles comme toute commande."
+    "systemNote": "Une commande système fournie avec Provisa. Sa définition ne peut pas être modifiée ; accordez-la aux rôles comme toute commande.",
+    "editGrantAria": "Modifier les rôles auxquels {{name}} est accordée",
+    "grantDefault": "Rôles par défaut : {{roles}}",
+    "useDefaultGrant": "Utiliser les rôles par défaut",
+    "grantResetMessage": "« {{name}} » est accordée à ses rôles par défaut"
   }
 }

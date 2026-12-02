@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Table, delete as _delete, func as _sa_func, select, update as _update
 
-from provisa.core import domain_policy
+from provisa.core import builtin_commands, domain_policy
 from provisa.core.models import Function, FunctionArgument, InlineType, Webhook
 from provisa.core.host_code import refuse_host_code
 from provisa.core.repositories import data_product as data_product_repo
@@ -38,7 +38,14 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
     func: Function,
     return_schema: dict | None = None,
 ) -> int | None:
-    """Upsert a tracked DB function. Returns the row id."""
+    """Upsert a tracked DB function. Returns the row id. A system command's grant override, as a
+    configuration declares it, is saved by :func:`set_system_grant`; any other function named as a
+    system command changes its definition and is refused (REQ-1008)."""
+    if func.impl_kind == builtin_commands.SYSTEM_GRANT:
+        _refuse_definition_in_grant(func)
+        return await set_system_grant(conn, func.name, func.visible_to)
+    if builtin_commands.shipped(func.name) is not None:
+        raise builtin_commands.SystemCommandReadOnly(func.name)
     refuse_host_code(func.name, func.impl_kind)  # REQ-2134: config load and the admin API alike
     await refuse_unreachable_masks(  # REQ-2059
         conn, {c.name: c.model_dump()["masks"] for c in func.output_columns or []}
@@ -117,6 +124,59 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
     return function_id
 
 
+def _refuse_definition_in_grant(func: Function) -> None:  # REQ-1008
+    """A grant override holds the roles only: one declaring anything of a definition is refused."""
+    command = builtin_commands.require_system(func.name)
+    grant = Function(
+        name=func.name,
+        source_id="",
+        function_name="",
+        returns="",
+        visible_to=func.visible_to,
+        domain_id=command["domain_id"],
+        impl_kind=builtin_commands.SYSTEM_GRANT,
+    )
+    if func.model_dump() != grant.model_dump():
+        raise builtin_commands.SystemCommandReadOnly(func.name)
+
+
+async def set_system_grant(  # REQ-1008 (amended 2026-12-02)
+    conn: "Connection", name: str, visible_to: list[str]
+) -> int | None:
+    """Grant the system command ``name`` to ``visible_to`` in this org, in place of its shipped
+    grant: a tracked_functions row of impl_kind ``system_grant`` holding only the roles. Its
+    domain is the shipped command's, written so the row sits where the command does."""
+    command = builtin_commands.require_system(name)
+    model_change.name("update", model_change.uri(model_uri.command_uri, name))  # REQ-1524
+    return await conn.upsert_returning(
+        tracked_functions,
+        {
+            "name": name,
+            "visible_to": list(visible_to),
+            "domain_id": command["domain_id"],
+            "impl_kind": builtin_commands.SYSTEM_GRANT,
+        },
+        index_elements=["name"],
+        returning="id",
+        update_columns=["visible_to"],
+        set_extra={"updated_at": _sa_func.now()},
+    )
+
+
+async def remove_system_grant(conn: "Connection", name: str) -> bool:  # REQ-1008
+    """Drop the org's grant override of the system command ``name``: its shipped grant applies
+    again. False when there was none."""
+    builtin_commands.require_system(name)
+    model_change.name("update", model_change.uri(model_uri.command_uri, name))  # REQ-1524
+    result = await conn.execute_core(
+        _delete(tracked_functions).where(
+            tracked_functions.c.name == name,
+            tracked_functions.c.impl_kind == builtin_commands.SYSTEM_GRANT,
+        )
+    )
+    return bool(result.rowcount)
+
+
 async def _update_one(conn: "Connection", table: Table, name: str, values: dict[str, Any]) -> int:
     """Set ``values`` on the command or webhook ``name`` and stamp ``updated_at``. Returns the
     row count changed, 0 when there is no such object."""
@@ -131,7 +191,10 @@ async def update_function(
     conn: "Connection", name: str, values: dict[str, Any]
 ) -> int:  # REQ-205, REQ-1919
     """Change the stored columns of tracked function ``name``: the admin edit. Returns the row
-    count changed, 0 when there is no such function."""
+    count changed, 0 when there is no such function. A system command's definition is refused:
+    its grant is changed by :func:`set_system_grant` (REQ-1008)."""
+    if builtin_commands.shipped(name) is not None:
+        raise builtin_commands.SystemCommandReadOnly(name)
     return await _update_one(conn, tracked_functions, name, values)
 
 
@@ -221,7 +284,10 @@ async def _delete_one(conn: "Connection", kind: str, table, name: str) -> bool: 
 
 
 async def delete_function(conn: "Connection", name: str) -> bool:  # REQ-205, REQ-1918
-    """Delete a tracked function by name: THE delete, for every surface."""
+    """Delete a tracked function by name: THE delete, for every surface. A system command is not
+    deleted: its grant override is removed by :func:`remove_system_grant` (REQ-1008)."""
+    if builtin_commands.shipped(name) is not None:
+        raise builtin_commands.SystemCommandReadOnly(name)
     model_change.name("delete", model_change.uri(model_uri.command_uri, name))  # REQ-1524
     return await _delete_one(conn, "command", tracked_functions, name)
 

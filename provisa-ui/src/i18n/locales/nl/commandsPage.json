@@ -70,6 +70,10 @@
       "result_set": "resultaatset"
     },
     "system": "Systeem",
-    "systemNote": "Een systeemopdracht die met Provisa wordt meegeleverd. De definitie kan niet worden bewerkt; ken deze toe aan rollen zoals elke opdracht."
+    "systemNote": "Een systeemopdracht die met Provisa wordt meegeleverd. De definitie kan niet worden bewerkt; ken deze toe aan rollen zoals elke opdracht.",
+    "editGrantAria": "Rollen bewerken waaraan {{name}} is toegekend",
+    "grantDefault": "Standaardrollen: {{roles}}",
+    "useDefaultGrant": "Standaardrollen gebruiken",
+    "grantResetMessage": "\"{{name}}\" is toegekend aan de standaardrollen"
   }
 }

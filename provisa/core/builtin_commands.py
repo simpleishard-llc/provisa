@@ -58,9 +58,33 @@ _REGISTRY: dict[str, str] = {
 # The files the shipped commands are declared in, beside this module.
 _FILES = ("apoc_commands.yaml", "system_commands.yaml")
 
+# REQ-1008 (amended 2026-12-02): an org's grant of a system command is a tracked_functions row of
+# this impl_kind, named as the command it grants and holding only the roles it is granted to
+# (visible_to). The definition stays the shipped one; the row only replaces the shipped grant.
+SYSTEM_GRANT = "system_grant"
+
 
 class BuiltinRefused(ValueError):
     """A ``builtin`` command whose binding names no built-in."""
+
+
+class SystemCommandReadOnly(ValueError):
+    """A change to a system command's definition: it is Provisa's, never edited (REQ-1008)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name!r} is a system command: its definition cannot be edited; only the roles it "
+            "is granted to can be changed"
+        )
+        self.name = name
+
+
+class NotASystemCommand(ValueError):
+    """A grant override naming a command Provisa does not ship."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name!r} is not a system command")
+        self.name = name
 
 
 def check(command: str, binding: dict) -> None:
@@ -119,3 +143,32 @@ def declared() -> list[dict]:
         }
         for f in _declared()
     ]
+
+
+def shipped(name: str) -> dict | None:
+    """The shipped command ``name`` as :func:`declared` reads it, or None when Provisa ships none
+    of that name."""
+    return next((f for f in declared() if f["name"] == name), None)
+
+
+def require_system(name: str) -> dict:
+    """The shipped command ``name``; :class:`NotASystemCommand` when there is none."""
+    command = shipped(name)
+    if command is None:
+        raise NotASystemCommand(name)
+    return command
+
+
+def grants_of(rows: list[dict]) -> dict[str, list[str]]:
+    """The grant overrides among stored ``rows``: each system command's name to its roles."""
+    return {r["name"]: list(r["visible_to"]) for r in rows if r["impl_kind"] == SYSTEM_GRANT}
+
+
+def effective(grants: dict[str, list[str]]) -> list[dict]:
+    """The shipped commands, each granted as its org's override says where one is stored, else
+    as shipped (REQ-1008, amended 2026-12-02)."""
+    out = declared()
+    for command in out:
+        if command["name"] in grants:
+            command["visible_to"] = list(grants[command["name"]])
+    return out

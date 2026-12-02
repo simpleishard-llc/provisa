@@ -54,11 +54,16 @@ const wh = (name: string): TrackedWebhook =>
     approved: true,
   }) as unknown as TrackedWebhook;
 
+// The acting role's rights: the command-management right (table_registration) unless a test
+// takes it away.
+const AUTH = vi.hoisted(() => ({ capabilities: ["admin", "table_registration"] }));
 const NO_SOURCES = vi.hoisted(() => ({ sources: [], loading: false, refetch: () => undefined }));
 const NO_DOMAINS = vi.hoisted(() => ({ domains: [], loading: false, refetch: () => undefined }));
 let ACTIONS: { functions: TrackedFunction[]; webhooks: TrackedWebhook[] };
 const saveWebhook = vi.fn();
 const testAction = vi.fn();
+const setSystemGrant = vi.fn();
+const removeSystemGrant = vi.fn();
 
 vi.mock("../../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/actions")>()),
@@ -66,6 +71,8 @@ vi.mock("../../api/actions", async (importOriginal) => ({
   saveFunction: vi.fn().mockResolvedValue(undefined),
   saveWebhook: (...args: unknown[]) => saveWebhook(...args),
   testAction: (...args: unknown[]) => testAction(...args),
+  setSystemGrant: (...args: unknown[]) => setSystemGrant(...args),
+  removeSystemGrant: (...args: unknown[]) => removeSystemGrant(...args),
 }));
 
 vi.mock("../../api/admin", async (importOriginal) => ({
@@ -78,7 +85,7 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
   useAuth: () => ({
     role: "admin",
     selectedRoles: ["admin"],
-    capabilities: ["admin", "table_registration"],
+    capabilities: AUTH.capabilities,
     domainAccess: ["*"],
     activeOrgId: "acme",
   }),
@@ -103,6 +110,8 @@ const system = (name: string): TrackedFunction =>
     implKind: "builtin",
     binding: { callable: name },
     visibleTo: ["viewer"],
+    defaultVisibleTo: ["viewer"],
+    grantOverridden: false,
     arguments: [],
     languageBindings: { graphql: { name: name.replace(".", "_") }, mcp: { exclude: true } },
     system: true,
@@ -115,6 +124,9 @@ beforeEach(() => {
   };
   saveWebhook.mockReset();
   testAction.mockReset();
+  AUTH.capabilities = ["admin", "table_registration"];
+  setSystemGrant.mockReset().mockResolvedValue({ success: true });
+  removeSystemGrant.mockReset().mockResolvedValue({ success: true });
 });
 
 describe("a system command", () => {
@@ -147,5 +159,59 @@ describe("a system command", () => {
     expect(within(held).getByRole("button", { name: "Edit refund_order" })).toBeInTheDocument();
     expect(within(held).getByRole("button", { name: "Duplicate" })).toBeInTheDocument();
     expect(within(held).queryByTestId("command-system-note")).toBeNull();
+  });
+});
+
+// REQ-1008 (amended 2026-12-02): a system command is granted to roles as any command is: a holder
+// of the command-management right edits its roles with the same role picker, its definition still
+// read-only, and can return it to the roles it ships granted to.
+describe("a system command's grant", () => {
+  it("is edited with the role picker and saved as the command's grant only", async () => {
+    render(<CommandsPage />);
+    await userEvent.click(await screen.findByTestId("commands-fn-row-provisa.list_metrics"));
+    await userEvent.click(
+      within(panel()).getByRole("button", {
+        name: "Edit the roles provisa.list_metrics is granted to",
+      }),
+    );
+    const held = panel();
+    expect(within(held).getByTestId("command-grant-default")).toHaveTextContent(
+      "Default roles: viewer",
+    );
+    // the definition is not offered for editing
+    expect(within(held).queryByRole("button", { name: "Edit provisa.list_metrics" })).toBeNull();
+    await userEvent.click(within(held).getByRole("textbox", { name: "Visible To" }));
+    await userEvent.click(await screen.findByRole("option", { name: "analyst" }));
+    await userEvent.click(within(held).getByTestId("command-grant-save"));
+    expect(setSystemGrant).toHaveBeenCalledWith("provisa.list_metrics", ["viewer", "analyst"]);
+  });
+
+  it("returns an overridden grant to its default", async () => {
+    ACTIONS = {
+      ...ACTIONS,
+      functions: [
+        { ...system("provisa.list_metrics"), visibleTo: ["analyst"], grantOverridden: true },
+        fn("refund_order"),
+      ],
+    };
+    render(<CommandsPage />);
+    await userEvent.click(await screen.findByTestId("commands-fn-row-provisa.list_metrics"));
+    const held = panel();
+    expect(within(held).getByTestId("command-grant-default")).toHaveTextContent(
+      "Default roles: viewer",
+    );
+    await userEvent.click(within(held).getByTestId("command-grant-reset-provisa.list_metrics"));
+    expect(removeSystemGrant).toHaveBeenCalledWith("provisa.list_metrics");
+  });
+
+  it("offers no grant edit to a role without the command-management right", async () => {
+    AUTH.capabilities = ["command_execution"];
+    render(<CommandsPage />);
+    await userEvent.click(await screen.findByTestId("commands-fn-row-provisa.list_metrics"));
+    expect(
+      within(panel()).queryByRole("button", {
+        name: "Edit the roles provisa.list_metrics is granted to",
+      }),
+    ).toBeNull();
   });
 });
