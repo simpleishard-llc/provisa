@@ -98,8 +98,9 @@ async def caller_library(
     the caller's read, while their embeddings are in the companion. ``reads`` collects every
     statement the caller ran."""
     rows = await sections_of(conn, allowed)
-    db = duckdb.connect()
-    companions = DuckStore(duckdb.connect())
+    # One thread each: a test builds many of these, and DuckDB's default is a thread per core.
+    db = duckdb.connect(config={"threads": 1})
+    companions = DuckStore(duckdb.connect(config={"threads": 1}))
     tables = []
     for n, domain in enumerate(domains, start=1):
         db.execute(f'CREATE SCHEMA "{domain}"')
@@ -119,7 +120,7 @@ async def caller_library(
             KeyedText(key, body, hashlib.sha256(body.encode()).hexdigest())
             for key, *_rest, body in rows
         ]
-        dimensions = len((await embedder.embed(["x"]))[0])
+        dimensions = len((await embedder.embed([texts[0].text]))[0]) if texts else 1
         await refresh(
             companions, companion, texts, embedder.model, dimensions, embedder.embed, now=NOW
         )

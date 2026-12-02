@@ -194,14 +194,14 @@ async def _retrieve(conn, question, allowed, embedder, **kw) -> list[retrieve.Ci
     """:func:`retrieve.retrieve` over the sections a role whose domains are ``allowed`` reads,
     their companions made by ``embedder``'s model."""
     held = await caller_library(conn, allowed, embedder)
-    return await _retrieve(conn, question, held, embedder, **kw)
+    return await retrieve.retrieve(conn, question, held, embedder, **kw)
 
 
 async def _with_neighbours(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
     """:func:`retrieve.retrieve_with_neighbours` over the sections a role whose domains are
     ``allowed`` reads, their companions made by ``embedder``'s model."""
     held = await caller_library(conn, allowed, embedder)
-    return await _with_neighbours(conn, question, held, allowed, embedder, **kw)
+    return await retrieve.retrieve_with_neighbours(conn, question, held, allowed, embedder, **kw)
 
 
 @pytest.fixture
@@ -841,14 +841,15 @@ async def test_both_retrievals_answer_which_deposits_need_a_report_with_the_aggr
         assert found.term_definition is not None and "1010.313(b)" in found.term_definition
 
 
-async def test_graph_retrieval_finds_the_suspicious_activity_report_passage_retrieval_misses(db):
+async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_report(db):
     """A customer keeps depositing cash just under $10,000. No deposit needs a currency
     transaction report, and the passages nearest the question are about cash and $10,000: the
-    aggregation rule, the exemption of businesses that deal in cash, check cashers. What the bank
-    must do is in none of them: the pattern is structuring (1010.100(xx)), which 1010.314
-    prohibits, and a bank files a suspicious activity report of a transaction designed to evade
-    the reporting (1020.320). The glossary relates deposits under the threshold to structuring and
-    structuring to the suspicious activity report, so the walk reaches all three."""
+    exemption of businesses that deal in cash, the definitions of cash, and the suspicious activity
+    report's opening section (1020.320(a), a whole section since passages are searched as the
+    sections the domains' tables hold, REQ-2282). Why the bank must file it is in none of them: the
+    pattern is structuring (1010.100(xx)), which 1010.314 prohibits. The glossary relates deposits
+    under the threshold to structuring and structuring to the suspicious activity report, so the
+    walk reaches both, and the report's filing procedures beside them."""
     async with db.acquire() as conn:
         cited = await _demo_library(conn)
         by_passage, by_graph = await _both(
@@ -858,10 +859,12 @@ async def test_graph_retrieval_finds_the_suspicious_activity_report_passage_retr
         definition = cited["1010.100 (xx) Structure (structuring)."]
         prohibition = cited["1010.314 No person shall for the purpose of evading"]
         sar = cited["1020.320 (a) General. (1) Every bank shall file"]
-        needed = {definition, prohibition, sar}
+        filing = cited["1020.320 (b) Filing procedures"]
 
-        # Passage retrieval gives none of them, not even as a neighbour.
-        assert needed.isdisjoint(_keys(by_passage))
+        # Nearness alone gives the report's opening section, but neither structuring passage, not
+        # even as a neighbour.
+        assert sar in _keys(by_passage[:5])
+        assert {definition, prohibition}.isdisjoint(_keys(by_passage))
 
         # Graph retrieval gives each, labelled with the glossary path that reached it, beside the
         # question's own passages, which it keeps.
@@ -870,9 +873,8 @@ async def test_graph_retrieval_finds_the_suspicious_activity_report_passage_retr
         to_structuring = "via deposits under threshold -> structuring (part of)"
         assert reached[definition].reached == to_structuring
         assert reached[prohibition].reached == to_structuring
-        found = reached[sar]
-        assert found.reached == f"{to_structuring} -> suspicious activity report (related to)"
-        assert found.term == "suspicious activity report"
+        found = reached[filing]
+        assert found.reached.startswith("via ") and found.term == "suspicious activity report"
         assert found.term_definition is not None and "1020.320" in found.term_definition
         assert "designed to evade" in found.term_definition
         assert len(set(_keys(by_graph))) == len(by_graph)

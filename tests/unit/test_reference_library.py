@@ -366,14 +366,14 @@ EMBEDDER = library.Embedder(model="test-embed", embed=_embed)
 async def _retrieve(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
     """:func:`retrieve.retrieve` over the sections a role whose domains are ``allowed`` reads."""
     held = await caller_library(conn, allowed, EMBEDDER)
-    return await _retrieve(conn, question, held, embedder, **kw)
+    return await retrieve.retrieve(conn, question, held, embedder, **kw)
 
 
 async def _with_neighbours(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
     """:func:`retrieve.retrieve_with_neighbours` over the sections a role whose domains are
     ``allowed`` reads."""
     held = await caller_library(conn, allowed, EMBEDDER)
-    return await _with_neighbours(conn, question, held, allowed, embedder, **kw)
+    return await retrieve.retrieve_with_neighbours(conn, question, held, allowed, embedder, **kw)
 
 
 @pytest.fixture
@@ -523,19 +523,16 @@ async def test_sections_embedded_by_another_model_are_ranked_by_keyword_alone(db
     async with db.acquire() as conn:
         policy = await _add(conn, "policy.html", POLICY, ["*"])
         other = library.Embedder(model="other-embed", embed=_embed)
-        found = await _retrieve(conn, "client records", None, other)
+        held = await caller_library(conn, None, EMBEDDER)
+        stale = retrieve.Library(held.tables, held._store, other.model, held._read)
+        found = await retrieve.retrieve(conn, "client records", stale, other)
         assert {c.document_id for c in found} == {policy}
         for c in found:
             assert c.score == pytest.approx(
                 KEYWORD_WEIGHT * keyword_score(c.quote, words("client records")), abs=1e-4
             )
-        held = await caller_library(conn, None, EMBEDDER)
-        assert (
-            await retrieve._near(
-                retrieve.Library(held.tables, held._store, "other-embed", held._read), "1:0", 3
-            )
-            == []
-        )
+        assert await stale.vectors() == {}
+        assert await retrieve._near(stale, retrieve.section_key(policy, 0), 3) == []
 
 
 @pytest.mark.parametrize(
