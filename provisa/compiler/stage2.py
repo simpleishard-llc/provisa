@@ -2941,15 +2941,27 @@ def apply_governance(
     """
     from provisa.observability.stage_trace import trace_stage
 
+    governed = governed_tree(sql, gov_ctx, session_vars, params).sql(dialect="postgres")
+    trace_stage("govern.out", governed)
+    return governed
+
+
+def governed_tree(
+    sql: str,
+    gov_ctx: GovernanceContext,
+    session_vars: dict[str, str] | None = None,
+    params: list | None = None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`apply_governance` of a statement given as text -- one whose views are expanded in
+    it, marked (REQ-039) -- as a tree: the governed statement the pipeline carries on."""
+    from provisa.observability.stage_trace import trace_stage
+
     trace_stage("govern.in", sql)
     # REQ-913: the statement as the client (or a compiler stage) wrote it, read once here.
     from provisa.compiler.view_expand import marks_withheld, parse_marked
 
     with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
-        tree = parse_marked(sql)
-        governed = govern(tree, gov_ctx, session_vars, params).sql(dialect="postgres")
-    trace_stage("govern.out", governed)
-    return governed
+        return govern(parse_marked(sql), gov_ctx, session_vars, params)
 
 
 def govern(
@@ -3046,9 +3058,13 @@ def _effective_ceiling(tree, gov_ctx: GovernanceContext):  # REQ-005, REQ-263, R
     return min(candidates, key=lambda c: c.limit) if candidates else None
 
 
-def apply_row_cap(sql: str, cap: int | None) -> str:  # REQ-005
-    """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None)."""
-    return sql if cap is None else _apply_limit_ceiling(sql, cap)
+def apply_row_cap(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    cap: int | None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-005, REQ-913
+    """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None), in place; the
+    statement returned is a new root where a subquery is put round it (:func:`_limit_ceiling`)."""
+    return tree if cap is None else _limit_ceiling(tree, cap)
 
 
 def _apply_limit_ceiling(sql: str, ceiling: int) -> str:
@@ -3087,17 +3103,14 @@ def _limit_ceiling(tree: exp.Expr, ceiling: int) -> exp.Expr:  # pyright: ignore
 
 
 def extract_sources(
-    sql: str,
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
 ) -> set[str]:
-    """Parse SQL and return source_ids involved (for routing).
+    """The source_ids the governed statement ``tree`` reads (for routing); read, never changed.
 
     Matches table names against the CompilationContext to find source_ids.
     """
-    # Parse failure must fail loud: a swallowed error mis-routes by yielding no sources.
-    tree = sqlglot.parse_one(sql, read="postgres")
-
     sources: set[str] = set()
     for tbl in physical_tables(tree):
         tid = _table_id_for_node(tbl, gov_ctx)
@@ -3111,8 +3124,8 @@ def extract_sources(
     return sources
 
 
-def reduce_sources_for_routing(  # REQ-863
-    sql: str,
+def reduce_sources_for_routing(  # REQ-863, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
     inlined_table_names: set[str],
@@ -3127,10 +3140,9 @@ def reduce_sources_for_routing(  # REQ-863
     A source is dropped only when every one of its tables referenced by the query was inlined or
     pruned; a source with any remaining live table stays. ``inlined_table_names`` are physical
     optimizer-side names; the query may carry the same tables under semantic names, so identity is
-    reconciled through ``table_id`` (table_map keys both name forms to the same id).
+    reconciled through ``table_id`` (table_map keys both name forms to the same id). ``tree`` is
+    the governed statement, read, never changed.
     """
-    tree = sqlglot.parse_one(sql, read="postgres")
-
     inlined_tids: set[int] = set()
     unresolved: set[str] = set()
     for nm in inlined_table_names:

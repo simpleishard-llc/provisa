@@ -1376,6 +1376,12 @@ def rewrite_json_object_to_build_object(pg_sql: str) -> str:  # REQ-902
         # Nothing to collapse. Written out again, the statement would lose what transpile wrote
         # for PostgreSQL alone, such as pg_catalog."overlaps" (pg_syntax reads it as the routine).
         return pg_sql
+    return pg_syntax.overlaps_restored(json_objects_built(tree)).sql(dialect="postgres")
+
+
+def json_objects_built(tree: exp.Expr) -> exp.Expr:  # REQ-902, REQ-913
+    """``tree`` with each JSON_OBJECT('k': v, ...) the flat json_build_object('k', v, ...) (see
+    :func:`rewrite_json_object_to_build_object`)."""
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         if isinstance(node, exp.JSONObject):
@@ -1390,9 +1396,9 @@ def rewrite_json_object_to_build_object(pg_sql: str) -> str:  # REQ-902
 
     # JSON_OBJECT nodes nest (a value can be a subquery selecting another JSON_OBJECT); one transform
     # pass rewrites only nodes visited before their parent is replaced, so iterate until none remain.
-    while list(tree.find_all(exp.JSONObject)):
+    while tree.find(exp.JSONObject) is not None:
         tree = tree.transform(_transform)
-    return pg_syntax.overlaps_restored(tree).sql(dialect="postgres")
+    return tree
 
 
 def direct_physical(sql: str, dialect: str) -> str:
@@ -2082,7 +2088,7 @@ _OWN_TRY_CASTS = {
 
 
 def transpile(
-    pg_sql: str,
+    pg_sql: str | exp.Expr,
     target_dialect: str,
     *,
     pgvector: bool = False,
@@ -2090,11 +2096,14 @@ def transpile(
     column_types: ColumnTypes | None = None,
     generated: bool,
     engine_kind: str | None = None,
-) -> str:  # REQ-066, REQ-068, REQ-229, REQ-423, REQ-2236
+    json_build_object: bool = False,
+) -> str:  # REQ-066, REQ-068, REQ-229, REQ-423, REQ-913, REQ-2236
     """Transpile PostgreSQL-dialect SQL to a target dialect.
 
     Args:
-        pg_sql: SQL string in PostgreSQL dialect with double-quoted identifiers.
+        pg_sql: the statement in PostgreSQL dialect: the pipeline's expression (REQ-913: the
+            request's one tree, which this call owns and changes in place, written once here), or
+            text from a caller that holds the statement as text.
         target_dialect: SQLGlot dialect name (e.g. "trino", "postgres", "mysql").
         pgvector: the statement runs on a PostgreSQL source with the pgvector extension, whose
             own operator a similarity search is then written with (REQ-423).
@@ -2111,10 +2120,20 @@ def transpile(
         engine_kind: the federation engine kind the statement runs on, for a product that shares
             another's dialect but answers some form differently (openGauss: the postgres dialect,
             bytea LIKE matched byte-wise, REQ-2236). None for a statement no engine runs.
+        json_build_object: a PostgreSQL statement's JSON_OBJECT(...) written as the flat
+            json_build_object(...) (:func:`json_objects_built`), as a source of that dialect is
+            sent it DIRECT (:func:`direct_physical`).
 
     Returns:
         SQL string in target dialect.
     """
+    tree: exp.Expr | None = None
+    if isinstance(pg_sql, exp.Expr):
+        # REQ-913: the steps below still read and write text (the ast-transpile-chain job makes
+        # them tree steps); the text is rendered once for them, and the tree is the statement
+        # written at the end for as long as none of them changed the text.
+        tree = pg_sql
+        pg_sql = tree.sql(dialect="postgres")
     given = pg_sql  # the statement as given, whose columns pgwire describes (REQ-2236)
     if target_dialect == "clickhouse":
         # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
@@ -2166,7 +2185,9 @@ def transpile(
     pg_sql = _like_patterns_read(pg_sql, target_dialect)
     pg_sql = _stamp_inputs_held(pg_sql, target_dialect)
     pg_sql = _instants_as_utc(pg_sql, target_dialect)
-    lowered = _lower_universal_regex(pg_sql, target_dialect)
+    # The given tree, unless a text step above wrote the statement anew.
+    lowered = tree if tree is not None and pg_sql == given else None
+    lowered = _lower_universal_regex(pg_sql, target_dialect, lowered)
     if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(pg_sql):
         # #362: a compiled statement's JSON (a relationship field's object and list) in
         # ClickHouse's text, before a form reads a function the grid would refuse untyped.
@@ -2292,6 +2313,11 @@ def transpile(
         lowered = distinct_result_names(
             lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
         )
+    if json_build_object:
+        if target_dialect != "postgres":
+            raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
+        if lowered is not None:
+            lowered = json_objects_built(lowered)
     if target_dialect == "exasol":
         result = _exasol_stored_case(
             lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
@@ -2341,6 +2367,10 @@ def transpile(
     from provisa.observability.stage_trace import trace_stage
 
     result = ported.restored(result)
+    if json_build_object and (lowered is None or "JSON_OBJECT" in result.upper()):
+        # Written from text, or a step above wrote a JSON_OBJECT after the tree was written: the
+        # written statement's own (REQ-913: walk-test, which only decides whether it is read).
+        result = rewrite_json_object_to_build_object(result)
     trace_stage(f"transpile.{target_dialect}", result)
     return result
 
@@ -2469,25 +2499,28 @@ def clickhouse_semantics(tree: exp.Expr) -> exp.Expr:  # REQ-2171
     return clocks.select_shown(tree, tree.transform(said))
 
 
-def _lower_universal_regex(pg_sql: str, target_dialect: str) -> exp.Expr | None:  # REQ-2142
-    """``pg_sql`` parsed with each regex mask's call (provisa_regex_replace: the value, universal
-    pattern and replacement, and what a value the pattern does not match reads as) written for the
-    target: the engine's REGEXP_REPLACE in its own regex flavour, every match replaced, where the
-    pattern matches; the full mask where it does not (fail closed); NULL for NULL. None when the
-    statement has no such call."""
+def _lower_universal_regex(
+    pg_sql: str, target_dialect: str, tree: exp.Expr | None
+) -> exp.Expr | None:  # REQ-2142
+    """``tree`` (``pg_sql`` parsed, when None) with each regex mask's call (provisa_regex_replace:
+    the value, universal pattern and replacement, and what a value the pattern does not match reads
+    as) written for the target: the engine's REGEXP_REPLACE in its own regex flavour, every match
+    replaced, where the pattern matches; the full mask where it does not (fail closed); NULL for
+    NULL. ``tree`` as given when the statement has no such call."""
     from provisa.security.masking import UNIVERSAL_REGEX_REPLACE
     from provisa.security.universal_regex import lower
 
-    if UNIVERSAL_REGEX_REPLACE not in pg_sql.lower():
-        return None
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    if UNIVERSAL_REGEX_REPLACE not in pg_sql.lower():  # REQ-913: walk-test, decides only the walk
+        return tree
+    if tree is None:
+        tree = sqlglot.parse_one(pg_sql, read="postgres")
     calls = [
         node
         for node in tree.find_all(exp.Anonymous)
         if node.name.lower() == UNIVERSAL_REGEX_REPLACE
     ]
     if not calls:
-        return None
+        return tree
     for node in calls:
         value, pattern, replace, otherwise = node.expressions
         engine_pattern, engine_replace = lower(pattern.this, replace.this, target_dialect)
