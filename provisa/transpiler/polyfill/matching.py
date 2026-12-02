@@ -151,13 +151,17 @@ def graft(replacement: exp.Expr, bindings: Bindings) -> exp.Expr:
 
 # --- a value a form reads more than once, evaluated once ---
 
-#: Each engine's call evaluating ``__x`` once and answering ``__body`` of it, ``{name}`` the
+#: Each engine's call evaluating ``__x`` once and answering ``__body`` of it, ``__name`` the
 #: lambda parameter ``__body`` reads it by: a list of the one value, mapped and indexed. A NULL is
 #: an element like any other, so the body reads it as it reads the value written in its place.
+#: Each is parsed once into a template whose holes (``__x``, ``__body``, ``__name``) take nodes.
 _BINDERS = {
-    "duckdb": "list_transform([__x], LAMBDA {name} : __body)[1]",
-    "trino": "transform(ARRAY[__x], {name} -> __body)[1]",
-    "clickhouse": "arrayMap({name} -> __body, [__x])[1]",
+    dialect: sqlglot.parse_one(written, read=dialect)  # REQ-913: template binder forms parsed once
+    for dialect, written in {
+        "duckdb": "list_transform([__x], LAMBDA __name : __body)[1]",
+        "trino": "transform(ARRAY[__x], __name -> __body)[1]",
+        "clickhouse": "arrayMap(__name -> __body, [__x])[1]",
+    }.items()
 }
 #: The lambda parameters a binder writes: ``_bound`` and its depth.
 _BOUND_NAME = re.compile(r"^_bound(\d+)$")
@@ -195,11 +199,16 @@ def _depth(nodes: list[exp.Expr]) -> int:
 
 
 def _bind(dialect: str, name: str, value: exp.Expr, body: exp.Expr) -> exp.Expr:
-    written = sqlglot.parse_one(_BINDERS[dialect].format(name=name), read=dialect)
     parts = {"__x": value, "__body": body}
-    return written.transform(
-        lambda n: parts[n.name] if isinstance(n, exp.Column) and n.name in parts else n
-    )
+
+    def put(n: exp.Expr) -> exp.Expr:
+        if isinstance(n, exp.Column) and n.name in parts:
+            return parts[n.name]
+        if isinstance(n, exp.Identifier) and n.name == "__name":
+            return exp.to_identifier(name)
+        return n
+
+    return _BINDERS[dialect].copy().transform(put)
 
 
 def once(

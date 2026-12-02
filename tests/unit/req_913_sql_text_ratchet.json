@@ -74,7 +74,6 @@
 ["provisa/compiler/sql_gen.py", "_similarity_expr", "fstring", 1, "ast-graphql-compiler"],
 ["provisa/compiler/sql_gen.py", "rewrite_hot_joins", "parse-text", 1, "ast-graphql-compiler"],
 ["provisa/compiler/sql_rewrite.py", "_renamed", "parse-text", 1, "ast-one-expression"],
-["provisa/compiler/sql_rewrite.py", "_join_column_expr_for", "fstring", 1, "ast-table-rename"],
 ["provisa/compiler/sql_rewrite.py", "fold_catalog_into_schema", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "normalize_table_refs", "parse-text", 1, "ast-one-expression"],
 ["provisa/compiler/sql_rewrite.py", "propagate_literal_join_predicates", "parse-text", 1, "ast-one-expression"],
