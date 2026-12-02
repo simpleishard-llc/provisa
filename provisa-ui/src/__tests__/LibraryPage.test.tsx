@@ -651,7 +651,8 @@ describe("LibraryPage", () => {
     const card = await screen.findByTestId("page-help-card");
     expect(card).toHaveTextContent("Not a document store.");
     expect(card).toHaveTextContent("search_reference_library");
-    expect(card).toHaveTextContent("Re-embed is needed only when that model changes.");
+    expect(card).toHaveTextContent("embedded again on their own when that model changes");
+    expect(card).not.toHaveTextContent("Re-embed");
     expect(card).not.toHaveTextContent(/\bRAG\b/);
   });
 });
