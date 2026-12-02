@@ -3,7 +3,7 @@
     "page": "Página {{page}}",
     "wholeDocument": "Documento completo",
     "none": "Aún no se ha citado nada",
-    "document": "Documento de la biblioteca",
+    "document": "Documento",
     "documentPlaceholder": "Elija un documento",
     "section": "Sección",
     "add": "Añadir cita",
@@ -16,7 +16,7 @@
     "drifted": "Texto modificado",
     "driftedHelp": "El texto de la sección citada ha cambiado desde que se citó. Léala de nuevo y luego confirme la cita.",
     "broken": "Desaparecida",
-    "brokenHelp": "La sección citada o su documento ya no está en la biblioteca.",
+    "brokenHelp": "La sección citada o su documento ya no existe.",
     "needsReview": "Revisar",
     "reviewHelp": "Una cita de esta etiqueta necesita revisión: su sección cambió o ya no existe.",
     "definitionReviewHelp": "Una sección que define esta etiqueta cambió o ya no existe. Revise su cita.",
@@ -25,7 +25,7 @@
     "definedBy": "Definida por {{title}}",
     "definedByLabel": "Definida por",
     "requiresCitationLabel": "Las asignaciones requieren una cita",
-    "requiresCitationDesc": "Una asignación de esta etiqueta sin ninguna sección de la biblioteca citada se marca como una laguna.",
+    "requiresCitationDesc": "Una asignación de esta etiqueta sin una sección de documento citada se marca como una laguna.",
     "requiresCitationBadge": "Cita obligatoria",
     "citedByTag": "Etiqueta",
     "citedByOn": "En",
@@ -35,6 +35,6 @@
     "citationsLabel": "Cita",
     "neededForCoverage": "Obligatoria",
     "definitionLabel": "Fuente de la definición",
-    "definitionDesc": "El documento de la biblioteca y la sección que definen esta etiqueta. La cita de una asignación se añade a esa asignación."
+    "definitionDesc": "El documento y la sección que definen esta etiqueta. Una cita para una asignación va en esa asignación."
   }
 }

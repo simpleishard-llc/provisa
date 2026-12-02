@@ -239,6 +239,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 governed_sql="SELECT 1",
                 compiled_tree=None,
                 table_ids=(2,),
+                views_read=(),
                 audit=None,
                 cache_hint=None,  # type: ignore[arg-type]
                 exec_params=None,

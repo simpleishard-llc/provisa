@@ -3,7 +3,7 @@
     "page": "Page {{page}}",
     "wholeDocument": "Whole document",
     "none": "Nothing cited yet",
-    "document": "Library document",
+    "document": "Document",
     "documentPlaceholder": "Pick a document",
     "section": "Section",
     "add": "Add citation",
@@ -16,7 +16,7 @@
     "drifted": "Text changed",
     "driftedHelp": "The cited section's text has changed since it was cited. Read it again, then confirm the citation.",
     "broken": "Gone",
-    "brokenHelp": "The cited section or its document is no longer in the library.",
+    "brokenHelp": "The cited section or its document no longer exists.",
     "needsReview": "Review",
     "reviewHelp": "A citation on this tag needs review: its section changed or is gone.",
     "definitionReviewHelp": "A section that defines this tag changed or is gone. Review its citation.",
@@ -25,7 +25,7 @@
     "definedBy": "Defined by {{title}}",
     "definedByLabel": "Defined by",
     "requiresCitationLabel": "Assignments require a citation",
-    "requiresCitationDesc": "An assignment of this tag with no cited library section is marked as a gap.",
+    "requiresCitationDesc": "An assignment of this tag with no cited document section is marked as a gap.",
     "requiresCitationBadge": "Citation required",
     "citedByTag": "Tag",
     "citedByOn": "On",
@@ -35,6 +35,6 @@
     "citationsLabel": "Citation",
     "neededForCoverage": "Required",
     "definitionLabel": "Definition source",
-    "definitionDesc": "The library document and section that define this tag. A citation for one assignment goes on that assignment."
+    "definitionDesc": "The document and section that define this tag. A citation for one assignment goes on that assignment."
   }
 }

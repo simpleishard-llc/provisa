@@ -55,8 +55,9 @@ from provisa.core.schema_org import (
     tag_assignments,
 )
 from provisa.compiler.sql_types import is_integer_type
-from provisa.core.glossary import name_role
+from provisa.core.glossary import key_role, name_role
 from provisa.core.models import RelationKind
+from provisa.core.repositories.glossary import inferred_key
 from provisa.entities.model import MATCHED_ROLES, ROLES, SURVIVORSHIP, EntityRefused
 from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
@@ -370,24 +371,32 @@ def _attribute(row: dict) -> dict[str, Any]:
     return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
 
 
-def suggest(row: dict, kind: str | None, *, prose: bool = False) -> dict[str, Any]:
+def suggest(
+    row: dict, kind: str | None, *, prose: bool = False, key_rank: int | None = None
+) -> dict[str, Any]:
     """The role suggested for grounding ``row`` (a :func:`term_groundings` row) whose column a
     steward classified as identifier kind ``kind`` (None: none; for an integer column, only a
     declared numeric code kind, :func:`with_suggestions`). A prose column is an attribute, never a
-    name or identifier (REQ-2281 amended 2026-12-01). Otherwise the column's name speaks when its
-    keys and classification do not (REQ-2281 amended 2026-12-01, "every name-like column of a
-    class grounds to the class term, told apart by role"): a text code is an identifier (its kind
-    left for the steward to name), an integer id or key a surrogate, a name, label or title a name,
-    a nickname an attribute. An integer column is never suggested a name or an identifier of no
-    kind (REQ-2281 amended 2026-12-02)."""
+    name or identifier (REQ-2281 amended 2026-12-01). A table's inferred key, ranked ``key_rank``
+    (REQ-2141 amended 2026-12-02, "keys are inferred where a table declares none"), takes its
+    rank's role: an id or uuid a surrogate, a key, code, number or reference an identifier unless
+    it is an integer counter, a name a name. Otherwise the column's name speaks when its keys and
+    classification do not (REQ-2281 amended 2026-12-01, "every name-like column of a class grounds
+    to the class term, told apart by role"): a text code is an identifier (its kind left for the
+    steward to name), an integer id or key a surrogate, a name, label or title a name, a nickname
+    or a description an attribute. An integer column is never suggested a name or an identifier
+    of no kind (REQ-2281 amended 2026-12-02). A surrogate has no key space (REQ-2281 amended
+    2026-12-02)."""
     if prose:
         return _attribute(row)
+    data_type = row.get("data_type")
+    integer = is_integer_type(data_type)
+    if key_rank is not None:
+        return {"role": key_role(key_rank, integer=integer), "key_space": None}
     if _unique(row):
         return {"role": "surrogate", "key_space": None}
     if kind is not None:
         return {"role": "identifier", "key_space": kind}
-    data_type = row.get("data_type")
-    integer = is_integer_type(data_type)
     by_name = name_role(row["column_name"])
     if by_name == "identifier" and not integer:
         return {"role": "identifier", "key_space": None}
@@ -400,10 +409,16 @@ def suggest(row: dict, kind: str | None, *, prose: bool = False) -> dict[str, An
     return _attribute(row)
 
 
+def _rank_of(key: "tuple[str, int] | None", column: str) -> int | None:
+    return key[1] if key is not None and key[0] == column else None
+
+
 async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
-    kinds = await accepted_kinds(conn, sorted({r["table_id"] for r in rows}))
+    table_ids = sorted({r["table_id"] for r in rows})
+    kinds = await accepted_kinds(conn, table_ids)
     numeric = await numeric_kinds(conn)
     prose = await prose_columns(conn, rows)
+    keys = {t: await inferred_key(conn, t) for t in table_ids}
 
     def kind(r: dict) -> str | None:
         found = kinds.get((r["table_id"], r["column_name"]))
@@ -414,7 +429,12 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
     return [
         {
             **r,
-            "suggested": suggest(r, kind(r), prose=(r["table_id"], r["column_name"]) in prose),
+            "suggested": suggest(
+                r,
+                kind(r),
+                prose=(r["table_id"], r["column_name"]) in prose,
+                key_rank=_rank_of(keys[r["table_id"]], r["column_name"]),
+            ),
         }
         for r in rows
     ]
