@@ -136,11 +136,10 @@ def _sql_str_literal(val: str) -> str:
 
 def _join_column_expr_for(alias: str | None, column: str, my_type: str, other_type: str) -> str:
     """Build a column expression, adding CAST only when types are incompatible."""
-    col = _q(column) if alias is None else f"{_q(alias)}.{_q(column)}"
-    if _types_compatible(my_type, other_type):
-        return col
-    cast_type = _common_cast_type(my_type, other_type)
-    return f"CAST({col} AS {cast_type})"
+    col: exp.Expr = exp.column(column, table=alias, quoted=True)
+    if not _types_compatible(my_type, other_type):
+        col = exp.cast(col, _common_cast_type(my_type, other_type))
+    return col.sql(dialect="postgres")
 
 
 def _join_column_expr(alias: str, column: str, my_type: str, other_type: str) -> str:
@@ -198,36 +197,124 @@ def semantic_ref(meta: TableMeta) -> str:
     return f"{_q(domain_to_sql_name(meta.domain_id))}.{_q(semantic_table_name(meta))}"
 
 
-def _apply_replacements(sql: str, replacements: dict[str, str]) -> str:
-    """Apply replacements to sql, longest match first (single-pass, no substring clobbering)."""
-    if not replacements:
+TableKey = tuple[str | None, str, str]
+"""A table's name as SQL addresses it: (catalog or None, schema, table), each part the name the
+identifier denotes (PostgreSQL's folding applied), never its spelling."""
+
+TableRenames = dict[TableKey, TableKey]
+
+
+def _ident_name(ident: Any) -> str | None:
+    """The name an identifier denotes: as written when quoted, folded to lower case when not
+    (PostgreSQL's rule, the dialect every statement here is parsed in)."""
+    if not isinstance(ident, exp.Identifier):
+        return None
+    return ident.name if ident.quoted else ident.name.lower()
+
+
+def _table_name_ident(table: exp.Table) -> exp.Identifier | None:
+    """The identifier naming ``table``: its own, or the call's for a relation read in the call form
+    time travel writes (``"s"."t"(as_of => ...)``, :func:`travel_ref`). None for a function in FROM."""
+    this = table.this
+    if isinstance(this, exp.Anonymous):
+        this = this.this
+    return this if isinstance(this, exp.Identifier) else None
+
+
+def _relation_key(catalog: Any, db: Any, name: Any) -> TableKey | None:
+    schema, table = _ident_name(db), _ident_name(name)
+    if schema is None or table is None:
+        return None
+    return (_ident_name(catalog), schema, table)
+
+
+def _quoted(name: str | None) -> exp.Identifier | None:
+    return None if name is None else exp.to_identifier(name, quoted=True)
+
+
+def _takes_alias(table: exp.Table) -> bool:
+    """Whether ``table`` stands where SQL lets it be aliased: never an INSERT's target (its column
+    list follows it, REQ-670) or a TRUNCATE's (REQ-1942)."""
+    return not isinstance(table.parent, (exp.Schema, exp.Insert, exp.TruncateTable))
+
+
+def rename_tables(tree: exp.Expr, renames: TableRenames) -> None:  # REQ-913
+    """Rename, in place, every table reference of ``tree`` whose name is a key of ``renames``, and
+    every column qualified by that name (``"s"."t"."c"``).
+
+    Every key names a schema. A CTE's name and a derived table's alias are never schema-qualified,
+    so no reference to one is matched, nor is a column qualified by a bare table or alias name.
+    A reference whose bare name changes keeps the name its columns bind to: an unaliased one that a
+    column qualifies by that bare name is aliased by it, and a column qualifying it by its full
+    name is bound to that alias.
+
+    SQLGlot mechanisms considered: ``exp.replace_tables`` marks each replacement with a
+    ``/* original */`` comment that would reach the emitted SQL, keys tables by a dot-joined
+    string (a quoted name holding a dot collides with a qualified one) and leaves column
+    qualifiers naming the old table; ``optimizer.scope`` (``traverse_scope``) builds no scope for
+    an UPDATE, DELETE or INSERT target, and the CTE/derived-table exclusion it would give already
+    follows from every key naming a schema. So this walks ``find_all(exp.Table)`` itself."""
+    if not renames:
+        return
+    bare_qualifiers = {
+        _ident_name(col.args.get("table"))
+        for col in tree.find_all(exp.Column)
+        if col.args.get("db") is None
+    }
+    pinned: dict[TableKey, str] = {}
+    for table in list(tree.find_all(exp.Table)):
+        name = _table_name_ident(table)
+        key = _relation_key(table.args.get("catalog"), table.args.get("db"), name)
+        new = renames.get(key) if key is not None else None
+        if key is None or new is None or name is None:
+            continue
+        if (
+            new[2] != key[2]
+            and not table.alias
+            and key[2] in bare_qualifiers
+            and _takes_alias(table)
+        ):
+            table.set("alias", exp.TableAlias(this=exp.to_identifier(key[2], quoted=True)))
+            pinned[key] = key[2]
+        name.replace(exp.to_identifier(new[2], quoted=True))
+        table.set("db", _quoted(new[1]))
+        table.set("catalog", _quoted(new[0]))
+    for col in tree.find_all(exp.Column):
+        key = _relation_key(col.args.get("catalog"), col.args.get("db"), col.args.get("table"))
+        if key is None:
+            continue
+        if key in pinned:
+            col.set("table", exp.to_identifier(pinned[key], quoted=True))
+            col.set("db", None)
+            col.set("catalog", None)
+            continue
+        new = renames.get(key)
+        if new is not None:
+            col.set("table", exp.to_identifier(new[2], quoted=True))
+            col.set("db", _quoted(new[1]))
+            col.set("catalog", _quoted(new[0]))
+
+
+def _renamed(sql: str, renames: TableRenames) -> str:
+    """``sql`` with :func:`rename_tables` applied. Parsed here because its callers still hand the
+    statement over as text: the stage handoffs become one expression in the ast-one-expression
+    job (REQ-913)."""
+    if not renames:
         return sql
-    keys_sorted = sorted(replacements, key=len, reverse=True)
+    tree = sqlglot.parse_one(sql, read="postgres")
+    rename_tables(tree, renames)
+    return tree.sql(dialect="postgres")
 
-    pattern = _re.compile("|".join(_re.escape(k) for k in keys_sorted))
-    return pattern.sub(lambda m: replacements[m.group(0)], sql)
+
+def _key(meta: TableMeta, use_catalog: bool) -> TableKey:
+    return (meta.catalog_name if use_catalog else None, meta.schema_name, meta.table_name)
 
 
-@dataclass(frozen=True)
-class _Replacements:
-    """A replacement map with its pattern compiled once: :func:`_apply_replacements` for a map
-    every statement of a context applies."""
+def _semantic_key(meta: TableMeta) -> TableKey:
+    """The key of :func:`semantic_ref`."""
+    from provisa.compiler.naming import domain_to_sql_name
 
-    replacements: dict[str, str]
-    pattern: _re.Pattern[str] | None
-
-    @classmethod
-    def of(cls, replacements: dict[str, str]) -> "_Replacements":
-        if not replacements:
-            return cls(replacements, None)
-        keys_sorted = sorted(replacements, key=len, reverse=True)
-        return cls(replacements, _re.compile("|".join(_re.escape(k) for k in keys_sorted)))
-
-    def apply(self, sql: str) -> str:
-        if self.pattern is None:
-            return sql
-        replacements = self.replacements
-        return self.pattern.sub(lambda m: replacements[m.group(0)], sql)
+    return (None, domain_to_sql_name(meta.domain_id), semantic_table_name(meta))
 
 
 def _context_stamp(ctx: CompilationContext) -> tuple[Any, ...]:
@@ -269,16 +356,23 @@ def context_derived(ctx: CompilationContext, kind: Any, build: Any) -> Any:
 
 def make_semantic_sql(sql: str, ctx: CompilationContext) -> str:  # REQ-641
     """Replace physical table refs with semantic (domain.field_name) refs."""
-    replacements: dict[str, str] = {}
+    from provisa.compiler.params import embed_params_comment, extract_params_comment
+
+    renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in ctx.tables.values():
         key = (meta.schema_name, meta.table_name)
         if key in seen:
             continue
         seen.add(key)
-        replacements[_table_ref(meta, use_catalog=False)] = semantic_ref(meta)
-        replacements[_table_ref(meta, use_catalog=True)] = semantic_ref(meta)
-    return _apply_replacements(sql, replacements)
+        renames[_key(meta, use_catalog=False)] = _semantic_key(meta)
+        renames[_key(meta, use_catalog=True)] = _semantic_key(meta)
+    # The provisa-params directive is a line comment by its grammar (compiler/params.py); SQLGlot
+    # writes every comment it keeps as a block comment, which the directive's reader does not take.
+    # So it is read off before the parse and written back on the renamed statement.
+    body, params = extract_params_comment(sql)
+    renamed = _renamed(body, renames)
+    return embed_params_comment(renamed, params) if params else renamed
 
 
 def _from_entries(node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
@@ -469,10 +563,9 @@ def normalize_table_refs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
                 return node  # ambiguous or unknown — leave unchanged
 
         # An unaliased ref's own name is what column qualifiers in the surrounding query bind
-        # to (e.g. `"inventory"."count"` with no explicit `AS`). rewrite_semantic_to_catalog_physical
-        # runs after this and renames the ref to its physical name via text substitution — without
-        # an explicit alias here, that later rename silently strands those column qualifiers,
-        # producing "missing FROM-clause entry" / "no such table" at execution.
+        # to (e.g. `"inventory"."count"` with no explicit `AS`): pinned as its alias, it stays the
+        # name they bind to whatever later steps do to the ref (governance's relation in its
+        # place, stage2; the lowering's rename, rename_tables).
         alias_q = alias if alias else name
         quoted_aliases.add(alias_q)
         # REQ-1942: a TRUNCATE's target takes no alias -- its grammar has no place for one, and
@@ -796,11 +889,11 @@ def _row_value(qualifier: str, key_column: str, values: dict[int, str]) -> exp.E
     return case
 
 
-def _semantic_to_physical(ctx: CompilationContext) -> _Replacements:
-    """The replacements :func:`rewrite_semantic_to_physical` applies."""
+def _semantic_to_physical(ctx: CompilationContext) -> TableRenames:
+    """The renames :func:`rewrite_semantic_to_physical` applies."""
     from provisa.compiler.naming import bare_field_name, domain_to_sql_name
 
-    replacements: dict[str, str] = {}
+    renames: TableRenames = {}
     seen: set[tuple[str, str, str]] = set()
     for meta in ctx.tables.values():
         # One table of one source, however many field names reach it. Two sources' tables can
@@ -810,27 +903,25 @@ def _semantic_to_physical(ctx: CompilationContext) -> _Replacements:
         if key in seen:
             continue
         seen.add(key)
-        semantic = semantic_ref(meta)
-        physical = _table_ref(meta, use_catalog=False)
-        replacements[semantic] = physical
-        table_part = bare_field_name(meta.field_name, meta.domain_id)
-        domain_sql = domain_to_sql_name(meta.domain_id)
-        ref = f"{_q(domain_sql)}.{_q(table_part)}"
-        if ref not in replacements:
-            replacements[ref] = physical
-    return _Replacements.of(replacements)
+        physical = _key(meta, use_catalog=False)
+        renames[_semantic_key(meta)] = physical
+        ref = (
+            None,
+            domain_to_sql_name(meta.domain_id),
+            bare_field_name(meta.field_name, meta.domain_id),
+        )
+        if ref not in renames:
+            renames[ref] = physical
+    return renames
 
 
 def rewrite_semantic_to_physical(sql: str, ctx: CompilationContext) -> str:  # REQ-641
     """Replace semantic (domain.field_name) refs with physical (schema.table) refs."""
-    # normalize_table_refs FIRST — the same order the ENGINE lowering uses. It pins an unaliased
-    # ref's own name as an explicit alias, which is what the query's column qualifiers bind to
-    # ("query_audit_log"."id" against `FROM "ops"."query_audit_log"`). Substituting first renamed
-    # the ref to its physical name before that alias existed, so normalize then aliased it to the
-    # PHYSICAL name and the qualifiers were stranded — "missing FROM-clause entry for table
-    # query_audit_log" on every ops/meta table whose physical name differs from its semantic one.
-    sql = context_derived(ctx, "semantic_to_physical", _semantic_to_physical).apply(
-        normalize_table_refs(sql, ctx)
+    # normalize_table_refs FIRST — the same order the ENGINE lowering uses: it qualifies each
+    # unqualified ref, so the rename below finds it by its schema-qualified name.
+    sql = _renamed(
+        normalize_table_refs(sql, ctx),
+        context_derived(ctx, "semantic_to_physical", _semantic_to_physical),
     )
     # DIRECT route: a native driver addresses schema.table, not catalog.schema.table — strip the
     # catalog normalize_table_refs re-attaches for already-qualified refs (REQ-641/REQ-863).
@@ -868,8 +959,8 @@ def rewrite_semantic_to_catalog_physical(sql: str, ctx: CompilationContext) -> s
     which only rewrites semantic → uncatalogued schema.table.
     """
     sql = translate_epoch_temporal_columns(  # REQ-1908
-        context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical).apply(
-            sql
+        _renamed(
+            sql, context_derived(ctx, "semantic_to_catalog_physical", _semantic_to_catalog_physical)
         ),
         ctx.epoch_columns,
     )
@@ -879,49 +970,43 @@ def rewrite_semantic_to_catalog_physical(sql: str, ctx: CompilationContext) -> s
     return mark_native_nested_reads(sql, ctx.nested_columns)  # REQ-1965
 
 
-def _semantic_to_catalog_physical(ctx: CompilationContext) -> _Replacements:
-    """The replacements :func:`rewrite_semantic_to_catalog_physical` applies."""
+def _semantic_to_catalog_physical(ctx: CompilationContext) -> TableRenames:
+    """The renames :func:`rewrite_semantic_to_catalog_physical` applies."""
     from provisa.compiler.naming import source_to_catalog
 
-    replacements: dict[str, str] = {}
+    renames: TableRenames = {}
     seen: set[tuple[str, str, str]] = set()
     for meta in _all_table_metas(ctx):
         key = (meta.catalog_name, meta.schema_name, meta.table_name)
         if key in seen:
             continue
         seen.add(key)
-        semantic = semantic_ref(meta)
-        physical_no_catalog = _table_ref(meta, use_catalog=False)
-        physical_with_catalog = _table_ref(meta, use_catalog=True)
-        replacements[semantic] = physical_with_catalog
-        # Also replace bare physical refs (e.g. "signals"."queries") that make_semantic_sql
+        physical_with_catalog = _key(meta, use_catalog=True)
+        renames[_semantic_key(meta)] = physical_with_catalog
+        # Also rename bare physical refs (e.g. "signals"."queries") that make_semantic_sql
         # did not convert because join targets are not in ctx.tables.
-        if physical_no_catalog not in replacements:
-            replacements[physical_no_catalog] = physical_with_catalog
-        # Anchor already-catalog-qualified refs so the shorter no-catalog key cannot match
-        # them as a substring (longest-first regex wins; self-mapping is a no-op).
-        replacements.setdefault(physical_with_catalog, physical_with_catalog)
+        renames.setdefault(_key(meta, use_catalog=False), physical_with_catalog)
         # Hand-authored SQL (a view_sql / MV body in config) addresses a source by its BASE
         # catalog name — the org-prefixed name is a runtime fact of REQ-1266, not something an
-        # author writes. Without this key the bare-catalog spelling is unanchored, so the shorter
-        # "schema"."table" key matches its TAIL and splices the org catalog into the middle:
-        # pet_store_sqlite.org_kstott__pet_store_sqlite.pet_store.pets ("Too many dots").
-        base_catalog_ref = f"{_q(source_to_catalog(meta.source_id))}.{physical_no_catalog}"
-        replacements.setdefault(base_catalog_ref, physical_with_catalog)
-    return _Replacements.of(replacements)
+        # author writes.
+        renames.setdefault(
+            (source_to_catalog(meta.source_id), meta.schema_name, meta.table_name),
+            physical_with_catalog,
+        )
+    return renames
 
 
 def qualify_with_catalogs(sql: str, ctx: CompilationContext) -> str:  # REQ-641
     """Add catalog prefix to physical table refs: "schema"."table" → "catalog"."schema"."table"."""
-    replacements: dict[str, str] = {}
+    renames: TableRenames = {}
     seen: set[tuple[str, str]] = set()
     for meta in _all_table_metas(ctx):
         key = (meta.schema_name, meta.table_name)
         if key in seen:
             continue
         seen.add(key)
-        replacements[_table_ref(meta, use_catalog=False)] = _table_ref(meta, use_catalog=True)
-    return _apply_replacements(sql, replacements)
+        renames[_key(meta, use_catalog=False)] = _key(meta, use_catalog=True)
+    return _renamed(sql, renames)
 
 
 def strip_catalog(sql: str) -> str:  # REQ-863
