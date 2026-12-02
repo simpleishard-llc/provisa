@@ -126,7 +126,7 @@ def _start(config: Path, org: str, platform_url: str) -> _Instance:
     control plane at ``platform_url``, exporting OTLP to a receiver in this process. The trace
     detail is left at the process default: any debug detail seen is the scope's doing."""
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     receiver = OtlpReceiver(port=lease_port())
     receiver.start()

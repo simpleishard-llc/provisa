@@ -25,7 +25,7 @@ import time
 
 import pytest
 
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

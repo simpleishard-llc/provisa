@@ -42,6 +42,8 @@ const base: Relationship = {
   autoSuggested: false,
   disableCypher: false,
   sameEntity: false,
+  relationKind: "identity",
+  relationKindConfirmed: false,
   withdrawn: false,
   parameters: [],
   viaTableId: 9,
@@ -111,6 +113,8 @@ describe("a relationship's read view", () => {
       ["Materialize", "Yes"],
       ["Exclude from Cypher", "No"],
       ["Same entity", "No"],
+      // REQ-2371: the kind, read as suggested until a steward confirms it.
+      ["Kind", "Suggested: Identity"],
       ["Refresh Interval (s)", "600"],
     ]);
     expect(fields("relationship-read-junction")).toEqual([

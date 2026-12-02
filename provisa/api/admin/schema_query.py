@@ -423,6 +423,10 @@ async def _has_table_synthetic_relationships(conn: Any) -> list[RelationshipType
             refresh_interval=300,
             target_function_name=None,
             function_arg=None,
+            # REQ-2371: a table's rows and the row describing the table are different things;
+            # the edge is built in, so its kind is fixed, not suggested.
+            relation_kind="association",
+            relation_kind_confirmed=True,
             alias="HAS_TABLE",
             graphql_alias=None,
             computed_cypher_alias=None,

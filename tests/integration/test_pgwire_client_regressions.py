@@ -66,7 +66,7 @@ from tests.role_state import with_surfaces  # noqa: E402
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

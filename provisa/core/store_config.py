@@ -449,6 +449,11 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         if rel_repo.reserved_prefix_of(row["id"]) is not None:
             continue
         fields = _fields(Relationship, row)
+        # REQ-2371: a configuration states a confirmed kind (a stated kind loads confirmed); an
+        # unconfirmed suggestion is left out, suggested again by the same rule when loaded.
+        del fields["relation_kind_confirmed"]
+        if not row["relation_kind_confirmed"]:
+            del fields["relation_kind"]
         fields["source_table_id"] = name_of[int(row["source_table_id"])]
         if row.get("target_table_id") is not None:
             fields["target_table_id"] = name_of[int(row["target_table_id"])]

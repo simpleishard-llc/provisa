@@ -390,12 +390,14 @@ async def list_orgs(request: Request):  # REQ-042, REQ-059
     return [dict(r._mapping) for r in rows]
 
 
-async def _refresh_root_registry_view() -> None:  # REQ-1301
+async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  # REQ-1301
     """Rebuild root's org-registry view after the set of orgs changes.
 
     The view names each org's schema explicitly (org_admin holders are tenant-plane state, one
     table per org), so a new or removed org changes the statement, not just the rows it returns.
     Rebuilding it here is what keeps "who runs org acme" answerable the moment acme exists.
+    ``dropping``: an org whose schema is dropped with the rebuild, in its transaction
+    (refresh_org_registry_view).
     """
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
@@ -403,7 +405,7 @@ async def _refresh_root_registry_view() -> None:  # REQ-1301
 
     token = set_current_org(state.org_id)
     try:
-        await seed_org_registry_view()
+        await seed_org_registry_view(dropping=dropping)
     finally:
         reset_current_org(token)
 
@@ -1215,6 +1217,10 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     for env in envs:
         if env != PROD:
             await deprovision_org(_pool(), org_id, env=env)
+    # REQ-1301: the registry view names the org's schema, and the schema's drop (CASCADE) takes the
+    # view with it. Both happen in one transaction with the view made again without the org, so no
+    # session ever finds it missing; deprovision_org then drops what else the org holds.
+    await _refresh_root_registry_view(dropping=org_id)
     await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     # What this process holds for it, kept by its id, its schemas or its users (REQ-2006).
     from provisa.core.org_forget import forget_org
@@ -1225,9 +1231,6 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     from provisa.federation.pgwire_replica import stop_org_servers
 
     await asyncio.to_thread(stop_org_servers, org_id)
-    # REQ-1301: the registry view names the dropped schema, so it must stop naming it before anyone
-    # queries it again.
-    await _refresh_root_registry_view()
 
 
 @router.post("/{org_id}/retry")
@@ -1274,6 +1277,9 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
     from provisa.api.app import state as _app_state
 
     _app_state.org_registry.invalidate_org(org_id)  # REQ-1488: environments go with the org
+    # REQ-1301: its schema goes with the registry view made again without it, in one transaction,
+    # so the view is never missing (destroy_org).
+    await _refresh_root_registry_view(dropping=org_id)
     await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     task = spawn_background(
         _provision_org_task(org_id, bool(seeded_demo), created_by, bool(iso_engine)),

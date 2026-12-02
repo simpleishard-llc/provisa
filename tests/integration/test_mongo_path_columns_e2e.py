@@ -71,7 +71,7 @@ class _Mongo:
     """A MongoDB on a leased port, reachable from this process and from Trino in the stack."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self._name = f"provisa-itest-mongo-paths-{os.getpid()}"

@@ -38,7 +38,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 pytestmark = [pytest.mark.integration]
 

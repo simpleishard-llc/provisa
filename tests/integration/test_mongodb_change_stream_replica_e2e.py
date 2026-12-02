@@ -39,7 +39,7 @@ class _Stores:
     """A Postgres (engine, control plane, replica store) and a MongoDB replica set (the source)."""
 
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.pg_port, self.mongo_port = lease_ports(2)
         self._pg = f"provisa-itest-cs-pg-{os.getpid()}"

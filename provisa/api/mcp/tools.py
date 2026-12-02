@@ -521,13 +521,9 @@ def science_surfaces(question: str, sql: dict | None) -> dict[str, dict]:
         ),
         "error": None,
     }
-    surfaces["notebook"] = {
-        "cells": [
-            "import provisa_client\nprovisa_client.sign_in()\n%load_ext provisa_client",
-            f"%%sql\n{statement}",
-        ],
-        "error": None,
-    }
+    # REQ-2071 (amended 2026-12-01): every notebook kernel is handed provisa_client's cell
+    # magics and the signed-in user before its first cell, so the cell carries no setup.
+    surfaces["notebook"] = {"cells": [f"%%sql\n{statement}"], "error": None}
     return surfaces
 
 

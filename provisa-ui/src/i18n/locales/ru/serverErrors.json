@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Недействительный API-ключ AskAmerica: {{error}}",
       "invalid_calendar": "недействительный календарь: {{error}}",
       "invalid_cardinality": "Недопустимая кардинальность: '{{cardinality}}'",
+      "invalid_relation_kind": "Недопустимый вид связи: '{{kind}}'",
       "invalid_off_peak_window": "недопустимое окно внепиковой нагрузки: {{error}}",
       "load_protection_gate_required": "{{who}}: защита от нагрузки требует хотя бы одного условия обновления. Задайте окно непиковых часов, периодичность cache_ttl или опрашивающий change_signal (probe/ttl_probe)",
       "metric_deleted": "Метрика '{{metric}}' удалена",
@@ -977,7 +978,9 @@
       "bad_column_type": "Типы столбцов, не предлагаемые для свойства Викиданных: {{types}}",
       "filter_required": "У этого класса {{count}} экземпляров, больше {{limit}}: выберите фильтр",
       "filter_too_wide": "После фильтра остаётся больше {{limit}} экземпляров",
-      "unreachable": "Викиданные недоступны: {{reason}}"
+      "unreachable": "Викиданные недоступны: {{reason}}",
+      "rate_limited": "Wikidata ограничивает частоту запросов: повторите попытку через {{seconds}} с",
+      "rate_limited_unstated": "Wikidata ограничивает частоту запросов и не указал время ожидания: повторите попытку позже"
     },
     "access_review": {
       "not_found": "Такой проверки доступа нет",

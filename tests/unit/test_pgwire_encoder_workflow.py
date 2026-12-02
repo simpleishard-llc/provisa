@@ -395,12 +395,12 @@ def test_the_sbom_and_cve_gate_run_once_for_every_wheel():
 
 
 def test_the_release_attaches_every_platforms_wheel():
-    """The server wheels reach users from the release (the Pages index links them there), not
-    PyPI: each platform's wheel job attaches its wheel to the draft itself, and the publish step
-    refuses to undraft without each platform's wheel."""
+    """Each platform's wheel job attaches its wheel to the draft itself, and the publish step
+    refuses to undraft without each platform's wheel; the orchestrator's publish-provisa-pypi
+    uploads the same wheels to PyPI (maintainer 2026-12-01)."""
     jobs = _jobs("build-dmg.yml")
     assert not [name for name in jobs if "pgwire" in name]
-    assert "publish-provisa-pypi" not in jobs
+    assert "publish-provisa-pypi" in jobs
     wheel = _jobs("release-packages.yml")["build-provisa-wheel"]
     attach = [
         s for s in wheel["steps"] if s.get("uses") == "./.github/actions/attach-release-assets"

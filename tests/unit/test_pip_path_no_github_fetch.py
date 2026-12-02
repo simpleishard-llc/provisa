@@ -30,6 +30,11 @@ REGISTRY_HOSTS (PyPI, Maven Central, npm) or a key of HOSTS, which names its mov
 dependency fetch. IMPLICIT lists the hosts a dependency reaches by its own default, which no URL in
 our code names, each with the code that still leads there. A new host fails the test; a listed host
 the code no longer names fails it too.
+
+The install itself resolves only from PyPI (maintainer 2026-12-01): every package index that an
+install script, the first-launch staging step or an install page names is PyPI or, for torch on
+Linux, PyTorch's CPU index. No Provisa package index (pkgs.provisa.dev, GitHub Pages) and no GitHub
+release asset is an index of the install.
 """
 
 # Requirements: REQ-294, REQ-1142, REQ-956
@@ -78,22 +83,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     "Central.",
     (
         "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
-    ): "Bun for JavaScript code sources. Move: npm, Oven's own per-platform packages "
-    "(@oven/bun-darwin-aarch64, @oven/bun-linux-x64, @oven/bun-windows-x64, ...).",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/denoland/deno/releases/download/v{version}/{filename}",
     ): "Deno for JavaScript code sources. Move: npm, the deno package's per-platform packages "
-    "(@deno/<platform>).",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/{filename}",
-    ): "CPython for the image of a Python code source built for a remote host's platform only; "
-    "on the server a Python source runs on the interpreter Provisa runs on, with uv from PyPI "
-    "(running_interpreter, uv_executable), and fetches nothing. Move: open question (no upstream "
-    "registry home): republish the pinned build as a Provisa PyPI project once PyPI access "
-    "returns.",
+    "(@deno/<platform>), once the pinned version is published there (npm has 2.9.6, the pin is "
+    "2.9.7).",
     (
         "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/{filename}",
@@ -102,14 +95,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     "its jar comes from Maven Central, so nothing on the pip path fetches it. Kept until "
     "io.simpleishard:provisa-sparql-reasoner is promoted: until then the jar cannot be fetched and "
     "the reasoner's tests build it. Move: the pin goes to the build script.",
-    (
-        "provisa/codesource/wheel_source.py",
-        "https://api.github.com/repos/",
-    ): "the GitHub release listing of the running Provisa's version, read when a code source's "
-    "build image needs the Linux provisa wheel and the wheelhouse cache has none (REQ-2194); the "
-    "wheel then downloads from the asset URL that listing names. A machine that cannot reach "
-    "GitHub falls through to the local source build. Move: the provisa wheel on PyPI once access "
-    "returns; then the release source reads PyPI instead.",
     (
         "provisa/runtime_deps/github_release.py",
         "https://api.github.com",
@@ -254,11 +239,6 @@ HOSTS: dict[str, str] = {
     "extensions, named in EXTENSION_REPOSITORIES (provisa/federation/duckdb_extensions.py) for "
     "the provisa-duckdb-ext mirror build alone; a running Provisa only LOADs staged extensions "
     "and never reaches it. No move.",
-    "pkgs.provisa.dev": "the release's package index, served by GitHub Pages under the project's "
-    "own domain, added as pip's extra index by the staging step "
-    "(python -m provisa.runtime_deps.stage_assets) for provisa-duckdb-ext; a running Provisa only "
-    "LOADs staged extensions. Move: provisa-duckdb-ext on PyPI once access returns; then the "
-    "extra index goes.",
     "ghcr.io": "published demo bundles (provisa/core/demo_bundles.py PUBLISHED_AT), an OCI "
     "registry; PROVISA_DEMO_REGISTRY or --registry points at a mirror. Move (follow-up): open "
     "question, none of the three registries hosts OCI artifacts; publish the demo bundles as a "
@@ -544,8 +524,8 @@ def test_pattern_matches_each_github_host_form() -> None:
         ("x https://github.com/a/b y", "https://github.com/a/b"),
         ("https://objects.githubusercontent.com/x", "https://objects.githubusercontent.com/x"),
         (
-            "https://kenstott.github.io/provisa/simple/",
-            "https://kenstott.github.io/provisa/simple/",
+            "https://example.github.io/provisa/",
+            "https://example.github.io/provisa/",
         ),
         ('"api.github.com"', "api.github.com"),
     ):
@@ -603,3 +583,122 @@ def test_url_host_pattern_reads_ascii_hosts() -> None:
         match = _URL_HOST.search(text)
         assert match is not None and match.group(1) == want, (text, match)
     assert _URL_HOST.search("ein https://-Adresse") is None
+
+
+# --- The install resolves only from PyPI (+ PyTorch's CPU index on Linux) ------------------------
+
+#: The index hosts an install may name: PyPI (its simple index and its file host) and PyTorch's
+#: CPU-only index, which Linux installs add for torch (PyPI's Linux torch is the CUDA build).
+INSTALL_INDEX_HOSTS = frozenset({"pypi.org", "files.pythonhosted.org", "download.pytorch.org"})
+#: The one PyTorch index URL allowed: the CPU-only wheels.
+PYTORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
+
+#: What a user runs, or reads, to install Provisa with pip: the install scripts, the first-launch
+#: scripts and the staging step they run, and the English install pages. Translated pages follow the
+#: English ones in their own job.
+INSTALL_SURFACES = (
+    "install.sh",
+    "packaging/linux/first-launch.sh",
+    "packaging/macos/first-launch.sh",
+    "packaging/windows/first-launch-native.ps1",
+    "provisa/federation/stage_duckdb_extensions.py",
+    "provisa/runtime_deps/stage_assets.py",
+    "README.md",
+    "docs/cli.md",
+    "docs/deployment.md",
+    "docs/admin.md",
+    "docs/architecture-review.md",
+    "docs/python-client.md",
+    "docs/releasing.md",
+)
+
+#: A package index named to pip, uv or Poetry: a flag with its value, an environment variable, or a
+#: TOML ``url`` (``[[tool.uv.index]]``, ``[[tool.poetry.source]]``).
+_INDEX_REFERENCE = re.compile(
+    r"(?:--extra-index-url|--index-url|--find-links|(?<![\w-])-i|(?<![\w-])-f)[ =]+['\"]?(\S+?)['\"]?(?=[\s`)]|$)"
+    r"|(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|PIP_FIND_LINKS|UV_INDEX_URL|UV_EXTRA_INDEX_URL|UV_INDEX"
+    r"|UV_DEFAULT_INDEX)=['\"]?(\S+?)['\"]?(?=[\s`)]|$)"
+    r"|^url\s*=\s*\"([^\"]+)\"",
+    re.MULTILINE,
+)
+
+
+def _index_references(text: str) -> list[str]:
+    return [next(g for g in m.groups() if g) for m in _INDEX_REFERENCE.finditer(text)]
+
+
+def test_index_reference_pattern_reads_each_form() -> None:
+    text = (
+        "pip install 'provisa[embedded]' --extra-index-url https://download.pytorch.org/whl/cpu\n"
+        "uv pip install --index-url=https://pypi.org/simple/ x\n"
+        "pip install -i https://example.test/simple/ x\n"
+        'pip install --no-index --find-links "$wheels" provisa\n'
+        "PIP_EXTRA_INDEX_URL=https://example.test/simple/ pip install x\n"
+        'url = "https://example.test/simple/"\n'
+    )
+    assert _index_references(text) == [
+        "https://download.pytorch.org/whl/cpu",
+        "https://pypi.org/simple/",
+        "https://example.test/simple/",
+        "$wheels",
+        "https://example.test/simple/",
+        "https://example.test/simple/",
+    ]
+
+
+def test_every_install_surface_exists() -> None:
+    missing = [f for f in INSTALL_SURFACES if not (REPO / f).is_file()]
+    assert not missing, f"install surfaces moved; update INSTALL_SURFACES: {missing}"
+
+
+def test_an_install_resolves_only_from_pypi_and_the_pytorch_cpu_index() -> None:
+    """Every URL given to pip, uv or Poetry as an index (or find-links) on an install surface is
+    PyPI or PyTorch's CPU index. A local find-links directory (an installer's bundled wheelhouse)
+    is no index and is not a URL."""
+    wrong: dict[str, list[str]] = {}
+    for rel in INSTALL_SURFACES:
+        for ref in _index_references((REPO / rel).read_text(encoding="utf-8")):
+            match = _URL_HOST.match(ref)
+            if match is None:
+                continue  # a local path: a bundled wheelhouse, not an index
+            host = match.group(1).lower()
+            if host not in INSTALL_INDEX_HOSTS or (
+                host == "download.pytorch.org" and ref.rstrip("/") != PYTORCH_CPU_INDEX
+            ):
+                wrong.setdefault(rel, []).append(ref)
+    assert not wrong, (
+        "an install names a package index other than PyPI and PyTorch's CPU index (maintainer "
+        f"2026-12-01: pip install pulls only from PyPI): {wrong}"
+    )
+
+
+def test_no_install_surface_names_a_provisa_or_github_package_index() -> None:
+    """The release's own package index (pkgs.provisa.dev on GitHub Pages) and GitHub release
+    wheels are gone from the install: no install surface names either, in code or prose."""
+    found = {
+        rel: hits
+        for rel in INSTALL_SURFACES
+        if (
+            hits := sorted(
+                set(
+                    re.findall(
+                        r"pkgs\.provisa\.dev|[\w-]+\.github\.io/[\w./-]*simple|"
+                        r"github\.com/[\w.-]+/[\w.-]+/releases/download/[^\s\"')]*\.whl",
+                        (REPO / rel).read_text(encoding="utf-8"),
+                    )
+                )
+            )
+        )
+    }
+    assert not found, found
+
+
+def test_the_pytorch_cpu_index_is_for_linux_only() -> None:
+    """The install pages add PyTorch's CPU index only for Linux: each command that names it sits
+    under text that says Linux."""
+    for rel in ("docs/cli.md", "docs/deployment.md"):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        assert PYTORCH_CPU_INDEX in text, rel
+        for match in re.finditer(re.escape(PYTORCH_CPU_INDEX), text):
+            before = text[max(0, match.start() - 600) : match.start()]
+            assert "Linux" in before, (rel, match.start())

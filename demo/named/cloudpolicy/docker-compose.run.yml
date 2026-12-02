@@ -21,6 +21,9 @@ name: provisa-demo-cloudpolicy-run
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     restart: unless-stopped
     labels:
       <<: *demo-labels

@@ -85,6 +85,7 @@ tables:
 
 relationships:
 - id: adopter-referral-to-referrer
+  relation_kind: association
   source_table_id: adopter_referral
   source_column: referrer_id
   target_table_id: adopter
@@ -93,6 +94,7 @@ relationships:
   # Both reach adopter: each names its own GraphQL field, or the two would be one field.
   graphql_alias: referrer
 - id: adopter-referral-to-referred
+  relation_kind: association
   source_table_id: adopter_referral
   source_column: referred_id
   target_table_id: adopter

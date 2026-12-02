@@ -491,6 +491,9 @@ relationships = Table(
     Column("hide_target_meta", Boolean, nullable=False, server_default=false()),  # REQ-1132
     # REQ-2141: the rows this edge joins are the same entity (repositories/identity.py).
     Column("same_entity", Boolean, nullable=False, server_default=false()),
+    # REQ-2371: identity or association, and whether a steward confirmed it (schema.sql).
+    Column("relation_kind", Text, nullable=False),
+    Column("relation_kind_confirmed", Boolean, nullable=False, server_default=false()),
     # REQ-1586: junction declaration — see schema.sql for the shape and the completeness checks.
     Column("via_table_id", Integer, ForeignKey("registered_tables.id", ondelete="CASCADE")),
     Column("via_source_column", Text),

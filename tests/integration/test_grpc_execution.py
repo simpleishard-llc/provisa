@@ -60,7 +60,7 @@ def _free_port() -> int:
     reused by every worktree running this file at once, and it sits inside Linux's ephemeral range
     (32768-60999), so any outbound connection an earlier test of the lane made can hold it -- the
     old fixed ``[::]:50152`` failed to bind in a release core lane for exactly that reason."""
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

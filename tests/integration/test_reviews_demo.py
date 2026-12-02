@@ -46,7 +46,7 @@ class ReviewsStack:
     """The demo's compose stack, on leased ports, its seeder's marker under ``home``."""
 
     def __init__(self, home: Path) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         self.home = home
         self.mongo_port, self.es_port, self.http_port, self.bolt_port = lease_ports(4)

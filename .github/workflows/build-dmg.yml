@@ -6,23 +6,25 @@
 #
 #   prebuilt ─┬─ macos ───┐
 #             ├─ windows ─┤
-#             └─ linux ───┼─ publish-connector-image ─┬─ publish
-#   packages ─────────────┘                           ┘
+#             └─ linux ───┼─ publish-pypi ─ publish-provisa-pypi ─┬─ publish
+#   packages ─────────────┘  publish-connector-image ───────────────┘
 #   prebuilt + packages ── install-host (a dry run only: install-host.sh, then the smoke checks)
 #
 # Every job that builds a release asset attaches it to the draft release itself, once
 # (.github/actions/attach-release-assets); the publish leg copies nothing -- it checks the draft
-# has every asset, undrafts it and regenerates the index. The provisa server wheel is not uploaded
-# to PyPI: it outgrew PyPI's 10 GB project limit (alpha.510). Nothing is published to PyPI at all
-# (maintainer 2026-11-21): the server, client and notebook wheels (and the client and notebook
-# sdists) are release assets, listed by the package index on GitHub Pages (`pip install provisa
-# --extra-index-url https://pkgs.provisa.dev/simple/`).
+# has every asset and undrafts it. Every Python package goes to PyPI (maintainer 2026-12-01:
+# `pip install provisa` pulls only from PyPI): publish-pypi uploads provisa-client,
+# provisa-notebook, provisa-sdk, provisa-pyspark, provisa-duckdb-ext and the spaCy model
+# (provisa-spacy-en-core-web-sm, REQ-2282); publish-python-runtime-pypi uploads provisa-python-runtime
+# (the pinned python-build-standalone, built by the prebuilt leg) from its own environment; then publish-provisa-pypi
+# the server's platform wheels and sdist (provisa pins provisa-notebook at its own version).
+# provisa-pg-ext goes from build-pg-extensions.yml, which builds it.
 #
 # A tag starts nothing. Run by hand (Actions -> Build Provisa Packages -> Run workflow) on
 # release/<version>, once the suites are green there, it is the release's DRY RUN, which "Release:
 # cut" requires: every artifact is built and uploaded to the run under the names the given
 # `version` produces (an asset's upload fails when its file is missing), and nothing leaves the
-# run -- no draft release, no attachment, no image push, no signed attestation. A run publishes only when it is started ON the tag
+# run -- no draft release, no attachment, no PyPI upload, no image push, no signed attestation. A run publishes only when it is started ON the tag
 # whose version it names with `publish` checked, which is how "Release: cut" starts it.
 #
 # A failed job is re-run alone with "Re-run failed jobs": the legs that passed are not built
@@ -147,6 +149,93 @@ jobs:
       version: ${{ inputs.version || github.ref_name }}
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
 
+  # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
+  # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
+  # invalid-publisher, run 38588660256). Each project's trusted publisher names build-dmg.yml. Only
+  # after every leg has succeeded: nothing that cannot be taken back happens until every artifact
+  # exists. Not run on a dry run. skip-existing: a re-run after a partial upload, and the
+  # extension wheels whose version a release does not bump, upload only what PyPI lacks.
+  publish-pypi:
+    name: Publish client, notebook, SDK, PySpark, DuckDB extensions and spaCy model to PyPI
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    runs-on: ubuntu-latest
+    # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
+    # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{python-client-dist,provisa-notebook-dist,sdk-python-dist,provisa-pyspark-dist,provisa-duckdb-ext-wheels,provisa-spacy-model-dist}"
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true
+
+  # provisa-python-runtime has its own job and environment: PyPI allows one pending trusted
+  # publisher per repo+workflow+environment, and `pypi` is taken by provisa-pyspark's, so this
+  # project's pending publisher is registered with environment `pypi-python-runtime`.
+  publish-python-runtime-pypi:
+    name: Publish Python runtime to PyPI
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    runs-on: ubuntu-latest
+    environment: pypi-python-runtime
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: provisa-python-runtime-wheels
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true
+
+  # REQ-2071: provisa pins provisa-notebook at its own version, so the notebook is on PyPI before
+  # the server: a `pip install provisa` never resolves to a provisa whose dependency is missing.
+  publish-provisa-pypi:
+    name: Publish provisa to PyPI
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi]
+    runs-on: ubuntu-latest
+    # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
+    # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: provisa-wheel-*-dist
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+          attestations: true
+
   # REQ-2225: the Spark connector's image, built by platform-connectors and kept in the run, pushed
   # to the registry byte for byte -- after every leg, and before any package naming it (the provisa
   # wheel and the installers carry the block) is published. `connector push` refuses an image other
@@ -188,14 +277,14 @@ jobs:
             --config provisa/core/platform_connectors.yaml --name spark \
             --registry-user "$GITHUB_ACTOR" --registry-password-env REGISTRY_PASSWORD
 
-  # After every leg: the check that the draft has every asset and its undraft, the wheel index on
-  # GitHub Pages, the image pushes. A failed or partial run publishes nothing. On a dry run the
-  # publishing jobs are skipped, and a job is skipped with the jobs it needs unless it says
+  # After every PyPI upload: the check that the draft has every asset and its undraft, the wheel
+  # index on GitHub Pages, the image pushes. A failed or partial run publishes nothing. On a dry run
+  # the publishing jobs are skipped, and a job is skipped with the jobs it needs unless it says
   # otherwise: this one still runs (its images build without a push), and never after a
   # publication that failed or was cancelled.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-connector-image]
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-python-runtime-pypi, publish-provisa-pypi, publish-connector-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

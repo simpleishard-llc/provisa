@@ -106,44 +106,45 @@ def _seeding_conn() -> AsyncMock:
     return conn
 
 
-def test_the_seed_registers_both_in_domain_ops_keyed_by_the_tables_id():
+def test_the_seed_registers_both_in_domain_ops_keyed_by_the_tables_id(monkeypatch):
+    from provisa.api import startup_seed
     from provisa.api.startup_seed import _seed_ops_domain
 
     views = {f"{t}_ops": _columns(_OPS_LOG_TABLE_VIEWS[t]) for t in TABLES}
     keys_read: list[str] = []
 
-    async def reflect_columns(name, schema=None):
+    def reflected(name):
         if name in TABLES:  # the base table: its key
             keys_read.append(name)
             return [{"column_name": "id", "data_type": "bigint", "is_primary_key": True}]
         cols = views.get(name, ["id"])  # another ops view: only its key matters here
         return [{"column_name": c, "data_type": "text", "is_primary_key": False} for c in cols]
 
+    async def reflect_columns_many(names, schema=None):
+        return {name: reflected(name) for name in names}
+
     conn = _seeding_conn()
-    ids: dict[str, int] = {}
+    conn.reflect_columns_many = AsyncMock(side_effect=reflect_columns_many)
+    seen: list = []
 
-    async def upsert_returning(_table, payload, **_kw):
-        return ids.setdefault(payload["table_name"], len(ids) + 1)
+    async def _register(conn, source_id, schema_name, tables, *, prune_columns):
+        seen.extend((source_id, t) for t in tables)
 
-    conn.upsert_returning = AsyncMock(side_effect=upsert_returning)
-    conn.reflect_columns = AsyncMock(side_effect=reflect_columns)
+    monkeypatch.setattr(startup_seed, "_register_seeded_tables", _register)
 
     asyncio.run(_seed_ops_domain(conn, org_id="default"))
 
-    registered = {
-        call.args[1]["table_name"]: call.args[1] for call in conn.upsert_returning.await_args_list
-    }
-    columns = [call.args[1] for call in conn.upsert.await_args_list]
+    registered = {table.table_name: (source, table) for source, table in seen}
     for table in TABLES:
-        assert registered[table]["domain_id"] == "ops"
-        assert registered[table]["source_id"] == "provisa-admin"
+        source, spec = registered[table]
+        assert spec.domain_id == "ops"
+        assert source == "provisa-admin"
         assert table in keys_read
-        mine = [c for c in columns if c["table_id"] == ids[table]]
-        assert [c["column_name"] for c in mine] == views[f"{table}_ops"]
-        assert PERIOD <= {c["column_name"] for c in mine}
+        assert [c.name for c in spec.columns] == views[f"{table}_ops"]
+        assert PERIOD <= {c.name for c in spec.columns}
         # Governed like the other ops tables: org_admin reads them by the ops grant.
-        assert all(c["domain_id"] == "ops" and c["visible_to"] == ["org_admin"] for c in mine)
-        assert {c["column_name"] for c in mine if c["is_primary_key"]} == {"id"}
+        assert spec.visible_to == ("org_admin",)
+        assert {c.name for c in spec.columns if c.is_primary_key} == {"id"}
 
 
 # --------------------------------------------------------------------------- #

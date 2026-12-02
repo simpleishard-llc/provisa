@@ -143,6 +143,7 @@ async def _model(db) -> None:
             )
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="gold_customer",
                 source_table_id=1,
                 target_table_id=2,
@@ -340,6 +341,7 @@ async def test_a_relationship_added_after_a_landing_is_indexed_by_the_next(contr
     async with model.acquire() as conn:
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="gold_note",
                 source_table_id=1,
                 target_table_id=2,

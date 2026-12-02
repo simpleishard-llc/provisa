@@ -59,7 +59,7 @@ import pytest
 
 from tests.integration import mcp_pin
 from tests.integration.mcp_pin import principal_env, seat_principal
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 from tests.smoke.installed_config import installed_files_dir, write_installed_smoke_config
 
 pytestmark = [pytest.mark.isolated]
@@ -822,15 +822,18 @@ def test_the_graphql_demo_source_registers_at_startup(instance: Instance):
     """The boot's graphql-demo auto-registration runs after /health and logs its outcome once:
     the success line, never the failure line."""
     registered = "Auto-registered graphql-demo source"
-    failed = "graphql-demo auto-registration failed"
+    # Refused (the service down), or any other failure (logged by the background pool with its
+    # traceback).
+    failures = ("graphql-demo auto-registration skipped", "background task graphql-demo-register")
     deadline = time.monotonic() + _BOOT_SECONDS
     text = instance.backend_log()
-    while registered not in text and failed not in text:
+    while registered not in text and not any(f in text for f in failures):
         assert time.monotonic() < deadline, f"no graphql-demo registration outcome:\n{text[-4000:]}"
         time.sleep(1)
         text = instance.backend_log()
-    # The failure line and its traceback, from the start of that line.
-    assert failed not in text, text[text.rfind("\n", 0, text.index(failed)) + 1 :][:4000]
+    for failed in failures:
+        # The failure line and its traceback, from the start of that line.
+        assert failed not in text, text[text.rfind("\n", 0, text.index(failed)) + 1 :][:4000]
     assert registered in text
 
 

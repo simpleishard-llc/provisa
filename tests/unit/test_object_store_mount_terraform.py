@@ -21,7 +21,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-_MAIN = (Path(__file__).resolve().parents[2] / "terraform" / "gcp-saas" / "main.tf").read_text()
+_TF = Path(__file__).resolve().parents[2] / "terraform" / "gcp-saas"
+_MAIN = (_TF / "main.tf").read_text()
+# control_db_setup writes the control-db compose from this template (templatefile).
+_CONTROL_DB_COMPOSE = (_TF / "control-db.compose.yml.tftpl").read_text()
 
 
 def _local(name: str) -> str:
@@ -37,8 +40,9 @@ def test_docker_waits_for_the_object_store_disk():
 
 
 def test_the_warehouse_and_the_catalogs_database_are_on_that_disk():
-    assert "/var/lib/provisa-object-store/control-db:/var/lib/postgresql/data" in _local(
-        "control_db_setup"
+    assert "control-db.compose.yml.tftpl" in _local("control_db_setup")
+    assert (
+        "/var/lib/provisa-object-store/control-db:/var/lib/postgresql/data" in _CONTROL_DB_COMPOSE
     )
     assert "export PROVISA_OBJECT_STORE_DIR=/var/lib/provisa-object-store" in _local(
         "object_store_mount"

@@ -165,6 +165,7 @@ relationships:
 # A join from the features to the model feeds each customer's features to the function, one call
 # for each distinct customer the reader sees.
 - id: features-to-risk
+  relation_kind: identity
   alias: SCORED_AS
   cardinality: one-to-one
   source_table_id: customer_features
@@ -173,6 +174,7 @@ relationships:
   target_column: customer_id
   parameters: {customer_id: customer_id, plan: plan, region: region, tenure_months: tenure_months, logins_per_month: logins_per_month, tickets: tickets}
 - id: features-to-risk-js
+  relation_kind: identity
   alias: SCORED_BY_NODE_AS
   cardinality: one-to-one
   source_table_id: customer_features

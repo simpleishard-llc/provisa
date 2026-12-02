@@ -48,6 +48,7 @@ import psutil
 import pytest
 import yaml
 
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from scripts.demo_walk import Walk, all_roles
 from tests.integration.sandbox_rss import (
     CHILD_RSS_BUDGET_MB,
@@ -195,7 +196,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
     from provisa import ui_server
     from tests.integration.demo_registry import DemoRegistry
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     work = tmp_path_factory.mktemp("supervised")
     registry = DemoRegistry()
@@ -215,6 +216,9 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         served["naming"] = yaml.safe_load(_CLOUD_TIER_CONFIG.read_text())["naming"]
         config.write_text(yaml.safe_dump(served))
         first = lease_run(_PROCESSES)
+        # One lease run (at most 50 ports): 8 a child, worldcup's template's 4 servers.
+        pgwire_count = 48
+        pgwire = lease_run(pgwire_count)
         server = IsolatedServer(
             "supervised",
             engine="duckdb",
@@ -233,7 +237,13 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
                 "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
+                # A block of connector-server ports per child (sandbox_supervisor.py).
+                "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
                 "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
+                "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
+                "PROVISA_SANDBOX_PG_CONNECTIONS": str(
+                    _PROCESSES * child_connections(CHILD_POOL_FLOOR)
+                ),
                 "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
             },
         )

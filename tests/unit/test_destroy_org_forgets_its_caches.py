@@ -27,7 +27,7 @@ from provisa.api.admin import orgs_router, syncing_router
 from provisa.api_source import engine_cache, fill_cache
 from provisa.auth import middleware
 from provisa.codesource import remote_sources
-from provisa.core import env_copy
+from provisa.core import env_copy, env_repo
 from provisa.pgwire import catalog_populate
 
 
@@ -112,7 +112,15 @@ def test_destroying_an_org_forgets_its_entries_and_keeps_another_orgs(monkeypatc
     )
     monkeypatch.setattr(reasoning, "_locks", {(gone, "kyc"): object(), (kept, "kyc"): object()})
 
+    monkeypatch.setattr(
+        env_repo,
+        "_rendered",
+        {(gone, "prod"): {}, (gone, "dev"): {}, (kept, "prod"): {}},
+    )
+
     _destroy(monkeypatch, gone)
+
+    assert list(env_repo._rendered) == [(kept, "prod")]
 
     assert list(reasoning._classified) == [(kept, "kyc")]
     assert list(reasoning._locks) == [(kept, "kyc")]

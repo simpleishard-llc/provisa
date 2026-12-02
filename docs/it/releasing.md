@@ -66,7 +66,16 @@ La versione del client Python viene convertita automaticamente nel formato PEP 4
 
 ## Configurazione della pubblicazione su PyPI (una tantum) {: #pypi-publishing-setup-one-time }
 
-I job `publish-pypi` (`provisa-client`) e `publish-provisa-pypi` (`provisa`) in `.github/workflows/build-dmg.yml` pubblicano con il trusted publishing di PyPI: il token OIDC di GitHub del job (`id-token: write`) lo autentica e nessun token API viene letto. Registrare questo repository e `build-dmg.yml` come trusted publisher per ciascun progetto su pypi.org (**Your projects → Manage → Publishing**). Le pubblicazioni avvengono poi automaticamente a ogni tag.
+Ogni pacchetto Python di una release va su PyPI con il trusted publishing: il token OIDC di GitHub del job (`id-token: write`) lo autentica e nessun token API viene letto. Ogni progetto indica su pypi.org il workflow che lo carica come trusted publisher (**Your projects → Manage → Publishing**):
+
+| Progetto | Workflow | Job | Ambiente |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | qualsiasi |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, dopo `publish-pypi` (fissa `provisa-notebook`) | qualsiasi |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | qualsiasi |
+
+Entrambi i job di `build-dmg.yml` girano nell'ambiente GitHub `pypi`: PyPI consente un publisher in sospeso per repository, workflow e ambiente, e un token di quell'ambiente soddisfa i publisher in sospeso registrati con l'ambiente `pypi` o con qualsiasi ambiente. Un progetto non ancora su PyPI riceve un publisher in sospeso con lo stesso workflow. I caricamenti avvengono solo per una release (un'esecuzione avviata sul suo tag con `publish` selezionato), dopo che ogni ramo è stato costruito, e la release esce dallo stato di bozza solo dopo il loro successo. PyPI rifiuta un token di trusted publisher emesso per un workflow riutilizzabile, quindi ogni caricamento è un job del workflow di primo livello, mai di un ramo `release-*.yml`.
 
 ## Firma e supply chain {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ Ciò che ogni artefatto di rilascio porta con sé, così come lo costruiscono i 
 
 | Artefatto | Firma |
 | -------- | --------- |
-| `provisa` e `provisa-client` su PyPI | Attestazione PEP 740 firmata con Sigstore per ogni file (`attestations: true`), verificabile su pypi.org |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` su PyPI | Attestazione PEP 740 firmata con Sigstore per ogni file (`attestations: true`), verificabile su pypi.org |
 | `provisa-pg-ext`, `provisa-duckdb-ext` su PyPI | Attestazione PEP 740 firmata con Sigstore per ogni file |
 | `.jar` del driver JDBC | Attestazione di build provenance Sigstore (`actions/attest-build-provenance`) |
 | Installer macOS `.dmg` | Firma del codice Developer ID e notarizzazione Apple |
 | Installer Windows `.exe` | Non firmati |
 | Linux `.AppImage` | Non firmato |
 
-L'installazione firmata su qualsiasi sistema operativo è `pip install provisa`: il pacchetto PyPI attestato con Sigstore. Un revisore che ha bisogno di un artefatto firmato su Linux o Windows installa con pip. La build Windows firma con Authenticode quando è configurato un certificato di firma del codice (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, letti da `packaging/windows/build-sfx.ps1`); nessuno è configurato, quindi viene distribuita non firmata.
+Installare il server con `pip install provisa`; su Linux aggiungere `--extra-index-url https://download.pytorch.org/whl/cpu` per il torch solo CPU. Ogni wheel è anche allegato alla release GitHub per gli installer. La build Windows firma con Authenticode quando è configurato un certificato di firma del codice (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, letti da `packaging/windows/build-sfx.ps1`); nessuno è configurato, quindi viene distribuita non firmata.
 
 Dipendenze e controlli CVE:
 

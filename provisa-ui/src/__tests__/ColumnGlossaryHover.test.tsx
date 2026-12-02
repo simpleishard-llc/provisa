@@ -72,6 +72,8 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 };
 
 function renderHover(tableId: number, columnName: string) {

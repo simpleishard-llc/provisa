@@ -36,7 +36,7 @@ _JWT_SECRET = "test-secret-for-the-login-exchange-32b"  # >= 32 bytes: HS256 min
 
 
 def _free_port() -> int:
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     return lease_port()
 

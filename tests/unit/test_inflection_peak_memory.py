@@ -10,10 +10,13 @@
 
 """REQ-194: building inflection's noun maps never builds lemminflect's whole lexicon.
 
-Each load runs in a fresh interpreter, which reports how far its peak RSS (ru_maxrss) rose
-across the load: streaming the lookup files row by row (provisa.core.inflection) against
-lemminflect's codecs, which build every part of speech of every word first (the 42 MB boot
-transient). Run with ``-rP`` to see the figures.
+Each load runs in a fresh interpreter, which reports the peak of the memory Python allocated
+during the load (tracemalloc): streaming the lookup files row by row (provisa.core.inflection)
+against lemminflect's codecs, which build every part of speech of every word first (the 42 MB boot
+transient). The peak of the allocations, not the resident memory: a process's resident memory
+under other processes' load (another test's server importing beside it) is the operating
+system's choice, and macOS compresses pages a busy machine is short of. Run with ``-rP`` to see
+the figures.
 """
 
 # Requirements: REQ-194
@@ -22,25 +25,13 @@ import subprocess
 import sys
 
 _MEASURE = """
-import gc, resource, sys
+import sys, tracemalloc
 from lemminflect import config
 from lemminflect.codecs.InflectionLUCodec import InflectionLUCodec
 from lemminflect.codecs.LemmaLUCodec import LemmaLUCodec
 from provisa.core import inflection
 
-def status_kib(field):
-    with open("/proc/self/status") as f:
-        return next(int(line.split()[1]) for line in f if line.startswith(field + ":"))
-
-gc.collect()
-if sys.platform == "linux":
-    # The import's peak is above the load's, so reset the high-water mark (VmHWM) to the
-    # current RSS and measure from there.
-    with open("/proc/self/clear_refs", "w") as f:
-        f.write("5")
-    before = status_kib("VmRSS") * 1024
-else:
-    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS
+tracemalloc.start()
 if sys.argv[1] == "stream":
     inflection._lemminflect_nouns()
 else:
@@ -48,11 +39,7 @@ else:
     del lemmas
     inflections = InflectionLUCodec.load(config.inflection_lu_fn)
     del inflections
-if sys.platform == "linux":
-    after = status_kib("VmHWM") * 1024
-else:
-    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-print(after - before)
+print(tracemalloc.get_traced_memory()[1])
 """
 
 
@@ -66,6 +53,6 @@ def _peak_rise(mode: str) -> int:
 def test_streamed_noun_maps_peak_well_below_the_codec_load():
     streamed = _peak_rise("stream")
     codecs = _peak_rise("codecs")
-    print(f"peak RSS rise: streamed {streamed / 2**20:.1f} MiB, codecs {codecs / 2**20:.1f} MiB")
+    print(f"peak allocated: streamed {streamed / 2**20:.1f} MiB, codecs {codecs / 2**20:.1f} MiB")
     assert codecs > 20 * 2**20, codecs
     assert streamed < codecs / 3, (streamed, codecs)

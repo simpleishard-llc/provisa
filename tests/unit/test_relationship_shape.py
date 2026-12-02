@@ -44,6 +44,8 @@ def _row(**via: object) -> dict:
         "graphql_field": "projects",
         "cypher_type": "WORKS_ON",
         "same_entity": False,
+        "relation_kind": "association",
+        "relation_kind_confirmed": False,
         "parameters": {},
         "via_table_id": None,
         "via_table_name": None,

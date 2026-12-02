@@ -1036,13 +1036,15 @@ _LEAVES_THE_RUN = re.compile(
 )
 
 
-#: Nothing in the release goes to PyPI (maintainer 2026-11-21): the server, client, notebook and SDK
-#: wheels are release assets, installed through the GitHub Pages index the publish leg writes.
-_RELEASE_PYPI: tuple[str, ...] = ()
+#: The orchestrator's own jobs, not legs: PyPI trusted publishing does not accept a token issued
+#: to a reusable workflow (pypa/gh-action-pypi-publish#166). Every Python package of the release
+#: goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
+_RELEASE_PYPI = ("publish-pypi", "publish-python-runtime-pypi", "publish-provisa-pypi")
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
 _RELEASE_IMAGE_PUSH = "publish-connector-image"
-_RELEASE_PYPI_AFTER: dict[str, set[str]] = {}
+#: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
+_RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
 #: REQ-2269: legs that run on a dry run alone, so no publishing job waits for them.
 _RELEASE_DRY_RUN_ONLY = {"install-host"}
 #: Every orchestrator job that is not a leg.
@@ -1065,8 +1067,9 @@ def _release_legs() -> dict[str, tuple[str, dict]]:
     return legs
 
 
-def test_the_release_orchestrator_calls_legs_and_pushes_the_connector_image_itself():
+def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    pypi = {job: jobs.pop(job) for job in _RELEASE_PYPI}
     image_push = jobs.pop(_RELEASE_IMAGE_PUSH)
     given = {job: body["with"] for job, body in jobs.items()}
     first = next(iter(given.values()))
@@ -1081,13 +1084,20 @@ def test_the_release_orchestrator_calls_legs_and_pushes_the_connector_image_itse
     for body in jobs.values():
         assert "steps" not in body and body.get("secrets") != "inherit"
     builds = set(jobs) - {"publish"} - _RELEASE_DRY_RUN_ONLY
-    assert not any("pypi" in job for job in jobs)
+    # PyPI's jobs: a download of the run's dists and the upload, gated as the legs' publications
+    # are, holding only the OIDC token, after every build leg.
+    for job, body in pypi.items():
+        assert body["if"] == _RELEASE_PUBLISH, job
+        assert set(body["needs"]) == builds | _RELEASE_PYPI_AFTER.get(job, set()), job
+        assert body["permissions"] == {"id-token": "write"}, job
+        uses = [str(step.get("uses", "")) for step in body["steps"]]
+        assert uses == ["actions/download-artifact@v4", "pypa/gh-action-pypi-publish@release/v1"]
     # The connector image's push: gated the same way, after every build leg, holding only what a
     # push to the registry needs.
     assert image_push["if"] == _RELEASE_PUBLISH
     assert set(image_push["needs"]) == builds
     assert image_push["permissions"] == {"contents": "read", "packages": "write"}
-    assert set(jobs["publish"]["needs"]) == builds | {_RELEASE_IMAGE_PUSH}
+    assert set(jobs["publish"]["needs"]) == builds | set(pypi) | {_RELEASE_IMAGE_PUSH}
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1108,8 +1118,12 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
                 if push is not None:
                     seen += 1
                     assert job_gated or push == "${{ inputs.publish }}", where
-    # The connector image's push (REQ-2225) is the orchestrator's own job, gated as a whole.
+    # PyPI's uploads are the orchestrator's own jobs, gated as a whole by the publish expression.
+    # So is the connector image's push (REQ-2225).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
+        if job in _RELEASE_PYPI:
+            assert body["if"] == _RELEASE_PUBLISH, job
+            seen += sum("pypi-publish" in str(s.get("uses", "")) for s in body["steps"])
         if job == _RELEASE_IMAGE_PUSH:
             assert body["if"] == _RELEASE_PUBLISH, job
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
@@ -2400,8 +2414,9 @@ def test_nothing_in_ci_names_the_plugin_jars_maven_location_but_the_pin():
 
 def test_the_release_builds_both_sdks_and_attaches_them_to_the_draft():
     """REQ-1984: each SDK is built in the packages leg (a dry run builds both), stamped with the
-    release's version, and attached to the draft release: nothing goes to PyPI or npm (maintainer
-    2026-11-21). A dry run keeps each in the run instead."""
+    release's version, and attached to the draft release. The Python SDK is kept in the run on a
+    release too, for the orchestrator's PyPI upload (maintainer 2026-12-01); nothing goes to npm.
+    A dry run keeps the TypeScript SDK in the run instead of attaching it."""
     legs = dict(_release_legs().values())
     jobs = legs["release-packages.yml"]["jobs"]
     py, ts = jobs["build-sdk-python"], jobs["build-sdk-typescript"]
@@ -2413,21 +2428,25 @@ def test_the_release_builds_both_sdks_and_attaches_them_to_the_draft():
     ):
         uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
         assert [s["with"]["name"] for s in uploads] == [artifact]
-        assert uploads[0]["if"] == "${{ !inputs.publish }}"
+        if artifact == "sdk-python-dist":
+            assert "if" not in uploads[0]
+            assert artifact in str(yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"])
+        else:
+            assert uploads[0]["if"] == "${{ !inputs.publish }}"
         assert not _LEAVES_THE_RUN.search("\n".join(str(s.get("run", "")) for s in job["steps"]))
         [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
         assert attach["if"] == "inputs.publish"
         for pattern in files:
             assert pattern in attach["with"]["files"], pattern
     orchestrator = yaml.safe_load(_RELEASE.read_text())["jobs"]
-    assert not any("pypi" in job or "npm" in job for job in orchestrator)
+    assert not any("npm" in job for job in orchestrator)
 
 
-def test_the_release_builds_provisa_pyspark_and_lists_it_on_the_index_like_duckdb_ext():
-    """REQ-2270 (amended 2026-11-24): provisa-pyspark ships on the release's Pages index as
-    provisa-duckdb-ext does, never on PyPI (REQ-294, REQ-2112). The packages leg builds its wheel
-    and sdist at the release's version and attaches both to the draft (a dry run keeps them in the
-    run), the undraft requires both, and the index lists the project beside provisa-duckdb-ext."""
+def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb_ext():
+    """REQ-2270: provisa-pyspark goes to PyPI as provisa-duckdb-ext does (maintainer 2026-12-01:
+    `pip install` pulls only from PyPI). The packages leg builds its wheel and sdist at the
+    release's version, attaches both to the draft and keeps them in the run, where the
+    orchestrator's publish-pypi reads them; the undraft requires both."""
     legs = dict(_release_legs().values())
     job = legs["release-packages.yml"]["jobs"]["build-provisa-pyspark"]
     runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
@@ -2438,7 +2457,10 @@ def test_the_release_builds_provisa_pyspark_and_lists_it_on_the_index_like_duckd
     assert "pypi" not in runs.lower() and "twine" not in runs
     uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
     assert [s["with"]["name"] for s in uploads] == ["provisa-pyspark-dist"]
-    assert uploads[0]["if"] == "${{ !inputs.publish }}"
+    assert "if" not in uploads[0]
+    publish_pypi = yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"]
+    pattern = str(publish_pypi["steps"][0]["with"]["pattern"])
+    assert "provisa-pyspark-dist" in pattern and "provisa-duckdb-ext-wheels" in pattern
     [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
     assert attach["if"] == "inputs.publish"
     for pattern in ("provisa_pyspark-*.whl", "provisa_pyspark-*.tar.gz"):
@@ -2451,12 +2473,6 @@ def test_the_release_builds_provisa_pyspark_and_lists_it_on_the_index_like_duckd
     py = "${{ needs.metadata.outputs.py_version }}"
     assert f"provisa_pyspark-{py}-py3-none-any.whl" in [r.strip() for r in required]
     assert f"provisa_pyspark-{py}.tar.gz" in [r.strip() for r in required]
-
-    script = (REPO / "scripts" / "release_wheel_index.py").read_text()
-    projects = script.split("PROJECTS = (")[1].split(")")[0]
-    assert '"provisa-duckdb-ext",' in projects and '"provisa-pyspark",' in projects
-    index_job = legs["release-publish.yml"]["jobs"]["publish-wheel-index"]
-    assert "scripts/release_wheel_index.py" in str(index_job["steps"])
 
 
 def test_the_release_builds_the_vscode_extension_and_attaches_the_vsix_to_the_draft():

@@ -31,6 +31,12 @@ import httpx
 import psutil
 import pytest
 
+from provisa.core.sandbox_pg_budget import (
+    BUDGET_ENV,
+    CHILD_POOL_FLOOR,
+    child_connections,
+    child_pool,
+)
 from tests.integration.sandbox_rss import CHILD_RSS_BUDGET_MB, rss_mb
 from tests.integration.test_demo_sandboxes_e2e import _deployment_config, _demo
 
@@ -41,19 +47,23 @@ _JWT_SECRET = "sandbox-child-rss-signing-secret-0123456789abcdef"
 #: A process for the template, one for the sandbox, and room for a restart's port.
 _PROCESSES = 4
 _READY_S = 300
+#: The children's control-plane connections together: two per pool for each process.
+_PG_BUDGET = _PROCESSES * child_connections(CHILD_POOL_FLOOR)
 
 
 @pytest.fixture
 def tier(tmp_path, monkeypatch) -> Iterator[object]:
     from provisa import ui_server
     from tests.integration.isolated_server import IsolatedServer
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     demos = tmp_path / "named"
     _demo(demos, _DEMO, published=True)
     config = tmp_path / "config.yaml"
     _deployment_config(config)
     first = lease_run(_PROCESSES)
+    pgwire_count = _PROCESSES * 12  # one lease run (at most 50 ports)
+    pgwire = lease_run(pgwire_count)
     server = IsolatedServer(
         "sbxchildrss",
         engine="duckdb",
@@ -69,7 +79,11 @@ def tier(tmp_path, monkeypatch) -> Iterator[object]:
             "PROVISA_NAMED_DEMOS_DIR": str(demos),
             "PROVISA_DATA_DIR": str(tmp_path / "data"),
             "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
+            # A block of connector-server ports per child (sandbox_supervisor.py).
+            "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
             "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
+            "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
+            BUDGET_ENV: str(_PG_BUDGET),
             "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
         },
     )
@@ -105,6 +119,19 @@ def _pid(tier, org: str) -> int:
     return int(route["pid"])
 
 
+def _pg_connections(pid: int, plane_url: str) -> int:
+    """The connections the process ``pid`` holds open to the control-plane server at
+    ``plane_url``."""
+    from sqlalchemy import make_url
+
+    port = make_url(plane_url).port or 5432
+    return sum(
+        1
+        for conn in psutil.Process(pid).net_connections(kind="tcp")
+        if conn.raddr and conn.raddr.port == port and conn.status == psutil.CONN_ESTABLISHED
+    )
+
+
 def test_a_template_and_a_sandbox_process_each_stay_under_the_budget(tier):
     from provisa.api.sandbox_tier import template_org_id
     from tests.integration.test_sandbox_supervised import _client
@@ -122,10 +149,25 @@ def test_a_template_and_a_sandbox_process_each_stay_under_the_budget(tier):
             assert time.monotonic() < deadline, (state, tier.dump_stderr_debug()[-6000:])
             time.sleep(2)
         template_mb = rss_mb(_pid(tier, template))
+        template_pg = _pg_connections(_pid(tier, template), tier.plane.url)
         opened = client.post(f"/public/demos/{_DEMO}", timeout=300)
         assert opened.status_code == 200, (opened.text, tier.dump_stderr_debug()[-6000:])
         sandbox = opened.json()["org_id"]
         sandbox_mb = rss_mb(_pid(tier, sandbox))
+        sandbox_pg = _pg_connections(_pid(tier, sandbox), tier.plane.url)
+        template_pg_after = _pg_connections(_pid(tier, template), tier.plane.url)
     print(f"resident memory (MB): template {template_mb}, sandbox {sandbox_mb}")
+    print(
+        f"control-plane connections: template {template_pg} ready, {template_pg_after} after the "
+        f"open; sandbox {sandbox_pg}"
+    )
+    # REQ-2006: each holds at most its share of the tier's control-plane connections.
+    share = child_connections(child_pool(_PG_BUDGET, _PROCESSES))
+    for org, held in (
+        (template, template_pg),
+        (template, template_pg_after),
+        (sandbox, sandbox_pg),
+    ):
+        assert 0 < held <= share, (org, held, share)
     assert template_mb < CHILD_RSS_BUDGET_MB, (template, template_mb, CHILD_RSS_BUDGET_MB)
     assert sandbox_mb < CHILD_RSS_BUDGET_MB, (sandbox, sandbox_mb, CHILD_RSS_BUDGET_MB)

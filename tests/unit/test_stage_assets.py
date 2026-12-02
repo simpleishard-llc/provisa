@@ -45,6 +45,7 @@ def test_the_stage_command_stages_both_and_checks_the_extensions(tmp_path):
         "provisa.federation.stage_duckdb_extensions",
         "provisa.federation.duckdb_extensions",
         "provisa.runtime_deps.stage_pgwire_bundles",
+        "provisa.entities.text.stage_model",
     ]
     for _args, env in ran:
         assert env["PROVISA_DUCKDB_EXT_DIR"] == str(tmp_path / "duckdb-ext")

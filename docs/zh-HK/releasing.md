@@ -66,7 +66,16 @@ Python 客戶端版本會自動轉換為 PEP 440 格式：
 
 ## PyPI 發佈設定（一次性） {: #pypi-publishing-setup-one-time }
 
-`.github/workflows/build-dmg.yml` 中的 `publish-pypi`（`provisa-client`）及 `publish-provisa-pypi`（`provisa`）工作透過 PyPI 可信任發佈（trusted publishing）進行發佈：由工作的 GitHub OIDC 權杖（`id-token: write`）完成身分驗證，不會讀取任何 API 權杖。請在 pypi.org 上將本存放庫及 `build-dmg.yml` 註冊為每個專案的可信任發佈者（**Your projects → Manage → Publishing**）。此後每次打標籤都會自動發佈。
+一個發佈版本的每個 Python 套件都透過可信任發佈（trusted publishing）上傳到 PyPI：由工作的 GitHub OIDC 權杖（`id-token: write`）完成身分驗證，不會讀取任何 API 權杖。每個專案都在 pypi.org 上把負責上傳它的工作流程列為可信任發佈者（**Your projects → Manage → Publishing**）：
+
+| 專案 | 工作流程 | 工作 | 環境 |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | 任意 |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`，在 `publish-pypi` 之後（它固定 `provisa-notebook`） | 任意 |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | 任意 |
+
+`build-dmg.yml` 的兩個工作都在 GitHub 環境 `pypi` 中運行：PyPI 對每個存放庫、工作流程及環境只容許一個待定發佈者，而來自該環境的權杖可滿足以環境 `pypi` 或以任意環境註冊的待定發佈者。尚未上架 PyPI 的專案使用同一工作流程建立待定發佈者。上傳只在發佈版本時運行（在其標籤上啟動並勾選 `publish` 的運行），在每個分支都建置完成之後，且只有上傳成功後發佈版本才會取消草稿狀態。PyPI 會拒絕簽發給可重用工作流程的可信任發佈者權杖，所以每次上傳都是頂層工作流程的工作，絕不是 `release-*.yml` 分支的工作。
 
 ## 簽署與供應鏈 {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ Python 客戶端版本會自動轉換為 PEP 440 格式：
 
 | 構件 | 簽章 |
 | -------- | --------- |
-| PyPI 上的 `provisa` 及 `provisa-client` | 每個檔案一份經 Sigstore 簽署的 PEP 740 證明（`attestations: true`），可在 pypi.org 上驗證 |
+| PyPI 上的 `provisa`、`provisa-client`、`provisa-notebook`、`provisa-sdk`、`provisa-pyspark` | 每個檔案一份經 Sigstore 簽署的 PEP 740 證明（`attestations: true`），可在 pypi.org 上驗證 |
 | PyPI 上的 `provisa-pg-ext`、`provisa-duckdb-ext` | 每個檔案一份經 Sigstore 簽署的 PEP 740 證明 |
 | JDBC 驅動程式 `.jar` | Sigstore 建置來源證明（`actions/attest-build-provenance`） |
 | macOS `.dmg` 安裝程式 | Developer ID 程式碼簽章及 Apple 公證 |
 | Windows `.exe` 安裝程式 | 未簽署 |
 | Linux `.AppImage` | 未簽署 |
 
-任何作業系統上的已簽署安裝方式都是 `pip install provisa`：帶有 Sigstore 證明的 PyPI 套件。需要在 Linux 或 Windows 上取得已簽署構件的審閱者，請使用 pip 安裝。設定了程式碼簽署憑證時，Windows 建置會以 Authenticode 簽署（`WINDOWS_CERT_PFX_BASE64`、`WINDOWS_CERT_PFX_PASSWORD`、`WINDOWS_CERT_TIMESTAMP_URL`，由 `packaging/windows/build-sfx.ps1` 讀取）；目前並未設定，因此以未簽署形式發佈。
+用 `pip install provisa` 安裝伺服器；在 Linux 上，為取得純 CPU 版 torch，請加上 `--extra-index-url https://download.pytorch.org/whl/cpu`。每個 wheel 也會附加到 GitHub 發佈版本上，供安裝程式使用。設定了程式碼簽署憑證時，Windows 建置會以 Authenticode 簽署（`WINDOWS_CERT_PFX_BASE64`、`WINDOWS_CERT_PFX_PASSWORD`、`WINDOWS_CERT_TIMESTAMP_URL`，由 `packaging/windows/build-sfx.ps1` 讀取）；目前並未設定，因此以未簽署形式發佈。
 
 相依套件與 CVE 關卡：
 

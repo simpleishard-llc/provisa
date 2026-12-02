@@ -522,20 +522,20 @@ tag_assignments:
 - {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: ssn}
 - {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: account_no}
 relationships:
-- {id: screening-message, alias: SCREENS, cardinality: many-to-one, source_table_id: screening, source_column: message_id, target_table_id: messages, target_column: id}
-- {id: screening-deal, alias: SCREENED_AGAINST, cardinality: many-to-one, source_table_id: screening, source_column: deal_id, target_table_id: deal, target_column: deal_id}
-- {id: match-message, alias: MATCHED_MESSAGE, cardinality: many-to-one, source_table_id: deal_match, source_column: message_id, target_table_id: messages, target_column: id}
-- {id: match-deal, alias: MATCHED_DEAL, cardinality: many-to-one, source_table_id: deal_match, source_column: deal_id, target_table_id: deal, target_column: deal_id}
-- {id: message-sender, alias: SENT_BY, cardinality: many-to-one, source_table_id: messages, source_column: from_address, target_table_id: employee, target_column: email}
-- {id: employee-reviewer, alias: REVIEWED_BY, cardinality: many-to-one, source_table_id: employee, source_column: desk, target_table_id: desk_reviewer, target_column: desk}
-- {id: message-address, alias: ADDRESSED, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: message_recipients, target_column: message_id}
-- {id: message-recipient, alias: SENT_TO, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: view_recipient, target_column: message_id}
-- {id: recipient-employee, alias: RECIPIENT_STAFF, cardinality: many-to-one, source_table_id: view_recipient, source_column: address, target_table_id: employee, target_column: email}
-- {id: recipient-personal, alias: PERSONAL_PROVIDER, cardinality: many-to-one, source_table_id: view_recipient, source_column: domain, target_table_id: personal_mail_domain, target_column: domain}
-- {id: recipient-counterparty, alias: AT_COUNTERPARTY, cardinality: one-to-many, source_table_id: view_recipient, source_column: domain, target_table_id: deal_counterparty, target_column: domain}
-- {id: access-employee, alias: READ_BY, cardinality: many-to-one, source_table_id: customer_access, source_column: employee_id, target_table_id: employee, target_column: employee_id}
-- {id: deal-team, alias: OVER_THE_WALL, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_team, target_column: deal_id}
-- {id: team-employee, alias: TEAM_MEMBER, cardinality: many-to-one, source_table_id: deal_team, source_column: employee_id, target_table_id: employee, target_column: employee_id}
-- {id: deal-counterparty, alias: COUNTERPARTY, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_counterparty, target_column: deal_id}
-- {id: queue-message, alias: QUEUED, cardinality: many-to-one, source_table_id: view_review_queue, source_column: message_id, target_table_id: messages, target_column: id}
-- {id: queue-checks, alias: CASE_MATCH, cardinality: one-to-many, source_table_id: view_review_queue, source_column: message_id, target_table_id: deal_match, target_column: message_id}
+- {id: screening-message, relation_kind: association, alias: SCREENS, cardinality: many-to-one, source_table_id: screening, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: screening-deal, relation_kind: association, alias: SCREENED_AGAINST, cardinality: many-to-one, source_table_id: screening, source_column: deal_id, target_table_id: deal, target_column: deal_id}
+- {id: match-message, relation_kind: association, alias: MATCHED_MESSAGE, cardinality: many-to-one, source_table_id: deal_match, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: match-deal, relation_kind: association, alias: MATCHED_DEAL, cardinality: many-to-one, source_table_id: deal_match, source_column: deal_id, target_table_id: deal, target_column: deal_id}
+- {id: message-sender, relation_kind: association, alias: SENT_BY, cardinality: many-to-one, source_table_id: messages, source_column: from_address, target_table_id: employee, target_column: email}
+- {id: employee-reviewer, relation_kind: association, alias: REVIEWED_BY, cardinality: many-to-one, source_table_id: employee, source_column: desk, target_table_id: desk_reviewer, target_column: desk}
+- {id: message-address, relation_kind: association, alias: ADDRESSED, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: message_recipients, target_column: message_id}
+- {id: message-recipient, relation_kind: association, alias: SENT_TO, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: view_recipient, target_column: message_id}
+- {id: recipient-employee, relation_kind: association, alias: RECIPIENT_STAFF, cardinality: many-to-one, source_table_id: view_recipient, source_column: address, target_table_id: employee, target_column: email}
+- {id: recipient-personal, relation_kind: association, alias: PERSONAL_PROVIDER, cardinality: many-to-one, source_table_id: view_recipient, source_column: domain, target_table_id: personal_mail_domain, target_column: domain}
+- {id: recipient-counterparty, relation_kind: association, alias: AT_COUNTERPARTY, cardinality: one-to-many, source_table_id: view_recipient, source_column: domain, target_table_id: deal_counterparty, target_column: domain}
+- {id: access-employee, relation_kind: association, alias: READ_BY, cardinality: many-to-one, source_table_id: customer_access, source_column: employee_id, target_table_id: employee, target_column: employee_id}
+- {id: deal-team, relation_kind: association, alias: OVER_THE_WALL, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_team, target_column: deal_id}
+- {id: team-employee, relation_kind: association, alias: TEAM_MEMBER, cardinality: many-to-one, source_table_id: deal_team, source_column: employee_id, target_table_id: employee, target_column: employee_id}
+- {id: deal-counterparty, relation_kind: association, alias: COUNTERPARTY, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_counterparty, target_column: deal_id}
+- {id: queue-message, relation_kind: association, alias: QUEUED, cardinality: many-to-one, source_table_id: view_review_queue, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: queue-checks, relation_kind: association, alias: CASE_MATCH, cardinality: one-to-many, source_table_id: view_review_queue, source_column: message_id, target_table_id: deal_match, target_column: message_id}

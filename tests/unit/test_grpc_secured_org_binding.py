@@ -35,7 +35,7 @@ from provisa.grpc import auth as grpc_auth
 from provisa.grpc import server as grpc_server
 from provisa.grpc.descriptor import OrgDescriptor
 from provisa.grpc.rpc_scope import rpc_scope
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 pytestmark = pytest.mark.unit
 

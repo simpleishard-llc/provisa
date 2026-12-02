@@ -45,7 +45,7 @@ beforeEach(() => {
 describe("TextScanSettingsForm", () => {
   it("shows each type's entity and handling, and a type with no entity can only be ignored", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
-    render(<TextScanSettingsForm onClose={() => {}} />);
+    render(<TextScanSettingsForm />);
     expect(await screen.findByTestId("text-scan-entity-ORG")).toHaveValue("organization");
     expect(screen.getByTestId("text-scan-handling-ORG")).toHaveValue("Add");
     await userEvent.click(screen.getByTestId("text-scan-handling-PERSON"));
@@ -57,7 +57,7 @@ describe("TextScanSettingsForm", () => {
   it("saves the types, the placement and the budget", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
-    render(<TextScanSettingsForm onClose={() => {}} />);
+    render(<TextScanSettingsForm />);
     await userEvent.click(await screen.findByTestId("text-scan-save"));
     expect(api.saveTextScanSettings).toHaveBeenCalledWith({
       types: settings(true).types,
@@ -69,7 +69,7 @@ describe("TextScanSettingsForm", () => {
   it("taking a type's entity away leaves it ignored", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
-    render(<TextScanSettingsForm onClose={() => {}} />);
+    render(<TextScanSettingsForm />);
     const row = await screen.findByTestId("text-scan-type-ORG");
     const clear = row.querySelector("button");
     expect(clear).not.toBeNull();
@@ -87,7 +87,7 @@ describe("TextScanSettingsForm", () => {
 
   it("a reader without the right changes nothing", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(false));
-    render(<TextScanSettingsForm onClose={() => {}} />);
+    render(<TextScanSettingsForm />);
     expect(await screen.findByTestId("text-scan-entity-ORG")).toBeDisabled();
     expect(screen.queryByTestId("text-scan-save")).not.toBeInTheDocument();
   });

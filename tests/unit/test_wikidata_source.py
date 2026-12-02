@@ -327,6 +327,14 @@ async def test_browsing_a_class_reads_its_broader_and_narrower_classes_and_count
             return httpx.Response(
                 200, json=_sparql_answer(["count"], [{"count": _lit("10542", _INT)}])
             )
+        if "FILTER EXISTS" in query:
+            # Both neighbours have instances.
+            return httpx.Response(
+                200,
+                json=_sparql_answer(
+                    ["cls"], [{"cls": _uri(_E + "Q486972")}, {"cls": _uri(_E + "Q1637706")}]
+                ),
+            )
         if "?direction" in query:
             return httpx.Response(
                 200,
@@ -540,3 +548,155 @@ def test_column_names_from_property_labels_are_distinct_identifiers():
         ]
     )
     assert names == ["date_of_birth", "date_of_birth_p2", "p3"]
+
+
+# ── 5. Only classes with instances are offered; the query service's rate limit ──
+
+
+@respx.mock
+async def test_a_class_s_broader_and_narrower_classes_without_instances_are_dropped():
+    # The maintainer drilled from literary work to vampire literature (Q1425557), a narrower
+    # class with no instances, and its preview answered no rows: a class with no instances is
+    # never offered, by search, browse, or a class's broader and narrower lists.
+    def answer(request: httpx.Request) -> httpx.Response:
+        query = parse_qs(request.content.decode())["query"][0]
+        if "FILTER EXISTS" in query:
+            return httpx.Response(
+                200,
+                json=_sparql_answer(
+                    ["cls"], [{"cls": _uri(_E + "Q7725634")}, {"cls": _uri(_E + "Q8261")}]
+                ),
+            )
+        if "?direction" in query:
+            return httpx.Response(
+                200,
+                json=_sparql_answer(
+                    ["cls", "label", "direction"],
+                    [
+                        {
+                            "cls": _uri(_E + "Q7725634"),
+                            "label": _lit("literary work"),
+                            "direction": _lit("broader"),
+                        },
+                        {
+                            "cls": _uri(_E + "Q99999999"),
+                            "label": _lit("empty broader"),
+                            "direction": _lit("broader"),
+                        },
+                        {
+                            "cls": _uri(_E + "Q8261"),
+                            "label": _lit("novel"),
+                            "direction": _lit("narrower"),
+                        },
+                        {
+                            "cls": _uri(_E + "Q1425557"),
+                            "label": _lit("vampire literature"),
+                            "direction": _lit("narrower"),
+                        },
+                    ],
+                ),
+            )
+        if "?count" in query:
+            return httpx.Response(
+                200, json=_sparql_answer(["count"], [{"count": _lit("10", _INT)}])
+            )
+        return httpx.Response(200, json=_sparql_answer([], []))
+
+    route = respx.post(wikidata.ENDPOINT).mock(side_effect=answer)
+    found = await wikidata.describe_class("Q2", language="en")
+    assert found.broader == [{"id": "Q7725634", "label": "literary work"}]
+    assert found.narrower == [{"id": "Q8261", "label": "novel"}]
+    # One existence probe for the whole list, broader and narrower together.
+    probes = [q for q in _queries(route) if "FILTER EXISTS" in q]
+    assert len(probes) == 1
+    for cls in ("Q7725634", "Q99999999", "Q8261", "Q1425557"):
+        assert f"wd:{cls}" in probes[0]
+
+
+def _clock(monkeypatch) -> list[float]:
+    """A fake clock the brand's waits advance; the waits it was asked for are recorded."""
+    now = [0.0]
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(wikidata, "_now", lambda: now[0])
+    monkeypatch.setattr(wikidata, "_wait", wait)
+    monkeypatch.setattr(wikidata, "query_timeout", lambda: 60.0)
+    return waits
+
+
+def _too_many(retry_after: str | None) -> httpx.Response:
+    headers = {"Retry-After": retry_after} if retry_after is not None else {}
+    return httpx.Response(429, headers=headers, text="Too Many Requests")
+
+
+@respx.mock
+async def test_a_429_is_waited_out_for_its_retry_after_and_retried(monkeypatch):
+    waits = _clock(monkeypatch)
+    route = respx.post(wikidata.ENDPOINT).mock(
+        side_effect=[
+            _too_many("5"),
+            httpx.Response(200, json=_sparql_answer(["count"], [{"count": _lit("7", _INT)}])),
+        ]
+    )
+    assert await wikidata.count_instances("Q515") == 7
+    assert waits == [5.0]
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_a_search_429_is_waited_out_too(monkeypatch):
+    waits = _clock(monkeypatch)
+    respx.get(_SEARCH).mock(
+        side_effect=[
+            _too_many("2"),
+            httpx.Response(200, json={"search": [{"id": "Q515", "label": "city"}]}),
+        ]
+    )
+    found = await wikidata.search_entities("city", language="en", classes=False)
+    assert [hit["id"] for hit in found] == ["Q515"]
+    assert waits == [2.0]
+
+
+@respx.mock
+async def test_a_429_whose_wait_outlasts_the_timeout_is_refused_as_rate_limiting(monkeypatch):
+    waits = _clock(monkeypatch)
+    route = respx.post(wikidata.ENDPOINT).mock(
+        side_effect=[_too_many("20"), _too_many("20"), _too_many("30")]
+    )
+    with pytest.raises(wikidata.WikidataRateLimited) as refused:
+        await wikidata.count_instances("Q515")
+    # Waited 20 + 20 of the 60 seconds; the third wait of 30 would outlast them, so it is
+    # refused at once, saying when to retry.
+    assert waits == [20.0, 20.0]
+    assert route.call_count == 3
+    assert refused.value.code == "wikidata.rate_limited"
+    assert refused.value.params == {"seconds": 30}
+    assert "rate-limiting" in str(refused.value) and "30 seconds" in str(refused.value)
+
+
+@respx.mock
+async def test_a_retry_after_date_is_honoured(monkeypatch):
+    from email.utils import format_datetime
+    from datetime import datetime, timedelta, timezone
+
+    _clock(monkeypatch)
+    when = datetime.now(timezone.utc) + timedelta(seconds=600)
+    respx.post(wikidata.ENDPOINT).mock(return_value=_too_many(format_datetime(when, usegmt=True)))
+    with pytest.raises(wikidata.WikidataRateLimited) as refused:
+        await wikidata.count_instances("Q515")
+    assert 595 <= refused.value.params["seconds"] <= 600
+
+
+@respx.mock
+async def test_a_429_without_a_retry_after_is_refused_as_rate_limiting(monkeypatch):
+    waits = _clock(monkeypatch)
+    respx.post(wikidata.ENDPOINT).mock(return_value=_too_many(None))
+    with pytest.raises(wikidata.WikidataRateLimited) as refused:
+        await wikidata.count_instances("Q515")
+    assert waits == []
+    assert refused.value.code == "wikidata.rate_limited_unstated"
+    assert "rate-limiting" in str(refused.value)

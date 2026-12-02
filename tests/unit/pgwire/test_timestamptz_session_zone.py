@@ -30,7 +30,7 @@ from psycopg import pq
 
 from provisa.executor.result import QueryResult as EngineResult
 from provisa.pgwire.server import ProvisaConnection, ProvisaServer
-from tests.port_lease import lease_port
+from provisa.core.port_lease import lease_port
 
 UTC = datetime.timezone.utc
 _SUMMER = datetime.datetime(2026, 7, 1, 12, 0, 0, 500000, tzinfo=UTC)

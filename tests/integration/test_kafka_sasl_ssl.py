@@ -153,7 +153,7 @@ def _tool(name: str, *args: str, timeout: int = 60) -> subprocess.CompletedProce
 
 @pytest.fixture(scope="module")
 def broker(tmp_path_factory) -> Iterator[_Broker]:
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     name = f"provisa-itest-kafka-sasl-{os.getpid()}"

@@ -361,6 +361,7 @@ async def test_owners_are_rows_of_their_own_view_reached_by_relationship(control
             await _seed(conn)
             await conn.execute_core(
                 insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id="customers_regions",
                     source_table_id=1,
                     target_table_id=3,

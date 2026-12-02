@@ -349,9 +349,52 @@ release_api_url() {
   printf 'https://api.github.com/repos/%s/releases/tags/%s\n' "$1" "$2"
 }
 
-release_download_url() {
-  # $1 repo, $2 tag, $3 asset name
-  printf 'https://github.com/%s/releases/download/%s/%s\n' "$1" "$2" "$3"
+# A release asset is downloaded through the GitHub REST API, never from its github.com
+# release-download address: github.com's edge caches the 302 of that address to the asset's signed
+# URL, and release-assets.githubusercontent.com answers a stale entry with HTTP 618 (jwt:expired).
+# The asset's API url answers a 302 minted for the request. GITHUB_TOKEN authenticates the API
+# requests when it is set; the asset host never receives it (curl drops it on the redirect).
+_github_api_curl() {
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"
+  else
+    curl "$@"
+  fi
+}
+
+download_release_asset() {
+  # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  local release assets_url listing api_url="" page=1
+  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
+  assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
+    sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
+  if [ -z "$assets_url" ]; then
+    echo "release $2 of $1 names no assets_url" >&2
+    return 1
+  fi
+  while [ -z "$api_url" ]; do
+    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+      "${assets_url}?per_page=100&page=${page}")" || return 1
+    case "$listing" in
+      *'/releases/assets/'*) ;;
+      *) break ;;
+    esac
+    api_url="$(printf '%s\n' "$listing" | tr ',' '\n' | awk -v want="$3" '
+      /"url"[[:space:]]*:[[:space:]]*"[^"]*\/releases\/assets\/[0-9]+"/ {
+        u = $0; sub(/.*"url"[[:space:]]*:[[:space:]]*"/, "", u); sub(/".*/, "", u); next }
+      /"name"[[:space:]]*:/ {
+        n = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", n); sub(/".*/, "", n)
+        if (n == want && u != "" && found == "") found = u }
+      END { print found }')"
+    page=$((page + 1))
+  done
+  if [ -z "$api_url" ]; then
+    echo "release $2 of $1 has no asset $3" >&2
+    return 1
+  fi
+  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+    -o "$4" "$api_url"
 }
 
 list_release_assets() {
@@ -674,8 +717,7 @@ fetch_assets() {
       cp "$IH_ASSETS_DIR/$name" "$dest/$name"
     elif [ ! -s "$dest/$name" ]; then
       info "downloading $name"
-      curl -fL --retry 3 --retry-delay 5 -o "$dest/$name.part" \
-        "$(release_download_url "$IH_REPO" "$IH_VERSION" "$name")" ||
+      download_release_asset "$IH_REPO" "$IH_VERSION" "$name" "$dest/$name.part" ||
         die "download of $name from release $IH_VERSION failed"
       mv "$dest/$name.part" "$dest/$name"
     fi
@@ -700,8 +742,7 @@ ensure_uv() {
   local tmp
   tmp="$(mktemp -d)"
   info "downloading uv ${INSTALL_HOST_UV_VERSION}"
-  curl -fsSL --retry 3 -o "$tmp/uv.tar.gz" \
-    "https://github.com/astral-sh/uv/releases/download/${INSTALL_HOST_UV_VERSION}/uv-${arch}-unknown-linux-gnu.tar.gz" ||
+  download_release_asset astral-sh/uv "$INSTALL_HOST_UV_VERSION" "uv-${arch}-unknown-linux-gnu.tar.gz" "$tmp/uv.tar.gz" ||
     die "download of uv ${INSTALL_HOST_UV_VERSION} failed"
   tar -xzf "$tmp/uv.tar.gz" -C "$tmp"
   install -D -m 0755 "$tmp/uv-${arch}-unknown-linux-gnu/uv" "$uv"
@@ -893,8 +934,7 @@ load_zaychik_image() {
 _download_release_asset() {
   # $1 asset name, $2 directory. Downloads the asset of release $IH_VERSION into the directory.
   info "downloading $1"
-  curl -fL --retry 3 --retry-delay 5 -o "$2/$1.part-download" \
-    "$(release_download_url "$IH_REPO" "$IH_VERSION" "$1")" ||
+  download_release_asset "$IH_REPO" "$IH_VERSION" "$1" "$2/$1.part-download" ||
     die "download of $1 from release $IH_VERSION failed"
   mv "$2/$1.part-download" "$2/$1"
 }

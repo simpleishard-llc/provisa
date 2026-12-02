@@ -165,3 +165,130 @@ def test_a_demo_bundles_dispatch_runs_the_supervised_walk_when_it_names_it():
     from scripts.ci.run_lane import LANES
 
     assert "tests/integration/test_sandbox_supervised.py" in LANES["demo_walk"].paths
+
+
+#: What the processes outside the sandbox tier's children may hold on the control-plane server:
+#: the coordinator's API and UI server, and the regions tier's two nodes, each a process whose
+#: pools are the config's (tenant and platform engines at pool_max 10 with overflow 8, the
+#: engine's attach of the control plane at the extension's 18, its sessions), plus the supervisor's
+#: own one and the superuser reserve.
+_OTHER_PROCESSES = 4
+_OTHER_PROCESS_CONNECTIONS = 18 + 18 + 18 + 6
+_SUPERUSER_RESERVED = 3
+
+
+def test_the_sandbox_tiers_connections_fit_under_the_control_planes_limit(tmp_path):
+    """REQ-2006: the children's budget, divided over the most processes the tier runs, leaves
+    each a pool, and together with every other process the server's limit is not reached."""
+    import re
+
+    from provisa.core.sandbox_pg_budget import (
+        BUDGET_ENV,
+        CHILD_POOL_FLOOR,
+        child_connections,
+        child_pool,
+    )
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    budget = int(env[BUDGET_ENV])
+    most = int(env["PROVISA_SANDBOX_MAX_PROCESSES"])
+    pool = child_pool(budget, most)
+    # Every user of a child's pool at once (an open, its loops, a request) gets a connection.
+    assert pool >= CHILD_POOL_FLOOR
+    assert most * child_connections(pool) <= budget
+    # control_db_setup (terraform/gcp-saas/main.tf) writes control-db's compose from this template.
+    compose = (_REPO / "terraform" / "gcp-saas" / "control-db.compose.yml.tftpl").read_text()
+    limits = re.findall(r'"max_connections=(\d+)"', compose)
+    assert len(limits) == 1, limits
+    others = _OTHER_PROCESSES * _OTHER_PROCESS_CONNECTIONS + 1 + _SUPERUSER_RESERVED
+    assert budget + others <= int(limits[0]), (budget, others, limits)
+
+
+def _server_types() -> frozenset[str]:
+    """The source types a child runs a pgwire server for: a code source's sidecar, a connector's
+    Calcite server."""
+    from provisa.codesource.languages import CODE_SOURCE_TYPES
+    from provisa.federation import pgwire_replica
+
+    return (
+        frozenset(pgwire_replica._SCHEMA_FACTORY)  # noqa: SLF001
+        | pgwire_replica.BUNDLE_MODEL_TYPES
+        | CODE_SOURCE_TYPES
+    )
+
+
+def test_each_child_is_given_a_block_of_connector_server_ports_of_its_own(tmp_path):
+    """REQ-2006: the tier's connector-server range holds a block for every child port, apart from
+    the children's own ports, and a block runs every server of the largest published demo's
+    template, with room for a visitor's own beside them."""
+    import yaml
+
+    from provisa.sandbox_supervisor import (
+        CHILD_PGWIRE_PORTS,
+        CHILD_PGWIRE_SERVERS,
+        PGWIRE_RANGE_ENV,
+    )
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    first, last = (int(p) for p in env[PGWIRE_RANGE_ENV].split("-"))
+    pgwire = range(first, last + 1)
+    ports = _ports(env)
+    assert len(pgwire) // len(ports) >= CHILD_PGWIRE_PORTS
+    assert not set(pgwire) & (set(ports) | {8000})
+    # The deploy's overlay names the same range: a VM whose compose predates it is given it.
+    assert f'{PGWIRE_RANGE_ENV}: "{env[PGWIRE_RANGE_ENV]}"' in _source()
+    servers = _server_types()
+    most = 0
+    for demo in _BUNDLES.read_text().strip().split(","):
+        config = _REPO / "demo" / "named" / demo / "config.yaml"
+        if not config.exists():  # a demo whose bundle carries its config elsewhere runs no server
+            continue
+        sources = yaml.safe_load(config.read_text()).get("sources") or []
+        most = max(most, sum(1 for s in sources if s.get("type") in servers))
+    assert most >= 1  # the count found the demos' servers
+    assert 2 * most <= CHILD_PGWIRE_SERVERS
+
+
+def test_a_deploy_gives_the_sandbox_tier_the_budget_its_compose_names(tmp_path):
+    """REQ-2006: the overlay a deploy installs sets the children's connection budget to
+    first-launch.sh's, so a sandbox VM whose compose was written under an older budget runs the
+    one its supervisor accepts (sandbox_pg_budget.CHILD_POOL_FLOOR)."""
+    import yaml
+
+    from tests.unit.test_deploy_cloud_sandbox_ai import _bash
+    from tests.unit.test_deploy_cloud_sandbox_ai import _function as _deploy_function
+
+    out = tmp_path / "docker-compose.overlay.yml"
+    result = _bash(
+        tmp_path,
+        [
+            f"REPO={_REPO}",
+            f"STAGE={tmp_path}",
+            "OVERLAY_DIR=/o HF_CACHE_DIR=/h RUNTIME_DEPS_DIR=/r OVERLAY_EXT=/x/overlay.yml",
+            "SANDBOX_PUBLISH=127.0.0.1:18000 API_CONTAINER=compose-provisa-1",
+            'REGIONS_NODES_OVERLAY=""',
+            "COMMERCIAL_DIR=/no-plugin",
+            "SITE=https://cloud.provisa.dev",
+            _deploy_function("org_base_domain"),
+            _deploy_function("render_overlay"),
+            "render_overlay",
+        ],
+    )
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load(out.read_text())["services"]["provisa-sandbox"]["environment"]
+    compose = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    from provisa.core.sandbox_pg_budget import BUDGET_ENV
+
+    assert overlay[BUDGET_ENV] == compose[BUDGET_ENV]
+
+
+def test_the_tier_starts_at_most_its_cpus_children_at_once(tmp_path):
+    """REQ-2006: the sandbox compose bounds how many children start at once by the CPUs the
+    supervisor may run on (~31 started at once on the VM's 8 vCPUs each took over 3 minutes to
+    reach their app's startup), and the deploy's overlay names the same, so a VM whose compose
+    predates it is given it."""
+    from provisa.sandbox_supervisor import STARTS_CPUS, STARTS_ENV
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    assert env[STARTS_ENV] == STARTS_CPUS
+    assert f'{STARTS_ENV}: "{STARTS_CPUS}"' in _source()

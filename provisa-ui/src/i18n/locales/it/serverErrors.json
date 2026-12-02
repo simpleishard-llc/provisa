@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Chiave API AskAmerica non valida: {{error}}",
       "invalid_calendar": "calendario non valido: {{error}}",
       "invalid_cardinality": "Cardinalità non valida: '{{cardinality}}'",
+      "invalid_relation_kind": "Tipo di relazione non valido: '{{kind}}'",
       "invalid_off_peak_window": "finestra fuori picco non valida: {{error}}",
       "load_protection_gate_required": "{{who}}: la protezione dal carico richiede almeno una condizione di aggiornamento. Impostare una finestra fuori picco, una cadenza cache_ttl o un change_signal di sondaggio (probe/ttl_probe)",
       "metric_deleted": "Metrica '{{metric}}' eliminata",
@@ -977,7 +978,9 @@
       "bad_column_type": "Tipi di colonna non offerti per una proprietà di Wikidata: {{types}}",
       "filter_required": "Questa classe ha {{count}} istanze, più di {{limit}}: scegli un filtro",
       "filter_too_wide": "Il filtro lascia più di {{limit}} istanze",
-      "unreachable": "Impossibile raggiungere Wikidata: {{reason}}"
+      "unreachable": "Impossibile raggiungere Wikidata: {{reason}}",
+      "rate_limited": "Wikidata sta limitando la frequenza delle richieste: riprova tra {{seconds}} secondi",
+      "rate_limited_unstated": "Wikidata sta limitando la frequenza delle richieste senza indicare un tempo di attesa: riprova più tardi"
     },
     "access_review": {
       "not_found": "Nessuna revisione degli accessi di questo tipo",

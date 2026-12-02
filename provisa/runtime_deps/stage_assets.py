@@ -9,8 +9,9 @@
 Places the DuckDB extensions and the pgwire connector bundles in local directories outside the
 installed application, once, at install or first launch: the extensions with pip, from its
 configured index plus the release's Pages index for provisa-duckdb-ext; the bundles from the Maven
-repository. A directory already filled,
-as a devops step does for an air-gapped site, is used without fetching anything.
+repository; and, where spaCy is installed (``provisa[nlp]``), its English model from the index pip
+is configured for (REQ-2282). A directory already filled or a model already installed, as a devops
+step does for an air-gapped site, is used without fetching anything.
 
   python -I -m provisa.runtime_deps.stage_assets [home]
 
@@ -38,6 +39,7 @@ _STEPS = (
     (*_PY, "provisa.federation.stage_duckdb_extensions"),
     (*_PY, "provisa.federation.duckdb_extensions"),
     (*_PY, "provisa.runtime_deps.stage_pgwire_bundles"),
+    (*_PY, "provisa.entities.text.stage_model"),
 )
 
 Runner = Callable[[tuple[str, ...], Mapping[str, str]], None]
@@ -80,7 +82,7 @@ def main(argv: list[str]) -> int:
     except subprocess.CalledProcessError as failed:
         print(f"stage assets: {' '.join(failed.cmd[1:])} failed (see above)", file=sys.stderr)
         return 1
-    print("stage assets: every DuckDB extension and connector bundle is in place")
+    print("stage assets: every DuckDB extension, connector bundle and spaCy model is in place")
     return 0
 
 

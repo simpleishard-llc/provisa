@@ -238,7 +238,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     steps = [int(s) for s in args.steps.split(",")]
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     leased = lease_ports(7)
     ports = {

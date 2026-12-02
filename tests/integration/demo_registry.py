@@ -119,7 +119,7 @@ def _handler(store: _Store) -> type[BaseHTTPRequestHandler]:
 
 class DemoRegistry:
     def __init__(self) -> None:
-        from tests.port_lease import lease_ports
+        from provisa.core.port_lease import lease_ports
 
         (self.port,) = lease_ports(1)
         self.url = f"http://127.0.0.1:{self.port}/test"

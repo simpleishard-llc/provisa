@@ -419,6 +419,8 @@ def test_the_bundle_job_carries_the_keys_a_demo_s_build_uses():
         "SF_LOGIN_URL": "${{ secrets.SF_LOGIN_URL }}",
         "SF_CONSUMER_KEY": "${{ secrets.SF_CONSUMER_KEY }}",
         "SF_CONSUMER_SECRET": "${{ secrets.SF_CONSUMER_SECRET }}",
+        # The build and the walk stage release assets through the REST API.
+        "GITHUB_TOKEN": "${{ github.token }}",
     }
 
 

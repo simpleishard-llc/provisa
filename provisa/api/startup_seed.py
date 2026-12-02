@@ -25,12 +25,16 @@ import logging
 import re
 import time
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
+    String,
+    bindparam,
     delete as _delete,
     func as _sa_func,
+    insert as _insert,
     literal as _sa_literal,
     or_ as _sa_or,
     select,
@@ -312,71 +316,205 @@ async def _seed_catalog_client(conn: Any, schema_name: str) -> None:
         await conn.execute(statement)
 
 
-async def _register_admin_view(
-    conn: "Connection",
+@dataclass(frozen=True)
+class _SeededColumn:
+    """One column of a built-in table the seed registers."""
+
+    name: str
+    data_type: str
+    is_primary_key: bool
+    description: str | None
+
+
+@dataclass(frozen=True)
+class _SeededTable:
+    """One built-in table the seed registers (meta, ontology, ops), with its columns."""
+
+    domain_id: str
+    table_name: str
+    description: str | None
+    visible_to: tuple[str, ...]
+    columns: tuple[_SeededColumn, ...]
+
+
+def _seeded_table(
     domain_id: str,
-    schema_name: str,
+    tbl: str,
+    cols: list[dict],
+    pk_cols: set[str],
+    visible_to: tuple[str, ...],
+) -> _SeededTable:
+    """``tbl`` as the seed registers it: its reflected ``cols``, keyed by ``pk_cols``, each column
+    described by the platform's text (:mod:`provisa.api._catalog_descriptions`)."""
+    return _SeededTable(
+        domain_id=domain_id,
+        table_name=tbl,
+        description=_TBL_DESC[tbl],
+        visible_to=visible_to,
+        columns=tuple(
+            _SeededColumn(
+                name=col["column_name"],
+                data_type=col["data_type"],
+                is_primary_key=col["column_name"] in pk_cols,
+                description=_COL_DESC[tbl].get(col["column_name"]),
+            )
+            for col in cols
+        ),
+    )
+
+
+def _admin_view_table(
+    domain_id: str,
     tbl: str,
     *,
     base_table: str | None,
     view_name: str,
     reflected: dict[str, list[dict]],
-) -> None:
-    """Register one of the control plane's own views as table ``tbl`` of a system schema (meta,
-    ontology): its columns are the view's, its primary key the base table's it restates (a view
-    restating none, ontology._axioms, is keyed by its own id), and descriptions are seeded without
-    overwriting an edited one. ``reflected`` holds the columns of both relations, read with every
-    other view of the schema (:func:`_reflect_admin_views`)."""
-    table_id = await conn.upsert_returning(
-        _registered_tables_t,
-        {
-            "source_id": "provisa-admin",
-            "domain_id": domain_id,
-            "schema_name": schema_name,
-            "table_name": tbl,
-            "description": _TBL_DESC[tbl],
-        },
-        index_elements=["source_id", "schema_name", "table_name"],
-        returning="id",
-        update_columns=["domain_id"],
-        set_extra=_keep_edited_description(_registered_tables_t.c.description, _TBL_DESC[tbl]),
-    )
-    # Portable reflection (SQLAlchemy Inspector) instead of information_schema. The org
-    # schema is honoured only on schema-capable backends — the abstraction decides.
+) -> _SeededTable:
+    """One of the control plane's own views as table ``tbl`` of a system schema (meta, ontology):
+    its columns are the view's, its primary key the base table's it restates (a view restating
+    none, ontology._axioms, is keyed by its own id). ``reflected`` holds the columns of both
+    relations, read with every other view of the schema (:func:`_reflect_admin_views`)."""
     pk_cols = (
         {"id"}
         if base_table is None
         else {c["column_name"] for c in reflected[base_table] if c["is_primary_key"]}
     )
-    cols = reflected[view_name]
-    col_names = {col["column_name"] for col in cols}
-    # Remove stale columns that no longer appear in the view.
-    await conn.execute_core(
-        _delete(_table_columns_t).where(
-            _table_columns_t.c.table_id == table_id,
-            _table_columns_t.c.column_name.not_in(list(col_names)),
+    # REQ-2154: the grant to Viewer the catalog hangs on (inheritance.expand_meta_grants).
+    return _seeded_table(domain_id, tbl, reflected[view_name], pk_cols, (VIEWER_ROLE,))
+
+
+def _filled_description(column: Any, seeded: Any) -> Any:
+    """A blank description filled with the seeded text, an edited one left (as
+    :func:`_keep_edited_description`), as an expression over a bound ``seeded`` that may be NULL:
+    then the description is left as it is."""
+    return _sa_func.coalesce(_sa_func.nullif(column, ""), seeded, column)
+
+
+async def _register_seeded_tables(
+    conn: "Connection",
+    source_id: str,
+    schema_name: str,
+    tables: list[_SeededTable],
+    *,
+    prune_columns: bool,
+) -> None:
+    """REQ-2006: register ``tables`` under ``source_id``/``schema_name`` as a set, in a fixed number
+    of statements whatever their number: each table's row and each column's, inserted when absent;
+    a held row keeps what it holds but its domain and a blank description, filled with the seeded
+    text (an edited one is kept, :func:`_keep_edited_description`); with ``prune_columns``, a held
+    column a table no longer has is removed.
+
+    Written a row at a time, the meta domain's few hundred views and their thousands of columns
+    were an UPDATE, a SAVEPOINT and an INSERT each: on cloud, 42 s of a demo template's cold boot,
+    every template booting at once after a reset. The seed holds its schema's lock
+    (:func:`_seed_lock_key`), so no other writer races these rows."""
+    if not tables:
+        return
+    rt = _registered_tables_t
+    tc = _table_columns_t
+    names = [t.table_name for t in tables]
+
+    async def _held_tables() -> dict[str, Any]:
+        rows = await conn.execute_core(
+            select(rt.c.id, rt.c.table_name, rt.c.domain_id, rt.c.description).where(
+                rt.c.source_id == source_id,
+                rt.c.schema_name == schema_name,
+                rt.c.table_name.in_(names),
+            )
         )
-    )
-    async with conn.transaction():  # one commit, not one a column
-        for col in cols:
-            await conn.upsert(
-                _table_columns_t,
+        return {row.table_name: row for row in rows.all()}
+
+    async with conn.transaction():  # one commit for the whole set
+        held = await _held_tables()
+        await conn.execute_core_many(
+            _insert(rt),
+            [
+                {
+                    "source_id": source_id,
+                    "domain_id": t.domain_id,
+                    "schema_name": schema_name,
+                    "table_name": t.table_name,
+                    "description": t.description,
+                }
+                for t in tables
+                if t.table_name not in held
+            ],
+        )
+        await conn.execute_core_many(
+            update(rt)
+            .where(rt.c.id == bindparam("b_id"))
+            .values(
+                domain_id=bindparam("b_domain"),
+                description=_filled_description(
+                    rt.c.description, bindparam("b_desc", type_=String)
+                ),
+            ),
+            [
+                {"b_id": row.id, "b_domain": t.domain_id, "b_desc": t.description}
+                for t in tables
+                if (row := held.get(t.table_name)) is not None
+                and (row.domain_id != t.domain_id or _blank_filled(row.description, t.description))
+            ],
+        )
+        ids = {name: row.id for name, row in (await _held_tables()).items()}
+        missing = sorted(set(names) - set(ids))
+        if missing:
+            raise RuntimeError(f"{schema_name}: {', '.join(missing)} not registered by the seed")
+        held_columns: dict[tuple[int, str], str | None] = {
+            (row.table_id, row.column_name): row.description
+            for row in (
+                await conn.execute_core(
+                    select(tc.c.table_id, tc.c.column_name, tc.c.description).where(
+                        tc.c.table_id.in_(list(ids.values()))
+                    )
+                )
+            ).all()
+        }
+        wanted = {(ids[t.table_name], c.name): (t, c) for t in tables for c in t.columns}
+        if prune_columns:
+            await conn.execute_core_many(
+                _delete(tc).where(
+                    tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column")
+                ),
+                [
+                    {"b_table": table_id, "b_column": column}
+                    for table_id, column in held_columns
+                    if (table_id, column) not in wanted
+                ],
+            )
+        await conn.execute_core_many(
+            _insert(tc),
+            [
                 {
                     "table_id": table_id,
-                    "domain_id": domain_id,
-                    "column_name": col["column_name"],
-                    # REQ-2154: the grant to Viewer the catalog hangs on (inheritance.expand_meta_grants).
-                    "visible_to": [VIEWER_ROLE],
-                    "data_type": col["data_type"],
-                    "is_primary_key": col["column_name"] in pk_cols,
-                    "description": _COL_DESC[tbl].get(col["column_name"]),
-                },
-                index_elements=["table_id", "column_name"],
-                update_columns=[],
-                set_extra=_keep_edited_description(
-                    _table_columns_t.c.description, _COL_DESC[tbl].get(col["column_name"])
-                ),
-            )
+                    "domain_id": t.domain_id,
+                    "column_name": c.name,
+                    "visible_to": list(t.visible_to),
+                    "data_type": c.data_type,
+                    "is_primary_key": c.is_primary_key,
+                    "description": c.description,
+                }
+                for (table_id, _), (t, c) in wanted.items()
+                if (table_id, c.name) not in held_columns
+            ],
+        )
+        await conn.execute_core_many(
+            update(tc)
+            .where(tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column"))
+            .values(description=bindparam("b_desc")),
+            [
+                {"b_table": table_id, "b_column": c.name, "b_desc": c.description}
+                for (table_id, _), (_t, c) in wanted.items()
+                if (table_id, c.name) in held_columns
+                and _blank_filled(held_columns[(table_id, c.name)], c.description)
+            ],
+        )
+
+
+def _blank_filled(held: str | None, seeded: str | None) -> bool:
+    """Whether a held description is blank and the seed has text for it."""
+    return seeded is not None and not held
 
 
 async def _reflect_admin_views(
@@ -414,16 +552,22 @@ async def _seed_ontology_domain(
         schema_name,
         {ONTOLOGY_TABLE_ALIAS[tbl]: ONTOLOGY_BASE_TABLE[tbl] for tbl in ONTOLOGY_TABLES},
     )
-    for tbl in ONTOLOGY_TABLES:
-        await _register_admin_view(
-            conn,
-            ONTOLOGY_DOMAIN_ID,
-            schema_name,
-            tbl,
-            base_table=ONTOLOGY_BASE_TABLE[tbl],
-            view_name=ONTOLOGY_TABLE_ALIAS[tbl],
-            reflected=reflected,
-        )
+    await _register_seeded_tables(
+        conn,
+        "provisa-admin",
+        schema_name,
+        [
+            _admin_view_table(
+                ONTOLOGY_DOMAIN_ID,
+                tbl,
+                base_table=ONTOLOGY_BASE_TABLE[tbl],
+                view_name=ONTOLOGY_TABLE_ALIAS[tbl],
+                reflected=reflected,
+            )
+            for tbl in ONTOLOGY_TABLES
+        ],
+        prune_columns=True,
+    )
 
 
 async def _seed_meta_domain(
@@ -474,16 +618,22 @@ async def _seed_meta_domain(
     reflected = await _reflect_admin_views(
         conn, schema_name, {_META_TABLE_ALIAS.get(tbl, tbl): base_of[tbl] for tbl in _META_TABLES}
     )
-    for tbl in _META_TABLES:
-        await _register_admin_view(
-            conn,
-            "meta",
-            schema_name,
-            tbl,
-            base_table=base_of[tbl],
-            view_name=_META_TABLE_ALIAS.get(tbl, tbl),
-            reflected=reflected,
-        )
+    await _register_seeded_tables(
+        conn,
+        "provisa-admin",
+        schema_name,
+        [
+            _admin_view_table(
+                "meta",
+                tbl,
+                base_table=base_of[tbl],
+                view_name=_META_TABLE_ALIAS.get(tbl, tbl),
+                reflected=reflected,
+            )
+            for tbl in _META_TABLES
+        ],
+        prune_columns=True,
+    )
 
     # Register registered_tables → table_columns relationship (table_id FK)
     _rt_id = (
@@ -514,6 +664,7 @@ async def _seed_meta_domain(
                 "source_column": "id",
                 "target_column": "table_id",
                 "cardinality": "one-to-many",
+                "via_table_id": None,
             },
             [],
         )
@@ -543,110 +694,54 @@ async def _seed_ops_domain(
         for ddl in _OPS_LOG_TABLE_VIEWS.values():
             await _seed_view(conn, ddl)
 
-    for tbl, view_name in _OPS_LOG_TABLE_ALIAS.items():
-        table_id = await conn.upsert_returning(
-            _registered_tables_t,
-            {
-                "source_id": "provisa-admin",
-                "domain_id": "ops",
-                "schema_name": schema_name,
-                "table_name": tbl,
-                "description": _TBL_DESC[tbl],
-            },
-            index_elements=["source_id", "schema_name", "table_name"],
-            returning="id",
-            update_columns=["domain_id"],
-            set_extra=_keep_edited_description(_registered_tables_t.c.description, _TBL_DESC[tbl]),
-        )
-        # PKs from the physical table; exposed columns from the curated view.
-        pk_cols = {
-            c["column_name"]
-            for c in await conn.reflect_columns(
-                _OPS_LOG_BASE_TABLE.get(tbl, tbl), schema=schema_name
-            )
-            if c["is_primary_key"]
-        }
-        cols = await conn.reflect_columns(view_name, schema=schema_name)
-        col_names = {col["column_name"] for col in cols}
-        await conn.execute_core(
-            _delete(_table_columns_t).where(
-                _table_columns_t.c.table_id == table_id,
-                _table_columns_t.c.column_name.not_in(list(col_names)),
-            )
-        )
-        async with conn.transaction():  # one commit, not one a column
-            for col in cols:
-                await conn.upsert(
-                    _table_columns_t,
-                    {
-                        "table_id": table_id,
-                        "domain_id": "ops",
-                        "column_name": col["column_name"],
-                        # org_admin stewards ops (below), and reads it by this grant (REQ-1386).
-                        "visible_to": ["org_admin"],
-                        "data_type": col["data_type"],
-                        "is_primary_key": col["column_name"] in pk_cols,
-                        "description": _COL_DESC[tbl].get(col["column_name"]),
-                    },
-                    index_elements=["table_id", "column_name"],
-                    update_columns=[],
-                    set_extra=_keep_edited_description(
-                        _table_columns_t.c.description, _COL_DESC[tbl].get(col["column_name"])
-                    ),
-                )
-
     # REQ-1386: management report views. The unnest spine first (the report views
-    # reference it), then each report view, registered like any ops table. Every
-    # report view exposes ``id`` as its primary key.
+    # reference it), then each report view, registered like any ops table.
     if not views_made:
         await _seed_view(conn, _ops_table_usage_ddl())
-    for view_name, ddl in _OPS_REPORT_VIEWS.items():
-        if not views_made:
+        for ddl in _OPS_REPORT_VIEWS.values():
             await _seed_view(conn, ddl)
-        table_id = await conn.upsert_returning(
-            _registered_tables_t,
-            {
-                "source_id": "provisa-admin",
-                "domain_id": "ops",
-                "schema_name": schema_name,
-                "table_name": view_name,
-                "description": _TBL_DESC[view_name],
+    # PKs from each log's physical table; exposed columns from its curated view. Every relation
+    # read in one pass (_reflect_admin_views).
+    reflected = await _reflect_admin_views(
+        conn,
+        schema_name,
+        {
+            **{
+                view: _OPS_LOG_BASE_TABLE.get(tbl, tbl)
+                for tbl, view in _OPS_LOG_TABLE_ALIAS.items()
             },
-            index_elements=["source_id", "schema_name", "table_name"],
-            returning="id",
-            update_columns=["domain_id"],
-            set_extra=_keep_edited_description(
-                _registered_tables_t.c.description, _TBL_DESC[view_name]
-            ),
-        )
-        cols = await conn.reflect_columns(view_name, schema=schema_name)
-        col_names = {col["column_name"] for col in cols}
-        await conn.execute_core(
-            _delete(_table_columns_t).where(
-                _table_columns_t.c.table_id == table_id,
-                _table_columns_t.c.column_name.not_in(list(col_names)),
-            )
-        )
-        async with conn.transaction():  # one commit, not one a column
-            for col in cols:
-                await conn.upsert(
-                    _table_columns_t,
+            **dict.fromkeys(_OPS_REPORT_VIEWS),
+        },
+    )
+    # org_admin stewards ops and reads it by this grant (REQ-1386).
+    stewards = ("org_admin",)
+    await _register_seeded_tables(
+        conn,
+        "provisa-admin",
+        schema_name,
+        [
+            *(
+                _seeded_table(
+                    "ops",
+                    tbl,
+                    reflected[view],
                     {
-                        "table_id": table_id,
-                        "domain_id": "ops",
-                        "column_name": col["column_name"],
-                        # org_admin stewards ops (below), and reads it by this grant (REQ-1386).
-                        "visible_to": ["org_admin"],
-                        "data_type": col["data_type"],
-                        "is_primary_key": col["column_name"] == "id",
-                        "description": _COL_DESC[view_name].get(col["column_name"]),
+                        c["column_name"]
+                        for c in reflected[_OPS_LOG_BASE_TABLE.get(tbl, tbl)]
+                        if c["is_primary_key"]
                     },
-                    index_elements=["table_id", "column_name"],
-                    set_extra=_keep_edited_description(
-                        _table_columns_t.c.description, _COL_DESC[view_name].get(col["column_name"])
-                    ),
-                    update_columns=[],
+                    stewards,
                 )
+                for tbl, view in _OPS_LOG_TABLE_ALIAS.items()
+            ),
+            # Every report view exposes ``id`` as its primary key.
+            *(
+                _seeded_table("ops", view, reflected[view], {"id"}, stewards)
+                for view in _OPS_REPORT_VIEWS
+            ),
+        ],
+        prune_columns=True,
+    )
 
 
 async def _ensure_ops_steward_grant(conn: "Connection") -> None:  # REQ-1386, REQ-1608
@@ -674,18 +769,20 @@ async def _ensure_ops_steward_grant(conn: "Connection") -> None:  # REQ-1386, RE
             .where(_registered_tables_t.c.domain_id == "ops")
         )
     ).all()
-    for col_id, visible_to in rows:
-        # List membership, not a role-id comparison: this constructs the grant the ops stewards
-        # must hold (REQ-1337 forbids a role id in a GATE, not in a grant being written). A list,
-        # not a set, keeps the appended order deterministic across runs.
-        missing = [s for s in ("org_admin", "sandbox") if s not in visible_to]
-        if not missing:
-            continue
-        await conn.execute_core(
-            update(_table_columns_t)
-            .where(_table_columns_t.c.id == col_id)
-            .values(visible_to=[*visible_to, *missing])
-        )
+    # REQ-2006: one statement for every column, however many lack the grant.
+    await conn.execute_core_many(
+        update(_table_columns_t)
+        .where(_table_columns_t.c.id == bindparam("b_id"))
+        .values(visible_to=bindparam("b_visible_to", type_=_table_columns_t.c.visible_to.type)),
+        [
+            # List membership, not a role-id comparison: this constructs the grant the ops
+            # stewards must hold (REQ-1337 forbids a role id in a GATE, not in a grant being
+            # written). A list, not a set, keeps the appended order deterministic across runs.
+            {"b_id": col_id, "b_visible_to": [*visible_to, *missing]}
+            for col_id, visible_to in rows
+            if (missing := [s for s in ("org_admin", "sandbox") if s not in visible_to])
+        ],
+    )
 
 
 #: Relationship ids only the seed writes: every other id is a modeller's.
@@ -732,17 +829,22 @@ async def _seed_meta_relationships(conn: "Connection") -> None:
         await remove_parts(conn, ObjectRef("relationship", stale_id))
         await _relationship_repo.remove_where(conn, _relationships_t.c.id == stale_id)
 
+    # Every registered table's id read once, not three reads an edge (REQ-2006). The lowest id
+    # of a name, as the read of one row per edge took the first.
+    _ids: dict[tuple[str, str], int] = {}
+    for _row in (
+        await conn.execute_core(
+            select(
+                _registered_tables_t.c.source_id,
+                _registered_tables_t.c.table_name,
+                _registered_tables_t.c.id,
+            ).order_by(_registered_tables_t.c.id)
+        )
+    ).all():
+        _ids.setdefault((_row.source_id, _row.table_name), _row.id)
+
     async def _table_id(source_id: str, table_name: str) -> int | None:
-        return (
-            await conn.execute_core(
-                select(_registered_tables_t.c.id)
-                .where(
-                    _registered_tables_t.c.source_id == source_id,
-                    _registered_tables_t.c.table_name == table_name,
-                )
-                .limit(1)
-            )
-        ).scalar()
+        return _ids.get((source_id, table_name))
 
     _rows = meta_relationship_seed_rows()
     # A seeded edge the code no longer declares is removed: left behind, its field name collides
@@ -837,65 +939,38 @@ async def _seed_ops_pg(conn: "Connection") -> None:  # REQ-016
     if not landed:
         return
 
-    async def _seed_cols(table_id: Any, table_name: str, cols: list) -> None:
-        for col_name, pg_type, is_pk in cols:
-            seeded = _COL_DESC[table_name].get(col_name)
-            await conn.upsert(
-                _table_columns_t,
-                {
-                    "table_id": table_id,
-                    "domain_id": "ops",
-                    "column_name": col_name,
-                    # org_admin stewards ops and reads it by this grant, as the ops-domain
-                    # views are (REQ-1386); a column granted to no role is in no role's context.
-                    "visible_to": ["org_admin"],
-                    "data_type": pg_type,
-                    "is_primary_key": is_pk,
-                    "description": seeded,
-                },
-                index_elements=["table_id", "column_name"],
-                update_columns=[],
-                set_extra=_keep_edited_description(_table_columns_t.c.description, seeded),
-            )
-
-    for tbl_name, cols in _OPS_TABLES.items():
-        if tbl_name not in landed:
-            continue
-        table_id = await conn.upsert_returning(
-            _registered_tables_t,
-            {
-                "source_id": "provisa-otel",
-                "domain_id": "ops",
-                "schema_name": "signals",
-                "table_name": tbl_name,
-                "description": _TBL_DESC[tbl_name],
-            },
-            index_elements=["source_id", "schema_name", "table_name"],
-            returning="id",
-            update_columns=["domain_id"],
-            set_extra=_keep_edited_description(
-                _registered_tables_t.c.description, _TBL_DESC[tbl_name]
+    # org_admin stewards ops and reads it by this grant, as the ops-domain views are (REQ-1386); a
+    # column granted to no role is in no role's context.
+    stewards = ("org_admin",)
+    await _register_seeded_tables(
+        conn,
+        "provisa-otel",
+        "signals",
+        [
+            *(
+                _seeded_table(
+                    "ops",
+                    tbl_name,
+                    [{"column_name": n, "data_type": t} for n, t, _ in cols],
+                    {n for n, _, is_pk in cols if is_pk},
+                    stewards,
+                )
+                for tbl_name, cols in _OPS_TABLES.items()
+                if tbl_name in landed
             ),
-        )
-        await _seed_cols(table_id, tbl_name, cols)
-    for view_name, cols, _ in _OPS_VIEWS:
-        table_id = await conn.upsert_returning(
-            _registered_tables_t,
-            {
-                "source_id": "provisa-otel",
-                "domain_id": "ops",
-                "schema_name": "signals",
-                "table_name": view_name,
-                "description": _TBL_DESC[view_name],
-            },
-            index_elements=["source_id", "schema_name", "table_name"],
-            returning="id",
-            update_columns=["domain_id"],
-            set_extra=_keep_edited_description(
-                _registered_tables_t.c.description, _TBL_DESC[view_name]
+            *(
+                _seeded_table(
+                    "ops",
+                    view_name,
+                    [{"column_name": n, "data_type": t} for n, t, _ in cols],
+                    {n for n, _, is_pk in cols if is_pk},
+                    stewards,
+                )
+                for view_name, cols, _ in _OPS_VIEWS
             ),
-        )
-        await _seed_cols(table_id, view_name, cols)
+        ],
+        prune_columns=False,
+    )
 
 
 # The URL each control plane's engine was built from, by plane.
@@ -1277,9 +1352,10 @@ def views_script(ddls: list[str]) -> str:
     return "\n".join(f"{ddl.strip().removesuffix(';')}\n;" for ddl in ddls)
 
 
-async def seed_org_registry_view() -> bool:  # REQ-1301
+async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ-1301
     """Build the root org's org-registry view and register it in the meta domain. Returns whether
-    it landed.
+    it landed. ``dropping``: an org whose schema is dropped in the transaction that makes the view
+    without it (refresh_org_registry_view), so the view is never missing to another session.
 
     A deployment whose two control planes live in separate databases (or on a non-PostgreSQL
     backend) cannot carry this view — PostgreSQL has no cross-database join. That topology is
@@ -1349,7 +1425,10 @@ async def seed_org_registry_view() -> bool:  # REQ-1301
         # connection's own scope — not a name recomposed from the org id.
         schema_name = root_schema_name(model_db)
         await refresh_org_registry_view(
-            model_db=model_db, admin_db=state.admin_db, with_view=_grant_and_register
+            model_db=model_db,
+            admin_db=state.admin_db,
+            with_view=_grant_and_register,
+            dropping=dropping,
         )
     except RegistryViewUnavailable as exc:
         logging.getLogger(__name__).info(

@@ -48,6 +48,7 @@ from provisa.api import (
 from provisa.api.demo_templates import PublishedDemo
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import own_org, template_org_id
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.federation.materialize_broker import copy_schema
 from provisa.sandbox_supervisor import OPEN_KEY_ENV, Supervisor
 
@@ -278,6 +279,23 @@ async def test_the_visitors_token_reaches_the_visitor_through_the_templates_proc
 
 
 @pytest.mark.asyncio
+async def test_the_templates_process_forgets_the_sandbox_once_its_own_process_has_it(
+    tier, monkeypatch
+):
+    from provisa.core import env_repo
+
+    # What the template's process held for the sandbox while it prepared it, beside its own.
+    monkeypatch.setattr(
+        env_repo,
+        "_rendered",
+        {(SANDBOX, "prod"): {}, (SANDBOX, "test"): {}, (TEMPLATE, "prod"): {}},
+    )
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+
+    assert list(env_repo._rendered) == [(TEMPLATE, "prod")]
+
+
+@pytest.mark.asyncio
 async def test_an_open_its_process_could_not_finish_stops_the_process_before_it_is_reaped(tier):
     events, seen, _demo = tier
     seen["fail_finish"] = True
@@ -391,6 +409,8 @@ def test_each_supervisor_gives_its_children_a_key_of_its_own():
             admit=lambda org: None,
             max_children=2,
             telemetry_root=Path("/nonexistent/telemetry"),  # no child is started
+            pg_connections=2 * child_connections(CHILD_POOL_FLOOR),
+            starts_at_once=2,
             env={},
         )
 

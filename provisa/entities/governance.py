@@ -159,10 +159,14 @@ def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:
     table = tables.get(inp.table_id)
     if table is None:
         return False  # not served by this build: its links are no role's
+    from provisa.security.rights import column_served
+
+    # The link table's own domain is reached where the link table is served; here the input's
+    # columns are judged by their grants alone, by the one column rule (REQ-2152).
     visible = {
         c["column_name"]
         for c in table.get("columns") or []
-        if role_id in (c.get("visible_to") or ())
+        if column_served({"id": role_id}, table["domain_id"], c, reaches=True)
     }
     return set(inp.columns) <= visible
 

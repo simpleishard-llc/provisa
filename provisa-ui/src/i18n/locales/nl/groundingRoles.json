@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Naam",
+      "identifier": "Identificatie",
+      "surrogate": "Surrogaat",
+      "attribute": "Attribuut"
+    },
+    "none": "Geen bron",
+    "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
+    "typeUnknown": "type onbekend",
+    "keySpace": {
+      "identifier": "Soort identificatie",
+      "surrogate": "Sleutelruimte",
+      "attribute": "Attribuutnaam"
+    },
+    "keySpaceHelp": {
+      "identifier": "Waarden van één soort, zoals lei of email_address, komen exact overeen tussen bronnen.",
+      "surrogate": "De sleutelruimte waarin deze sleutel rijen vindt; leeg: die van zijn eigen kolom.",
+      "attribute": "De naam waaronder de hubrij deze waarde draagt."
+    },
+    "survivorshipLabel": "Gekozen door",
+    "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen."
+  }
+}

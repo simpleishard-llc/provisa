@@ -128,6 +128,7 @@ async def _junctions(db: Database) -> None:
         for rel_id, source, target, via, via_source, via_target in _JUNCTIONS:
             await conn.execute_core(
                 insert(so.relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=rel_id,
                     source_table_id=source,
                     source_column="id",
@@ -158,6 +159,7 @@ async def test_a_composite_junction_key_is_known_column_by_column(tmp_path):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="pets-treated-by-vets",
                 source_table_id=_PETS,
                 source_column="id, name",

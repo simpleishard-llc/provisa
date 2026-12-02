@@ -401,6 +401,9 @@ services:
     # interpolated from the node's provisa.env, so the deploy is what puts it in the container.
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
+      # REQ-2135: the deployment's public address. Each org's subject IRIs start with its own
+      # host, this address addressed to the org (<org>.<base>, provisa/gql/iri.py).
+      PROVISA_PUBLIC_URL: "${SITE}"
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
@@ -435,9 +438,8 @@ services:
       - "${SANDBOX_PUBLISH}:8000"
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
-      # REQ-2135: the deployment's public address. A sandbox's subject IRIs start with its own
-      # host, this address addressed to the sandbox (sbx<hex>.<base>, provisa/gql/iri.py); unset,
-      # every sandbox's SPARQL refused for a missing server.public_url.
+      # REQ-2135: as provisa's. A sandbox's subject IRIs start with its own host (sbx<hex>.<base>);
+      # unset, every sandbox's SPARQL refused for a missing server.public_url.
       PROVISA_PUBLIC_URL: "${SITE}"
       # The demos cloud.provisa.dev offers (packaging/linux/demo-stores/sandbox-tier-bundles,
       # the list first-launch.sh and terraform's sandbox VM read).
@@ -445,6 +447,18 @@ services:
       # The SQLite sample data of the deployment's demo config, which this tier also builds at
       # startup (first-launch.sh writes the same on a node set up since).
       PROVISA_DEMO_DIR: "/app/config/demo/files"
+      # REQ-2006: the children's connector-server range, carved by the supervisor into a block per
+      # child (first-launch.sh's): a VM whose compose was written by a release from before it
+      # has none, and its supervisor would not start.
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      # REQ-2006: the control-plane connections the children hold together (first-launch.sh's):
+      # a VM whose compose was written before the pool floor (sandbox_pg_budget.CHILD_POOL_FLOOR)
+      # holds a budget its supervisor refuses.
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      # REQ-2006: how many children may be starting at once, the CPUs the supervisor may run on
+      # (first-launch.sh's): a VM whose compose was written before it has none, and its supervisor
+      # would not start.
+      PROVISA_SANDBOX_STARTS_AT_ONCE: "cpus"
       # REQ-2006: Polly and every AI role in a sandbox, through OpenRouter (provisa/core/sandbox_ai.py;
       # the model is sandbox.ai_model's, a Claude Haiku). The key is the node's own
       # OPENROUTER_API_KEY (provisa.env, preflight_sandbox_ai), named here, never written here.
@@ -712,6 +726,62 @@ push_app() {
   ssh_node "sudo cp $APP_YML $APP_YML.bak-\$(date +%s) && sudo cp /tmp/docker-compose.app.yml $APP_YML"
   echo "== app overlay: updated; the stack is recreated at the restart"
   request_recreate
+}
+
+# The control-plane database's own compose, the control-db extension. terraform's control_db_setup
+# (terraform/gcp-saas/main.tf) writes it from CONTROL_DB_TEMPLATE at the coordinator's first boot,
+# and nothing else refreshed it: a raised max_connections reached the template and never the running
+# database. It is rendered here from that same template, as templatefile renders it: the one
+# variable is coordinator_internal's address, which terraform makes the coordinator's network_ip, so
+# it is read from the instance. Installed when the node's differs, and control-db alone is recreated
+# from it under provisa.service's own environment and compose files (scripts/provisa sourced, as
+# `provisa start` builds them) and waited for until healthy (its healthcheck is pg_isready). After
+# every push and before the arm's one restart, so the app reconnects once, at that restart.
+CONTROL_DB_TEMPLATE="terraform/gcp-saas/control-db.compose.yml.tftpl"
+CONTROL_DB_YML="/root/.provisa/extensions/control-db/docker-compose.control-db.yml"
+# provisa.service's ExecStart (first-launch.sh install_systemd: LOCAL_BIN/provisa, run as root).
+PROVISA_BIN="/root/.local/bin/provisa"
+
+node_vpc_address() {
+  gcloud compute instances describe "$NODE" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(networkInterfaces[0].networkIP)'
+}
+
+# Writes the control-db compose for $NODE to $1.
+render_control_db_compose() {
+  local address
+  address="$(node_vpc_address)"
+  [ -n "$address" ] || { echo "cannot read $NODE's VPC address" >&2; exit 1; }
+  sed -e "s|\${coordinator_internal_address}|$address|g" -e 's|\$\${|${|g' \
+    "$REPO/$CONTROL_DB_TEMPLATE" > "$1"
+  grep -q '^  control-db:' "$1" \
+    || { echo "cannot render the control-db compose from $CONTROL_DB_TEMPLATE" >&2; exit 1; }
+}
+
+# Recreates control-db alone on $NODE and returns once it is healthy (compose --wait).
+recreate_control_db() {
+  echo "== control-db: recreating ($NODE)"
+  # shellcheck disable=SC2016  # $(get_compose) and $COMPOSE_FILES expand on the node, from scripts/provisa
+  ssh_node "sudo systemd-run --quiet --pipe --wait --collect -p User=root -p EnvironmentFile=-$ENV_FILE -p \"Environment=\$(systemctl show provisa -p Environment --value)\" /bin/bash -c '. $PROVISA_BIN help >/dev/null && \$(get_compose) \$COMPOSE_FILES up -d --no-deps --wait control-db'"
+  echo "== control-db: healthy ($NODE)"
+}
+
+push_control_db() {
+  render_control_db_compose "$STAGE/docker-compose.control-db.yml"
+  local want have
+  want="$(shasum -a 256 "$STAGE/docker-compose.control-db.yml" | cut -d' ' -f1)"
+  have="$(ssh_node "sudo shasum -a 256 $CONTROL_DB_YML" | tr -d '\r' | cut -d' ' -f1)" || have=""
+  # control_db_setup writes this file on every coordinator; an unreadable one means control-db is
+  # not where this deploy assumes it is, so this aborts rather than installs.
+  [ -n "$have" ] || { echo "cannot read $CONTROL_DB_YML on the node" >&2; exit 1; }
+  if [ "$want" = "$have" ]; then
+    echo "== control-db compose: up to date"
+    return
+  fi
+  echo "== control-db compose: updating"
+  scp_node "$STAGE/docker-compose.control-db.yml" /tmp/docker-compose.control-db.yml
+  ssh_node "sudo cp $CONTROL_DB_YML $CONTROL_DB_YML.bak-\$(date +%s) && sudo cp /tmp/docker-compose.control-db.yml $CONTROL_DB_YML"
+  recreate_control_db
 }
 
 # The node's generated control-plane base, the same gap push_app closes for the app overlay.
@@ -1253,13 +1323,13 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; recreate_if_requested; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1271,7 +1341,7 @@ case "$TARGET" in
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

@@ -718,7 +718,11 @@ class NativeEngineBackend(EngineBackend):
         # (an org's) resolves.
         tdb = getattr(state, "model_db", None)
         if tdb is not None and hasattr(self._runtime, "attach_control_plane"):
-            self._runtime.attach_control_plane(libpq_dsn(tdb.engine.url))
+            from provisa.core.sandbox_pg_budget import this_child_pool
+
+            self._runtime.attach_control_plane(
+                libpq_dsn(tdb.engine.url), max_connections=this_child_pool()
+            )
             # REQ-1922: in a region, the ops views over its record and state, read where those
             # are kept (api.region_ops_views); a node of no region reads them from the model's.
             from provisa.api.region_ops_views import CATALOG, engine_attachment

@@ -23,11 +23,30 @@ that one process.
   process on the machine listens on (``sandbox.no_free_port`` when there is none) -- the child
   started there, and the call answered once the child's ``/live`` answers (its startup has run).
   Concurrent calls for one org wait on the same start: never two processes for one org.
+- **Starts at once.** At most ``PROVISA_SANDBOX_STARTS_AT_ONCE`` children are starting (between
+  their process's start and their ``/live`` answering, or their ready limit) at a time; the
+  deployment's is ``cpus``, the CPUs the supervisor may run on (:func:`starts_at_once_from_env`).
+  A start past it waits in the start queue with its port held: a child a request from outside the
+  supervisor asked for (a visitor's open, a sandbox's own, a demo's template an open needs) goes
+  ahead of every template the templates' order starts in the background, which go in the order
+  queued. Measured on the sandbox VM (e2-standard-8, 2026-12-02): ~31 template processes started
+  at once spent over 3 minutes each before their app's startup began, past the 240 s ready limit.
+  A child's ready limit (:data:`READY_TIMEOUT_S`) counts from its start, not from its queueing: it
+  bounds the process's own startup; a queued visitor's child is next to start, and the call's
+  wait is the caller's to bound (the UI server's proxy timeout).
 - **Stop.** ``DELETE /children/<org>``: on a sandbox's close or reap, before its folder and file are
   deleted.
-- **Crash.** A child that exits without being stopped is started again on its port; one that exits
+- **Crash.** A child that exits without being stopped is started again on its port, after a wait
+  that doubles with each exit in a row before it was ready (:func:`restart_delay`): a child that
+  failed at startup because something it needs is short (the control plane's connections) is not
+  started again at once, adding to the shortage with every other such child. One that exits
   ``MAX_RESTARTS`` times in a row without becoming ready is left stopped, and the next call for it
   is refused with its exit code.
+- **Control-plane connections.** The tier's children together hold at most the deployment's
+  ``PROVISA_SANDBOX_PG_CONNECTIONS`` on the control-plane server: each child is given its share,
+  the connections of each of its pools (``PROVISA_SANDBOX_CHILD_PG_POOL``,
+  provisa/core/sandbox_pg_budget.py), and a share too small to start a child refuses the
+  supervisor's start.
 - **Templates.** The demos' templates are prepared in the tier's order,
   ``sandbox.template_builds_at_once`` at a time, each by its own process, which this supervisor
   starts when its turn comes (provisa/sandbox_template_order.py).
@@ -46,6 +65,14 @@ that one process.
   under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
   servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
   (``DELETE /children/<org>``); a process stopped idle keeps it.
+- **Connector servers.** A child's pgwire servers -- a dev-mode code source's sidecar
+  (provisa/codesource/pgwire_sidecar.py), a connector's Calcite server
+  (provisa/federation/pgwire_replica.py) -- listen on ports of its own block: the deployment's
+  ``PROVISA_SANDBOX_PGWIRE_PORTS`` range is carved into equal blocks, one per child port, and a
+  child is given its port's block as its ``PROVISA_PGWIRE_PORTS``, so two children starting at
+  once never pick the same port. The deployment's range gives each block
+  :data:`CHILD_PGWIRE_PORTS`. A child whose block is used up refuses
+  the next server by name (``PortAllocationError``).
 - **Protocols.** A child is reached over HTTP only, through the UI server: it starts no gRPC,
   Arrow Flight, pgwire, Bolt, MCP or airport listener (provisa/api/app_startup.py,
   ``_start_protocol_listeners``), so the children of one machine never contend for those ports.
@@ -84,12 +111,17 @@ from starlette.routing import Route
 from datetime import UTC, datetime
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
+from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
 from provisa.sandbox_template_order import TemplateOrder
 
 log = logging.getLogger(__name__)
 
 #: Consecutive exits before a child is ready, after which it is left stopped.
 MAX_RESTARTS = 5
+#: The wait before a child that exited before it was ready is started again, doubled with each
+#: exit in a row (:func:`restart_delay`), up to :data:`RESTART_BACKOFF_MAX_S`.
+RESTART_BACKOFF_S = 2.0
+RESTART_BACKOFF_MAX_S = 60.0
 #: How long a child may take from its start to its ``/live`` answering: a template's first build
 #: starts its demo's stores and lands nothing yet, so its startup is the API's own (~60 s on the
 #: sandbox VM, cold).
@@ -102,6 +134,24 @@ STOP_GRACE_S = 20.0
 #: supervisor at its start and given to every child it starts, so no request from outside the
 #: sandbox machine carries it.
 OPEN_KEY_ENV = "PROVISA_SANDBOX_OPEN_KEY"
+
+#: The pgwire servers one child may run at once (each takes two ports, its pgwire endpoint and
+#: its Calcite child): the most any published demo's template runs is 4 (customer360: Jira,
+#: Salesforce, ServiceNow and a code source; worldcup: three file sources and a code source), and
+#: a visitor's sandbox may add its own beside them -- twice that
+#: (tests/unit/test_sandbox_supervisor_deploy.py).
+CHILD_PGWIRE_SERVERS = 8
+#: The ports the deployment's range gives each child's block (first-launch.sh).
+CHILD_PGWIRE_PORTS = 2 * CHILD_PGWIRE_SERVERS
+#: The fewest ports a block may have: one server's two.
+_MIN_BLOCK = 2
+#: The tier's range of connector-server ports (``first-last``, inclusive), carved into the blocks.
+PGWIRE_RANGE_ENV = "PROVISA_SANDBOX_PGWIRE_PORTS"
+
+#: How many children may be starting at once (:func:`starts_at_once_from_env`): a count, or
+#: :data:`STARTS_CPUS`.
+STARTS_ENV = "PROVISA_SANDBOX_STARTS_AT_ONCE"
+STARTS_CPUS = "cpus"
 
 #: The glibc malloc arenas a child may keep (``MALLOC_ARENA_MAX``): see :meth:`Supervisor._spawn`.
 CHILD_MALLOC_ARENAS = 2
@@ -142,6 +192,18 @@ class Child:
     #: When it was last asked for from outside the supervisor (``PUT /children/<org>``), or
     #: started: wall-clock seconds.
     used_at: float = 0.0
+    #: Asked for by a request from outside the supervisor: it starts ahead of the templates the
+    #: templates' order starts in the background.
+    urgent: bool = False
+    #: Its place in the start queue, in the order queued.
+    queued: int = 0
+    #: When its process was last started (monotonic seconds); None while it waits to start.
+    started_at: float | None = None
+    #: Whether it holds one of the starts at once (:meth:`Supervisor._start_queued`).
+    starting: bool = False
+    #: Each start of its process: a start's readiness watch releases its own start only.
+    generation: int = 0
+    prober: asyncio.Task | None = None
 
     @property
     def pid(self) -> int | None:
@@ -160,14 +222,37 @@ class Supervisor:
         admit: Admit,
         max_children: int,
         telemetry_root: Path,
+        pg_connections: int,
+        starts_at_once: int,
         ready_timeout_s: float = READY_TIMEOUT_S,
+        restart_backoff_s: float = RESTART_BACKOFF_S,
         env: dict[str, str] | None = None,
         clock: Callable[[], float] = time.time,
+        pgwire_ports: range | None = None,
     ) -> None:
+        """``pg_connections``: the control-plane connections the children may hold together
+        (provisa/core/sandbox_pg_budget.py), divided over ``max_children``. ``pgwire_ports``: the
+        tier's connector-server range (:data:`PGWIRE_RANGE_ENV`), divided into equal blocks, one
+        per port of ``ports``; the deployment always gives it
+        (:func:`deployment_app`), and a supervisor built without it (a test of the children's
+        lifecycle alone) gives its children no block. ``starts_at_once``: how many children may be
+        starting at a time (:data:`STARTS_ENV`)."""
+        if starts_at_once < 1:
+            raise ValueError(f"at least one child starts at a time, not {starts_at_once}")
         if max_children > len(ports):
             raise ValueError(
                 f"{max_children} children need {max_children} ports; the range has {len(ports)}"
             )
+        self._pgwire_ports = pgwire_ports
+        self._block = 0 if pgwire_ports is None else len(pgwire_ports) // len(ports)
+        if pgwire_ports is not None and self._block < _MIN_BLOCK:
+            raise ValueError(
+                f"{len(ports)} child ports need at least {len(ports) * _MIN_BLOCK} connector-server "
+                f"ports ({_MIN_BLOCK} each); {PGWIRE_RANGE_ENV} has {len(pgwire_ports)}"
+            )
+        #: Each child's pool on the control-plane server: its share of ``pg_connections``.
+        self.pg_pool = child_pool(pg_connections, max_children)
+        self._restart_backoff = restart_backoff_s
         self._command = command
         self._ports = ports
         self._probe = probe
@@ -182,6 +267,11 @@ class Supervisor:
         #: The ports of children being stopped: their processes may still listen on them, so none
         #: is given to another child until its process has exited.
         self._releasing: set[int] = set()
+        self._starts_at_once = starts_at_once
+        #: The children waiting for a start, by org; and the orgs of those starting.
+        self._queue: dict[str, Child] = {}
+        self._starting: set[str] = set()
+        self._queued = 0
         self._lock = asyncio.Lock()
         self._clock = clock
         #: When this supervisor started, the tier's start: wall-clock seconds.
@@ -199,14 +289,29 @@ class Supervisor:
         return {org: c.port for org, c in self._children.items()}
 
     def routes(self) -> dict[str, dict[str, int | None | bool]]:
-        """Each org with a child, its port, pid and readiness."""
+        """Each org with a child, its port, pid, readiness and whether it waits to start."""
         return {
-            org: {"port": c.port, "pid": c.pid, "ready": c.ready.is_set()}
+            org: {
+                "port": c.port,
+                "pid": c.pid,
+                "ready": c.ready.is_set(),
+                "queued": org in self._queue,
+            }
             for org, c in self._children.items()
         }
 
-    async def ensure(self, org: str) -> Child:
-        """The ready child serving ``org``, started if it has none."""
+    def start_queue(self) -> list[str]:
+        """The orgs waiting to start, in the order they will start."""
+        return [c.org for c in sorted(self._queue.values(), key=_start_rank)]
+
+    def starting(self) -> set[str]:
+        """The orgs whose processes are starting: started, not yet ready."""
+        return set(self._starting)
+
+    async def ensure(self, org: str, *, background: bool = False) -> Child:
+        """The ready child serving ``org``, started if it has none. ``background``: asked for by
+        the templates' order, not by a request from outside the supervisor; such a child starts
+        after every other waiting to start, until a request asks for it."""
         if not is_sandbox_tier_org(org):
             raise SupervisorError(
                 400, "sandbox.not_sandbox_org", f"Org {org!r} is not served by the sandbox tier"
@@ -225,9 +330,46 @@ class Supervisor:
                     )
                 child = Child(org=org, port=self._free_port(), used_at=self._clock())
                 self._children[org] = child
-                await self._spawn(child)
+                child.urgent = not background
+                self._enqueue(child)
+            elif not background and not child.urgent:
+                # A request asks for a child the templates' order queued: it goes ahead now.
+                child.urgent = True
+            await self._start_queued()
         await self._wait_ready(child)
         return child
+
+    def _enqueue(self, child: Child) -> None:
+        """Queue ``child`` to start. Caller holds the lock."""
+        self._queued += 1
+        child.queued = self._queued
+        child.started_at = None
+        self._queue[child.org] = child
+
+    async def _start_queued(self) -> None:
+        """Start the next waiting children while fewer than the starts at once are starting.
+        Caller holds the lock."""
+        while len(self._starting) < self._starts_at_once and self._queue:
+            child = min(self._queue.values(), key=_start_rank)
+            del self._queue[child.org]
+            self._starting.add(child.org)
+            child.starting = True
+            await self._spawn(child)
+        if self._queue:
+            log.warning(
+                "sandbox processes waiting to start: %s (%d starting)",
+                ", ".join(self.start_queue()),
+                len(self._starting),
+            )
+
+    async def _release(self, child: Child, generation: int | None = None) -> None:
+        """``child``'s start is over (ready, exited, stopped or past its ready limit): its place
+        goes to the next waiting. With ``generation``, only that start's. Caller holds the lock."""
+        if not child.starting or (generation is not None and generation != child.generation):
+            return
+        child.starting = False
+        self._starting.discard(child.org)
+        await self._start_queued()
 
     def _free_port(self) -> int:
         """The lowest port of the range no child of this supervisor holds -- a child being stopped
@@ -243,6 +385,16 @@ class Supervisor:
             f"Every port of the sandbox processes' range {self._ports.start}-"
             f"{self._ports.stop - 1} is in use; try again shortly",
         )
+
+    def pgwire_block(self, port: int) -> range:
+        """The connector-server ports of the child on ``port``: the block at its port's place in
+        the range. Disjoint from every other port's, and the same each time a child is started
+        there."""
+        if self._pgwire_ports is None:
+            raise ValueError("this supervisor was given no connector-server range")
+        slot = self._ports.index(port)
+        first = self._pgwire_ports.start + slot * self._block
+        return range(first, first + self._block)
 
     def note_use(self, org: str) -> None:
         """A request from outside the supervisor asked for ``org``'s child: a visitor's request
@@ -290,7 +442,11 @@ class Supervisor:
             if child is None:
                 return False
             self._releasing.add(child.port)
-        child.stopping = True
+            child.stopping = True
+            self._queue.pop(org, None)
+            await self._release(child)
+        if child.prober is not None:
+            child.prober.cancel()
         try:
             await _terminate(child.process)
             if child.monitor is not None:
@@ -335,8 +491,17 @@ class Supervisor:
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_SANDBOX_ORG": child.org,
             "PROVISA_TELEMETRY_DIR": str(folder),
+            CHILD_POOL_ENV: str(self.pg_pool),
         }
+        if self._pgwire_ports is not None:
+            # Here, not at the module's top: the supervisor never runs a connector server, and
+            # its process keeps out of the federation package's imports.
+            from provisa.federation.pgwire_replica import PORTS_ENV
+
+            env[PORTS_ENV] = ",".join(str(p) for p in self.pgwire_block(child.port))
         child.ready.clear()
+        child.generation += 1
+        child.started_at = time.monotonic()
         child.process = await asyncio.create_subprocess_exec(
             *self._command(child.org, child.port), env=env
         )
@@ -347,29 +512,65 @@ class Supervisor:
             child.process.pid,
         )
         child.monitor = asyncio.create_task(self._watch(child), name=f"sandbox-process-{child.org}")
+        child.prober = asyncio.create_task(
+            self._until_ready(child, child.process, child.generation),
+            name=f"sandbox-process-ready-{child.org}",
+        )
+
+    async def _until_ready(
+        self, child: Child, process: asyncio.subprocess.Process, generation: int
+    ) -> None:
+        """Probe the process of ``child``'s start ``generation`` until it is ready or exits. Its
+        start is released when it is ready, when it exits (:meth:`_watch` queues it again), or at
+        its ready limit: a process that never answers holds no start past it, and is still
+        probed, so it is seen ready if it ever answers."""
+        assert child.started_at is not None
+        limit = child.started_at + self._ready_timeout
+        try:
+            while process.returncode is None and not child.stopping:
+                if await self._probe(child.port):
+                    child.ready.set()
+                    child.failures = 0
+                    return
+                if child.starting and time.monotonic() >= limit:
+                    log.error(
+                        "sandbox process for %s (port %d) not ready %ds after its start; its "
+                        "start goes to the next waiting",
+                        child.org,
+                        child.port,
+                        int(self._ready_timeout),
+                    )
+                    async with self._lock:
+                        await self._release(child, generation)
+                await asyncio.sleep(_READY_POLL_S)
+        finally:
+            if not child.stopping:
+                async with self._lock:
+                    await self._release(child, generation)
 
     async def _wait_ready(self, child: Child) -> None:
-        deadline = time.monotonic() + self._ready_timeout
+        """Wait for ``child`` to be ready: up to :data:`READY_TIMEOUT_S` from its start, or from
+        this call when it started before -- never counting its wait in the start queue."""
+        called = time.monotonic()
         while not child.ready.is_set():
             if self._children.get(child.org) is not child:
                 raise _gave_up(child)
-            if time.monotonic() >= deadline:
+            started = child.started_at
+            if (
+                started is not None
+                and time.monotonic() >= max(called, started) + self._ready_timeout
+            ):
                 raise SupervisorError(
                     504,
                     "sandbox.process_not_ready",
                     f"The sandbox process for {child.org!r} did not become ready in "
                     f"{self._ready_timeout:.0f}s",
                 )
-            if child.process is not None and child.process.returncode is None:
-                if await self._probe(child.port):
-                    child.ready.set()
-                    child.failures = 0
-                    break
             await asyncio.sleep(_READY_POLL_S)
 
     async def _watch(self, child: Child) -> None:
-        """Start ``child`` again when it exits unasked, until it has failed ``MAX_RESTARTS``
-        times in a row without becoming ready."""
+        """Start ``child`` again when it exits unasked, after :func:`restart_delay`, until it has
+        failed ``MAX_RESTARTS`` times in a row without becoming ready."""
         assert child.process is not None
         code = await child.process.wait()
         if child.stopping:
@@ -384,9 +585,15 @@ class Supervisor:
             code,
             child.failures,
         )
+        if 0 < child.failures < MAX_RESTARTS:
+            # Outside the lock: the other children are started and stopped meanwhile.
+            await asyncio.sleep(restart_delay(child.failures, self._restart_backoff))
+            if child.stopping:
+                return
         async with self._lock:
             if self._children.get(child.org) is not child:
                 return
+            await self._release(child)
             if child.failures >= MAX_RESTARTS:
                 del self._children[child.org]
                 log.error(
@@ -395,7 +602,24 @@ class Supervisor:
                     child.failures,
                 )
                 return
-            await self._spawn(child)
+            self._enqueue(child)
+            await self._start_queued()
+
+
+def _start_rank(child: Child) -> tuple[bool, int]:
+    """A waiting child's place in the start queue: those a request asked for first, then the
+    templates' order's, each in the order queued."""
+    return (not child.urgent, child.queued)
+
+
+def restart_delay(failures: int, base_s: float) -> float:
+    """The wait before a child that has exited ``failures`` times in a row before it was ready is
+    started again: ``base_s`` doubled with each exit after the first, up to
+    :data:`RESTART_BACKOFF_MAX_S`. A child that exited once it was ready (``failures`` 0) is
+    started again at once."""
+    if failures == 0:
+        return 0.0
+    return min(base_s * 2 ** (failures - 1), RESTART_BACKOFF_MAX_S)
 
 
 def _gave_up(child: Child) -> SupervisorError:
@@ -492,11 +716,39 @@ class Housekeeping:
 # ── the deployment's supervisor ───────────────────────────────────────────────
 
 
-def _ports_from_env() -> range:
-    """``PROVISA_SANDBOX_PORTS``: ``first-last``, inclusive, published by the sandbox compose."""
-    raw = os.environ["PROVISA_SANDBOX_PORTS"]
-    first, last = (int(part) for part in raw.split("-", 1))
+def _range_from_env(name: str) -> range:
+    """``name``: ``first-last``, inclusive."""
+    first, last = (int(part) for part in os.environ[name].split("-", 1))
     return range(first, last + 1)
+
+
+def _ports_from_env() -> range:
+    """``PROVISA_SANDBOX_PORTS``, published by the sandbox compose."""
+    return _range_from_env("PROVISA_SANDBOX_PORTS")
+
+
+def starts_at_once_from_env() -> int:
+    """How many children may be starting at a time (:data:`STARTS_ENV`): a count, or ``cpus``,
+    the CPUs this process may run on -- a child's start (its interpreter and imports) is CPU-bound,
+    and more at once than there are CPUs only slows every one of them."""
+    value = os.environ[STARTS_ENV]
+    if value == STARTS_CPUS:
+        return machine_cpus()
+    count = int(value)
+    if count < 1:
+        raise ValueError(f"{STARTS_ENV} is a count of at least 1 or {STARTS_CPUS!r}, not {value!r}")
+    return count
+
+
+def machine_cpus() -> int:
+    """The CPUs this process may run on: its affinity where the OS has one (Linux, a container's
+    cpuset), else the machine's."""
+    if sys.platform == "linux":
+        return len(os.sched_getaffinity(0))
+    count = os.cpu_count()
+    if count is None:
+        raise RuntimeError("the machine's CPU count cannot be read")
+    return count
 
 
 def _tls() -> tuple[str, str] | None:
@@ -579,7 +831,7 @@ def template_order(supervisor: Supervisor, at_once: int) -> TemplateOrder:
     from provisa.api.sandbox_process import PREPARE_PATH, TEMPLATE_PATH
 
     async def _start(org: str) -> int:
-        return (await supervisor.ensure(org)).port
+        return (await supervisor.ensure(org, background=True)).port
 
     async def _grant(port: int) -> dict:
         return await _template_call("POST", port, PREPARE_PATH, supervisor.key)
@@ -727,6 +979,9 @@ def deployment_app() -> Starlette:
         admit=admit_org,
         max_children=int(os.environ["PROVISA_SANDBOX_MAX_PROCESSES"]),
         telemetry_root=Path(os.environ["PROVISA_TELEMETRY_DIR"]),
+        pg_connections=int(os.environ[BUDGET_ENV]),
+        starts_at_once=starts_at_once_from_env(),
+        pgwire_ports=_range_from_env(PGWIRE_RANGE_ENV),
     )
 
     async def tier() -> tuple[TemplateOrder, Housekeeping]:

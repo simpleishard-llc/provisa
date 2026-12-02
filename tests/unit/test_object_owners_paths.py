@@ -96,6 +96,7 @@ async def db(monkeypatch, control_plane):
             )
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=REL,
                 source_table_id=1,
                 target_table_id=2,

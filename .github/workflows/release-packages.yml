@@ -253,10 +253,9 @@ jobs:
           "$PY" -m pip wheel --quiet --no-deps --wheel-dir sdist-check dist/provisa-*.tar.gz
           "$PY" scripts/check-provisa-wheel.py sdist-check/provisa-*.whl --import
 
-      # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
-      # to the draft directly, never through an artifact.
+      # Kept in the run: a dry run's only home for it (nothing is attached), and on a release the
+      # orchestrator's publish-provisa-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: provisa-wheel-${{ matrix.label }}-dist
@@ -410,7 +409,7 @@ jobs:
           retention-days: 1
 
   # REQ-1984: the Python SDK (provisa-sdk), at the release's version. Built and tested here, and
-  # attached to the draft release as an asset: nothing goes to PyPI (maintainer 2026-11-21).
+  # attached to the draft release as an asset; the orchestrator's publish-pypi uploads it to PyPI.
   build-sdk-python:
     name: Build provisa-sdk (Python)
     runs-on: ubuntu-latest
@@ -449,9 +448,9 @@ jobs:
               print("missing:", missing); sys.exit(1)
           PY
 
-      # A dry run keeps it in the run; the upload fails when the file is missing.
+      # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
+      # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: sdk-python-dist
@@ -469,8 +468,7 @@ jobs:
             provisa-sdk/python/dist/provisa_sdk-*.tar.gz
 
   # REQ-2270: the Spark data source (provisa-pyspark), at the release's version. Built and tested
-  # here and attached to the draft release; the Pages index lists its wheel beside provisa-duckdb-ext.
-  # Nothing goes to PyPI (REQ-294, REQ-2112).
+  # here and attached to the draft release; the orchestrator's publish-pypi uploads it to PyPI.
   build-provisa-pyspark:
     name: Build provisa-pyspark (Spark data source)
     runs-on: ubuntu-latest
@@ -510,9 +508,9 @@ jobs:
               print("sdist lacks provisa_pyspark/__init__.py"); sys.exit(1)
           PY
 
-      # A dry run keeps it in the run; the upload fails when the file is missing.
+      # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
+      # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: provisa-pyspark-dist
@@ -528,6 +526,36 @@ jobs:
           files: |
             provisa-pyspark/dist/provisa_pyspark-*.whl
             provisa-pyspark/dist/provisa_pyspark-*.tar.gz
+
+  # REQ-2282: spaCy's English model, republished on PyPI as provisa-spacy-en-core-web-sm so the
+  # model staging step installs it from the index pip is configured for, not from spaCy's GitHub
+  # release assets (maintainer 2026-12-01). Its version is the model's own (stage_model.MODEL_VERSION),
+  # not the release's: publish-pypi's skip-existing uploads it once.
+  build-spacy-model:
+    name: Build provisa-spacy-en-core-web-sm (spaCy model)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    needs: [metadata]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Repack the pinned upstream wheel
+        run: uv run --frozen python packaging/spacy-model/repack.py packaging/spacy-model/dist/
+
+      # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
+      # release the orchestrator's publish-pypi uploads it to PyPI from here.
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-spacy-model-dist
+          path: packaging/spacy-model/dist/
+          if-no-files-found: error
+          retention-days: 1
 
   # REQ-1984: the TypeScript SDK (@provisa/sdk), at the release's version as semver. Packed here
   # and attached to the draft release as an asset: nothing goes to npm (maintainer 2026-11-21).

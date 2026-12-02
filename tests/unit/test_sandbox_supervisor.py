@@ -21,6 +21,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -28,6 +29,7 @@ import pytest
 
 from provisa import sandbox_supervisor
 from provisa.api.errors import ApiError
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
 #: A child: answers /live, its pid, and the org and telemetry folder its environment names; exits
@@ -52,6 +54,7 @@ class Handler(BaseHTTPRequestHandler):
                 "org": os.environ["PROVISA_SANDBOX_ORG"],
                 "telemetry": os.environ["PROVISA_TELEMETRY_DIR"],
                 "malloc_arenas": os.environ["MALLOC_ARENA_MAX"],
+                "pg_pool": os.environ["PROVISA_SANDBOX_CHILD_PG_POOL"],
             }
         ).encode()
         self.send_response(200)
@@ -70,10 +73,10 @@ TEMPLATE, SANDBOX_A, SANDBOX_B = "sbxtplweblogs", "sbx0123456789ab", "sbxba98765
 
 
 def _free_ports(count: int) -> range:
-    """``count`` consecutive ports leased to this process (tests/port_lease.py): a range only
+    """``count`` consecutive ports leased to this process (provisa/core/port_lease.py): a range only
     found free was found free by a parallel worker too, whose child then answered this test's
     probe."""
-    from tests.port_lease import lease_run
+    from provisa.core.port_lease import lease_run
 
     first = lease_run(count)
     return range(first, first + count)
@@ -92,19 +95,43 @@ async def _served(port: int) -> dict:
         return (await client.get(f"http://127.0.0.1:{port}/")).json()
 
 
-def _supervisor(tmp_path: Path, *, max_children: int = 4, env: dict | None = None) -> Supervisor:
+#: Each child's pool in these tests: the floor, the tier's budget sized for it.
+_POOL = CHILD_POOL_FLOOR
+
+
+def _supervisor(
+    tmp_path: Path,
+    *,
+    max_children: int = 4,
+    env: dict | None = None,
+    started: list[float] | None = None,
+) -> Supervisor:
+    """``started``: each start's monotonic time is appended to it."""
     script = tmp_path / "child.py"
     script.write_text(_CHILD)
+
+    def _command(_org: str, port: int) -> list[str]:
+        if started is not None:
+            started.append(time.monotonic())
+        return [sys.executable, str(script), str(port)]
+
     return Supervisor(
-        lambda _org, port: [sys.executable, str(script), str(port)],
+        _command,
         _free_ports(max_children),
         _probe,
         admit=lambda org: None if org != "sbxtplunpublished" else "No published demo",
         max_children=max_children,
         telemetry_root=tmp_path / "telemetry",
+        pg_connections=max_children * child_connections(_POOL),
+        starts_at_once=max_children,
         ready_timeout_s=20.0,
+        restart_backoff_s=_BACKOFF_S,
         env={**os.environ, **(env or {})},
     )
+
+
+#: The first restart's wait in these tests (doubled with each exit in a row before ready).
+_BACKOFF_S = 0.1
 
 
 async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
@@ -125,11 +152,14 @@ async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
                 "telemetry": str(supervisor.telemetry_folder(child.org)),
                 # A child keeps few glibc malloc arenas: its resident memory is the VM's budget.
                 "malloc_arenas": str(sandbox_supervisor.CHILD_MALLOC_ARENAS),
+                # Its share of the tier's control-plane connections.
+                "pg_pool": str(_POOL),
             }
         assert supervisor.routes()[SANDBOX_A] == {
             "port": first.port,
             "pid": first.pid,
             "ready": True,
+            "queued": False,
         }
     finally:
         await supervisor.stop_all()
@@ -167,6 +197,7 @@ async def test_a_crashed_process_is_started_again_on_its_port(tmp_path):
             "org": SANDBOX_A,
             "telemetry": str(tmp_path / "telemetry" / SANDBOX_A),  # the same folder again
             "malloc_arenas": str(sandbox_supervisor.CHILD_MALLOC_ARENAS),
+            "pg_pool": str(_POOL),
         }
     finally:
         await supervisor.stop_all()

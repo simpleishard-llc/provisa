@@ -80,7 +80,7 @@ def _indexing(**indexes) -> dict:
 def database():
     from azure.cosmos import CosmosClient
 
-    from tests.port_lease import lease_ports
+    from provisa.core.port_lease import lease_ports
 
     (port,) = lease_ports(1)
     name = f"provisa-itest-cosmos-{os.getpid()}"

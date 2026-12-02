@@ -131,7 +131,7 @@ class TestOperatorFaults:
             await provider.authenticate("alice", "alice-password")
 
     async def test_an_unreachable_directory_is_not_a_refused_login(self):
-        from tests.port_lease import lease_port
+        from provisa.core.port_lease import lease_port
 
         provider = _provider(server_url=f"ldap://localhost:{lease_port()}")
         with pytest.raises(Exception) as raised:
@@ -183,7 +183,7 @@ def login_server(monkeypatch):
 
     from provisa.api.app import state
     from provisa.auth.login_router import router as login_router
-    from tests.port_lease import lease_port
+    from provisa.core.port_lease import lease_port
 
     monkeypatch.setattr(
         state, "auth_config", {"provider": "ldap", "ldap": _config(), "jwt_secret": _JWT_SECRET}

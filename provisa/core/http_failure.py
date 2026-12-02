@@ -37,12 +37,28 @@ def _chain(exc: BaseException) -> list[BaseException]:
     return seen
 
 
+def _refused(exc: BaseException) -> bool:
+    """``exc`` is a refused connection: the OS error itself, or a group of connect attempts
+    (anyio tries each address a name resolves to) every one of which was refused."""
+    if isinstance(exc, ConnectionRefusedError):
+        return True
+    if isinstance(exc, BaseExceptionGroup):
+        return all(connection_refused(sub) for sub in exc.exceptions)
+    return False
+
+
+def connection_refused(exc: BaseException) -> bool:
+    """Whether ``exc`` -- or what it was raised from -- is a refused connection: nothing listens
+    at the address. Every other failure, a timeout or a reset included, is not."""
+    return any(_refused(cause) for cause in _chain(exc))
+
+
 def _connect_kind(chain: list[BaseException], url: str) -> str:
     """The kind of a connect failure, read from the OS error httpx mapped it from."""
     for cause in chain:
         if isinstance(cause, socket.gaierror):
             return f"the host name of {url} did not resolve"
-        if isinstance(cause, ConnectionRefusedError):
+        if _refused(cause):
             return f"the connection to {url} was refused"
         if isinstance(cause, ssl.SSLError):
             return f"the TLS handshake with {url} failed"

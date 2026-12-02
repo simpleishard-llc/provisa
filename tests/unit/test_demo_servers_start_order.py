@@ -12,7 +12,7 @@ for each to answer before it starts Provisa, failing the start by name when one 
 
 Provisa reads them once at boot -- graphql-demo is introspected by one background attempt
 (app_startup._auto_register_graphql_demo), petstore's OpenAPI spec is loaded once -- so a backend
-started before they answer logs "graphql-demo auto-registration failed" and serves the demo without
+started before they answer logs "graphql-demo auto-registration skipped" and serves the demo without
 that source until the next start. The launchers: the native demo (start-ui-install.sh --demo and
 start-ui.sh, through demo/run-demo-servers.sh), the compose demo overlay
 (packaging/linux/first-launch.sh write_demo_overlay), and the smoke harness
@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.port_lease import lease_ports
+from provisa.core.port_lease import lease_ports
 
 _REPO = Path(__file__).resolve().parents[2]
 _RUN_DEMO_SERVERS = _REPO / "demo" / "run-demo-servers.sh"
@@ -338,10 +338,14 @@ def test_no_launcher_kills_a_demo_server_by_port():
 def test_the_native_launchers_start_the_demo_servers_before_the_backend(launcher):
     lines = (_REPO / launcher).read_text().splitlines()
     assert "set -euo pipefail" in lines[:12], "a failed demo-server start must stop the launch"
-    starts = [n for n, line in enumerate(lines) if 'run-demo-servers.sh" start' in line]
+    # The launch's own start, at the top of its demo block (start-ui-install.sh's start_backend
+    # starts them again when they stopped answering: see the test below).
+    starts = [
+        n
+        for n, line in enumerate(lines)
+        if re.fullmatch(r'  "\$SCRIPT_DIR/demo/run-demo-servers\.sh" start', line)
+    ]
     assert len(starts) == 1, starts
-    # Not masked: its failure stops the launch under set -e.
-    assert re.fullmatch(r'\s*"\$SCRIPT_DIR/demo/run-demo-servers\.sh" start', lines[starts[0]])
     backend = [n for n, line in enumerate(lines) if re.fullmatch(r"_?start_backend", line)]
     assert len(backend) == 1, backend
     assert starts[0] < backend[0]
@@ -402,3 +406,53 @@ def test_the_smoke_harness_waits_for_each_side_service_before_returning():
     assert source.index("_await_side(") < source.index("return processes")
     for name, kind in (("petstore", "http"), ("graphql-demo", "graphql"), ("grpc-demo", "tcp")):
         assert f'("{name}", "{kind}",' in source, name
+
+
+def _function_body(script: str, name: str) -> str:
+    begin = script.index(f"\n{name}() {{\n")
+    return script[begin : script.index("\n}\n", begin)]
+
+
+def test_every_backend_start_waits_for_the_demo_servers_first():
+    """A restart of the backend (Ctrl-R, ~/.provisa-server-version) boots Provisa again, and its
+    boot reads the demo servers once: start_backend checks them first and starts any that stopped
+    answering, under set -e, before it starts the backend."""
+    body = _function_body((_REPO / "start-ui-install.sh").read_text(), "start_backend")
+    check = body.index('"$SCRIPT_DIR/demo/run-demo-servers.sh" check')
+    restart = body.index('"$SCRIPT_DIR/demo/run-demo-servers.sh" start', check)
+    seed = body.index("_seed_petstore", restart)
+    assert seed < body.index("serve_backend.py")
+
+
+def _check(tmp_path: Path, ports: list[int]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["bash", str(_RUN_DEMO_SERVERS), "check"],
+        env=_env(tmp_path, ports, 5),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_check_passes_while_every_server_answers_and_names_one_that_died(demo_servers, tmp_path):
+    done = demo_servers(15)
+    assert done.returncode == 0, done.stdout + done.stderr
+    checked = _check(tmp_path, demo_servers.ports)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    gql = int((tmp_path / "logs" / "graphql-server.pid").read_text().splitlines()[0])
+    os.kill(gql, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while _alive(gql) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    checked = _check(tmp_path, demo_servers.ports)
+    assert checked.returncode == 1, checked.stdout + checked.stderr
+    assert "Demo servers not answering: graphql-server" in checked.stderr, checked.stderr
+
+
+def test_check_fails_when_nothing_was_started(tmp_path):
+    checked = _check(tmp_path, lease_ports(3))
+    assert checked.returncode == 1, checked.stdout + checked.stderr
+    assert (
+        "Demo servers not answering: petstore-server graphql-server grpc-server" in checked.stderr
+    )

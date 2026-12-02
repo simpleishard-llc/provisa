@@ -25,8 +25,8 @@ import textwrap
 
 import pytest
 
-from tests import port_lease
-from tests.port_lease import PortLease, os_ephemeral_range
+from provisa.core import port_lease
+from provisa.core.port_lease import PortLease, os_ephemeral_range
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -59,7 +59,7 @@ def _hold_in_subprocess(tmp_path, n: int) -> tuple[subprocess.Popen, list[int]]:
     code = textwrap.dedent(
         f"""
         import sys
-        from tests.port_lease import PortLease
+        from provisa.core.port_lease import PortLease
         lease = PortLease({_FIRST}, {_FIRST + 2 * _BLOCK - 1}, {_BLOCK}, {str(tmp_path)!r})
         print(" ".join(map(str, lease.pinned({n}))), flush=True)
         sys.stdin.read()
@@ -100,6 +100,59 @@ def test_port_held_by_another_process_is_never_issued(tmp_path):
         ports = _lease(tmp_path).pinned(_BLOCK - 1)
     assert _FIRST not in ports
     assert ports == list(range(_FIRST + 1, _FIRST + _BLOCK))
+
+
+def _listen_in_subprocess(port: int) -> subprocess.Popen:
+    """A live server in another process on the loopback at ``port``, bound as uvicorn binds
+    (``SO_REUSEADDR``): a sandbox child left running after the process that leased its port."""
+    code = textwrap.dedent(
+        f"""
+        import socket, sys
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", {port}))
+        s.listen()
+        print("ready", flush=True)
+        sys.stdin.read()
+        """
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    assert proc.stdout is not None
+    assert proc.stdout.readline().strip() == "ready"
+    return proc
+
+
+def test_probe_sees_a_loopback_listener_in_another_process():
+    server = _listen_in_subprocess(_FIRST)
+    try:
+        assert not port_lease._bindable(_FIRST)
+    finally:
+        server.communicate("")
+    assert port_lease._bindable(_FIRST)
+
+
+def test_run_skips_a_block_whose_ports_a_live_server_still_listens_on(tmp_path):
+    """The block's last leaser exited, so its lock is free, but the server it started still
+    listens on the block's second port: the run is taken from the next block, not handed out
+    again (sandbox children on 127.0.0.1:21350/21351 were leased to the next test run)."""
+    server = _listen_in_subprocess(_FIRST + 1)
+    try:
+        first = _lease(tmp_path).run(2)
+    finally:
+        server.communicate("")
+    assert first == _FIRST + _BLOCK
+
+
+def test_run_raises_when_every_block_has_a_listener_in_its_run(tmp_path):
+    servers = [_listen_in_subprocess(_FIRST), _listen_in_subprocess(_FIRST + _BLOCK)]
+    try:
+        with pytest.raises(RuntimeError, match="has a port of its first 2 in use"):
+            _lease(tmp_path).run(2)
+    finally:
+        for server in servers:
+            server.communicate("")
 
 
 def test_two_processes_never_share_a_port(tmp_path):

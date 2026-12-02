@@ -2,12 +2,37 @@
 
 הפקודה `provisa` היא נקודת הכניסה היחידה לשכבה המוטמעת שמותקנת ב-pip. היא מפעילה את סביבת הריצה, מנהלת רישיונות, מפעילה פרסום מטא-דאטה, פורסת מודלים ושולטת בבאנר התחזוקה. אינכם צריכים Docker, Node או שירותים חיצוניים.
 
-התקן אותה עם התוסף `embedded`, שגם מושך את תוספי DuckDB האופליין
+Provisa זמינה ב-PyPI. התקן אותה עם התוסף `embedded`, שגם מושך את תוספי DuckDB האופליין
 ואת מישור הבקרה המוטבע של PostgreSQL:
 
 ```bash
 pip install 'provisa[embedded]'
 ```
+
+ב-Linux הוסף גם את אינדקס ה-CPU של PyTorch:
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+עם uv או Poetry הוסף את `provisa[embedded]` כמו כל חבילת PyPI אחרת (`uv add 'provisa[embedded]'`,
+`poetry add 'provisa[embedded]'`). ב-Linux קח את torch מאינדקס ה-CPU של PyTorch. עם uv הוסף
+את `torch` גם כתלות ישירה, כי uv מחיל מקור רק על תלות ישירה:
+
+```toml
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+```
+
+התוסף נושא את ספריית ה-embeddings של מודל ה-embeddings המוגדר כברירת מחדל (sentence-transformers על PyTorch ל-CPU בלבד), כמו כל מתקין. ה-wheel של PyTorch ל-Linux ב-PyPI הוא בניית CUDA, שמושכת כ-2.5 GB של ספריות GPU ש-Provisa לעולם אינה טוענת; אינדקס ה-CPU משאיר אותן בחוץ. ה-wheels של macOS ו-Windows ב-PyPI כבר ל-CPU בלבד, ולכן שם הפקודה הפשוטה מספיקה.
+
+ספריית ה-embeddings מוסיפה להתקנה כ-700 MB, רובם PyTorch. המודל עצמו (כ-180 MB) יורד מה-hub של Hugging Face בפעם הראשונה שבה משתמשים בו. מאחורי חומת אש, הפנה את ההורדה הזו ל-mirror באמצעות ההגדרה `embedding.hub_endpoint`; ראו [Runtime Settings](admin.md#runtime-settings).
 
 **דרישות פלטפורמה.** `provisa run` דורשת Python 3.12 ופלטפורמה עם wheel של pgserver:
 linux x86_64, macOS, או Windows x86_64. ל-Linux aarch64 אין wheel של pgserver ואין הפצת מקור,

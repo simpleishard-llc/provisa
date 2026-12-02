@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "अमान्य AskAmerica API Key: {{error}}",
       "invalid_calendar": "अमान्य कैलेंडर: {{error}}",
       "invalid_cardinality": "अमान्य कार्डिनैलिटी: '{{cardinality}}'",
+      "invalid_relation_kind": "अमान्य संबंध प्रकार: '{{kind}}'",
       "invalid_off_peak_window": "अमान्य ऑफ़-पीक विंडो: {{error}}",
       "load_protection_gate_required": "{{who}}: लोड सुरक्षा के लिए कम से कम एक रिफ़्रेश गेट आवश्यक है। ऑफ़-पीक विंडो, cache_ttl कैडेंस या प्रोबिंग change_signal (probe/ttl_probe) सेट करें",
       "metric_deleted": "मेट्रिक '{{metric}}' हटाया गया",
@@ -977,7 +978,9 @@
       "bad_column_type": "विकिडेटा प्रॉपर्टी के लिए उपलब्ध नहीं कराए गए कॉलम प्रकार: {{types}}",
       "filter_required": "इस क्लास में {{count}} इंस्टेंस हैं, {{limit}} से अधिक: एक फ़िल्टर चुनें",
       "filter_too_wide": "फ़िल्टर के बाद {{limit}} से अधिक इंस्टेंस बचते हैं",
-      "unreachable": "विकिडेटा तक नहीं पहुँचा जा सका: {{reason}}"
+      "unreachable": "विकिडेटा तक नहीं पहुँचा जा सका: {{reason}}",
+      "rate_limited": "Wikidata अनुरोधों की दर सीमित कर रहा है: {{seconds}} सेकंड बाद फिर से प्रयास करें",
+      "rate_limited_unstated": "Wikidata अनुरोधों की दर सीमित कर रहा है और प्रतीक्षा का समय नहीं बताया: बाद में फिर से प्रयास करें"
     },
     "access_review": {
       "not_found": "ऐसी कोई एक्सेस समीक्षा नहीं है",

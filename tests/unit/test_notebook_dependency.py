@@ -51,11 +51,16 @@ def test_the_release_builds_the_notebook_and_stamps_both_pins():
     assert '"provisa-notebook==${{ needs.metadata.outputs.py_version }}"' in wheel_steps
 
 
-def test_the_notebook_wheel_is_a_release_asset_and_not_published_to_pypi():
-    """provisa pins provisa-notebook; users resolve both from the release's Pages index, so the
-    notebook wheel is attached to the draft and required by the publish leg. Nothing goes to PyPI."""
+def test_the_notebook_is_on_pypi_before_provisa_and_a_release_asset():
+    """provisa pins provisa-notebook; users resolve both from PyPI (maintainer 2026-12-01), so the
+    notebook goes up in publish-pypi, before publish-provisa-pypi, after every leg. Its wheel is
+    also attached to the draft and required by the publish leg."""
     jobs = yaml.safe_load((WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
-    assert not any("pypi" in job for job in jobs)
+    legs = {"prebuilt", "packages", "macos", "windows", "linux"}
+    assert legs <= set(jobs["publish-pypi"]["needs"])
+    assert "provisa-notebook-dist" in str(jobs["publish-pypi"]["steps"])
+    assert "publish-pypi" in jobs["publish-provisa-pypi"]["needs"]
+    assert {"publish-pypi", "publish-provisa-pypi"} <= set(jobs["publish"]["needs"])
     packages = yaml.safe_load((WORKFLOWS / "release-packages.yml").read_text())["jobs"]
     attach = [
         s["with"]["files"]

@@ -1,9 +1,9 @@
 # Release: attach and publish
 #
 # The release's publications: the draft release checked for every asset and undrafted,
-# the provisa wheel index regenerated on GitHub Pages, the engine and Flight proxy images pushed.
-# Nothing goes to PyPI (maintainer 2026-11-21). The server, client and notebook wheels are release
-# assets: users install them through the Pages index, https://pkgs.provisa.dev/simple/.
+# the engine and Flight proxy images pushed.
+# The PyPI uploads are the orchestrator's own jobs (build-dmg.yml publish-pypi,
+# publish-provisa-pypi), which this leg runs after: users install from PyPI.
 #
 # Nothing is attached here. Every job that builds a release asset attaches it to the draft itself,
 # once (.github/actions/attach-release-assets): GitHub has no server-side copy from a workflow
@@ -29,7 +29,7 @@ on:
         type: string
         required: true
       publish:
-        description: Leave the run (undraft, wheel index, image pushes). False on a dry run.
+        description: Leave the run (undraft, image pushes). False on a dry run.
         type: boolean
         required: true
     secrets:
@@ -44,7 +44,7 @@ on:
         type: string
         required: true
       publish:
-        description: Leave the run (undraft, wheel index, image pushes).
+        description: Leave the run (undraft, image pushes).
         type: boolean
         required: true
 
@@ -180,44 +180,6 @@ jobs:
             *) gh release edit "$TAG" --draft=false --prerelease=false --latest ;;
           esac
           echo "Published $TAG with all $count required assets."
-
-  # ── provisa wheel index (GitHub Pages) ──────────────────────────────────────────
-  # A PEP 503 simple index at /simple/provisa/ listing every provisa server wheel attached to a
-  # published release, linked at its release download URL with its sha256. Regenerated from all
-  # releases each time, after the release is undrafted (a draft's assets are not served).
-  publish-wheel-index:
-    name: Publish provisa wheel index
-    # Publishes and does nothing else: not run on a dry run.
-    if: inputs.publish
-    runs-on: ubuntu-latest
-    needs: [publish-release]
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}simple/provisa/
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: List the releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh api "repos/${{ github.repository }}/releases?per_page=100" --paginate --slurp > releases.json
-
-      - name: Generate the index
-        run: python3 scripts/release_wheel_index.py releases.json site
-
-      - name: Upload the index
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Deploy the index
-        id: deploy
-        uses: actions/deploy-pages@v4
 
   # ── SaaS federation-engine image ─────────────────────────────────────────────
 

@@ -11,65 +11,33 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { Alert, Code, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Fingerprint } from "lucide-react";
 import {
-  Alert,
-  Badge,
-  Button,
-  Code,
-  Group,
-  List,
-  NumberInput,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-} from "@mantine/core";
-import { Fingerprint, X } from "lucide-react";
-import {
-  ENTITY_DISCLOSURES,
-  ENTITY_RULES,
-  ENTITY_SURVIVORSHIP,
-  addEntityAlias,
-  createEntity,
   fetchEntities,
   fetchEntity,
-  refreshEntity,
-  removeEntityAlias,
-  reverseEntityExclusion,
-  updateEntity,
   type EntityDetail,
-  type EntityDisclosure,
-  type EntityRule,
-  type EntityScan,
   type EntitySource,
   type EntitySummary,
-  type EntitySurvivorship,
 } from "../../api/entities";
-import { listGlossaryTerms, type GlossaryTermSummary } from "../../api/glossary";
 import { TextScanLine, TextScanSettingsForm } from "./EntityTextScan";
-import { MultiSelect } from "../../components/MultiSelect";
-import { EntityLink } from "../../components/EntityLink";
-import { Select } from "../../components/Select";
+import { EntityPageLink } from "../../components/EntityLink";
 import { PageTitle } from "../../components/PageTitle";
-import { PageActions } from "../../components/PageActions";
-import { PageCommand } from "../../components/PageCommand";
 import { FilterInput } from "../../components/admin/FilterInput";
-import { DetailFields } from "../../components/detail/DetailFields";
-import {
-  FormField,
-  FormFooter,
-  FormIdentifiers,
-  FormLayout,
-} from "../../components/form/FormLayout";
-import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { ListRow } from "../../components/list/ListTable";
-import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
-import { PanelActions, SplitPane } from "../../components/list/SplitPane";
+import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../../components/list/leftOut";
-import { useUrlFilter } from "../../components/list/useUrlFilter";
-import { EntityGraphSection } from "./EntityGraphSection";
+import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
+import { EntityEditForm } from "./EntityEditForm";
+import { EntityPanel, ScanStatus } from "./EntityPanel";
+import { EntityTypesTab } from "./EntityTypesTab";
+
+/** REQ-2281 (amended 2026-12-01): the Entities page's tabs. Review (proposed edge types and
+ * relationship proposals) joins them with the review lists it holds. */
+const ENTITY_TABS = ["entities", "types", "settings"] as const;
+type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
 function feedingDomains(sources: EntitySource[]): string[] {
@@ -99,21 +67,62 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
 }
 
 /**
- * REQ-2281: Context > Entities, a standard object management page. One line per entity (name,
- * description, owner, feeding domains and tables); + Entity for people with rights in the Entities
- * domain; a deep-linked detail panel (?entity=<name>) with the definition, rules, aliases,
- * references grouped by domain and exclusions. A feeding table in a domain the reader cannot reach
- * is counted, never named.
+ * REQ-2281: Context > Entities. Amended 2026-12-01, four tabs: Entities (the list, and a
+ * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
+ * setting, normalization, aliases, exclusions, references and its edges, read only), Relationship
+ * types (the closed list of edge types), Review, and Settings (text scanning). An entity is made
+ * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
+ * in the URL (?tab=).
  */
 export function EntitiesPage() {
+  const { t } = useTranslation();
+  const [tab, setTab] = useUrlTab<EntityTab>("tab", ENTITY_TABS);
+  const [search, setSearch] = useUrlFilter();
+  const header = (
+    <div className="page-header">
+      <PageTitle icon={Fingerprint}>{t("entitiesPage.title")}</PageTitle>
+      {tab === "entities" && (
+        <FilterInput
+          value={search}
+          onChange={setSearch}
+          placeholder={t("entitiesPage.filterPlaceholder")}
+          testId="entities-filter"
+        />
+      )}
+    </div>
+  );
+  return (
+    <div className="page page-sticky-head" data-testid="entities-page">
+      {header}
+      <Tabs value={tab} onChange={(v) => v && setTab(v as EntityTab)}>
+        <Tabs.List aria-label={t("entitiesPage.tabs")} data-testid="entities-tabs">
+          {ENTITY_TABS.map((v) => (
+            <Tabs.Tab key={v} value={v} data-testid={`entities-tab-${v}`}>
+              {t(`entitiesPage.tab.${v}`)}
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs>
+      {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
+      {tab === "types" && <EntityTypesTab />}
+      {tab === "settings" && (
+        <Stack gap="md" mt="md" data-testid="entities-settings">
+          <TextScanLine />
+          <TextScanSettingsForm />
+        </Stack>
+      )}
+    </div>
+  );
+}
+
+function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: string) => void }) {
   const { t } = useTranslation();
   const [state, setState] = useState<{ can_create: boolean; entities: EntitySummary[] } | null>(
     null,
   );
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [search, setSearch] = useUrlFilter();
-  const [form, setForm] = useState<"create" | "edit" | "text" | null>(null);
+  const [editing, setEditing] = useState(false);
   const narrowings = [
     searchNarrowing<EntitySummary>(
       t,
@@ -152,75 +161,22 @@ export function EntitiesPage() {
     if (detail.id !== null) void loadDetail(detail.id);
   }, [detail.id]);
 
-  const header = (
-    <div className="page-header">
-      <PageTitle icon={Fingerprint}>{t("entitiesPage.title")}</PageTitle>
-      <FilterInput
-        value={search}
-        onChange={setSearch}
-        placeholder={t("entitiesPage.filterPlaceholder")}
-        testId="entities-filter"
-      />
-      <PageActions>
-        <PageCommand description={t("entityTextScan.command")} docs="ontology/">
-          <Button
-            variant={form === "text" ? "outline" : "default"}
-            data-testid="entities-text-scan"
-            onClick={() => setForm(form === "text" ? null : "text")}
-          >
-            {t("entityTextScan.open")}
-          </Button>
-        </PageCommand>
-        {state?.can_create && (
-          <PageCommand description={t("entitiesPage.addCommand")} docs="ontology/">
-            <Button
-              variant={form === "create" ? "outline" : "filled"}
-              data-testid="entities-add"
-              aria-label={form === "create" ? t("entitiesPage.closeForm") : undefined}
-              onClick={() => setForm(form === "create" ? null : "create")}
-            >
-              {form === "create" ? <X size={14} /> : t("entitiesPage.add")}
-            </Button>
-          </PageCommand>
-        )}
-      </PageActions>
-    </div>
-  );
-  if (error && !state)
-    return (
-      <div className="page page-sticky-head" data-testid="entities-page">
-        {header}
-        <Alert color="red">{error}</Alert>
-      </div>
-    );
-  if (!state)
-    return (
-      <div className="page page-sticky-head" data-testid="entities-page">
-        {header}
-        <Text>{t("entitiesPage.loading")}</Text>
-      </div>
-    );
+  if (error && !state) return <Alert color="red">{error}</Alert>;
+  if (!state) return <Text>{t("entitiesPage.loading")}</Text>;
 
   const shown = shownBy(state.entities, narrowings);
   const panelBody =
-    form === "text" ? (
-      <TextScanSettingsForm onClose={() => setForm(null)} />
-    ) : form === "create" ? (
-      <CreateEntityForm
-        onCancel={() => setForm(null)}
-        onCreated={async (name) => {
-          setForm(null);
-          setMessage(t("entitiesPage.created", { name }));
-          await load();
-          detail.open(name);
-        }}
-      />
-    ) : open !== null && form === "edit" ? (
-      <EditEntityForm
+    open !== null && editing ? (
+      <EntityEditForm
         entity={open}
-        onCancel={() => setForm(null)}
-        onSaved={async () => {
-          setForm(null);
+        onCancel={() => setEditing(false)}
+        onSaved={async (requested) => {
+          setEditing(false);
+          setMessage(
+            requested > 0
+              ? t("entitiesPage.savedRequested", { count: requested })
+              : t("entitiesPage.saved"),
+          );
           await loadDetail(open.name);
           await load();
         }}
@@ -228,38 +184,28 @@ export function EntitiesPage() {
     ) : open !== null ? (
       <EntityPanel
         entity={open}
-        onEdit={() => setForm("edit")}
+        onEdit={() => setEditing(true)}
         onChanged={() => loadDetail(open.name)}
       />
     ) : null;
-  const panelTitle =
-    form === "text"
-      ? t("entityTextScan.title")
-      : form === "create"
-        ? t("entitiesPage.addTitle")
-        : open !== null
-          ? open.name
-          : "";
 
   return (
-    <div className="page page-sticky-head" data-testid="entities-page">
-      {header}
-      <Text size="sm" c="dimmed" mb="sm">
+    <>
+      <Text size="sm" c="dimmed" mt="md" mb="sm" data-testid="entities-intro">
         {t("entitiesPage.intro")}
       </Text>
-      <TextScanLine />
       {error && <Alert color="red">{error}</Alert>}
       {message && <Alert color="green">{message}</Alert>}
       <SplitPane
         outOfList={detail.outOfList}
         testId="entities-split"
         storageKey="provisa.entities.detailWidth"
-        title={panelTitle}
+        title={open !== null ? open.name : ""}
         onClose={() => {
-          setForm(null);
+          setEditing(false);
           detail.close();
         }}
-        closeOnEscape={form === null}
+        closeOnEscape={!editing}
         labels={{
           panel: t("entitiesPage.panelLabel"),
           resize: t("tablesPage.resizeDetail"),
@@ -306,16 +252,25 @@ export function EntitiesPage() {
             colSpan={5}
             rowKey={(e) => e.name}
             empty={
-              state.entities.length === 0 ? t("entitiesPage.empty") : t("entitiesPage.noMatch")
+              state.entities.length === 0 ? (
+                <span>
+                  {t("entitiesPage.empty")}{" "}
+                  <EntityPageLink href="/context/ontology" testId="entities-empty-ontology">
+                    {t("entitiesPage.emptyOntology")}
+                  </EntityPageLink>
+                </span>
+              ) : (
+                t("entitiesPage.noMatch")
+              )
             }
             emptyTestId="entities-empty"
             render={(e) => (
               <ListRow
                 key={e.name}
                 testId={`entity-row-${e.name}`}
-                selected={form !== "create" && form !== "text" && e.name === detail.id}
+                selected={e.name === detail.id}
                 onClick={() => {
-                  setForm(null);
+                  setEditing(false);
                   if (detail.id === e.name) detail.close();
                   else detail.open(e.name);
                 }}
@@ -346,542 +301,6 @@ export function EntitiesPage() {
       >
         {panelBody}
       </SplitPane>
-      <EntityGraphSection />
-    </div>
-  );
-}
-
-const SCAN_COLOR: Record<EntityScan["state"], string> = {
-  never: "gray",
-  running: "blue",
-  built: "green",
-  failed: "red",
-};
-
-/** An entity's last refresh: its state, when, and why it failed. */
-function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
-  const { t } = useTranslation();
-  return (
-    <Stack gap={2} data-testid={`entity-scan-${name}`}>
-      <Badge variant="light" color={SCAN_COLOR[scan.state]}>
-        {t(`entitiesPage.scan.${scan.state}`)}
-      </Badge>
-      {scan.refreshed_at && (
-        <Text fz="xs" c="dimmed">
-          {scan.refreshed_at}
-        </Text>
-      )}
-      {scan.error && (
-        <Text fz="xs" c="red">
-          {scan.error}
-        </Text>
-      )}
-    </Stack>
-  );
-}
-
-function ruleOptions(t: (k: string) => string) {
-  return ENTITY_RULES.map((r) => ({ id: r, label: t(`entitiesPage.rule.${r}`) }));
-}
-
-function CreateEntityForm({
-  onCancel,
-  onCreated,
-}: {
-  onCancel: () => void;
-  onCreated: (name: string) => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [terms, setTerms] = useState<GlossaryTermSummary[]>([]);
-  const [termId, setTermId] = useState<string | null>(null);
-  const [rules, setRules] = useState<string[]>([]);
-  const [disclosure, setDisclosure] = useState<EntityDisclosure>("count");
-  const [survivorship, setSurvivorship] = useState<EntitySurvivorship>("preferred_source");
-  // The field as typed ("0." while typing); a number is the threshold, anything else none.
-  const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>("");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const required = useRequiredFields({ term: termId ?? "" });
-
-  useEffect(() => {
-    listGlossaryTerms("", false)
-      .then(setTerms)
-      .catch((e) => setProblem(String(e)));
-  }, []);
-
-  const save = async () => {
-    if (!required.validate() || termId === null) return;
-    setSaving(true);
-    setProblem(null);
-    try {
-      const { name } = await createEntity({
-        term_id: Number(termId),
-        rules: rules as EntityRule[],
-        disclosure,
-        survivorship,
-        fuzzy_threshold: thresholdOf(fuzzyThreshold),
-      });
-      await onCreated(name);
-    } catch (e) {
-      setProblem(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <FormLayout data-testid="entity-form">
-      <FormIdentifiers>
-        <FormField hint={t("entitiesPage.termHelp")} size="long">
-          <Select
-            label={t("entitiesPage.termLabel")}
-            searchable
-            data={terms.map((term) => ({ value: String(term.id), label: term.name }))}
-            value={termId}
-            onChange={setTermId}
-            data-testid="entity-term"
-            {...required.field("term")}
-          />
-        </FormField>
-      </FormIdentifiers>
-      <EntitySettingsFields
-        rules={rules}
-        setRules={setRules}
-        disclosure={disclosure}
-        setDisclosure={setDisclosure}
-        survivorship={survivorship}
-        setSurvivorship={setSurvivorship}
-        fuzzyThreshold={fuzzyThreshold}
-        setFuzzyThreshold={setFuzzyThreshold}
-      />
-      <FormFooter
-        panel
-        onSave={save}
-        saving={saving}
-        onCancel={onCancel}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-submit" }}
-      />
-    </FormLayout>
-  );
-}
-
-/** REQ-2281: the threshold a fuzzy-threshold field holds; a blank field is no fuzzy matching. */
-function thresholdOf(value: number | string): number | null {
-  return typeof value === "number" ? value : null;
-}
-
-function EntitySettingsFields(props: {
-  rules: string[];
-  setRules: (v: string[]) => void;
-  disclosure: EntityDisclosure;
-  setDisclosure: (v: EntityDisclosure) => void;
-  survivorship: EntitySurvivorship;
-  setSurvivorship: (v: EntitySurvivorship) => void;
-  fuzzyThreshold: number | string;
-  setFuzzyThreshold: (v: number | string) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <>
-      <FormField hint={t("entitiesPage.rulesHelp")} size="long">
-        <MultiSelect
-          label={t("entitiesPage.rulesLabel")}
-          ariaLabel={t("entitiesPage.rulesLabel")}
-          options={ruleOptions(t)}
-          value={props.rules}
-          onChange={props.setRules}
-        />
-      </FormField>
-      <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
-        <Select
-          label={t("entitiesPage.disclosureLabel")}
-          data={ENTITY_DISCLOSURES.map((d) => ({
-            value: d,
-            label: t(`entitiesPage.disclosure.${d}`),
-          }))}
-          value={props.disclosure}
-          allowDeselect={false}
-          onChange={(v) => v !== null && props.setDisclosure(v as EntityDisclosure)}
-          data-testid="entity-disclosure"
-        />
-      </FormField>
-      <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
-        <Select
-          label={t("entitiesPage.survivorshipLabel")}
-          data={ENTITY_SURVIVORSHIP.map((s) => ({
-            value: s,
-            label: t(`entitiesPage.survivorship.${s}`),
-          }))}
-          value={props.survivorship}
-          allowDeselect={false}
-          onChange={(v) => v !== null && props.setSurvivorship(v as EntitySurvivorship)}
-          data-testid="entity-survivorship"
-        />
-      </FormField>
-      {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
-      <FormField
-        help={t("entitiesPage.fuzzyThresholdHelp")}
-        docs="ontology/#the-same-entity-in-several-tables"
-        size="short"
-      >
-        <NumberInput
-          label={t("entitiesPage.fuzzyThresholdLabel")}
-          placeholder={t("entitiesPage.fuzzyThresholdNone")}
-          min={0}
-          max={1}
-          step={0.05}
-          decimalScale={2}
-          value={props.fuzzyThreshold}
-          onChange={props.setFuzzyThreshold}
-          data-testid="entity-fuzzy-threshold"
-        />
-      </FormField>
     </>
-  );
-}
-
-function EditEntityForm({
-  entity,
-  onCancel,
-  onSaved,
-}: {
-  entity: EntityDetail;
-  onCancel: () => void;
-  onSaved: () => Promise<void>;
-}) {
-  const [rules, setRules] = useState<string[]>(entity.rules);
-  const [disclosure, setDisclosure] = useState<EntityDisclosure>(entity.disclosure);
-  const [survivorship, setSurvivorship] = useState<EntitySurvivorship>(entity.survivorship);
-  const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>(
-    entity.fuzzy_threshold ?? "",
-  );
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const save = async () => {
-    setSaving(true);
-    setProblem(null);
-    try {
-      await updateEntity(entity.name, {
-        rules: rules as EntityRule[],
-        disclosure,
-        survivorship,
-        fuzzy_threshold: thresholdOf(fuzzyThreshold),
-      });
-      await onSaved();
-    } catch (e) {
-      setProblem(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <FormLayout data-testid="entity-edit-form">
-      <EntitySettingsFields
-        rules={rules}
-        setRules={setRules}
-        disclosure={disclosure}
-        setDisclosure={setDisclosure}
-        survivorship={survivorship}
-        setSurvivorship={setSurvivorship}
-        fuzzyThreshold={fuzzyThreshold}
-        setFuzzyThreshold={setFuzzyThreshold}
-      />
-      <FormFooter
-        panel
-        onSave={save}
-        saving={saving}
-        onCancel={onCancel}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-edit-submit" }}
-      />
-    </FormLayout>
-  );
-}
-
-function AliasForm({ entity, onAdded }: { entity: string; onAdded: () => Promise<void> }) {
-  const { t } = useTranslation();
-  const [alias, setAlias] = useState("");
-  const [canonical, setCanonical] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const required = useRequiredFields({ alias, canonical });
-  const save = async () => {
-    if (!required.validate()) return;
-    setSaving(true);
-    setProblem(null);
-    try {
-      await addEntityAlias(entity, { alias, canonical });
-      setAlias("");
-      setCanonical("");
-      await onAdded();
-    } catch (e) {
-      setProblem(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <FormLayout data-testid="entity-alias-form">
-      <FormField size="medium">
-        <TextInput
-          label={t("entitiesPage.aliasLabel")}
-          value={alias}
-          onChange={(e) => setAlias(e.currentTarget.value)}
-          {...required.field("alias")}
-        />
-      </FormField>
-      <FormField hint={t("entitiesPage.canonicalHelp")} size="medium">
-        <TextInput
-          label={t("entitiesPage.canonicalLabel")}
-          value={canonical}
-          onChange={(e) => setCanonical(e.currentTarget.value)}
-          {...required.field("canonical")}
-        />
-      </FormField>
-      <FormFooter
-        onSave={save}
-        saving={saving}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-alias-submit" }}
-      />
-    </FormLayout>
-  );
-}
-
-function ReverseForm({
-  onCancel,
-  onReverse,
-}: {
-  onCancel: () => void;
-  onReverse: (reason: string) => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
-  const required = useRequiredFields({ reason });
-  const save = async () => {
-    if (!required.validate()) return;
-    setSaving(true);
-    try {
-      await onReverse(reason);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <FormLayout data-testid="entity-reverse-form">
-      <FormField size="long">
-        <TextInput
-          label={t("entitiesPage.reverseReasonLabel")}
-          value={reason}
-          onChange={(e) => setReason(e.currentTarget.value)}
-          {...required.field("reason")}
-        />
-      </FormField>
-      <FormFooter
-        onCancel={onCancel}
-        saving={saving}
-        action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
-            {t("entitiesPage.reverse")}
-          </Button>
-        }
-      />
-    </FormLayout>
-  );
-}
-
-function EntityPanel({
-  entity,
-  onEdit,
-  onChanged,
-}: {
-  entity: EntityDetail;
-  onEdit: () => void;
-  onChanged: () => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [problem, setProblem] = useState("");
-  const [reversing, setReversing] = useState<number | null>(null);
-  const byDomain = new Map<string, EntitySource[]>();
-  for (const s of entity.sources)
-    byDomain.set(s.domain_id, [...(byDomain.get(s.domain_id) ?? []), s]);
-  const act = async (fn: () => Promise<unknown>) => {
-    setProblem("");
-    try {
-      await fn();
-      await onChanged();
-    } catch (e) {
-      setProblem(String(e));
-    }
-  };
-  return (
-    <PanelBody data-testid={`entity-detail-${entity.name}`}>
-      {entity.can_edit && (
-        <PanelActions>
-          <fieldset className="panel-action-set">
-            <Group gap="xs">
-              <Button data-testid={`entity-edit-${entity.name}`} onClick={onEdit}>
-                {t("entitiesPage.edit")}
-              </Button>
-              <Button
-                data-testid={`entity-refresh-${entity.name}`}
-                onClick={() => void act(() => refreshEntity(entity.name))}
-              >
-                {t("entitiesPage.refresh")}
-              </Button>
-            </Group>
-          </fieldset>
-        </PanelActions>
-      )}
-      {problem && <Alert color="red">{problem}</Alert>}
-      <DetailFields
-        testId={`entity-read-${entity.name}`}
-        fields={[
-          { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
-          {
-            label: t("entitiesPage.rulesLabel"),
-            value: entity.rules.map((r) => t(`entitiesPage.rule.${r}`)).join(", "),
-          },
-          {
-            label: t("entitiesPage.disclosureLabel"),
-            value: t(`entitiesPage.disclosure.${entity.disclosure}`),
-          },
-          {
-            label: t("entitiesPage.survivorshipLabel"),
-            value: t(`entitiesPage.survivorship.${entity.survivorship}`),
-          },
-          {
-            label: t("entitiesPage.fuzzyThresholdLabel"),
-            value:
-              entity.fuzzy_threshold === null
-                ? t("entitiesPage.fuzzyThresholdNone")
-                : String(entity.fuzzy_threshold),
-          },
-          { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
-        ]}
-      />
-      <PanelSection title={t("entitiesPage.columnScan")}>
-        <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
-      </PanelSection>
-      <PanelSection title={t("entitiesPage.referencesTitle")}>
-        {byDomain.size === 0 && entity.hidden_sources === 0 && (
-          <Text c="dimmed" fz="sm">
-            {t("entitiesPage.noReferences")}
-          </Text>
-        )}
-        {[...byDomain.entries()].map(([domain, sources]) => (
-          <div key={domain} data-testid={`entity-references-${domain}`}>
-            <Badge variant="light">
-              <EntityLink kind="domain" id={domain}>
-                {domain}
-              </EntityLink>
-            </Badge>
-            <List size="sm">
-              {sources.map((s) => (
-                <List.Item key={`${s.table_id}.${s.column_name}`}>
-                  <Code>{`${s.table_name}.${s.column_name}`}</Code>
-                </List.Item>
-              ))}
-            </List>
-          </div>
-        ))}
-        {entity.hidden_sources > 0 && (
-          <Text fz="sm" c="dimmed" data-testid="entity-hidden-references">
-            {t("entitiesPage.hiddenSources", { count: entity.hidden_sources })}
-          </Text>
-        )}
-      </PanelSection>
-      <PanelSection title={t("entitiesPage.aliasesTitle")}>
-        {entity.aliases.length === 0 ? (
-          <Text c="dimmed" fz="sm">
-            {t("entitiesPage.noAliases")}
-          </Text>
-        ) : (
-          <List size="sm" data-testid="entity-aliases">
-            {entity.aliases.map((a) => (
-              <List.Item key={a.alias}>
-                <Group gap="xs">
-                  <Code>{a.alias}</Code>
-                  <Text fz="sm">
-                    {a.negative
-                      ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
-                      : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
-                  </Text>
-                  {entity.can_edit && (
-                    <Button
-                      variant="subtle"
-                      size="compact-xs"
-                      aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
-                      onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
-                    >
-                      <X size={12} />
-                    </Button>
-                  )}
-                </Group>
-              </List.Item>
-            ))}
-          </List>
-        )}
-        {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
-      </PanelSection>
-      <PanelSection title={t("entitiesPage.exclusionsTitle")}>
-        {entity.exclusions.length === 0 ? (
-          <Text c="dimmed" fz="sm">
-            {t("entitiesPage.noExclusions")}
-          </Text>
-        ) : (
-          <List size="sm" data-testid="entity-exclusions">
-            {entity.exclusions.map((x) => (
-              <List.Item key={x.id}>
-                <Group gap="xs">
-                  <Text fz="sm">
-                    {x.hidden
-                      ? t("entitiesPage.exclusionHidden")
-                      : x.domain_id === null
-                        ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
-                        : t("entitiesPage.exclusionLink", {
-                            place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
-                            value: x.raw_value ?? "",
-                          })}
-                  </Text>
-                  <Text fz="xs" c="dimmed">
-                    {x.reason}
-                  </Text>
-                  {x.reversed ? (
-                    <Badge color="gray" variant="light">
-                      {t("entitiesPage.reversed")}
-                    </Badge>
-                  ) : (
-                    entity.can_edit && (
-                      <Button
-                        variant="subtle"
-                        size="compact-xs"
-                        data-testid={`entity-reverse-${x.id}`}
-                        onClick={() => setReversing(reversing === x.id ? null : x.id)}
-                      >
-                        {t("entitiesPage.reverse")}
-                      </Button>
-                    )
-                  )}
-                </Group>
-                {reversing === x.id && (
-                  <ReverseForm
-                    onCancel={() => setReversing(null)}
-                    onReverse={(reason) =>
-                      act(async () => {
-                        await reverseEntityExclusion(x.id, reason);
-                        setReversing(null);
-                      })
-                    }
-                  />
-                )}
-              </List.Item>
-            ))}
-          </List>
-        )}
-      </PanelSection>
-    </PanelBody>
   );
 }
