@@ -244,7 +244,21 @@ def _engine_reads_in_place(source_type: str | None) -> bool:
 
     if source_type is None:
         return True
-    return engine_attaches(state.federation_engine, source_type)
+    engine = state.federation_engine
+    return engine_attaches(engine, source_type) or source_type in _code_host_built_types(engine)
+
+
+def _code_host_built_types(engine: Any) -> frozenset[str]:
+    """The code source types the bound engine attaches live, built or dev mode alike (REQ-2100,
+    REQ-2267): the picker's own rule (``federation.engine._code_host_reach``), since their
+    connectors are an opt-in reach ``engine_attaches`` does not see. A dev-only engine
+    (ClickHouse) lands a built source, so its types are not here; a Postgres engine sharing no
+    identity directory refuses a built source by name at its attach, which lands nothing."""
+    from provisa.federation.engine import _code_host_reach
+
+    fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
+    built, _ = _code_host_reach(fed)
+    return built
 
 
 def kind_lands(source_type: str) -> bool:
