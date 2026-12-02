@@ -4,8 +4,8 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the tabs (Entities,
-// Relationship types, Settings) in the URL; one line per entity with its description, owner and
+// REQ-2281 (amended 2026-12-01): Context > Entities. Asserted here: the four tabs (Entities,
+// Relationship types, Review, Settings with the review's thresholds) in the URL; one line per entity with its description, owner and
 // feeding domains; no + Entity, and an empty list pointing to the Ontology page; the detail panel
 // opens from its deep link with its term (linked), its groundings and roles, its canonical setting
 // in order, its normalization, its references by domain with the count of those the reader cannot
@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { EntityDetail, EntitySummary, TermGrounding } from "../../../api/entities";
-import type { EdgeDeclaration, EdgeType } from "../../../api/entityGraph";
+import type { EdgeType, StatingRelationship } from "../../../api/entityGraph";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
@@ -41,7 +41,9 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 
 const graphApi = vi.hoisted(() => ({
   fetchEdgeTypes: vi.fn(),
-  fetchEdgeDeclarations: vi.fn(),
+  fetchStatingRelationships: vi.fn(),
+  fetchEdgeReview: vi.fn(),
+  fetchEdgeThresholds: vi.fn(),
   createEdgeType: vi.fn(),
   removeEdgeType: vi.fn(),
 }));
@@ -89,6 +91,7 @@ const PARTY: EntitySummary = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  name_frequency_threshold: null,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -178,8 +181,8 @@ const EMPLOYS: EdgeType = {
   cypher_type: "EMPLOYS",
 };
 
-const STAFF: EdgeDeclaration = {
-  id: 4,
+const STAFF: StatingRelationship = {
+  id: "rel-9",
   relationship_id: "rel-9",
   table_id: 21,
   table_name: "staff",
@@ -189,12 +192,9 @@ const STAFF: EdgeDeclaration = {
   target_table_name: "companies",
   target_column: "id",
   edge_type: "employs",
-  kind_column: null,
-  kind_map: null,
-  valid_from_column: null,
-  valid_to_column: null,
-  declared_by: "steward",
-  can_withdraw: false,
+  origin: "rule",
+  row_entity: "party",
+  end_entity: "company",
 };
 
 beforeEach(() => {
@@ -207,10 +207,21 @@ beforeEach(() => {
     hidden_count: 2,
   });
   graphApi.fetchEdgeTypes.mockResolvedValue({ can_create: false, types: [EMPLOYS], scan: SCAN });
-  graphApi.fetchEdgeDeclarations.mockResolvedValue({
-    declarations: [STAFF],
+  graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
+  graphApi.fetchEdgeThresholds.mockResolvedValue({
+    auto_threshold: 0.9,
+    floor: 0.3,
+    can_edit: false,
+  });
+  graphApi.fetchEdgeReview.mockResolvedValue({
+    items: [],
+    applied: [],
+    rejected: [],
+    typed: [],
     hidden_count: 0,
-    relationships: [],
+    thresholds: { auto_threshold: 0.9, floor: 0.3, can_edit: false },
+    types: [EMPLOYS],
+    can_decide: false,
   });
 });
 
@@ -240,16 +251,21 @@ describe("EntitiesPage", () => {
     );
   });
 
-  it("has the Entities, Relationship types and Settings tabs, the tab in the URL", async () => {
+  it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
     expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
+    await userEvent.click(screen.getByTestId("entities-tab-review"));
+    expect(await screen.findByTestId("entity-review-empty")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("entities-tab-settings"));
     expect(await screen.findByTestId("text-scan-settings")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-status")).toBeInTheDocument();
+    // The review's thresholds, read only to a reader who may not change org settings.
+    expect(await screen.findByTestId("entity-thresholds-auto")).toHaveValue("90%");
+    expect(screen.queryByTestId("entity-thresholds-save")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
   });
@@ -298,9 +314,9 @@ describe("EntitiesPage", () => {
     // The relationship links for a reader who opens the Relationships page.
     auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
-    const edge = await screen.findByTestId("entity-edge-4");
+    const edge = await screen.findByTestId("entity-edge-rel-9");
     expect(edge.textContent).toContain("employs");
-    expect(within(edge).getByTestId("entity-edge-relationship-4")).toHaveAttribute(
+    expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",
     );
@@ -327,6 +343,7 @@ describe("EntitiesPage", () => {
       disclosure: "count",
       survivorship: "most_complete",
       fuzzy_threshold: null,
+      name_frequency_threshold: null,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -336,6 +353,36 @@ describe("EntitiesPage", () => {
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();
     expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("shows the common-name threshold and lets a steward set and clear it (REQ-2372)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), name_frequency_threshold: 0.02 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const read = within(panel).getByTestId("entity-read-party");
+    expect(read.textContent).toContain("Common-name threshold");
+    expect(read.textContent).toContain("0.02");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const field = await screen.findByTestId("entity-name-frequency-threshold");
+    expect(field).toHaveValue("0.02");
+    await userEvent.clear(field);
+    await userEvent.type(field, "0.005");
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: 0.005, fuzzy_threshold: null }),
+    );
+    await userEvent.click(await screen.findByTestId("entity-edit-party"));
+    const again = await screen.findByTestId("entity-name-frequency-threshold");
+    await userEvent.clear(again);
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    // Blank lets every equal name merge.
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: null }),
+    );
   });
 
   it("confirms a grounding's role, and says when it went as a request", async () => {

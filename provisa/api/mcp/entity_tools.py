@@ -19,7 +19,9 @@ column visibility of those tables apply as to any query of the role's.
   identifier kind's), its aliases and negative aliases applied, to the hub rows holding it among
   their values: exactly (score 1), or, given a threshold below 1, a name by similarity (one less
   the edit distance over the longer length, as the entity's fuzzy candidates are scored). An
-  excluded or retired hub row is never a match.
+  excluded or retired hub row is never a match. Each name match carries its explanation
+  (REQ-2372): the band the two names agree in, the frequency used as u, m and the band's weight,
+  from the weights of the domains the caller reaches.
 * :func:`entity_references` -- a hub key's links and its text mentions (REQ-2282), each grouped by
   domain, table and column; those in domains the caller cannot read are a count, unless the
   entity's disclosure hides it.
@@ -34,7 +36,7 @@ column visibility of those tables apply as to any query of the role's.
   entity's term and its role confirmed, decided by the stewards of the column's domain).
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2372
 
 from __future__ import annotations
 
@@ -200,7 +202,8 @@ def _held(role: str, kind: str | None) -> exp.Expr:
 def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: float | None) -> str:
     """The governed read of the hub rows holding ``normalized`` among their values: a name (an
     identifier of ``kind``) exactly, or (``min_score`` below 1) a name by similarity at least
-    ``min_score``, each hub row at its best. Excluded and retired rows are never matches."""
+    ``min_score``, each hub row at its best with the name it matched (REQ-2372). Excluded and
+    retired rows are never matches."""
     value = exp.Literal.string(normalized)
     cols = [exp.column("hub_key", table="h"), exp.column("display_name", table="h")]
     joined = (
@@ -226,24 +229,55 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
             .order_by(exp.column("hub_key"))
             .sql(dialect="postgres")
         )
-    # The similarity an entity's fuzzy candidates are scored by (entities.build).
-    similarity = sqlglot.parse_one(
-        "MAX(1.0 - CAST(levenshtein(v.value, {v}) AS DOUBLE PRECISION) "
-        "/ GREATEST(length(v.value), length({v})))".format(v=value.sql(dialect="postgres")),
+    # The similarity an entity's fuzzy candidates are scored by (entities.weights).
+    from provisa.entities.weights import similarity_sql
+
+    sim = similarity_sql("v.value", value.sql(dialect="postgres"))
+    best = sqlglot.parse_one(
+        f"ROW_NUMBER() OVER (PARTITION BY h.hub_key ORDER BY {sim} DESC, v.value)",
         dialect="postgres",
     )
-    scored = (
-        joined.select(*cols, exp.alias_(similarity, "score"))
-        .where(exp.and_(_live("h"), held))
-        .group_by(*cols)
-    )
+    scored = joined.select(
+        *cols,
+        exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
+        exp.column("value", table="v"),
+        exp.alias_(best, "rn"),
+    ).where(exp.and_(_live("h"), held))
     return (
-        exp.select("hub_key", "display_name", "score")
+        exp.select("hub_key", "display_name", "score", "value")
         .from_(scored.subquery("s"))
-        .where(exp.GTE(this=exp.column("score"), expression=exp.Literal.number(min_score)))
+        .where(
+            exp.and_(
+                exp.EQ(this=exp.column("rn"), expression=exp.Literal.number(1)),
+                exp.GTE(this=exp.column("score"), expression=exp.Literal.number(min_score)),
+            )
+        )
         .order_by(exp.Ordered(this=exp.column("score"), desc=True), exp.column("hub_key"))
         .sql(dialect="postgres")
     )
+
+
+async def _explanations(
+    request: Any, conn: "Connection", entity: str, value: str, matched: list[str]
+) -> dict[str, dict | None]:
+    """REQ-2372: each matched name's explanation against ``value``, from the weights of the
+    entity's domains the caller reaches; None for a name none of them holds (a name found only
+    in scanned text, or held only in domains the caller cannot read)."""
+    from provisa.api import _entity_tables
+    from provisa.api.admin.capabilities import allowed_domains_request
+    from provisa.entities import groundings
+    from provisa.entities.weights import explain
+
+    allowed = allowed_domains_request(request)
+    domains = sorted(
+        {
+            s["domain_id"]
+            for s in await groundings.entity_sources(conn, entity)
+            if _readable(allowed, s["domain_id"])
+        }
+    )
+    held = await _entity_tables.name_weights(entity, domains, matched)
+    return {n: explain(value, n, held[n]) if n in held else None for n in matched}
 
 
 async def resolve_entity(
@@ -258,7 +292,8 @@ async def resolve_entity(
     """The hub keys ``value`` resolves to in entity ``entity``, with scores: a name normalized by
     the entity's name rules, its negative aliases matching nothing and its aliases mapped to the
     names they stand for; or, with ``kind``, an identifier of that kind normalized by its rules.
-    ``min_score`` None (or 1): the exact match alone; below 1 a name also matches by similarity."""
+    ``min_score`` None (or 1): the exact match alone; below 1 a name also matches by similarity.
+    Each name match names the hub row's name it matched and its explanation (REQ-2372)."""
     require_role(role, state)
     from provisa.api import _entity_tables
     from provisa.api.admin.entities_router import _require_reader
@@ -293,10 +328,18 @@ async def resolve_entity(
     if fuzzy and not _entity_tables.entity_store(state, f"resolve {entity}").matches_fuzzy:
         raise FuzzyMatchUnavailable(entity)
     rows = await _governed(_resolve_sql(entity, key_value, kind, bound), role)
-    return {
-        **answer,
-        "matches": [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc in rows],
-    }
+    # An exact read matched the value itself; a similarity read names the value it matched.
+    matched = [(k, dn, sc, r[0] if fuzzy else key_value) for k, dn, sc, *r in rows]
+    matches = [{"hub_key": k, "display_name": dn, "score": float(sc)} for k, dn, sc, _n in matched]
+    if kind is None:
+        async with state.model_db.acquire() as conn:
+            told = await _explanations(
+                request, cast("Connection", conn), entity, key_value, [n for *_r, n in matched]
+            )
+        for match, (*_r, n) in zip(matches, matched, strict=True):
+            match["matched"] = n
+            match["explanation"] = told[n]
+    return {**answer, "matches": matches}
 
 
 def _link_sql(entity: str, domain_id: str, hub_key: str) -> str:

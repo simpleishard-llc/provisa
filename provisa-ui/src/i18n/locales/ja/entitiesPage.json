@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "あいまい一致のしきい値",
     "fuzzyThresholdHelp": "別のエンティティの値と少なくともこの程度類似する値は、スコア付きの候補としてそのエンティティにもリンクされます。統合されることはありません。空欄: 完全一致のみ。",
     "fuzzyThresholdNone": "なし",
+    "nameFrequencyLabel": "一般的な名前のしきい値",
+    "nameFrequencyHelp": "エンティティの名前行のうちこの割合 (0.01 は 1%) を超える行が持つ名前は、統合するには一般的すぎます。その名前を共有する行は、スコア付きの候補として互いにリンクされます。空欄: 同じ名前はすべて統合され、一般的な名前ほどスコアが低くなります。",
+    "nameFrequencyNone": "なし",
     "edit": "編集",
     "definitionLabel": "定義",
     "referencesTitle": "参照",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "エンティティ",
       "types": "リレーションシップの種類",
+      "review": "レビュー",
       "settings": "設定"
     },
     "emptyOntology": "オントロジーページで用語のパネルから作成してください。",

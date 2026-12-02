@@ -14,13 +14,15 @@ over a GLEIF-shaped reference domain registered as ordinary tables.
 * level 1: a table of legal entities whose ``lei`` and ``legal_name`` columns are grounded to the
   entity's term as an identifier (kind ``lei``) and a name (amended 2026-12-01);
 * level 2: a table of relationship records (child, parent, kind) whose ``child`` is grounded as an
-  identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` a steward of
-  the domain declares to state ``child_of`` (``parent_of`` from parent to child) for the kind
-  ``IS_DIRECTLY_CONSOLIDATED_BY``; its other kinds map to no type and state nothing.
+  identifier too, and whose registered relationship ``parent`` -> level 1's ``lei`` is an
+  association (amended 2026-12-01: edges follow from the relationship kind, REQ-2371). The one
+  type on the list relates a LEI to itself, so its direction waits in the entity relationship
+  review, where a steward accepts ``child_of`` (``parent_of`` from parent to child): every row
+  states it.
 
 When the edges are built:
 
-* the domain's edge table holds one edge per mapped row, between the hub rows its ends resolve to;
+* the domain's edge table holds one edge per row, between the hub rows its ends resolve to;
 * Cypher walks the hierarchy as a variable-length path: the ancestors of A1;
 * SPARQL walks it as a property path: the same ancestors;
 * a reader of the hubs without the domain's edge table sees no edges, on any front door;
@@ -146,7 +148,6 @@ def server():
                 "INSERT INTO public.level2 VALUES "
                 "('A1', 'B2', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
                 "('B2', 'C3', 'IS_DIRECTLY_CONSOLIDATED_BY'), "
-                "('A1', 'C3', 'IS_ULTIMATELY_CONSOLIDATED_BY'), "
                 "('Z9', 'A1', 'IS_INTERNATIONAL_BRANCH_OF')"
             )
         )
@@ -241,7 +242,8 @@ def _ground(boot, term_id: int, sources: list[tuple[int, str, str, str | None]])
 @pytest.fixture(scope="module")
 def graph(server):
     """Entity lei, fed by level 1's LEI and name and level 2's child; type parent_of on the list;
-    level 2's parent relationship declared to state it by its kind column; hubs and edges built."""
+    level 2's parent relationship, an association, waiting in the review for its direction and
+    accepted as child_of; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -276,17 +278,16 @@ def graph(server):
             "transitive": True,
         },
     ) == {"name": "parent_of"}
-    declared = _steward(
+    review = _steward(server, "GET", "/admin/entity-graph/review")
+    [waiting] = [i for i in review["items"] if i["relationship_id"] == "level2-parent"]
+    assert waiting["options"] == ["parent_of", "child_of"], waiting
+    accepted = _steward(
         server,
         "POST",
-        "/admin/entity-graph/declarations",
-        {
-            "relationship_id": "level2-parent",
-            "kind_column": "kind",
-            "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
-        },
+        "/admin/entity-graph/review/accept",
+        {"choices": {"level2-parent": "child_of"}},
     )
-    assert declared["scan"]["state"] == "built", declared
+    assert accepted["scan"]["state"] == "built", accepted
     return server
 
 
@@ -301,7 +302,7 @@ def _keys(boot) -> dict[str, str]:
     return {r["value"]: r["hub_key"] for r in rows}
 
 
-def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
+def test_the_domains_edge_table_holds_one_edge_per_row(graph):
     k = _keys(graph)
     rows = _sql(
         graph,
@@ -310,7 +311,11 @@ def test_the_domains_edge_table_holds_one_edge_per_mapped_row(graph):
         "SELECT from_key, type, to_key, score, origin, source_table FROM gleif.gleif_entity_edges",
     )
     assert sorted((r["from_key"], r["type"], r["to_key"]) for r in rows) == sorted(
-        [(k["B2"], "parent_of", k["A1"]), (k["C3"], "parent_of", k["B2"])]
+        [
+            (k["B2"], "parent_of", k["A1"]),
+            (k["C3"], "parent_of", k["B2"]),
+            (k["A1"], "parent_of", k["Z9"]),
+        ]
     )
     assert {(r["score"], r["origin"], r["source_table"]) for r in rows} == {
         (1.0, "declared", "level2")

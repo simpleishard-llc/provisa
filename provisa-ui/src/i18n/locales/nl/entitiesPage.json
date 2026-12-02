@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "Drempel voor vage overeenkomst",
     "fuzzyThresholdHelp": "Waarden die minstens zo vergelijkbaar zijn met de waarde van een andere entiteit, worden er ook als gescoorde kandidaten aan gekoppeld; ze worden nooit samengevoegd. Leeg: alleen exacte overeenkomst.",
     "fuzzyThresholdNone": "Geen",
+    "nameFrequencyLabel": "Drempel voor veelvoorkomende namen",
+    "nameFrequencyHelp": "Een naam die in meer dan dit aandeel van de naamrijen van de entiteit voorkomt (0,01 is 1%), komt te vaak voor om samen te voegen: rijen met die naam worden als gescoorde kandidaten aan elkaar gekoppeld. Leeg: elke gelijke naam wordt samengevoegd, lager gescoord naarmate hij vaker voorkomt.",
+    "nameFrequencyNone": "Geen",
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
     "referencesTitle": "Verwijzingen",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "Entiteiten",
       "types": "Relatietypen",
+      "review": "Beoordeling",
       "settings": "Instellingen"
     },
     "emptyOntology": "Maak er een vanuit het paneel van een term op de pagina Ontologie.",

@@ -23,7 +23,6 @@ vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 const api = vi.hoisted(() => ({
   fetchEdgeTypes: vi.fn(),
-  fetchEdgeDeclarations: vi.fn(),
   createEdgeType: vi.fn(),
   removeEdgeType: vi.fn(),
 }));

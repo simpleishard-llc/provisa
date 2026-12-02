@@ -22,7 +22,7 @@
       "e164": "Phone number (E.164)",
       "lowercase": "Lowercase",
       "uppercase": "Uppercase",
-      "fold_name": "Fold names (case, punctuation, legal suffixes)"
+      "fold_name": "Normalize names (case, punctuation, legal suffixes)"
     },
     "disclosureLabel": "References in unreadable domains",
     "disclosureHelp": "What a reader sees of references in domains they cannot read.",
@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "Fuzzy-match threshold",
     "fuzzyThresholdHelp": "Values at least this similar to another entity's value are also linked to it as scored candidates; they never merge. Blank: exact matching only.",
     "fuzzyThresholdNone": "None",
+    "nameFrequencyLabel": "Common-name threshold",
+    "nameFrequencyHelp": "A name held by more than this share of the entity's name rows (0.01 is 1%) is too common to merge: rows sharing it are linked to each other's entities as scored candidates. Blank: every equal name merges, scored lower the more common it is.",
+    "nameFrequencyNone": "None",
     "edit": "Edit",
     "definitionLabel": "Definition",
     "referencesTitle": "References",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "Entities",
       "types": "Relationship types",
+      "review": "Review",
       "settings": "Settings"
     },
     "emptyOntology": "Make one from a term's panel on the Ontology page.",

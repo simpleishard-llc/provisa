@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "Umbral de coincidencia aproximada",
     "fuzzyThresholdHelp": "Los valores al menos así de similares al valor de otra entidad también se vinculan a ella como candidatos puntuados; nunca se fusionan. En blanco: solo coincidencia exacta.",
     "fuzzyThresholdNone": "Ninguno",
+    "nameFrequencyLabel": "Umbral de nombre común",
+    "nameFrequencyHelp": "Un nombre presente en más de esta proporción de las filas de nombre de la entidad (0,01 es el 1 %) es demasiado común para fusionarse: las filas que lo comparten se vinculan entre sí como candidatos puntuados. En blanco: todo nombre igual se fusiona, con menor puntuación cuanto más común es.",
+    "nameFrequencyNone": "Ninguno",
     "edit": "Editar",
     "definitionLabel": "Definición",
     "referencesTitle": "Referencias",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "Entidades",
       "types": "Tipos de relación",
+      "review": "Revisión",
       "settings": "Configuración"
     },
     "emptyOntology": "Cree una desde el panel de un término en la página de Ontología.",

@@ -206,9 +206,11 @@ class EdgePlan:
 async def load_edge_plan(
     conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it. A declaration that no longer holds (a type taken
-    off the list, a grounding gone) is refused by name: the refresh fails, never narrowed."""
+    """The entity graph as a refresh reads it: every relationship whose edges follow from its
+    kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
+    type."""
     from provisa.entities import graph_store
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.graph import typings
     from provisa.entities.groundings import entity_sources
 
@@ -221,8 +223,7 @@ async def load_edge_plan(
     for s in sources:
         feeding[s["entity"]].add(s["domain_id"])
     declared: list[DeclaredEdges] = []
-    for d in await graph_store.list_declarations(conn):
-        await graph_store.check_declaration(conn, d)
+    for d in await stating_relationships(conn):
         typed = tuple(
             typings(
                 edge_type=d["edge_type"],

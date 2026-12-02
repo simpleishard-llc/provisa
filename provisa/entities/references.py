@@ -32,8 +32,8 @@ from sqlglot import exp
 
 #: The links an entity's references are drawn from: a matched or candidate name, identifier or
 #: surrogate (never an attribute, which is carried, nor an unmatched row: REQ-2281, amended
-#: 2026-12-01).
-REFERENCE_LINKS = "role <> 'attribute' AND match IN ('exact', 'name', 'fuzzy')"
+#: 2026-12-01; a candidate too common to merge, REQ-2372).
+REFERENCE_LINKS = "role <> 'attribute' AND match IN ('exact', 'name', 'candidate', 'fuzzy')"
 
 
 @dataclass(frozen=True)

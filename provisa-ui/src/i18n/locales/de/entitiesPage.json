@@ -22,7 +22,7 @@
       "e164": "Telefonnummer (E.164)",
       "lowercase": "Kleinbuchstaben",
       "uppercase": "Großbuchstaben",
-      "fold_name": "Namen falten (Schreibung, Satzzeichen, Rechtsformzusätze)"
+      "fold_name": "Namen normalisieren (Schreibung, Satzzeichen, Rechtsformzusätze)"
     },
     "disclosureLabel": "Verweise in nicht lesbaren Domänen",
     "disclosureHelp": "Was ein Leser von Verweisen in Domänen sieht, die er nicht lesen kann.",
@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "Schwellenwert für unscharfen Abgleich",
     "fuzzyThresholdHelp": "Werte, die dem Wert einer anderen Entität mindestens so ähnlich sind, werden ihr zusätzlich als bewertete Kandidaten zugeordnet; sie werden nie zusammengeführt. Leer: nur exakter Abgleich.",
     "fuzzyThresholdNone": "Keiner",
+    "nameFrequencyLabel": "Schwelle für häufige Namen",
+    "nameFrequencyHelp": "Ein Name, den mehr als dieser Anteil der Namenszeilen der Entität trägt (0,01 sind 1 %), ist zu häufig zum Zusammenführen: Zeilen mit diesem Namen werden einander als bewertete Kandidaten zugeordnet. Leer: Jeder gleiche Name wird zusammengeführt, umso niedriger bewertet, je häufiger er ist.",
+    "nameFrequencyNone": "Keiner",
     "edit": "Bearbeiten",
     "definitionLabel": "Definition",
     "referencesTitle": "Verweise",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "Entitäten",
       "types": "Beziehungstypen",
+      "review": "Prüfung",
       "settings": "Einstellungen"
     },
     "emptyOntology": "Erstellen Sie eine im Bereich eines Begriffs auf der Ontologie-Seite.",

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.entities.plans import DeclaredEdges, GroundedColumn
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
+    from provisa.entities.weights import NameWeight
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +113,7 @@ async def entity_rows(
     the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import graph_store, served, store
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
@@ -134,8 +136,8 @@ async def entity_rows(
     listed = {r["id"] for r in rows}
     rows.extend(t.row(role_ids) for t in links if built(t) and t.id not in listed)
     # REQ-2281 (amended 2026-11-30): each built edge table, and the relationships between hubs
-    # its declarations state.
-    declarations = await graph_store.list_declarations(conn)
+    # its stating relationships yield (amended 2026-12-01: edges follow from the kind).
+    declarations = await stating_relationships(conn)
     edge_rows, edge_rels = served.edge_build_rows(
         entities,
         await graph_store.list_types(conn),
@@ -219,14 +221,15 @@ async def _signal(
 
 async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     """The ids of the hubs, values, link and edge tables standing in the store now."""
-    from provisa.entities import graph_store, served, store
+    from provisa.entities import served, store
+    from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
     from provisa.entities.text.builtin import served_rows
 
     hubs, links = await _candidates(
         conn, [*await store.list_entities(conn), *served_rows()], await entity_sources(conn)
     )
-    edges = served.served_edge_candidates(await graph_store.list_declarations(conn))
+    edges = served.served_edge_candidates(await stating_relationships(conn))
     writer = entity_store(state, "built tables")
     return {t.id for t in [*hubs, *links, *edges] if await writer.exists(t)}
 
@@ -251,6 +254,15 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
+    if with_edges:
+        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
+        # review with no guess against its options is guessed and scored, and applied at or
+        # above the org's auto threshold, before the edges are built.
+        from provisa.entities.edge_derivation import model_guesser, score_pending
+
+        guesser = await model_guesser(state.model_db)
+        async with state.model_db.acquire() as conn:
+            await score_pending(conn, guesser)
     async with state.model_db.acquire() as conn:
         plans = await load_plans(conn, table_ref)
         edge_plan = await load_edge_plan(conn, table_ref) if with_edges else None
@@ -305,13 +317,14 @@ async def _declared() -> list[dict]:
 
 
 async def _declarations() -> list[dict]:
-    """Every edge declaration, as the bound org environment's model holds it."""
+    """Every relationship whose edges follow from its kind, as the bound org environment's model
+    holds it."""
     from provisa.api.app import state
-    from provisa.entities import graph_store
+    from provisa.entities.edge_derivation import stating_relationships
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
-        return await graph_store.list_declarations(conn)
+        return await stating_relationships(conn)
 
 
 async def refresh_fed_by(key: tuple[str, str, str]) -> None:
@@ -328,6 +341,13 @@ async def refresh_fed_by(key: tuple[str, str, str]) -> None:
 def _as_fed(declarations: list[dict]) -> list[dict]:
     """Declarations in the shape :func:`entities_fed_by` reads (each names an "entity")."""
     return [{**d, "entity": f"#{d['id']}"} for d in declarations]
+
+
+async def relationship_kind_changed() -> None:
+    """REQ-2281 (amended 2026-12-01): a relationship's kind changed (or a relationship was made)
+    in an org that lists a relationship type, so the entity edges that follow from the kinds are
+    derived again and the edge tables refreshed."""
+    await refresh_entities(set(), edges=True)
 
 
 async def refresh_all() -> None:
@@ -349,6 +369,15 @@ async def unmatched(name: str, domains: list[str]) -> list[dict]:
     from provisa.entities.runner import read_unmatched
 
     return await read_unmatched(entity_store(state, f"unmatched of {name}"), name, domains)
+
+
+async def name_weights(name: str, domains: list[str], names: list[str]) -> "dict[str, NameWeight]":
+    """REQ-2372: the weights of the normalized ``names`` of entity ``name`` in the weights tables
+    of ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_weights
+
+    return await read_weights(entity_store(state, f"name weights of {name}"), name, domains, names)
 
 
 async def vetoes(name: str, domains: list[str]) -> list[dict]:

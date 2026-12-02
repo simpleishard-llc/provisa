@@ -32,6 +32,7 @@ import { Tip } from "../Tip";
 import { RelationshipQueryLinks } from "./RelationshipQueryLinks";
 import { relationshipQueryRef } from "./relationshipQueries";
 import { useRelationshipSurfaces } from "./useRelationshipSurfaces";
+import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
 
 interface RelationshipDetailProps {
   rel: Relationship;
@@ -436,6 +437,11 @@ export function RelationshipDetail({
               data-testid="relationship-kind"
             />
           </FormField>
+          {/* REQ-2281 (amended 2026-12-01): the entity edges the stored kind yields, re-derived
+              when a changed kind is saved. */}
+          {editingRel.targetType === "table" && r.id && (
+            <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />
+          )}
           {editingRel.targetType === "table" && (
             <FormField size="medium">
               <Select

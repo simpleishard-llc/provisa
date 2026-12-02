@@ -16,6 +16,7 @@ import { DetailFields } from "../detail/DetailFields";
 import { FkBadge } from "./FkBadge";
 import { kindReading } from "./relationship-types";
 import { EntityLink } from "../EntityLink";
+import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
 
 /** A heading over a group of the read view's fields, as the form heads its own. */
 function ReadHeading({ children }: { children: string }) {
@@ -149,6 +150,12 @@ export function RelationshipRead({
           },
         ]}
       />
+      {!isFunction && (
+        <>
+          <ReadHeading>{t("entityGraph.relationshipEdges.title")}</ReadHeading>
+          <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />
+        </>
+      )}
       {r.parameters.length > 0 && (
         <>
           <ReadHeading>{t("relationshipRow.parametersFed")}</ReadHeading>

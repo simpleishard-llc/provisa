@@ -22,15 +22,17 @@ When the hub and edges are built:
   score than the GLEIF record's identifier;
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no surrogate is a value of the hub;
-* the registered relationship ``customers.sub`` -> ``customers.id``, declared to state
-  ``subsidiary_of``, resolves its end through the customer row its surrogate locates;
+* the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
+  2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
+  to itself, waits in the entity relationship review for its direction; accepted as
+  ``subsidiary_of``, it resolves its end through the customer row its surrogate locates;
 * Google ``subsidiary_of`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2372
 
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ import bcrypt
 import pytest
 import sqlalchemy as sa
 
+from provisa.entities.weights import DECLARED_M
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -53,8 +56,9 @@ _PASSWORD = "correct horse"
 _ROLES = ["org_admin"]
 _ALPHABET_LEI = "5493006MHB84DD0ZWV18"
 _GOOGLE_LEI = "7ZW8QJWVPR4P1J1KQY45"
-#: A CRM link reached by an equal normalized name scores this (model.NAME_SCORE).
-_NAME_SCORE = 0.9
+#: A CRM link reached by an equal normalized name scores m / (m + u) (REQ-2372): each name is held
+#: by 2 of the 4 name rows (u = 0.5), and no two rows share an identifier, so m is the declared one.
+_NAME_SCORE = DECLARED_M / (DECLARED_M + 0.5)
 
 
 def _table(domain: str, table: str, columns: list[tuple[str, str]]) -> dict:
@@ -234,13 +238,16 @@ def party(server):
             "inverse_name": "parent_company_of",
         },
     ) == {"name": "subsidiary_of"}
-    declared = _steward(
+    review = _steward(server, "GET", "/admin/entity-graph/review")
+    [waiting] = [i for i in review["items"] if i["relationship_id"] == "customers-sub"]
+    assert waiting["options"] == ["subsidiary_of", "parent_company_of"], waiting
+    accepted = _steward(
         server,
         "POST",
-        "/admin/entity-graph/declarations",
-        {"relationship_id": "customers-sub", "edge_type": "subsidiary_of"},
+        "/admin/entity-graph/review/accept",
+        {"choices": {"customers-sub": "subsidiary_of"}},
     )
-    assert declared["scan"]["state"] == "built", declared
+    assert accepted["scan"]["state"] == "built", accepted
     return server
 
 

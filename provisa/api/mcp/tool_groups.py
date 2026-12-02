@@ -73,6 +73,7 @@ GROUP_OF: dict[str, str] = {
     "search_catalog": "find",
     "search_terms": "find",
     "search_reference_library": "find",
+    "search_text": "find",
     "list_commands": "find",
     "meta_resolve": "find",
     "generate_explore_queries": "find",

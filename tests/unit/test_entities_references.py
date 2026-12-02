@@ -82,7 +82,7 @@ def test_a_domains_links_are_read_from_its_link_table_by_the_readers_query():
         # REQ-2281 (amended 2026-12-01): an attribute is carried, and an unmatched row is listed
         # apart; neither is a reference.
         "WHERE entity = 'o''brien' AND (role <> 'attribute' AND match IN ('exact', 'name', "
-        "'fuzzy')) ORDER BY source_table, raw_value"
+        "'candidate', 'fuzzy')) ORDER BY source_table, raw_value"
     )
 
 

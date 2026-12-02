@@ -1528,6 +1528,9 @@ async def save_relationship(
             _refusal = await _same_entity_refusal(_conn, input, _src_row, _tgt_row)
         if _refusal is not None:
             return _refusal
+        # REQ-2281 (amended 2026-12-01): entity edges follow from the relationship kind, so a
+        # changed kind re-derives them once the save is built.
+        kind_before = await _relationship_kind(_conn, input.id)
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
@@ -1615,13 +1618,37 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
+        kind_after = await _relationship_kind(_conn, input.id)
+        # Without a relationship type on the list no relationship yields an entity edge.
+        rederive = kind_after != kind_before and await _entity_edge_types_listed(_conn)
     await _build_saved_relationship()
+    if rederive:
+        from provisa.api import _entity_tables
+
+        await _entity_tables.relationship_kind_changed()
     return MutationResult(
         success=True,
         message=f"Relationship {input.id!r} saved",
         code="schema.relationship_saved",
         params={"relationship": input.id},
     )
+
+
+async def _entity_edge_types_listed(conn: "Connection") -> bool:
+    """Whether the org lists an entity relationship type (REQ-2281)."""
+    from provisa.entities import graph_store
+
+    return bool(await graph_store.list_types(conn))
+
+
+async def _relationship_kind(conn: "Connection", rel_id: str) -> str | None:
+    """The stored kind of relationship ``rel_id``, None when it is not stored."""
+    row = (
+        await conn.execute_core(
+            select(relationships.c.relation_kind).where(relationships.c.id == rel_id)
+        )
+    ).fetchone()
+    return None if row is None else row.relation_kind
 
 
 def _rule_refusal(code: str, message: str, params: "dict | None" = None) -> Any:
@@ -1739,10 +1766,6 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         from provisa.api.admin import entities_router
 
         return await entities_router.carry_out_request(info, req["payload"])
-    if kind == "entity_edge":  # REQ-2281: the table's stewards approved its edge declaration
-        from provisa.api.admin import entity_graph_router
-
-        return await entity_graph_router.carry_out_request(info, req["payload"])
     if kind == "entity_exclusion":  # REQ-2281: an entity steward approved the exclusion
         from provisa.api.admin import entities_router
 
@@ -2400,6 +2423,20 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
                 params={"tag": model.base_tag_id(), "column": model.column_name},
             )
     return None
+
+
+async def _embedding_follows_tag(model: Any, *, assigned: bool) -> None:  # REQ-2282, REQ-427
+    """Tagging a column ``natural_language`` declares its embedding companion; removing the tag
+    drops it (``provisa.vector.text_runtime``)."""
+    from provisa.entities.text.scope import SCAN_TAG
+
+    if model.base_tag_id() != SCAN_TAG or model.object_type != "column":
+        return
+    from provisa.api.app import state
+    from provisa.vector.text_runtime import tag_changed
+
+    assert model.table_id is not None and model.column_name is not None
+    await tag_changed(state, model.table_id, model.column_name, assigned=assigned)
 
 
 class _AssignRefused(Exception):
@@ -4876,6 +4913,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
         await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _embedding_follows_tag(model, assigned=True)  # REQ-2282
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4973,6 +5011,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
         await _refresh_config_tags()
         await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _embedding_follows_tag(model, assigned=False)  # REQ-2282
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",

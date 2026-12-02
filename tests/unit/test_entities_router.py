@@ -620,6 +620,66 @@ async def test_context_health_lists_the_vetoed_pairs_in_the_domains_the_caller_r
         await entities_router.vetoed_pairs(_request("entity_reader"))  # type: ignore[arg-type]
 
 
+# -- REQ-2372: a name pair's explanation ----------------------------------------------------------
+
+
+async def test_a_steward_sets_the_name_frequency_threshold_and_a_reader_sees_it(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await entities_router.update_entity(
+        _request("entity_steward", {"name_frequency_threshold": 0.02}),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert read["name_frequency_threshold"] == 0.02
+    await entities_router.update_entity(
+        _request("entity_steward", {"name_frequency_threshold": None}),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert read["name_frequency_threshold"] is None
+    with pytest.raises(ApiError) as refused:
+        await entities_router.update_entity(
+            _request("entity_steward", {"name_frequency_threshold": "lots"}),  # type: ignore[arg-type]
+            "party",
+        )
+    assert refused.value.code == "entity.bad_name_frequency_threshold"
+
+
+async def test_a_pairs_explanation_names_its_band_frequency_and_weight(plane, monkeypatch):
+    from provisa.api import _entity_tables
+    from provisa.entities.weights import NameWeight, explain
+
+    term_id, _ids = plane
+    await _create(term_id)
+    held = NameWeight("john smith", 8, 22, 8 / 22, 0.9, 0, 1.3, 0.71, False)
+    asked: list[object] = []
+
+    async def name_weights(name, domains, names):
+        asked.append((name, domains, names))
+        return {n: held for n in names if n == "john smith"}
+
+    monkeypatch.setattr(_entity_tables, "name_weights", name_weights)
+    told = await entities_router.name_explanation(
+        _request("crm_steward"),  # type: ignore[arg-type]
+        "party",
+        a=" John  Smith ",
+        b="JOHN SMITH",
+    )
+    # Both names folded by the entity's name rules; only the domains the caller reaches are read.
+    assert asked == [("party", ["crm"], ["john smith"])]
+    assert told == explain("john smith", "john smith", held)
+    assert (told["band"], told["merges"]) == ("exact", False)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.name_explanation(
+            _request("crm_steward"),  # type: ignore[arg-type]
+            "party",
+            a="Ann Lee",
+            b="Ann Lee",
+        )
+    assert (refused.value.status_code, refused.value.code) == (404, "entity.name_not_weighted")
+
+
 # -- REQ-2281: a change the schema build would refuse is refused before it is stored -------------
 
 

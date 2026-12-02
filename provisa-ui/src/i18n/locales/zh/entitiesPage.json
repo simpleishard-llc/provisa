@@ -39,6 +39,9 @@
     "fuzzyThresholdLabel": "模糊匹配阈值",
     "fuzzyThresholdHelp": "与另一实体的值相似度至少达到此值的值，也会作为带评分的候选项链接到该实体；它们绝不会合并。留空：仅精确匹配。",
     "fuzzyThresholdNone": "无",
+    "nameFrequencyLabel": "常见名称阈值",
+    "nameFrequencyHelp": "在实体名称行中占比超过此值的名称（0.01 即 1%）过于常见，不会合并：共享该名称的行会作为带评分的候选项相互链接。留空：所有相同名称都会合并，名称越常见评分越低。",
+    "nameFrequencyNone": "无",
     "edit": "编辑",
     "definitionLabel": "定义",
     "referencesTitle": "引用",
@@ -71,6 +74,7 @@
     "tab": {
       "entities": "实体",
       "types": "关系类型",
+      "review": "审核",
       "settings": "设置"
     },
     "emptyOntology": "请在本体页面的术语面板中创建。",

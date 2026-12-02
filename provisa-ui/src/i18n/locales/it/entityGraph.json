@@ -22,6 +22,64 @@
     "toLabel": "Entità di destinazione",
     "toHelp": "L'entità in cui termina un arco di questo tipo. Può essere la stessa entità.",
     "hierarchicalHelp": "I suoi archi formano un albero: un aggiornamento rifiuta un ciclo indicandolo per nome. Collega un'entità a se stessa.",
-    "transitiveHelp": "Anche una catena dei suoi archi dichiara la relazione. Collega un'entità a se stessa."
+    "transitiveHelp": "Anche una catena dei suoi archi dichiara la relazione. Collega un'entità a se stessa.",
+    "review": {
+      "title": "Tipi di arco proposti",
+      "intro": "Relazioni di associazione le cui due estremità si risolvono in entità che più tipi di relazione, nessuno o un tipo che collega un'entità a sé stessa collegano. Il modello indovina un tipo dal nome della relazione; il suo punteggio decide l'ordine. Scegli un tipo e accetta le righe selezionate, oppure rifiutale con un motivo.",
+      "thresholdsLine": "Applicato automaticamente da {{auto}}% in su; non proposto sotto {{floor}}%. Si imposta nella scheda Impostazioni.",
+      "columnScore": "Punteggio",
+      "columnRelationship": "Relazione",
+      "columnEntities": "Entità",
+      "columnType": "Tipo",
+      "typeLabel": "Tipo di arco della relazione {{id}}",
+      "guessFailed": "Nessuna ipotesi: {{error}}",
+      "noType": "Nessun tipo collega queste entità",
+      "unscored": "Non ancora valutato",
+      "addType": "Aggiungi un tipo",
+      "accept": "Accetta ({{count}})",
+      "reject": "Rifiuta ({{count}})",
+      "reasonLabel": "Motivo del rifiuto",
+      "reasonPlaceholder": "Motivo",
+      "accepted": "Accettati i tipi di arco di {{count}} relazioni.",
+      "rejected": "Rifiutati gli archi di {{count}} relazioni.",
+      "empty": "Nulla attende revisione.",
+      "appliedTitle": "Applicati automaticamente",
+      "appliedIntro": "Tipi di arco applicati da un punteggio pari o superiore alla soglia automatica. Annulla ne riporta uno in revisione e non verrà mai più applicato automaticamente.",
+      "appliedEmpty": "Nulla è stato applicato automaticamente.",
+      "undo": "Annulla",
+      "undone": "Riportato in revisione.",
+      "rejectedTitle": "Rifiutati",
+      "rejectedEmpty": "Nulla è stato rifiutato.",
+      "reopen": "Riapri",
+      "reopened": "Riaperta: i suoi archi derivano di nuovo.",
+      "hidden": "In domini che non puoi leggere: {{count}}",
+      "signal": {
+        "confidence": "Fiducia del modello",
+        "domain_fit": "Adattamento delle entità",
+        "shape_fit": "Adattamento della forma",
+        "resolution": "Righe risolte",
+        "agreement": "Concordanza"
+      }
+    },
+    "thresholds": {
+      "title": "Revisione dei tipi di arco",
+      "intro": "Come il tipo di arco proposto di una relazione viene deciso dal suo punteggio.",
+      "autoLabel": "Applica automaticamente da",
+      "autoHelp": "Un'ipotesi con questo punteggio o superiore viene applicata, registrata e può essere annullata.",
+      "floorLabel": "Non proporre sotto",
+      "floorHelp": "Un'ipotesi con punteggio inferiore non viene elencata per la revisione.",
+      "saved": "Soglie salvate."
+    },
+    "relationshipEdges": {
+      "title": "Archi di entità",
+      "identity": "Una relazione di identità: alimenta la risoluzione delle entità e non produce archi.",
+      "unresolved": "Le sue estremità non si risolvono entrambe in entità, quindi non produce archi.",
+      "waiting": "Da {{from}} a {{to}}: attende un tipo di arco nella",
+      "reviewLink": "revisione delle relazioni di entità",
+      "rejected": "I suoi archi sono stati rifiutati ({{reason}}) nella",
+      "rule": "Da {{from}} a {{to}}, dall'unico tipo che le collega:",
+      "auto": "Da {{from}} a {{to}}, applicato automaticamente dal suo punteggio:",
+      "accepted": "Da {{from}} a {{to}}, accettato da un responsabile:"
+    }
   }
 }

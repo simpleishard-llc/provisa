@@ -614,13 +614,14 @@ def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
     assert len(tables) == 1 and rels == []
 
 
-def test_a_declaration_of_one_type_stores_no_kind_map_as_sql_null():
-    # The typing check requires kind_map IS NULL for a declaration of one type: an absent kind
-    # map is bound as SQL NULL, never the JSON value null (which violates the check).
+def test_a_decision_without_options_stores_them_as_sql_null():
+    # REQ-2281 (amended 2026-12-01): a relationship's edge decision with no guess yet scored binds
+    # its absent options and signals as SQL NULL, never the JSON value null.
     from sqlalchemy.dialects import postgresql
 
-    from provisa.core.schema_org import entity_edge_declarations
+    from provisa.core.schema_org import entity_relationship_edges
 
     dialect = postgresql.psycopg.dialect()
-    bind = entity_edge_declarations.c.kind_map.type.dialect_impl(dialect).bind_processor(dialect)
-    assert (None if bind is None else bind(None)) is None
+    for column in (entity_relationship_edges.c.options, entity_relationship_edges.c.signals):
+        bind = column.type.dialect_impl(dialect).bind_processor(dialect)
+        assert (None if bind is None else bind(None)) is None

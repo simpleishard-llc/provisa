@@ -57,6 +57,9 @@ EDGE_OBS_TABLE = "entity_edge_observations"
 #: The name of each domain's veto table: its rows' vetoed pairs (REQ-2373), in the store, never
 #: served; Context Health reads it.
 VETO_TABLE = "entity_vetoes"
+#: REQ-2372: the name of each domain's weights table: the weight of each name its rows of an
+#: entity hold, in the store, never served; a pair's explanation reads it.
+WEIGHTS_TABLE = "entity_name_weights"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.
@@ -271,7 +274,7 @@ def edge_table(domain_id: str) -> ServedTable:
 
 
 def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
-    """The edge table of every domain one of ``declarations`` (``graph_store.list_declarations``
+    """The edge table of every domain one of ``declarations`` (``edge_derivation.stating_relationships``
     rows) is in, built or not."""
     return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
 
