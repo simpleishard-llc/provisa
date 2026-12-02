@@ -9,17 +9,16 @@
     "none": "לא מקור",
     "columnOf": "מעגן את {{term}} · {{type}} · מוצע: {{suggested}}",
     "typeUnknown": "סוג לא ידוע",
-    "keySpace": {
-      "identifier": "סוג מזהה",
-      "surrogate": "מרחב מפתחות",
-      "attribute": "שם המאפיין"
-    },
-    "keySpaceHelp": {
-      "identifier": "ערכים מאותו סוג, כמו lei או email_address, תואמים במדויק בין מקורות.",
-      "surrogate": "מרחב המפתחות שבו המפתח הזה מאתר שורות; ריק: זה של העמודה שלו.",
-      "attribute": "השם שתחתיו שורת המרכז נושאת ערך זה."
-    },
+    "kindLabel": "סוג מזהה",
+    "kindPlaceholder": "בחרו או הקלידו סוג",
+    "kindHelp": "ערכים מסוג אחד, כמו lei או email_address, תואמים במדויק בין מקורות. עמודת מספרים שלמים מקבלת רק סוג קוד מספרי.",
+    "kindNone": "אין סוג מוכר תואם",
+    "createKind": "יצירת הסוג {{kind}}",
+    "attributeLabel": "שם המאפיין",
+    "attributeHelp": "השם שתחתיו שורת המרכז נושאת ערך זה.",
     "survivorshipLabel": "נבחר לפי",
+    "references": "מפנה אל {{entity}} דרך {{relationship}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "מפתח זר: מפנה לשורת המרכז של הישות דרך הקשר שלו ואינו מקבל תפקיד.",
     "noGroundings": "המונח אינו מעוגן באף עמודה שיש לך הרשאת קריאה בה."
   }
 }

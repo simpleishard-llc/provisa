@@ -1134,7 +1134,7 @@ entity_groundings = Table(
     ),
     # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
     CheckConstraint(
-        "(role IN ('name', 'surrogate')) = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(

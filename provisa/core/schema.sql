@@ -1419,7 +1419,7 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role IN ('name', 'surrogate')) = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
 );
