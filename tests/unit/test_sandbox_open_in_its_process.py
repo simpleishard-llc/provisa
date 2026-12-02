@@ -410,6 +410,7 @@ def test_each_supervisor_gives_its_children_a_key_of_its_own():
             max_children=2,
             telemetry_root=Path("/nonexistent/telemetry"),  # no child is started
             pg_connections=2 * child_connections(CHILD_POOL_FLOOR),
+            starts_at_once=2,
             env={},
         )
 

@@ -247,6 +247,7 @@ async def supervisor(tmp_path):
         max_children=5,
         telemetry_root=tmp_path / "telemetry",
         pg_connections=5 * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=5,
         ready_timeout_s=20.0,
         env=dict(os.environ),
         clock=clock,
@@ -683,6 +684,7 @@ async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "47000-47003")
     monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "47100-47163")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "4")
+    monkeypatch.setenv("PROVISA_SANDBOX_STARTS_AT_ONCE", "cpus")
     monkeypatch.setenv(
         "PROVISA_SANDBOX_PG_CONNECTIONS", str(4 * child_connections(CHILD_POOL_FLOOR))
     )
