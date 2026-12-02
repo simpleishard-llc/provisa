@@ -39,6 +39,7 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
 from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
@@ -292,9 +293,21 @@ async def oversized_blocks(request: Request) -> dict:
     return {"blocks": shown, "hidden_count": len(rows) - len(shown)}
 
 
-def _grounding_row(g: dict, entity: str | None) -> dict:
+def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
-    confirmed, its suggestion, and why it is not a source when it is not one."""
+    confirmed, its suggestion, and why it is not a source when it is not one. A foreign key
+    (REQ-2281 amended 2026-12-02) takes no role: ``references`` names the entity it references,
+    the relationship and the column it references through, and it is never a source."""
+    if reference is not None:
+        return {
+            **_grounding_row(g, entity, None),
+            "role": None,
+            "key_space": None,
+            "survivorship": None,
+            "source": False,
+            "not_a_source": "foreign_key",
+            "references": reference,
+        }
     return {
         "term_id": g["term_id"],
         "term_name": g["term_name"],
@@ -303,12 +316,16 @@ def _grounding_row(g: dict, entity: str | None) -> dict:
         "table_name": g["table_name"],
         "column_name": g["column_name"],
         "data_type": g["data_type"],
+        # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
+        # of a declared numeric code kind.
+        "integer": is_integer_type(g["data_type"]),
         "role": g["role"],
         "key_space": g["key_space"],
         "survivorship": g["survivorship"],
         "suggested": g["suggested"],
         "source": entity is not None and g["role"] is not None,
         "not_a_source": None if g["role"] is not None else "role_unconfirmed",
+        "references": None,
     }
 
 
@@ -320,11 +337,20 @@ async def _term_listing(
         conn,
         await groundings.term_groundings(conn, await groundings.kind_of_closure(conn, term_id)),
     )
+    fks = await groundings.foreign_keys(conn, rows)
+    # The entity a foreign key references: the term's, named after it (store.create_entity).
+    referenced = entity or await groundings.term_name(conn, term_id)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+
+    def reference(r: dict) -> dict | None:
+        fk = fks.get((r["table_id"], r["column_name"]))
+        return None if fk is None else {"entity": referenced, **fk}
+
     return {
         "term_id": term_id,
         "entity": entity,
-        "groundings": [_grounding_row(r, entity) for r in shown],
+        "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
 
@@ -548,6 +574,7 @@ async def get_entity(request: Request, name: str) -> dict:
         **_feeding(columns, allowed),
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
+        "kinds": listing["kinds"],
         "can_edit": _is_steward(request),
         "aliases": [
             {

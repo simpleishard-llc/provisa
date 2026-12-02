@@ -120,12 +120,14 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_name: "customers",
   column_name: "email",
   data_type: "varchar",
+  integer: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  references: null,
   ...over,
 });
 
@@ -157,6 +159,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   can_edit: canEdit,
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   exclusions: [
     {
@@ -173,10 +176,10 @@ const detail = (canEdit: boolean): EntityDetail => ({
 });
 
 const EMPLOYS: EdgeType = {
-  name: "employs",
+  name: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
-  inverse_name: "employed_by",
+  inverse_name: "EMPLOYED_BY",
   hierarchical: false,
   transitive: false,
   description: null,
@@ -193,8 +196,8 @@ const STAFF: StatingRelationship = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
-  edge_type: "employs",
-  origin: "rule",
+  edge_type: "EMPLOYS",
+  origin: "accepted",
   row_entity: "party",
   end_entity: "company",
 };
@@ -256,7 +259,7 @@ describe("EntitiesPage", () => {
   it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
@@ -317,7 +320,7 @@ describe("EntitiesPage", () => {
     auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const edge = await screen.findByTestId("entity-edge-rel-9");
-    expect(edge.textContent).toContain("employs");
+    expect(edge.textContent).toContain("EMPLOYS");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",

@@ -1220,6 +1220,25 @@ def _apply_brand_table_spec(table: dict, brand, namespace: str) -> bool:
     return True
 
 
+def _lacks_cursor_type(table: dict) -> bool:
+    """A connection table whose stored page arguments predate ``cursor_type``."""
+    return bool(table.get("rows_path")) and not (table.get("pagination") or {}).get("cursor_type")
+
+
+def _give_cursor_types(tables: list[dict], schema: dict) -> None:
+    """Fill ``pagination.cursor_type`` of each connection table lacking it from ``schema``."""
+    from provisa.graphql_remote.mapper import cursor_type_in_schema
+
+    for table in tables:
+        if _lacks_cursor_type(table):
+            table["pagination"] = {
+                **(table.get("pagination") or {}),
+                "cursor_type": cursor_type_in_schema(
+                    schema, table["field_name"], table["rows_path"]
+                ),
+            }
+
+
 async def _load_graphql_remote_sources_from_db() -> None:
     """Load persisted graphql_remote sources from DB into state.graphql_remote_sources."""
     from provisa.api.app import state
@@ -1334,9 +1353,18 @@ async def _load_graphql_remote_sources_from_db() -> None:
                         )
                         continue
                     tables.append(table)
+                schema = None
+                if brand is None and any(_lacks_cursor_type(t) for t in tables):
+                    # Tables registered before ``pagination.cursor_type`` existed: it is the
+                    # `after` type the source's own schema states for their field.
+                    from provisa.graphql_remote.introspect import introspect_schema
+
+                    schema = await introspect_schema(url, await _graphql_remote_auth(state, src))
+                    _give_cursor_types(tables, schema)
                 if not hasattr(state, "graphql_remote_sources"):
                     state.graphql_remote_sources = {}
                 state.graphql_remote_sources[source_id] = {
+                    **({"schema": schema} if schema is not None else {}),
                     "source_id": source_id,
                     "url": url,
                     "namespace": namespace,

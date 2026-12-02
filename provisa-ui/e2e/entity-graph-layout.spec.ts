@@ -28,20 +28,20 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "parent_of",
+      name: "PARENT_OF",
       from_entity: "lei",
       to_entity: "lei",
-      inverse_name: "child_of",
+      inverse_name: "CHILD_OF",
       hierarchical: true,
       transitive: true,
       description: null,
       cypher_type: "PARENT_OF",
     },
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "person",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -62,7 +62,7 @@ for (const width of [1280, 1900]) {
     );
     await page.setViewportSize({ width, height: 1100 });
     await page.goto("/context/entities?tab=types");
-    await expect(page.getByTestId("entity-graph-type-parent_of")).toBeVisible({
+    await expect(page.getByTestId("entity-graph-type-PARENT_OF")).toBeVisible({
       timeout: 90_000,
     });
     await page.getByTestId("entity-graph-type-add").click();

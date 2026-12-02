@@ -11,7 +11,7 @@
 """REQ-2281 (amended 2026-12-01), a party entity on one real server with auth enforced: its
 sources are its term's groundings, each with a role.
 
-* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (its own key space), ``name`` a
+* a CRM table ``customers(id, name, sub)``: ``id`` a surrogate (no relationship: rows of its own table), ``name`` a
   name, ``sub`` a foreign key to ``customers.id`` that is grounded to nothing;
 * a GLEIF-shaped table ``gleif(lei, legal_name)``: ``lei`` an identifier of kind ``lei``,
   ``legal_name`` a name and the entity's canonical source.
@@ -25,8 +25,8 @@ When the hub and edges are built:
 * the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
   2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
   to itself, waits in the entity relationship review for its direction; accepted as
-  ``subsidiary_of``, it resolves its end through the customer row its surrogate locates;
-* Google ``subsidiary_of`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
+  ``SUBSIDIARY_OF``, it resolves its end through the customer row its surrogate locates;
+* Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
 
@@ -180,7 +180,7 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its four groundings' roles confirmed and GLEIF's
-    legal name canonical; type subsidiary_of on the list; the customers' sub relationship
+    legal name canonical; type SUBSIDIARY_OF on the list; the customers' sub relationship
     declared to state it; hubs and edges built."""
     term = _steward(
         server,
@@ -191,7 +191,8 @@ def party(server):
     graphql = _steward(server, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
     tables = {t["tableName"]: t["id"] for t in graphql["data"]["tables"]}
     sources = [
-        # A surrogate's key space is by default its own column: customers.id.
+        # A surrogate has no key space (REQ-2281 amended 2026-12-02); with no relationship it
+        # identifies rows of customers only.
         {"table_id": tables["customers"], "column_name": "id", "role": "surrogate"},
         {"table_id": tables["customers"], "column_name": "name", "role": "name"},
         {
@@ -232,20 +233,20 @@ def party(server):
         "POST",
         "/admin/entity-graph/types",
         {
-            "name": "subsidiary_of",
+            "name": "SUBSIDIARY_OF",
             "from_entity": "party",
             "to_entity": "party",
-            "inverse_name": "parent_company_of",
+            "inverse_name": "PARENT_COMPANY_OF",
         },
-    ) == {"name": "subsidiary_of"}
+    ) == {"name": "SUBSIDIARY_OF"}
     review = _steward(server, "GET", "/admin/entity-graph/review")
     [waiting] = [i for i in review["items"] if i["relationship_id"] == "customers-sub"]
-    assert waiting["options"] == ["subsidiary_of", "parent_company_of"], waiting
+    assert waiting["options"] == ["SUBSIDIARY_OF", "PARENT_COMPANY_OF"], waiting
     accepted = _steward(
         server,
         "POST",
         "/admin/entity-graph/review/accept",
-        {"choices": {"customers-sub": "subsidiary_of"}},
+        {"choices": {"customers-sub": "SUBSIDIARY_OF"}},
     )
     assert accepted["scan"]["state"] == "built", accepted
     return server
@@ -315,7 +316,7 @@ def test_the_sub_foreign_key_resolves_through_the_row_its_surrogate_locates(part
         "WHERE origin = 'declared'",
     )
     assert [(e["from_key"], e["type"], e["to_key"]) for e in edges] == [
-        (hub["GOOGLE LLC"]["hub_key"], "subsidiary_of", hub["ALPHABET INC"]["hub_key"])
+        (hub["GOOGLE LLC"]["hub_key"], "SUBSIDIARY_OF", hub["ALPHABET INC"]["hub_key"])
     ]
     # Both ends were resolved through name links: the edge scores their product.
     assert edges[0]["score"] == pytest.approx(_NAME_SCORE * _NAME_SCORE)
@@ -331,7 +332,7 @@ def test_google_subsidiary_of_alphabet_is_walked_from_the_gleif_side(party):
         # A walk crosses domains through the hub (REQ-2281): the link reaches a hub row, the
         # CRM domain's edge joins two hub rows, and the parent's hub row reaches its GLEIF link.
         "JOIN entities.party h ON h.hub_key = l.hub_key "
-        "JOIN crm.crm_entity_edges e ON e.from_key = h.hub_key AND e.type = 'subsidiary_of' "
+        "JOIN crm.crm_entity_edges e ON e.from_key = h.hub_key AND e.type = 'SUBSIDIARY_OF' "
         "JOIN entities.party hp ON hp.hub_key = e.to_key "
         "JOIN ref.ref_entity_links lp ON lp.hub_key = hp.hub_key AND lp.source_ref = 'gleif.lei' "
         "JOIN ref.gleif p ON p.lei = lp.raw_value "

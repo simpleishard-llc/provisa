@@ -137,12 +137,30 @@ def table_query(table: dict, columns: list[str], page_size: int = 1) -> str:
     required = table.get("required_args") or []
     if table.get("rows_path"):
         return _connection_query(
-            table["field_name"], columns, table["rows_path"], required, page_size
+            table["field_name"],
+            columns,
+            table["rows_path"],
+            required,
+            page_size,
+            connection_cursor_type(table.get("pagination"), table["field_name"]),
         )
     return _field_query(table["field_name"], columns, required, [])
 
 
 _CURSOR_VAR = "pageCursor"
+
+
+def connection_cursor_type(pagination: dict | None, field_name: str) -> str:
+    """The type the connection's ``after`` argument has on the remote, as introspected into the
+    table's ``pagination`` (mapper.detect_pagination_args): the paging variable is declared with
+    it, because a remote types ``after`` as it likes (``String``, PostGraphile's ``Cursor``)."""
+    cursor_type = (pagination or {}).get("cursor_type")
+    if not cursor_type:
+        raise ValueError(
+            f"{field_name}: a connection table's pagination names the type of its `after` "
+            "argument (cursor_type); refresh the source to introspect it"
+        )
+    return cursor_type
 
 
 def _connection_query(
@@ -151,8 +169,10 @@ def _connection_query(
     rows_path: list[str],
     required_args: list[dict],
     page_size: int,
+    cursor_type: str,
 ) -> str:
-    """The query for one page of a connection table (REQ-309).
+    """The query for one page of a connection table (REQ-309). ``cursor_type``: the type of the
+    connection's ``after`` argument, which the paging variable is declared with.
 
     ``rows_path`` ends in the connection's row list -- ``nodes``, or ``edges``/``node`` -- and any
     element before that is the connection field on the object the root field returns. The page
@@ -171,7 +191,8 @@ def _connection_query(
         page_args = ""
     arg_pass = ", ".join(root_args + ([page_args] if page_args else []))
     var_decls = ", ".join(
-        [f"${a['name']}: {a['gql_type']}" for a in required_args] + [f"${_CURSOR_VAR}: String"]
+        [f"${a['name']}: {a['gql_type']}" for a in required_args]
+        + [f"${_CURSOR_VAR}: {cursor_type}"]
     )
     root = f"{field_name}({arg_pass})" if arg_pass else field_name
     return f"query({var_decls}) {{ {root} {{ {body} }} }}"
@@ -354,6 +375,7 @@ class _ConnectionRead:
     rows_path: list[str]
     variables: dict
     required_args: list[dict]  # those the caller supplied a value for
+    cursor_type: str  # the type of the connection's `after` argument
     policy: ErrorPolicy
 
     @property
@@ -385,7 +407,12 @@ async def _connection_page(
     for again at half the size, down to one row."""
     while True:
         query = _connection_query(
-            read.field_name, read.columns, read.rows_path, read.required_args, page_size
+            read.field_name,
+            read.columns,
+            read.rows_path,
+            read.required_args,
+            page_size,
+            read.cursor_type,
         )
         payload = {"query": query, "variables": {**read.variables, _CURSOR_VAR: cursor}}
         resp = await _post(client, read.url, payload, read.headers, read.policy)
@@ -514,6 +541,7 @@ def _connection_read(
     variables: dict | None,
     required_args: list[dict] | None,
     error_policy: ErrorPolicy,
+    cursor_type: str,
 ) -> _ConnectionRead:
     return _ConnectionRead(
         url=url,
@@ -523,6 +551,7 @@ def _connection_read(
         rows_path=rows_path,
         variables=variables or {},
         required_args=[a for a in required_args or [] if a["name"] in (variables or {})],
+        cursor_type=cursor_type,
         policy=error_policy,
     )
 
@@ -540,6 +569,7 @@ async def whole_connection(  # REQ-1915, REQ-1923
     error_policy: ErrorPolicy = NO_POLICY,
     variables: dict | None = None,
     required_args: list[dict] | None = None,
+    cursor_type: str,
 ) -> AsyncGenerator[list[dict]]:
     """A connection table's whole collection, a page at a time, for a read that must have all of
     it (a replica build, an event-loop land): the read never holds more than one page, and one
@@ -547,9 +577,18 @@ async def whole_connection(  # REQ-1915, REQ-1923
     ``table``) instead of yielding a table cut at the bound. ``variables``: the arguments every
     page is read with -- a table's fixed arguments (REQ-2061) -- declared by ``required_args``.
     ``page_size``: the rows asked for a page, the size the table's query was priced at when it
-    was registered (``graphql_remote.max_list_items``)."""
+    was registered (``graphql_remote.max_list_items``). ``cursor_type``: the type of the
+    connection's ``after`` argument (:func:`connection_cursor_type`)."""
     read = _connection_read(
-        url, auth, field_name, columns, rows_path, variables, required_args, error_policy
+        url,
+        auth,
+        field_name,
+        columns,
+        rows_path,
+        variables,
+        required_args,
+        error_policy,
+        cursor_type,
     )
     async with aclosing(bounded_pages(read, page_size, max_rows)) as pages:
         async for page, cut_at in pages:
@@ -625,7 +664,15 @@ async def execute_remote(  # REQ-309, REQ-307, REQ-310, REQ-313
         if limit is None:
             raise ValueError(f"{field_name}: a connection table's read names its page size")
         read = _connection_read(
-            url, auth, field_name, selected_cols, rows_path, variables, required_args, error_policy
+            url,
+            auth,
+            field_name,
+            selected_cols,
+            rows_path,
+            variables,
+            required_args,
+            error_policy,
+            connection_cursor_type(pagination, field_name),
         )
         answer = await _execute_connection(read, limit, max_rows)
         _flatten_scalar_projections(answer.rows, selected_cols)

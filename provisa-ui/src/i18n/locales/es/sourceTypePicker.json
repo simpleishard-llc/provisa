@@ -7,6 +7,7 @@
     "noMatch": "Ningún tipo de origen coincide.",
     "browse": "Explorar…",
     "reachLive": "En vivo (lectura en origen)",
+    "reachLiveDev": "En vivo en modo de desarrollo; las fuentes compiladas se copian",
     "reachReplica": "Réplica (copia actualizada)",
     "reachLiveOn": "En vivo solo en {{engines}}",
     "reachNone": "No accesible desde este motor",

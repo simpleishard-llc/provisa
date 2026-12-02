@@ -1144,7 +1144,11 @@ entity_groundings = Table(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    CheckConstraint("(role = 'name') = (key_space IS NULL)", name="entity_groundings_key_space"),
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    CheckConstraint(
+        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        name="entity_groundings_role_key_space",
+    ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",
@@ -1205,12 +1209,12 @@ entity_exclusions = Table(
     ),
 )
 
-# REQ-2282: a value the statistical model found for an entity, approved ('add') or offered for
-# review ('review') (schema.sql).
-entity_found_values = Table(
-    "entity_found_values",
+# REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity,
+# approved ('add') or offered for review ('review') (schema.sql).
+text_entity_names = Table(
+    "text_entity_names",
     metadata,
-    Column("entity", Text, ForeignKey("entities.name", ondelete="CASCADE"), primary_key=True),
+    Column("entity", Text, primary_key=True),
     Column("norm_value", Text, primary_key=True),
     Column("display_value", Text, nullable=False),
     Column("confidence", Float, nullable=False),
@@ -1223,7 +1227,7 @@ entity_found_values = Table(
     Column("decided_at", DateTime(timezone=True)),
     Column("first_found", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
-    CheckConstraint("NOT (approved AND rejected)", name="entity_found_values_one_decision"),
+    CheckConstraint("NOT (approved AND rejected)", name="text_entity_names_one_decision"),
 )
 
 # REQ-2282: a found ontology edge from a scanned text column or section (schema.sql).

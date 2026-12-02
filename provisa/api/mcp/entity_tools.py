@@ -131,11 +131,11 @@ async def list_entities(state: Any, role: str, request: Any) -> dict:
     groundings feeding it that it may name (others counted) and its relationship types."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import graph_store
+    from provisa.entities import edge_derivation
 
     listed = await entities_router.list_entities(request)
     async with state.model_db.acquire() as conn:
-        types = await graph_store.list_types(cast("Connection", conn))
+        types = await edge_derivation.in_force(cast("Connection", conn))
     keep = (
         "name",
         "term_id",
@@ -162,11 +162,11 @@ async def describe_entity(state: Any, role: str, request: Any, entity: str) -> d
     roles and relationship types, as the Entities page shows them to the caller."""
     require_role(role, state)
     from provisa.api.admin import entities_router
-    from provisa.entities import graph_store
+    from provisa.entities import edge_derivation
 
     found = await entities_router.get_entity(request, entity)
     async with state.model_db.acquire() as conn:
-        types = await graph_store.list_types(cast("Connection", conn))
+        types = await edge_derivation.in_force(cast("Connection", conn))
     out = {k: v for k, v in found.items() if k not in ("scan", "can_edit", "created_at")}
     out["relationship_types"] = _relationship_types(types, entity)
     return out
@@ -233,19 +233,23 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
     from provisa.entities.weights import similarity_sql
 
     sim = similarity_sql("v.value", value.sql(dialect="postgres"))
-    best = sqlglot.parse_one(
-        f"ROW_NUMBER() OVER (PARTITION BY h.hub_key ORDER BY {sim} DESC, v.value)",
-        dialect="postgres",
-    )
     scored = joined.select(
         *cols,
         exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
         exp.column("value", table="v"),
-        exp.alias_(best, "rn"),
     ).where(exp.and_(_live("h"), held))
+    # Each hub row's best is ranked by its computed score, never by the similarity expression:
+    # an engine guards its division (PostgreSQL's division by zero), and a guard that can raise
+    # is volatile, which DuckDB refuses in a window's ORDER BY.
+    best = sqlglot.parse_one(
+        "ROW_NUMBER() OVER (PARTITION BY hub_key ORDER BY score DESC, value)", dialect="postgres"
+    )
+    ranked = exp.select("hub_key", "display_name", "score", "value", exp.alias_(best, "rn")).from_(
+        scored.subquery("s")
+    )
     return (
         exp.select("hub_key", "display_name", "score", "value")
-        .from_(scored.subquery("s"))
+        .from_(ranked.subquery("r"))
         .where(
             exp.and_(
                 exp.EQ(this=exp.column("rn"), expression=exp.Literal.number(1)),
@@ -639,7 +643,7 @@ async def entity_neighbors(
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _require_reader
     from provisa.api.errors import ApiError
-    from provisa.entities import graph_store, store
+    from provisa.entities import edge_derivation, store
     from provisa.entities.served import EDGE_TABLE
 
     _require_reader(request)
@@ -652,7 +656,7 @@ async def entity_neighbors(
         described = await store.get_entity(c, entity)
         if described is None:
             raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
-        types = await graph_store.list_types(c)
+        types = await edge_derivation.in_force(c)
     disclosed = described["disclosure"] == "count"
     by_name, directions = _walked_types(types, rel_type)
     type_names = sorted({name for name, _ in directions})

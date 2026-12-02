@@ -13,15 +13,24 @@ a role, and those of every term that is a kind of it.
 
 * A column grounding of a term (``glossary_term_refs``) feeds every entity whose term is that term
   or a broader one (KIND_OF, transitively), once a steward confirmed its role: name, identifier
-  (with its kind), surrogate (with the key space whose rows it locates, by default its own column)
-  or attribute (with its name and its own survivorship rule).
+  (with its kind), surrogate or attribute (with its name and its own survivorship rule).
+* REQ-2281 (amended 2026-12-02): a surrogate has no key space. Which surrogate values denote the
+  same row comes from the relationships between their columns (:func:`surrogate_spaces`): through
+  an identity relationship the rows are one entity and merge; a surrogate with no relationship
+  identifies rows of its own table only. A column that references another grounding of the entity
+  through an association relationship is a foreign key (:func:`foreign_keys`): it references the
+  entity's hub row through that relationship, is no source and never merges, and takes no role.
 * The role is suggested from the column: a unique key is a surrogate, a column classified as an
   identifier kind an identifier, other text a name, anything else an attribute.
+* REQ-2281 (amended 2026-12-02): an integer column is a surrogate or an attribute, and an
+  identifier only of a named kind the org declares numeric (a classification kind of the numeric
+  family); it is never a name. An identifier names its kind, normalized (lowercase, underscores).
 * Grounding a column to an entity's term, and confirming its role, needs the right to create
   relationships in the column's domain (:data:`GROUNDING_RIGHT`), or an ordinary request to that
   domain's stewards (:data:`REQUEST_TYPE`).
-* A term becomes an entity only with a name or identifier grounding, and the last one cannot be
-  removed while it is an entity: each refusal names the term or the entity.
+* A term becomes an entity only with a text grounding -- a name or identifier whose column is
+  text -- and the last one cannot be removed while it is an entity: each refusal names the term or
+  the entity.
 """
 
 # Requirements: REQ-2281
@@ -47,6 +56,7 @@ from provisa.core.schema_org import (
 )
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.glossary import key_role, name_role
+from provisa.core.models import RelationKind
 from provisa.core.repositories.glossary import inferred_key
 from provisa.entities.model import MATCHED_ROLES, ROLES, SURVIVORSHIP, EntityRefused
 from provisa.security.masking import is_text_type
@@ -167,7 +177,14 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     if not term_ids:
         return []
     rows = (await conn.execute_core(_grounding_select(term_ids))).fetchall()
-    return [dict(r._mapping) for r in rows]
+    return [_without_surrogate_space(dict(r._mapping)) for r in rows]
+
+
+def _without_surrogate_space(row: dict) -> dict:
+    """REQ-2281 (amended 2026-12-02, supersedes the surrogate key space): a surrogate has no key
+    space. A surrogate confirmed before the amendment kept one in ``key_space`` (V1 reconciles
+    additively, so the stored value stays); it is no part of the grounding and is never read."""
+    return {**row, "key_space": None} if row["role"] == "surrogate" else row
 
 
 def _unique(row: dict) -> bool:
@@ -307,6 +324,49 @@ async def prose_columns(conn: "Connection", rows: list[dict]) -> set[tuple[int, 
     return out
 
 
+async def numeric_kinds(conn: "Connection") -> frozenset[str]:
+    """The org's declared numeric code kinds (REQ-2147): its classification kinds of the numeric
+    family, the only kinds an integer column is an identifier of (REQ-2281, amended 2026-12-02)."""
+    from provisa.profiler.classifications import org_kinds_on
+
+    return frozenset(k.id for k in (await org_kinds_on(conn)).values() if "numeric" in k.families)
+
+
+async def known_kinds(conn: "Connection") -> list[dict[str, Any]]:
+    """The identifier kinds an identifier grounding is chosen from (REQ-2281 amended 2026-12-02,
+    REQ-2147): the org's classification kinds, the kinds whose rules the requirement states, and
+    every kind an identifier grounding names; each with its label and whether it is a declared
+    numeric code kind, by id."""
+    from provisa.entities.normalize import IDENTIFIER_KIND_RULES
+    from provisa.profiler.classifications import org_kinds_on
+
+    out: dict[str, dict[str, Any]] = {
+        k.id: {"id": k.id, "label": k.label, "numeric": "numeric" in k.families}
+        for k in (await org_kinds_on(conn)).values()
+    }
+    named = (
+        await conn.execute_core(
+            select(entity_groundings.c.key_space)
+            .where(entity_groundings.c.role == "identifier")
+            .distinct()
+        )
+    ).fetchall()
+    for kind in [*IDENTIFIER_KIND_RULES, *(r.key_space for r in named)]:
+        if kind not in out:
+            out[kind] = {"id": kind, "label": kind, "numeric": False}
+    return [out[k] for k in sorted(out)]
+
+
+def is_text(data_type: str | None) -> bool:
+    """Whether a column of ``data_type`` holds text; a column of no known type does not."""
+    return data_type is not None and is_text_type(data_type)
+
+
+#: REQ-2281 (amended 2026-12-02): an identifier kind as the org names it: lowercase letters and
+#: digits, words joined by single underscores.
+KIND_FORM = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
+
+
 def _attribute(row: dict) -> dict[str, Any]:
     return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
 
@@ -315,36 +375,36 @@ def suggest(
     row: dict, kind: str | None, *, prose: bool = False, key_rank: int | None = None
 ) -> dict[str, Any]:
     """The role suggested for grounding ``row`` (a :func:`term_groundings` row) whose column a
-    steward classified as identifier kind ``kind`` (None: none). A prose column is an attribute,
-    never a name or identifier (REQ-2281 amended 2026-12-01). Otherwise the column's name speaks
-    when its keys and classification do not (REQ-2281 amended 2026-12-01, "every name-like column
-    of a class grounds to the class term, told apart by role"): a code is an identifier (its kind
-    left for the steward to name), an integer id or key a surrogate in its own column's key
-    space, a name, label or title a name, a nickname or a description an attribute. A table's
-    inferred key, ranked ``key_rank`` (REQ-2141 amended 2026-12-02, "keys are inferred where a
-    table declares none"), takes its rank's role: an id or uuid a surrogate, a key, code, number
-    or reference an identifier unless it is an integer counter, a name a name."""
+    steward classified as identifier kind ``kind`` (None: none; for an integer column, only a
+    declared numeric code kind, :func:`with_suggestions`). A prose column is an attribute, never a
+    name or identifier (REQ-2281 amended 2026-12-01). A table's inferred key, ranked ``key_rank``
+    (REQ-2141 amended 2026-12-02, "keys are inferred where a table declares none"), takes its
+    rank's role: an id or uuid a surrogate, a key, code, number or reference an identifier unless
+    it is an integer counter, a name a name. Otherwise the column's name speaks when its keys and
+    classification do not (REQ-2281 amended 2026-12-01, "every name-like column of a class grounds
+    to the class term, told apart by role"): a text code is an identifier (its kind left for the
+    steward to name), an integer id or key a surrogate, a name, label or title a name, a nickname
+    or a description an attribute. An integer column is never suggested a name or an identifier
+    of no kind (REQ-2281 amended 2026-12-02). A surrogate has no key space (REQ-2281 amended
+    2026-12-02)."""
     if prose:
         return _attribute(row)
-    own_key_space = f"{row['table_name']}.{row['column_name']}"
     data_type = row.get("data_type")
+    integer = is_integer_type(data_type)
     if key_rank is not None:
-        integer = data_type is not None and is_integer_type(data_type)
-        role = key_role(key_rank, integer=integer)
-        return {"role": role, "key_space": own_key_space if role == "surrogate" else None}
+        return {"role": key_role(key_rank, integer=integer), "key_space": None}
     if _unique(row):
-        return {"role": "surrogate", "key_space": own_key_space}
+        return {"role": "surrogate", "key_space": None}
     if kind is not None:
         return {"role": "identifier", "key_space": kind}
-    text = data_type is not None and is_text_type(data_type)
     by_name = name_role(row["column_name"])
-    if by_name == "identifier":
+    if by_name == "identifier" and not integer:
         return {"role": "identifier", "key_space": None}
-    if by_name == "surrogate" and data_type is not None and is_integer_type(data_type):
-        return {"role": "surrogate", "key_space": own_key_space}
+    if by_name == "surrogate" and integer:
+        return {"role": "surrogate", "key_space": None}
     if by_name == "attribute":
         return _attribute(row)
-    if text:
+    if is_text(data_type):
         return {"role": "name", "key_space": None}
     return _attribute(row)
 
@@ -356,14 +416,22 @@ def _rank_of(key: "tuple[str, int] | None", column: str) -> int | None:
 async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
     table_ids = sorted({r["table_id"] for r in rows})
     kinds = await accepted_kinds(conn, table_ids)
+    numeric = await numeric_kinds(conn)
     prose = await prose_columns(conn, rows)
     keys = {t: await inferred_key(conn, t) for t in table_ids}
+
+    def kind(r: dict) -> str | None:
+        found = kinds.get((r["table_id"], r["column_name"]))
+        if found is not None and is_integer_type(r.get("data_type")) and found not in numeric:
+            return None
+        return found
+
     return [
         {
             **r,
             "suggested": suggest(
                 r,
-                kinds.get((r["table_id"], r["column_name"])),
+                kind(r),
                 prose=(r["table_id"], r["column_name"]) in prose,
                 key_rank=_rank_of(keys[r["table_id"]], r["column_name"]),
             ),
@@ -372,18 +440,98 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
     ]
 
 
+# -- relationships between groundings (REQ-2281, amended 2026-12-02) -----------------------------
+
+
+async def _column_relationships(conn: "Connection", kind: RelationKind) -> list[dict]:
+    """The relationships in service of ``kind`` that join one column to another directly (no
+    function target, no junction)."""
+    from provisa.core.repositories.relationship_kind import relationships_of_kind
+
+    return [
+        r
+        for r in await relationships_of_kind(conn, kind)
+        if r["target_table_id"] is not None
+        and r["target_column"] is not None
+        and r["via_table_id"] is None
+    ]
+
+
+async def surrogate_spaces(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], str]:
+    """For each surrogate grounding of ``rows`` (one entity's groundings), the space its values
+    are compared in, ``<table>.<column>``: the least of the surrogate groundings of ``rows`` its
+    column reaches through identity relationships, so values equal across them denote the same
+    row and merge. A surrogate reaching none through an identity relationship is in its own
+    column's space and identifies rows of its own table only. An association never joins two
+    spaces."""
+    own = {
+        (r["table_id"], r["column_name"]): f"{r['table_name']}.{r['column_name']}"
+        for r in rows
+        if r["role"] == "surrogate"
+    }
+    if not own:
+        return {}
+    parent: dict[tuple[int, str], tuple[int, str]] = {}
+
+    def root(c: tuple[int, str]) -> tuple[int, str]:
+        while c in parent:
+            c = parent[c]
+        return c
+
+    for rel in await _column_relationships(conn, RelationKind.identity):
+        a = root((rel["source_table_id"], rel["source_column"]))
+        b = root((rel["target_table_id"], rel["target_column"]))
+        if a != b:
+            parent[max(a, b)] = min(a, b)
+    least: dict[tuple[int, str], str] = {}
+    for column, space in own.items():
+        r = root(column)
+        if r not in least or space < least[r]:
+            least[r] = space
+    return {column: least[root(column)] for column in own}
+
+
+async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], dict]:
+    """The groundings of ``rows`` (one entity's groundings) whose column references another of
+    them through an association relationship: a foreign key, which references the entity's hub
+    row through that relationship rather than being a source. Each with the relationship and the
+    column it references."""
+    grounded = {(r["table_id"], r["column_name"]): r for r in rows}
+    out: dict[tuple[int, str], dict] = {}
+    for rel in await _column_relationships(conn, RelationKind.association):
+        source = (rel["source_table_id"], rel["source_column"])
+        target = (rel["target_table_id"], rel["target_column"])
+        if source == target or source in out or source not in grounded or target not in grounded:
+            continue
+        referenced = grounded[target]
+        out[source] = {
+            "relationship": rel["id"],
+            "table_name": referenced["table_name"],
+            "column_name": referenced["column_name"],
+        }
+    return out
+
+
 async def entity_sources(conn: "Connection", name: str | None = None) -> list[dict]:
     """Every confirmed grounding feeding an entity in service (entity ``name``, or every one):
     its entity, the term it grounds, its table's id, registered name, source, schema and domain,
-    the column that dates its rows, its column and its role, key space and attribute rule."""
+    the column that dates its rows, its column and its role, key space (an identifier's kind, a
+    surrogate's space from :func:`surrogate_spaces`, an attribute's name) and attribute rule. A
+    foreign key (:func:`foreign_keys`) is no source."""
     stmt = select(entities.c.name, entities.c.term_id).where(entities.c.retired.is_(False))
     if name is not None:
         stmt = stmt.where(entities.c.name == name)
     out: list[dict] = []
     for e in (await conn.execute_core(stmt.order_by(entities.c.name))).fetchall():
-        for g in await term_groundings(conn, await kind_of_closure(conn, e.term_id)):
-            if g["role"] is None:
-                continue
+        rows = await term_groundings(conn, await kind_of_closure(conn, e.term_id))
+        fks = await foreign_keys(conn, rows)
+        confirmed = [
+            g
+            for g in rows
+            if g["role"] is not None and (g["table_id"], g["column_name"]) not in fks
+        ]
+        spaces = await surrogate_spaces(conn, confirmed)
+        for g in confirmed:
             out.append(
                 {
                     "entity": e.name,
@@ -397,7 +545,13 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "column_name": g["column_name"],
                     "data_type": g["data_type"],
                     "role": g["role"],
-                    "key_space": g["key_space"],
+                    # A surrogate's space is derived from the relationships between its column
+                    # and the entity's other surrogates, never stored (REQ-2281 2026-12-02).
+                    "key_space": (
+                        spaces[(g["table_id"], g["column_name"])]
+                        if g["role"] == "surrogate"
+                        else g["key_space"]
+                    ),
                     "survivorship": g["survivorship"],
                 }
             )
@@ -420,18 +574,32 @@ async def _grounded_term(conn: "Connection", table_id: int, column_name: str) ->
 
 
 def check_role(role: str, key_space: str | None, survivorship: str | None) -> None:
-    """Refuse a role, key space and attribute rule that do not fit together, by name."""
+    """Refuse a role, key space and attribute rule that do not fit together, by name: a name and
+    a surrogate have no key space (REQ-2281, amended 2026-12-02), an identifier names its kind in
+    :data:`KIND_FORM` and an attribute its name."""
     if role not in ROLES:
         raise EntityRefused(
             f"Role {role!r} is not one of {', '.join(ROLES)}", "entity.bad_role", role=role
         )
-    # A surrogate with no key space takes its own column's (confirm_role).
-    if (role == "name") != (key_space is None) and not (role == "surrogate" and key_space is None):
+    if role == "identifier" and key_space is None:
         raise EntityRefused(
-            "A name has no key space; an identifier names its kind, a surrogate its key space "
-            "and an attribute its name",
+            "An identifier names its kind; one with no kind is refused",
+            "entity.identifier_without_kind",
+            role=role,
+        )
+    if (role in ("name", "surrogate")) != (key_space is None):
+        raise EntityRefused(
+            "A name and a surrogate have no key space; an identifier names its kind and an "
+            "attribute its name",
             "entity.bad_key_space",
             role=role,
+        )
+    if role == "identifier" and not KIND_FORM.match(key_space or ""):
+        raise EntityRefused(
+            f"Identifier kind {key_space!r} is not a kind name: lowercase letters and digits, "
+            "words joined by underscores",
+            "entity.bad_identifier_kind",
+            kind=key_space,
         )
     if (role == "attribute") != (survivorship is not None):
         raise EntityRefused(
@@ -465,10 +633,10 @@ async def confirm_role(
     survivorship: str | None = None,
     by: str | None,
 ) -> int:
-    """Confirm the role of the column's grounding. A surrogate's key space is by default its own
-    column (REQ-2281, amended 2026-12-01: "by default its own source's column"). Refused by name
-    when the column is grounded to no term, or an identifier's kind has no rules in an entity the
-    term feeds. Returns the term the column grounds."""
+    """Confirm the role of the column's grounding. Refused by name when the column is grounded to
+    no term, is a foreign key of an entity the term feeds (:func:`foreign_keys`), or does not take
+    the role by its type (:func:`refuse_by_type`), or an identifier's kind has no rules in an
+    entity the term feeds. Returns the term the column grounds."""
     term_id = await _grounded_term(conn, table_id, column_name)
     if term_id is None:
         raise EntityRefused(
@@ -477,15 +645,9 @@ async def confirm_role(
             tableId=table_id,
             column=column_name,
         )
-    if role == "surrogate" and key_space is None:
-        table = (
-            await conn.execute_core(
-                select(registered_tables.c.table_name).where(registered_tables.c.id == table_id)
-            )
-        ).fetchone()
-        assert table is not None  # the ref's table_id is a registered table's (FK)
-        key_space = f"{table.table_name}.{column_name}"
     check_role(role, key_space, survivorship)
+    await refuse_foreign_key(conn, table_id, column_name, term_id)
+    await refuse_by_type(conn, table_id, column_name, role, key_space)
     if role in MATCHED_ROLES:
         await refuse_prose(conn, table_id, column_name, role)
     if role == "identifier":
@@ -534,9 +696,7 @@ async def remove_role(conn: "Connection", table_id: int, column_name: str) -> bo
 # -- the refusals ----------------------------------------------------------------------------------
 
 
-async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role: str) -> None:
-    """Refuse, naming the column, a name or identifier role on a prose column (REQ-2281 amended
-    2026-12-01: "never a name or identifier grounding, whether ... confirmed by hand")."""
+async def _data_type(conn: "Connection", table_id: int, column_name: str) -> str | None:
     row = (
         await conn.execute_core(
             select(table_columns.c.data_type).where(
@@ -545,7 +705,88 @@ async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role
             )
         )
     ).fetchone()
-    data_type = None if row is None else row.data_type
+    return None if row is None else row.data_type
+
+
+async def refuse_by_type(
+    conn: "Connection", table_id: int, column_name: str, role: str, kind: str | None
+) -> None:
+    """Refuse, naming the column, a role an integer column does not take (REQ-2281 amended
+    2026-12-02): an integer column is a surrogate or an attribute, and an identifier only of a
+    declared numeric code kind (:func:`numeric_kinds`); never a name."""
+    if role not in MATCHED_ROLES:
+        return
+    data_type = await _data_type(conn, table_id, column_name)
+    if not is_integer_type(data_type):
+        return
+    if role == "name":
+        raise EntityRefused(
+            f"Column {column_name!r} is an integer column, so it cannot be a name grounding; it "
+            "may be a surrogate or an attribute",
+            "entity.integer_name",
+            column=column_name,
+        )
+    if kind not in await numeric_kinds(conn):
+        raise EntityRefused(
+            f"Column {column_name!r} is an integer column, so it is an identifier only of a "
+            f"declared numeric code kind, and {kind!r} is not one",
+            "entity.integer_identifier_kind",
+            column=column_name,
+            kind=kind,
+        )
+
+
+async def _sharing_terms(conn: "Connection", term_id: int) -> list[int]:
+    """Every term whose groundings are sources of an entity ``term_id``'s groundings feed: the
+    kind-of closure of ``term_id`` and of every term it is a kind of, transitively."""
+    edges = (
+        await conn.execute_core(
+            select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
+                glossary_term_edges.c.rel_type == "KIND_OF"
+            )
+        )
+    ).fetchall()
+    broader: dict[int, list[int]] = {}
+    for e in edges:
+        broader.setdefault(e.from_term_id, []).append(e.to_term_id)
+    roots = [term_id]
+    i = 0
+    while i < len(roots):
+        for b in broader.get(roots[i], ()):
+            if b not in roots:
+                roots.append(b)
+        i += 1
+    out: list[int] = []
+    for r in roots:
+        for t in await kind_of_closure(conn, r):
+            if t not in out:
+                out.append(t)
+    return out
+
+
+async def refuse_foreign_key(
+    conn: "Connection", table_id: int, column_name: str, term_id: int
+) -> None:
+    """Refuse, naming the column and its relationship, a role on a foreign key (REQ-2281 amended
+    2026-12-02: "a foreign-key column is shown as referencing its entity through its relationship
+    rather than set as a role")."""
+    rows = await term_groundings(conn, await _sharing_terms(conn, term_id))
+    fk = (await foreign_keys(conn, rows)).get((table_id, column_name))
+    if fk is not None:
+        raise EntityRefused(
+            f"Column {column_name!r} references {fk['table_name']}.{fk['column_name']} through "
+            f"relationship {fk['relationship']!r}, so it references the entity rather than "
+            "taking a role",
+            "entity.foreign_key",
+            column=column_name,
+            relationship=fk["relationship"],
+        )
+
+
+async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role: str) -> None:
+    """Refuse, naming the column, a name or identifier role on a prose column (REQ-2281 amended
+    2026-12-01: "never a name or identifier grounding, whether ... confirmed by hand")."""
+    data_type = await _data_type(conn, table_id, column_name)
     found = await prose_columns(
         conn, [{"table_id": table_id, "column_name": column_name, "data_type": data_type}]
     )
@@ -561,18 +802,35 @@ async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role
 
 
 async def _matched(conn: "Connection", term_id: int) -> list[dict]:
-    return [g for g in await term_groundings(conn, [term_id]) if g["role"] in MATCHED_ROLES]
+    """The term's text groundings: a name or identifier whose column is text (REQ-2281 amended
+    2026-12-02)."""
+    return [
+        g
+        for g in await term_groundings(conn, [term_id])
+        if g["role"] in MATCHED_ROLES and is_text(g["data_type"])
+    ]
+
+
+async def term_name(conn: "Connection", term_id: int) -> str:
+    """The name of term ``term_id``, which an entity of it takes."""
+    name = (
+        await conn.execute_core(select(glossary_terms.c.name).where(glossary_terms.c.id == term_id))
+    ).scalar()
+    assert name is not None  # a grounding's or an entity's term exists (FK)
+    return name
 
 
 async def refuse_without_name_or_identifier(conn: "Connection", term_id: int) -> None:
-    """A term becomes an entity only once it has a name or identifier grounding."""
+    """A term becomes an entity only once it has a text grounding: a name or an identifier whose
+    column is text (REQ-2281 amended 2026-12-02)."""
     if await _matched(conn, term_id):
         return
     name = (
         await conn.execute_core(select(glossary_terms.c.name).where(glossary_terms.c.id == term_id))
     ).scalar()
     raise EntityRefused(
-        f"Term {name!r} has no name or identifier grounding, so it cannot be an entity",
+        f"Term {name!r} has no text grounding -- a name or an identifier whose column is text -- "
+        "so it cannot be an entity",
         "entity.term_without_name_or_identifier",
         term=name,
     )
@@ -581,9 +839,9 @@ async def refuse_without_name_or_identifier(conn: "Connection", term_id: int) ->
 async def refuse_last_role_change(
     conn: "Connection", table_id: int, column_name: str, term_id: int, *, new_role: str | None
 ) -> None:
-    """Refuse, naming the entity, a change that leaves an entity's term with no name or
-    identifier grounding: this column's grounding is its last one and it would leave that role
-    (``new_role`` None: the grounding or its role is removed)."""
+    """Refuse, naming the entity, a change that leaves an entity's term with no text grounding:
+    this column's grounding is its last one and it would leave that role (``new_role`` None: the
+    grounding or its role is removed)."""
     entity = await entity_of_term(conn, term_id)
     if entity is None or new_role in MATCHED_ROLES:
         return
@@ -591,7 +849,7 @@ async def refuse_last_role_change(
     if [(g["table_id"], g["column_name"]) for g in matched] != [(table_id, column_name)]:
         return
     raise EntityRefused(
-        f"Column {column_name!r} is the last name or identifier grounding of entity {entity!r}",
+        f"Column {column_name!r} is the last text grounding of entity {entity!r}",
         "entity.last_grounding",
         entity=entity,
         column=column_name,

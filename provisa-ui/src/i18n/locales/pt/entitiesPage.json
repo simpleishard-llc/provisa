@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "Valores pelo menos tão semelhantes ao valor de outra entidade também são vinculados a ela como candidatos pontuados; nunca são mesclados. Em branco: apenas correspondência exata.",
     "fuzzyThresholdNone": "Nenhum",
     "nameFrequencyLabel": "Limite de nome comum",
-    "nameFrequencyHelp": "Um nome presente em mais do que esta fração das linhas de nome da entidade (0,01 é 1%) é comum demais para ser mesclado: as linhas que o compartilham são vinculadas entre si como candidatos pontuados. Em branco: todo nome igual é mesclado, com pontuação menor quanto mais comum for.",
+    "nameFrequencyHelp": "Nomes tão comuns não são mesclados. Se mais do que esta fração das linhas da entidade tiver o mesmo nome (0,01 = 1%), as linhas com esse nome ficam separadas e são oferecidas como possíveis correspondências. Deixe em branco para mesclar toda correspondência exata de nome, com pontuação menor quanto mais comum for o nome.",
     "nameFrequencyNone": "Nenhum",
     "edit": "Editar",
     "definitionLabel": "Definição",

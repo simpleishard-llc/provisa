@@ -1873,6 +1873,7 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
         "field_name": tbl.get("field_name") or tbl["name"],
         "columns": [column_selection(c) for c in columns],
         "rows_path": tbl.get("rows_path"),
+        "pagination": tbl.get("pagination"),
         "error_policy": reg.get("error_policy") or NO_POLICY,
         # REQ-2061: the table's fixed arguments, sent on every read of it.
         "variables": dict(tbl.get("arguments") or {}) or None,
@@ -1887,11 +1888,12 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
 def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865
     """The ``load_keys`` counterpart to :func:`make_graphql_remote_loader`: the rows of a list of
     keys in one request, through the field the table's spec names for its key
-    (``graphql_remote.by_keys``) -- ``where: {<key>: {_in: [...]}}`` on the table's own field, or
-    a field taking the list of IDs. A table is row-materialized only where it has such a field
+    (``graphql_remote.by_keys``) -- a filter on the table's own field (``where: {<key>: {_in:
+    [...]}}``, ``filter: {<key>: {in: [...]}}``), a field taking the list of keys, or
+    federation's ``_entities``. A table is row-materialized only where it has such a field
     (refused at registration otherwise), so a table without one is a defect here, raised by
     name. The registration is looked up in state at each read."""
-    from provisa.graphql_remote.by_keys import BY_KEYS, WHERE_IN
+    from provisa.graphql_remote.by_keys import BY_KEYS, key_request, keyed_rows, reads_own_field
 
     async def _load(
         source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
@@ -1911,22 +1913,16 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                 f"schema has no field returning its rows for a list of {key!r}"
             )
         values = [k[0] for k in keys]
-        columns = request["columns"]
-        if fetch["style"] == WHERE_IN:
+        given, columns = key_request(fetch, values, request["columns"])
+        if reads_own_field(fetch):
             # The table's own field, with its fixed arguments and the filter on the key.
-            variables = {
-                **(request["variables"] or {}),
-                fetch["arg"]: {fetch["key"]: {"_in": values}},
-            }
+            variables = {**(request["variables"] or {}), **given}
             fixed = [a for a in request["required_args"] or [] if a["name"] in variables]
             rows_path = request["rows_path"]
         else:
-            variables = {fetch["arg"]: values}
+            variables = given
             fixed = []
             rows_path = None
-            if fetch["on"] is not None:
-                # The field returns an interface or union: the table's fields are its type's.
-                columns = [f"... on {fetch['on']} {{ {' '.join(columns)} }}"]
         answer = await call_field(
             source.id,
             table.table_name,
@@ -1940,14 +1936,15 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                     {"name": fetch["arg"], "gql_type": fetch["arg_type"]},
                 ],
                 "rows_path": rows_path,
+                "pagination": request["pagination"] if rows_path else None,
                 # A connection is read at the page size its registration priced.
                 "limit": state.config.graphql_remote.max_list_items if rows_path else None,
                 "error_policy": request["error_policy"],
             },
             variables,
         )
-        # A list of IDs answers null for an ID it does not know.
-        return [row for row in answer.rows if row is not None]
+        # A list of keys answers null for a key it does not know.
+        return keyed_rows(answer.rows, key)
 
     return _load
 
@@ -1972,7 +1969,7 @@ def make_graphql_remote_loader(
     def _pages(source: Any, table: Any) -> Any:
         """A connection table's whole collection, page by page; a read reaching max_rows with
         more to read fails by name (``replication.row_limit_reached``)."""
-        from provisa.graphql_remote.executor import whole_connection
+        from provisa.graphql_remote.executor import connection_cursor_type, whole_connection
 
         from provisa.core.org_settings import graphql_remote_max_rows
         from provisa.core.paging import connection_max_rows
@@ -1991,6 +1988,7 @@ def make_graphql_remote_loader(
             error_policy=request["error_policy"],
             variables=request["variables"],
             required_args=request["required_args"],
+            cursor_type=connection_cursor_type(request["pagination"], request["field_name"]),
         )
 
     async def _load(source: Any, table: Any) -> list[dict]:

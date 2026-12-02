@@ -16,9 +16,11 @@ links to the tables it governs.
   term names and synonyms, and the registered table and column names.
 * :mod:`.matcher` -- spaCy phrase matching (EntityRuler) with token boundaries, and the statistical
   model's entity types.
-* :mod:`.ner` -- the org setting that maps each statistical type to an entity and a handling.
+* :mod:`.builtin` -- the built-in text entities, one per statistical type (text_person, ...).
+* :mod:`.ner` -- the org setting: each type's handling (add, review, ignore) and the table-based
+  entity it also resolves against.
 * :mod:`.mentions` -- row-level mentions as rows of the source domain's link table.
-* :mod:`.found` -- the values the model added or offered, and the found ontology edges.
+* :mod:`.found` -- the names the model added or offered, and the found ontology edges.
 * :mod:`.scanner` -- the rotating scanner: budget, fingerprints, content-keyed reuse, status.
 * :mod:`.governance` -- who sees a text link and a schema mention.
 """

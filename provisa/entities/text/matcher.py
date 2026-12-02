@@ -46,20 +46,6 @@ from provisa.entities.text.patterns import (
 VALUE_TYPES: frozenset[str] = frozenset(
     {"DATE", "TIME", "PERCENT", "MONEY", "QUANTITY", "ORDINAL", "CARDINAL"}
 )
-#: The standard entity types (OntoNotes) a type setting may name.
-ENTITY_TYPES: tuple[str, ...] = (
-    "PERSON",
-    "NORP",
-    "ORG",
-    "GPE",
-    "LOC",
-    "FAC",
-    "PRODUCT",
-    "EVENT",
-    "WORK_OF_ART",
-    "LAW",
-    "LANGUAGE",
-)
 #: A span of the model's beam is a detection at or above this score.
 BEAM_THRESHOLD = 0.5
 _BEAM_WIDTH = 16
