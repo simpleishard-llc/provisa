@@ -240,6 +240,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 # A block of connector-server ports per child (sandbox_supervisor.py).
                 "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
                 "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
+                "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
                 "PROVISA_SANDBOX_PG_CONNECTIONS": str(
                     _PROCESSES * child_connections(CHILD_POOL_FLOOR)
                 ),

@@ -1,0 +1,273 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: d7b02a92-0740-4ead-a787-5031f916fd2e
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006: the sandbox supervisor starts at most ``PROVISA_SANDBOX_STARTS_AT_ONCE`` children at a
+time, and a child a visitor's request asks for starts ahead of the templates the templates' order
+starts in the background. On the sandbox VM (8 vCPUs) ~31 template processes started at once spent
+over 3 minutes each before their app's startup began, and a visitor's open answered 504 at the
+240 s ready limit."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from provisa import sandbox_supervisor
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
+from provisa.sandbox_supervisor import Supervisor, SupervisorError
+
+#: A child that becomes ready ``argv[2]`` seconds after its start (``hang``: never), then answers
+#: /live.
+_CHILD = """
+import sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+if sys.argv[2] == "hang":
+    time.sleep(3600)
+time.sleep(float(sys.argv[2]))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("content-length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+"""
+
+T1, T2, T3 = "sbxtplweblogs", "sbxtplfiles", "sbxtplsonnets"
+S1, S2, S3 = "sbx0123456789ab", "sbxba9876543210", "sbx00112233aabb"
+
+
+def _free_ports(count: int) -> range:
+    from provisa.core.port_lease import lease_run
+
+    first = lease_run(count)
+    return range(first, first + count)
+
+
+class _Recorder:
+    """Each org's process start and first ready answer, in monotonic seconds."""
+
+    def __init__(self) -> None:
+        self.spawned: dict[str, float] = {}
+        self.order: list[str] = []
+        self.ready: dict[str, float] = {}
+        self.by_port: dict[int, str] = {}
+
+    def starting_at(self, moment: float) -> int:
+        """How many children were started and not yet ready at ``moment``."""
+        return sum(
+            1
+            for org, at in self.spawned.items()
+            if at <= moment < self.ready.get(org, float("inf"))
+        )
+
+    def most_starting(self) -> int:
+        return max(self.starting_at(at) for at in self.spawned.values())
+
+
+def _supervisor(
+    tmp_path: Path,
+    recorder: _Recorder,
+    *,
+    starts_at_once: int,
+    delays: dict[str, str],
+    max_children: int = 6,
+    ready_timeout_s: float = 20.0,
+) -> Supervisor:
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD)
+
+    def _command(org: str, port: int) -> list[str]:
+        recorder.spawned[org] = time.monotonic()
+        recorder.order.append(org)
+        recorder.by_port[port] = org
+        return [sys.executable, str(script), str(port), delays[org]]
+
+    async def _probe(port: int) -> bool:
+        try:
+            async with httpx.AsyncClient(timeout=1.0) as client:
+                ok = (await client.get(f"http://127.0.0.1:{port}/live")).status_code == 200
+        except httpx.HTTPError:
+            return False
+        org = recorder.by_port[port]
+        if ok and org not in recorder.ready:
+            recorder.ready[org] = time.monotonic()
+        return ok
+
+    return Supervisor(
+        _command,
+        _free_ports(max_children),
+        _probe,
+        admit=lambda _org: None,
+        max_children=max_children,
+        telemetry_root=tmp_path / "telemetry",
+        pg_connections=max_children * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=starts_at_once,
+        ready_timeout_s=ready_timeout_s,
+        env=dict(os.environ),
+    )
+
+
+async def _until_spawned(recorder: _Recorder, count: int) -> None:
+    while len(recorder.order) < count:
+        await asyncio.sleep(0.02)
+
+
+async def test_no_more_children_are_starting_at_once_than_the_bound(tmp_path):
+    recorder = _Recorder()
+    orgs = [T1, T2, T3, S1, S2]
+    supervisor = _supervisor(
+        tmp_path, recorder, starts_at_once=2, delays=dict.fromkeys(orgs, "1.0")
+    )
+    try:
+        await asyncio.gather(*(supervisor.ensure(org) for org in orgs))
+        assert set(recorder.ready) == set(orgs)
+        assert recorder.most_starting() == 2
+        assert supervisor.starting() == set()
+        assert supervisor.start_queue() == []
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_visitors_child_starts_ahead_of_the_background_templates(tmp_path):
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=1,
+        delays={T1: "1.0", T2: "0.2", T3: "0.2", S1: "0.2"},
+    )
+    try:
+        background = [
+            asyncio.ensure_future(supervisor.ensure(org, background=True)) for org in (T1, T2, T3)
+        ]
+        await _until_spawned(recorder, 1)
+        assert supervisor.start_queue() == [T2, T3]
+        visitor = asyncio.ensure_future(supervisor.ensure(S1))
+        await asyncio.sleep(0.1)
+        assert supervisor.start_queue() == [S1, T2, T3]
+        assert supervisor.routes()[S1]["queued"] is True
+        await asyncio.gather(visitor, *background)
+        assert recorder.order == [T1, S1, T2, T3]
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_request_for_a_queued_template_moves_it_ahead(tmp_path):
+    """An open needs its demo's template: the UI server asks for it, and it starts next."""
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=1,
+        delays={T1: "1.0", T2: "0.2", T3: "0.2"},
+    )
+    try:
+        background = [
+            asyncio.ensure_future(supervisor.ensure(org, background=True)) for org in (T1, T2, T3)
+        ]
+        await _until_spawned(recorder, 1)
+        opened = asyncio.ensure_future(supervisor.ensure(T3))
+        await asyncio.sleep(0.1)
+        assert supervisor.start_queue() == [T3, T2]
+        await asyncio.gather(opened, *background)
+        assert recorder.order == [T1, T3, T2]
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_the_ready_limit_counts_from_the_childs_start_not_its_queueing(tmp_path):
+    """Each child starts within the limit; the second waits its turn first, longer than the limit
+    from its call, and is still served."""
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=1,
+        delays={S1: "1.5", S2: "1.5"},
+        ready_timeout_s=2.5,
+    )
+    try:
+        called = time.monotonic()
+        await asyncio.gather(supervisor.ensure(S1), supervisor.ensure(S2))
+        assert recorder.ready[recorder.order[1]] - called > 2.5
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_child_never_ready_gives_its_start_up_at_its_ready_limit(tmp_path):
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=1,
+        delays={S1: "hang", S2: "0.2"},
+        ready_timeout_s=1.5,
+    )
+    try:
+        hung = asyncio.ensure_future(supervisor.ensure(S1))
+        await _until_spawned(recorder, 1)
+        served = asyncio.ensure_future(supervisor.ensure(S2))
+        with pytest.raises(SupervisorError) as refused:
+            await hung
+        assert refused.value.code == "sandbox.process_not_ready"
+        await served
+        assert recorder.order == [S1, S2]
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_queued_child_stopped_before_its_start_is_never_started(tmp_path):
+    recorder = _Recorder()
+    supervisor = _supervisor(
+        tmp_path, recorder, starts_at_once=1, delays={S1: "1.0", S2: "0.2", S3: "0.2"}
+    )
+    try:
+        first = asyncio.ensure_future(supervisor.ensure(S1))
+        await _until_spawned(recorder, 1)
+        dropped = asyncio.ensure_future(supervisor.ensure(S2))
+        kept = asyncio.ensure_future(supervisor.ensure(S3))
+        await asyncio.sleep(0.1)
+        assert await supervisor.stop(S2)
+        with pytest.raises(SupervisorError) as refused:
+            await dropped
+        assert refused.value.code == "sandbox.process_stopped"
+        await asyncio.gather(first, kept)
+        assert recorder.order == [S1, S3]
+    finally:
+        await supervisor.stop_all()
+
+
+def test_the_bound_is_a_count_or_the_cpus_the_supervisor_may_run_on(monkeypatch):
+    monkeypatch.setenv(sandbox_supervisor.STARTS_ENV, "3")
+    assert sandbox_supervisor.starts_at_once_from_env() == 3
+    monkeypatch.setenv(sandbox_supervisor.STARTS_ENV, "cpus")
+    assert sandbox_supervisor.starts_at_once_from_env() == sandbox_supervisor.machine_cpus() >= 1
+    monkeypatch.setenv(sandbox_supervisor.STARTS_ENV, "0")
+    with pytest.raises(ValueError, match="at least 1"):
+        sandbox_supervisor.starts_at_once_from_env()
+    monkeypatch.delenv(sandbox_supervisor.STARTS_ENV)
+    with pytest.raises(KeyError):
+        sandbox_supervisor.starts_at_once_from_env()

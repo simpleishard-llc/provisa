@@ -55,6 +55,7 @@ def tier_env(empty_plane, tmp_path, monkeypatch):
     monkeypatch.setenv("PROVISA_SANDBOX_PORTS", "42100-42101")
     monkeypatch.setenv("PROVISA_SANDBOX_PGWIRE_PORTS", "42200-42231")  # a block per child port
     monkeypatch.setenv("PROVISA_SANDBOX_MAX_PROCESSES", "2")
+    monkeypatch.setenv("PROVISA_SANDBOX_STARTS_AT_ONCE", "cpus")
     monkeypatch.setenv(
         "PROVISA_SANDBOX_PG_CONNECTIONS", str(2 * child_connections(CHILD_POOL_FLOOR))
     )

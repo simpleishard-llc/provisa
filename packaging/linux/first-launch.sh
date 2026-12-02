@@ -1075,6 +1075,11 @@ services:
       # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
       PROVISA_SANDBOX_PORTS: "18200-18239"
       PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # How many of them may be starting at once (their interpreter and imports, CPU-bound): the
+      # CPUs the supervisor may run on. Past it a start waits its turn, a visitor's ahead of the
+      # templates' background starts; ~31 started at once on 8 vCPUs took over 3 minutes each to
+      # reach their app's startup (provisa/sandbox_supervisor.py, starts_at_once_from_env).
+      PROVISA_SANDBOX_STARTS_AT_ONCE: "cpus"
       # The children's connector servers (a code source's pgwire sidecar, a connector's Calcite
       # server): this range carved into a block of 16 ports per child port above (8 servers), each child
       # given its own as PROVISA_PGWIRE_PORTS, so two children starting at once never pick the

@@ -280,3 +280,15 @@ def test_a_deploy_gives_the_sandbox_tier_the_budget_its_compose_names(tmp_path):
     from provisa.core.sandbox_pg_budget import BUDGET_ENV
 
     assert overlay[BUDGET_ENV] == compose[BUDGET_ENV]
+
+
+def test_the_tier_starts_at_most_its_cpus_children_at_once(tmp_path):
+    """REQ-2006: the sandbox compose bounds how many children start at once by the CPUs the
+    supervisor may run on (~31 started at once on the VM's 8 vCPUs each took over 3 minutes to
+    reach their app's startup), and the deploy's overlay names the same, so a VM whose compose
+    predates it is given it."""
+    from provisa.sandbox_supervisor import STARTS_CPUS, STARTS_ENV
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    assert env[STARTS_ENV] == STARTS_CPUS
+    assert f'{STARTS_ENV}: "{STARTS_CPUS}"' in _source()

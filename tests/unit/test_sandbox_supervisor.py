@@ -123,6 +123,7 @@ def _supervisor(
         max_children=max_children,
         telemetry_root=tmp_path / "telemetry",
         pg_connections=max_children * child_connections(_POOL),
+        starts_at_once=max_children,
         ready_timeout_s=20.0,
         restart_backoff_s=_BACKOFF_S,
         env={**os.environ, **(env or {})},
@@ -158,6 +159,7 @@ async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
             "port": first.port,
             "pid": first.pid,
             "ready": True,
+            "queued": False,
         }
     finally:
         await supervisor.stop_all()
