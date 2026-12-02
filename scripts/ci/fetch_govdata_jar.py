@@ -21,21 +21,44 @@ Usage: fetch_govdata_jar.py <dest>
 
 import os
 import sys
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+from provisa.runtime_deps.rate_limit import (  # noqa: E402
+    RETRY_STATUSES,
+    RateLimited,
+    RateLimitWaiter,
+)
 from tests import trino_plugins  # noqa: E402
 
 VERSION = "0.131.1"
 SHA256 = "969343ced98ea1e368672165929b545173dbfa77d0b991910caf3bfa62f97279"
 
 
+def _download(url: str, dest: str) -> None:
+    """Fetch ``url`` into ``dest``, waiting out a 429/503 for its Retry-After."""
+    waiter = RateLimitWaiter(url)
+    while True:
+        try:
+            urllib.request.urlretrieve(url, dest)  # noqa: S310 — pinned https Maven Central URL
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRY_STATUSES:
+                raise
+            waiter.wait(exc.code, exc.headers.get("Retry-After"))
+
+
 def main(dest: str) -> int:
     url = f"{trino_plugins._TRINO_PLUGIN_MAVEN}/govdata/{VERSION}/govdata-{VERSION}.jar"
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
     print(f"[govdata] downloading {url}", flush=True)
-    urllib.request.urlretrieve(url, dest)  # noqa: S310 — pinned https Maven Central URL
+    try:
+        _download(url, dest)
+    except RateLimited as exc:
+        print(f"::error::govdata {exc}; Maven is rate-limiting", file=sys.stderr)
+        return 1
     actual = trino_plugins.sha256(dest)
     if actual != SHA256:
         os.unlink(dest)
