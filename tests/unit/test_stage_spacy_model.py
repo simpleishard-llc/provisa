@@ -194,9 +194,11 @@ def test_the_release_builds_the_model_wheel_and_publish_pypi_uploads_it():
     uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
     assert [s["with"]["name"] for s in uploads] == ["provisa-spacy-model-dist"]
     assert "if" not in uploads[0]
-    publish = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"]["publish-pypi"]
+    publish = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"][
+        "publish-spacy-model-pypi"
+    ]
     assert "packages" in publish["needs"]
-    assert "provisa-spacy-model-dist" in str(publish["steps"][0]["with"]["pattern"])
+    assert publish["steps"][0]["with"]["pattern"] == "provisa-spacy-model-dist"
 
 
 # --- loading: through the importable package, whatever the distribution is named ------------------
