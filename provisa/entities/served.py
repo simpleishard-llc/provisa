@@ -271,7 +271,7 @@ def edge_table(domain_id: str) -> ServedTable:
 
 
 def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
-    """The edge table of every domain one of ``declarations`` (``graph_store.list_declarations``
+    """The edge table of every domain one of ``declarations`` (``edge_derivation.stating_relationships``
     rows) is in, built or not."""
     return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
 

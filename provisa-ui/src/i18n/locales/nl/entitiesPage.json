@@ -71,6 +71,7 @@
     "tab": {
       "entities": "Entiteiten",
       "types": "Relatietypen",
+      "review": "Beoordeling",
       "settings": "Instellingen"
     },
     "emptyOntology": "Maak er een vanuit het paneel van een term op de pagina Ontologie.",

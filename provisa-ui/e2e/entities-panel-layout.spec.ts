@@ -107,12 +107,11 @@ const TYPES = {
   ],
 };
 
-const DECLARATIONS = {
+const STATING = {
   hidden_count: 0,
-  relationships: [],
-  declarations: [
+  relationships: [
     {
-      id: 4,
+      id: "rel-9",
       relationship_id: "rel-9",
       table_id: 21,
       table_name: "staff",
@@ -122,12 +121,9 @@ const DECLARATIONS = {
       target_table_name: "companies",
       target_column: "id",
       edge_type: "employs",
-      kind_column: null,
-      kind_map: null,
-      valid_from_column: null,
-      valid_to_column: null,
-      declared_by: "steward",
-      can_withdraw: false,
+      origin: "rule",
+      row_entity: "party",
+      end_entity: "company",
     },
   ],
 };
@@ -153,8 +149,8 @@ for (const width of [1280, 1900]) {
       (route) => route.fulfill({ json: TYPES }),
     );
     await page.route(
-      (url) => url.pathname === "/admin/entity-graph/declarations",
-      (route) => route.fulfill({ json: DECLARATIONS }),
+      (url) => url.pathname === "/admin/entity-graph/stating",
+      (route) => route.fulfill({ json: STATING }),
     );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
@@ -167,7 +163,7 @@ for (const width of [1280, 1900]) {
       "crm.customers.full_name",
     );
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
-    await expect(page.getByTestId("entity-edge-4")).toContainText("employs");
+    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("employs");
     await expect(page.getByTestId("entity-alias-form")).toBeVisible();
     await testInfo.attach(`entities-panel-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),

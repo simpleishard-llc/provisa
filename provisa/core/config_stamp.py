@@ -117,7 +117,8 @@ TENANT_TABLES: dict[str, str] = {
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
     "entity_text_edges": MODEL,
     "entity_edge_types": MODEL,
-    "entity_edge_declarations": MODEL,
+    "entity_relationship_edges": MODEL,
+    "entity_relationship_edge_log": MODEL,
     "entity_edge_exclusions": MODEL,
 }
 

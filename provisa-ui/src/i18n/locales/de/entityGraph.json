@@ -22,6 +22,64 @@
     "toLabel": "Zielentität",
     "toHelp": "Die Entität, an der eine Kante dieses Typs endet. Es kann dieselbe Entität sein.",
     "hierarchicalHelp": "Seine Kanten bilden einen Baum: Eine Aktualisierung weist einen Zyklus namentlich zurück. Verbindet eine Entität mit sich selbst.",
-    "transitiveHelp": "Eine Kette seiner Kanten gibt die Beziehung ebenfalls an. Verbindet eine Entität mit sich selbst."
+    "transitiveHelp": "Eine Kette seiner Kanten gibt die Beziehung ebenfalls an. Verbindet eine Entität mit sich selbst.",
+    "review": {
+      "title": "Vorgeschlagene Kantentypen",
+      "intro": "Assoziationsbeziehungen, deren beide Enden zu Entitäten aufgelöst werden, die mehrere Beziehungstypen, keiner oder ein Typ verbinden, der eine Entität mit sich selbst verknüpft. Das Modell errät einen Typ aus dem Namen der Beziehung; seine Bewertung bestimmt die Reihenfolge. Wählen Sie einen Typ und übernehmen Sie die ausgewählten Zeilen, oder lehnen Sie sie mit einer Begründung ab.",
+      "thresholdsLine": "Ab {{auto}} % automatisch angewendet; unter {{floor}} % nicht vorgeschlagen. Festgelegt im Tab Einstellungen.",
+      "columnScore": "Bewertung",
+      "columnRelationship": "Beziehung",
+      "columnEntities": "Entitäten",
+      "columnType": "Typ",
+      "typeLabel": "Kantentyp der Beziehung {{id}}",
+      "guessFailed": "Keine Vermutung: {{error}}",
+      "noType": "Kein Typ verbindet diese Entitäten",
+      "unscored": "Noch nicht bewertet",
+      "addType": "Typ hinzufügen",
+      "accept": "Übernehmen ({{count}})",
+      "reject": "Ablehnen ({{count}})",
+      "reasonLabel": "Grund der Ablehnung",
+      "reasonPlaceholder": "Grund",
+      "accepted": "Kantentypen von {{count}} Beziehungen übernommen.",
+      "rejected": "Kanten von {{count}} Beziehungen abgelehnt.",
+      "empty": "Nichts wartet auf Prüfung.",
+      "appliedTitle": "Automatisch angewendet",
+      "appliedIntro": "Kantentypen, die eine Bewertung ab der Automatik-Schwelle angewendet hat. Rückgängig gibt einen an die Prüfung zurück; er wird nie wieder automatisch angewendet.",
+      "appliedEmpty": "Nichts wurde automatisch angewendet.",
+      "undo": "Rückgängig",
+      "undone": "An die Prüfung zurückgegeben.",
+      "rejectedTitle": "Abgelehnt",
+      "rejectedEmpty": "Nichts wurde abgelehnt.",
+      "reopen": "Wieder öffnen",
+      "reopened": "Wieder geöffnet: Ihre Kanten folgen wieder.",
+      "hidden": "In Domänen, die Sie nicht lesen können: {{count}}",
+      "signal": {
+        "confidence": "Modellkonfidenz",
+        "domain_fit": "Entitätspassung",
+        "shape_fit": "Formpassung",
+        "resolution": "Aufgelöste Zeilen",
+        "agreement": "Übereinstimmung"
+      }
+    },
+    "thresholds": {
+      "title": "Prüfung der Kantentypen",
+      "intro": "Wie der vorgeschlagene Kantentyp einer Beziehung anhand seiner Bewertung entschieden wird.",
+      "autoLabel": "Automatisch anwenden ab",
+      "autoHelp": "Eine Vermutung mit dieser Bewertung oder höher wird angewendet, protokolliert und kann rückgängig gemacht werden.",
+      "floorLabel": "Nicht vorschlagen unter",
+      "floorHelp": "Eine Vermutung mit geringerer Bewertung wird nicht zur Prüfung aufgeführt.",
+      "saved": "Schwellen gespeichert."
+    },
+    "relationshipEdges": {
+      "title": "Entitätskanten",
+      "identity": "Eine Identitätsbeziehung: Sie speist die Entitätsauflösung und ergibt keine Kanten.",
+      "unresolved": "Ihre Enden werden nicht beide zu Entitäten aufgelöst, daher ergibt sie keine Kanten.",
+      "waiting": "Von {{from}} zu {{to}}: wartet auf einen Kantentyp in der",
+      "reviewLink": "Prüfung der Entitätsbeziehungen",
+      "rejected": "Ihre Kanten wurden abgelehnt ({{reason}}) in der",
+      "rule": "Von {{from}} zu {{to}}, durch den einen Typ, der sie verbindet:",
+      "auto": "Von {{from}} zu {{to}}, automatisch durch ihre Bewertung angewendet:",
+      "accepted": "Von {{from}} zu {{to}}, von einem Steward übernommen:"
+    }
   }
 }

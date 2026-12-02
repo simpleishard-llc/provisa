@@ -71,6 +71,7 @@
     "tab": {
       "entities": "实体",
       "types": "关系类型",
+      "review": "审核",
       "settings": "设置"
     },
     "emptyOntology": "请在本体页面的术语面板中创建。",

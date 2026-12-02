@@ -22,6 +22,64 @@
     "toLabel": "To entity",
     "toHelp": "The entity an edge of this type ends at. It may be the same entity.",
     "hierarchicalHelp": "Its edges form a tree: a refresh refuses a cycle by name. Relates an entity to itself.",
-    "transitiveHelp": "A chain of its edges states the relationship too. Relates an entity to itself."
+    "transitiveHelp": "A chain of its edges states the relationship too. Relates an entity to itself.",
+    "review": {
+      "title": "Proposed edge types",
+      "intro": "Association relationships whose two ends resolve to entities that several relationship types, none, or a type relating an entity to itself connect. The model guesses a type from the relationship's name; its score decides the order. Pick a type and accept the rows selected, or reject them with a reason.",
+      "thresholdsLine": "Applied automatically at {{auto}}% or above; not proposed below {{floor}}%. Set in the Settings tab.",
+      "columnScore": "Score",
+      "columnRelationship": "Relationship",
+      "columnEntities": "Entities",
+      "columnType": "Type",
+      "typeLabel": "Edge type of relationship {{id}}",
+      "guessFailed": "No guess: {{error}}",
+      "noType": "No type connects these entities",
+      "unscored": "Not scored yet",
+      "addType": "Add a type",
+      "accept": "Accept ({{count}})",
+      "reject": "Reject ({{count}})",
+      "reasonLabel": "Reason for rejecting",
+      "reasonPlaceholder": "Reason",
+      "accepted": "Accepted {{count}} relationships' edge types.",
+      "rejected": "Rejected {{count}} relationships' edges.",
+      "empty": "Nothing waits for review.",
+      "appliedTitle": "Applied automatically",
+      "appliedIntro": "Edge types a score at or above the auto threshold applied. Undo returns one to the review, never to be applied automatically again.",
+      "appliedEmpty": "Nothing was applied automatically.",
+      "undo": "Undo",
+      "undone": "Returned to the review.",
+      "rejectedTitle": "Rejected",
+      "rejectedEmpty": "Nothing was rejected.",
+      "reopen": "Reopen",
+      "reopened": "Reopened: its edges follow again.",
+      "hidden": "In domains you cannot read: {{count}}",
+      "signal": {
+        "confidence": "Model confidence",
+        "domain_fit": "Entity fit",
+        "shape_fit": "Shape fit",
+        "resolution": "Rows resolved",
+        "agreement": "Agreement"
+      }
+    },
+    "thresholds": {
+      "title": "Edge type review",
+      "intro": "How a relationship's proposed edge type is decided by its score.",
+      "autoLabel": "Apply automatically at",
+      "autoHelp": "A guess scoring at or above this is applied, logged, and can be undone.",
+      "floorLabel": "Do not propose below",
+      "floorHelp": "A guess scoring below this is not listed for review.",
+      "saved": "Thresholds saved."
+    },
+    "relationshipEdges": {
+      "title": "Entity edges",
+      "identity": "An identity relationship: it feeds entity resolution and yields no edges.",
+      "unresolved": "Its ends do not both resolve to entities, so it yields no edges.",
+      "waiting": "From {{from}} to {{to}}: waiting for an edge type in the",
+      "reviewLink": "entity relationship review",
+      "rejected": "Its edges were rejected ({{reason}}) in the",
+      "rule": "From {{from}} to {{to}}, by the one type connecting them:",
+      "auto": "From {{from}} to {{to}}, applied automatically by its score:",
+      "accepted": "From {{from}} to {{to}}, accepted by a steward:"
+    }
   }
 }

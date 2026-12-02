@@ -1540,26 +1540,50 @@ CREATE TABLE IF NOT EXISTS entity_edge_types (
     CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
 );
 
--- REQ-2281 (amended 2026-12-01): a steward of a source domain declares that a registered
--- relationship (a foreign key such as customers.sub to customers.id) states entity edges, of one
--- type or its inverse (edge_type) or of the type each value of a kind column of its source table
--- maps to (kind_column, kind_map: value -> a type's name or inverse name). Its source row is one
--- end; the column it references, by that column's grounding role, is the other. The source
--- table's columns that bound each edge's validity are optional.
-CREATE TABLE IF NOT EXISTS entity_edge_declarations (
-    id                SERIAL PRIMARY KEY,
-    relationship_id   TEXT NOT NULL REFERENCES relationships(id) ON DELETE CASCADE,
-    edge_type         TEXT,
-    kind_column       TEXT,
-    kind_map          JSONB,
-    valid_from_column TEXT,
-    valid_to_column   TEXT,
-    declared_by       TEXT,
-    declared_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id         UUID,
-    CONSTRAINT entity_edge_declarations_one_typing CHECK (
-        (edge_type IS NOT NULL AND kind_column IS NULL AND kind_map IS NULL)
-        OR (edge_type IS NULL AND kind_column IS NOT NULL AND kind_map IS NOT NULL)
+-- REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): an association
+-- relationship whose two ends resolve to entities yields edges of the one relationship type that
+-- connects them; where several or none do, it waits in the entity relationship review. Each row is
+-- the decision on one relationship: a type a steward accepted (accepted), one its hybrid score
+-- applied (auto, undoable), no edges (rejected, reversible), or the model's scored guess waiting
+-- for review (proposed). The options it was scored against are kept, so a changed list rescores.
+CREATE TABLE IF NOT EXISTS entity_relationship_edges (
+    relationship_id  TEXT PRIMARY KEY REFERENCES relationships(id) ON DELETE CASCADE,
+    state            TEXT NOT NULL,
+    edge_type        TEXT,
+    guess            TEXT,
+    guess_confidence DOUBLE PRECISION,
+    guess_error      TEXT,
+    options          JSONB,
+    signals          JSONB,
+    score            DOUBLE PRECISION,
+    auto_undone      BOOLEAN NOT NULL DEFAULT FALSE,
+    reason           TEXT,
+    decided_by       TEXT,
+    decided_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id        UUID,
+    CONSTRAINT entity_relationship_edges_state_check CHECK (
+        state IN ('proposed', 'auto', 'accepted', 'rejected')
+    ),
+    CONSTRAINT entity_relationship_edges_typed CHECK (
+        (state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)
+    )
+);
+
+-- REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order: an
+-- automatic application (auto) with its score, a steward's accept, reject, reopen, and the undo
+-- of an automatic application.
+CREATE TABLE IF NOT EXISTS entity_relationship_edge_log (
+    id              SERIAL PRIMARY KEY,
+    relationship_id TEXT NOT NULL,
+    action          TEXT NOT NULL,
+    edge_type       TEXT,
+    score           DOUBLE PRECISION,
+    reason          TEXT,
+    acted_by        TEXT,
+    acted_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id       UUID,
+    CONSTRAINT entity_relationship_edge_log_action_check CHECK (
+        action IN ('auto', 'accept', 'reject', 'reopen', 'undo')
     )
 );
 

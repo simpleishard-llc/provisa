@@ -22,6 +22,64 @@
     "toLabel": "Entidad de destino",
     "toHelp": "La entidad donde termina una arista de este tipo. Puede ser la misma entidad.",
     "hierarchicalHelp": "Sus aristas forman un árbol: una actualización rechaza un ciclo por su nombre. Relaciona una entidad consigo misma.",
-    "transitiveHelp": "Una cadena de sus aristas también declara la relación. Relaciona una entidad consigo misma."
+    "transitiveHelp": "Una cadena de sus aristas también declara la relación. Relaciona una entidad consigo misma.",
+    "review": {
+      "title": "Tipos de arista propuestos",
+      "intro": "Relaciones de asociación cuyos dos extremos se resuelven en entidades que varios tipos de relación, ninguno o un tipo que relaciona una entidad consigo misma conectan. El modelo adivina un tipo a partir del nombre de la relación; su puntuación decide el orden. Elija un tipo y acepte las filas seleccionadas, o rechácelas con un motivo.",
+      "thresholdsLine": "Se aplica automáticamente desde el {{auto}} %; no se propone por debajo del {{floor}} %. Se define en la pestaña Configuración.",
+      "columnScore": "Puntuación",
+      "columnRelationship": "Relación",
+      "columnEntities": "Entidades",
+      "columnType": "Tipo",
+      "typeLabel": "Tipo de arista de la relación {{id}}",
+      "guessFailed": "Sin estimación: {{error}}",
+      "noType": "Ningún tipo conecta estas entidades",
+      "unscored": "Aún sin puntuar",
+      "addType": "Añadir un tipo",
+      "accept": "Aceptar ({{count}})",
+      "reject": "Rechazar ({{count}})",
+      "reasonLabel": "Motivo del rechazo",
+      "reasonPlaceholder": "Motivo",
+      "accepted": "Se aceptaron los tipos de arista de {{count}} relaciones.",
+      "rejected": "Se rechazaron las aristas de {{count}} relaciones.",
+      "empty": "Nada espera revisión.",
+      "appliedTitle": "Aplicados automáticamente",
+      "appliedIntro": "Tipos de arista que una puntuación igual o superior al umbral automático aplicó. Deshacer devuelve uno a la revisión y nunca vuelve a aplicarse automáticamente.",
+      "appliedEmpty": "No se aplicó nada automáticamente.",
+      "undo": "Deshacer",
+      "undone": "Devuelto a la revisión.",
+      "rejectedTitle": "Rechazados",
+      "rejectedEmpty": "No se rechazó nada.",
+      "reopen": "Reabrir",
+      "reopened": "Reabierta: sus aristas vuelven a derivarse.",
+      "hidden": "En dominios que no puede leer: {{count}}",
+      "signal": {
+        "confidence": "Confianza del modelo",
+        "domain_fit": "Ajuste de entidades",
+        "shape_fit": "Ajuste de forma",
+        "resolution": "Filas resueltas",
+        "agreement": "Concordancia"
+      }
+    },
+    "thresholds": {
+      "title": "Revisión de tipos de arista",
+      "intro": "Cómo se decide por su puntuación el tipo de arista propuesto de una relación.",
+      "autoLabel": "Aplicar automáticamente desde",
+      "autoHelp": "Una estimación con esta puntuación o superior se aplica, se registra y puede deshacerse.",
+      "floorLabel": "No proponer por debajo de",
+      "floorHelp": "Una estimación con menor puntuación no se lista para revisión.",
+      "saved": "Umbrales guardados."
+    },
+    "relationshipEdges": {
+      "title": "Aristas de entidad",
+      "identity": "Una relación de identidad: alimenta la resolución de entidades y no genera aristas.",
+      "unresolved": "Sus extremos no se resuelven ambos en entidades, así que no genera aristas.",
+      "waiting": "De {{from}} a {{to}}: espera un tipo de arista en la",
+      "reviewLink": "revisión de relaciones de entidad",
+      "rejected": "Sus aristas se rechazaron ({{reason}}) en la",
+      "rule": "De {{from}} a {{to}}, por el único tipo que las conecta:",
+      "auto": "De {{from}} a {{to}}, aplicado automáticamente por su puntuación:",
+      "accepted": "De {{from}} a {{to}}, aceptado por un responsable:"
+    }
   }
 }

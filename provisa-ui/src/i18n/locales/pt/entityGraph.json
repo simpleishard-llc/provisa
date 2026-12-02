@@ -22,6 +22,64 @@
     "toLabel": "Entidade de destino",
     "toHelp": "A entidade onde termina uma aresta deste tipo. Pode ser a mesma entidade.",
     "hierarchicalHelp": "Suas arestas formam uma árvore: uma atualização recusa um ciclo pelo nome. Liga uma entidade a ela mesma.",
-    "transitiveHelp": "Uma cadeia de suas arestas também declara a relação. Liga uma entidade a ela mesma."
+    "transitiveHelp": "Uma cadeia de suas arestas também declara a relação. Liga uma entidade a ela mesma.",
+    "review": {
+      "title": "Tipos de aresta propostos",
+      "intro": "Relações de associação cujas duas extremidades se resolvem em entidades que vários tipos de relação, nenhum, ou um tipo que relaciona uma entidade consigo mesma conectam. O modelo adivinha um tipo a partir do nome da relação; sua pontuação decide a ordem. Escolha um tipo e aceite as linhas selecionadas, ou rejeite-as com um motivo.",
+      "thresholdsLine": "Aplicado automaticamente a partir de {{auto}}%; não proposto abaixo de {{floor}}%. Definido na aba Configurações.",
+      "columnScore": "Pontuação",
+      "columnRelationship": "Relação",
+      "columnEntities": "Entidades",
+      "columnType": "Tipo",
+      "typeLabel": "Tipo de aresta da relação {{id}}",
+      "guessFailed": "Sem palpite: {{error}}",
+      "noType": "Nenhum tipo conecta estas entidades",
+      "unscored": "Ainda sem pontuação",
+      "addType": "Adicionar um tipo",
+      "accept": "Aceitar ({{count}})",
+      "reject": "Rejeitar ({{count}})",
+      "reasonLabel": "Motivo da rejeição",
+      "reasonPlaceholder": "Motivo",
+      "accepted": "Tipos de aresta de {{count}} relações aceitos.",
+      "rejected": "Arestas de {{count}} relações rejeitadas.",
+      "empty": "Nada aguarda revisão.",
+      "appliedTitle": "Aplicados automaticamente",
+      "appliedIntro": "Tipos de aresta que uma pontuação igual ou acima do limite automático aplicou. Desfazer devolve um à revisão, e ele nunca mais é aplicado automaticamente.",
+      "appliedEmpty": "Nada foi aplicado automaticamente.",
+      "undo": "Desfazer",
+      "undone": "Devolvido à revisão.",
+      "rejectedTitle": "Rejeitados",
+      "rejectedEmpty": "Nada foi rejeitado.",
+      "reopen": "Reabrir",
+      "reopened": "Reaberta: suas arestas voltam a ser derivadas.",
+      "hidden": "Em domínios que você não pode ler: {{count}}",
+      "signal": {
+        "confidence": "Confiança do modelo",
+        "domain_fit": "Ajuste das entidades",
+        "shape_fit": "Ajuste da forma",
+        "resolution": "Linhas resolvidas",
+        "agreement": "Concordância"
+      }
+    },
+    "thresholds": {
+      "title": "Revisão de tipos de aresta",
+      "intro": "Como o tipo de aresta proposto de uma relação é decidido pela sua pontuação.",
+      "autoLabel": "Aplicar automaticamente a partir de",
+      "autoHelp": "Um palpite com esta pontuação ou acima é aplicado, registrado e pode ser desfeito.",
+      "floorLabel": "Não propor abaixo de",
+      "floorHelp": "Um palpite com pontuação menor não é listado para revisão.",
+      "saved": "Limites salvos."
+    },
+    "relationshipEdges": {
+      "title": "Arestas de entidade",
+      "identity": "Uma relação de identidade: alimenta a resolução de entidades e não gera arestas.",
+      "unresolved": "Suas extremidades não se resolvem ambas em entidades, então não gera arestas.",
+      "waiting": "De {{from}} para {{to}}: aguardando um tipo de aresta na",
+      "reviewLink": "revisão de relações de entidade",
+      "rejected": "Suas arestas foram rejeitadas ({{reason}}) na",
+      "rule": "De {{from}} para {{to}}, pelo único tipo que as conecta:",
+      "auto": "De {{from}} para {{to}}, aplicado automaticamente pela pontuação:",
+      "accepted": "De {{from}} para {{to}}, aceito por um responsável:"
+    }
   }
 }

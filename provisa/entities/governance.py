@@ -109,7 +109,7 @@ class EdgeInput:
 
 
 def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
-    """The inputs of each served edge table: every declaration (``graph_store.list_declarations``
+    """The inputs of each served edge table: every stating relationship (``edge_derivation.stating_relationships``
     rows) of a domain in ``served_domains``."""
     from provisa.entities.served import edge_table_id
 

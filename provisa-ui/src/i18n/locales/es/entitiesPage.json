@@ -71,6 +71,7 @@
     "tab": {
       "entities": "Entidades",
       "types": "Tipos de relación",
+      "review": "Revisión",
       "settings": "Configuración"
     },
     "emptyOntology": "Cree una desde el panel de un término en la página de Ontología.",

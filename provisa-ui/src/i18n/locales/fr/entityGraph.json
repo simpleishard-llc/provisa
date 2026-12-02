@@ -22,6 +22,64 @@
     "toLabel": "Entité de destination",
     "toHelp": "L'entité où se termine une arête de ce type. Elle peut être la même entité.",
     "hierarchicalHelp": "Ses arêtes forment un arbre : une actualisation refuse un cycle en le nommant. Relie une entité à elle-même.",
-    "transitiveHelp": "Une chaîne de ses arêtes déclare aussi la relation. Relie une entité à elle-même."
+    "transitiveHelp": "Une chaîne de ses arêtes déclare aussi la relation. Relie une entité à elle-même.",
+    "review": {
+      "title": "Types d'arête proposés",
+      "intro": "Relations d'association dont les deux extrémités se résolvent en entités que plusieurs types de relation, aucun, ou un type reliant une entité à elle-même relient. Le modèle devine un type d'après le nom de la relation ; son score fixe l'ordre. Choisissez un type et acceptez les lignes sélectionnées, ou rejetez-les avec un motif.",
+      "thresholdsLine": "Appliqué automatiquement à partir de {{auto}} % ; non proposé sous {{floor}} %. Défini dans l'onglet Paramètres.",
+      "columnScore": "Score",
+      "columnRelationship": "Relation",
+      "columnEntities": "Entités",
+      "columnType": "Type",
+      "typeLabel": "Type d'arête de la relation {{id}}",
+      "guessFailed": "Aucune estimation : {{error}}",
+      "noType": "Aucun type ne relie ces entités",
+      "unscored": "Pas encore évalué",
+      "addType": "Ajouter un type",
+      "accept": "Accepter ({{count}})",
+      "reject": "Rejeter ({{count}})",
+      "reasonLabel": "Motif du rejet",
+      "reasonPlaceholder": "Motif",
+      "accepted": "Types d'arête de {{count}} relations acceptés.",
+      "rejected": "Arêtes de {{count}} relations rejetées.",
+      "empty": "Rien n'attend de revue.",
+      "appliedTitle": "Appliqués automatiquement",
+      "appliedIntro": "Types d'arête appliqués par un score égal ou supérieur au seuil automatique. Annuler en renvoie un à la revue ; il ne sera plus jamais appliqué automatiquement.",
+      "appliedEmpty": "Rien n'a été appliqué automatiquement.",
+      "undo": "Annuler",
+      "undone": "Renvoyé à la revue.",
+      "rejectedTitle": "Rejetés",
+      "rejectedEmpty": "Rien n'a été rejeté.",
+      "reopen": "Rouvrir",
+      "reopened": "Rouverte : ses arêtes découlent de nouveau.",
+      "hidden": "Dans des domaines que vous ne pouvez pas lire : {{count}}",
+      "signal": {
+        "confidence": "Confiance du modèle",
+        "domain_fit": "Adéquation des entités",
+        "shape_fit": "Adéquation de la forme",
+        "resolution": "Lignes résolues",
+        "agreement": "Concordance"
+      }
+    },
+    "thresholds": {
+      "title": "Revue des types d'arête",
+      "intro": "Comment le type d'arête proposé d'une relation est décidé par son score.",
+      "autoLabel": "Appliquer automatiquement à partir de",
+      "autoHelp": "Une estimation dont le score atteint ce seuil est appliquée, journalisée, et peut être annulée.",
+      "floorLabel": "Ne pas proposer sous",
+      "floorHelp": "Une estimation dont le score est inférieur n'est pas listée pour revue.",
+      "saved": "Seuils enregistrés."
+    },
+    "relationshipEdges": {
+      "title": "Arêtes d'entité",
+      "identity": "Une relation d'identité : elle alimente la résolution des entités et ne produit aucune arête.",
+      "unresolved": "Ses extrémités ne se résolvent pas toutes deux en entités : elle ne produit aucune arête.",
+      "waiting": "De {{from}} à {{to}} : attend un type d'arête dans la",
+      "reviewLink": "revue des relations d'entité",
+      "rejected": "Ses arêtes ont été rejetées ({{reason}}) dans la",
+      "rule": "De {{from}} à {{to}}, par le seul type qui les relie :",
+      "auto": "De {{from}} à {{to}}, appliqué automatiquement par son score :",
+      "accepted": "De {{from}} à {{to}}, accepté par un responsable :"
+    }
   }
 }
