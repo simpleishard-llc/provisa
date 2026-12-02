@@ -8,46 +8,53 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The passages of the reference library that answer a question, for a role (REQ-2185).
+"""The passages of the reference library that answer a question, for a role (REQ-2185, REQ-2282).
 
 What an assistant acting for a role draws on: Polly, the MCP ``search_reference_library`` tool,
-and the ontology when it drafts definitions and proposes relationships. A role draws on a kept
-document whose domains it reads, and on every ``*`` document -- the rule a glossary term is read
-by (provisa.core.glossary.readable_term). Each passage comes with what citing it takes: the
-document, its section or page, and the quoted text.
+and the ontology when it drafts definitions and proposes relationships. A passage is a section of
+a kept document as the role reads it in a domain's sections table (``domain_tables``): the
+sections the role's rights, masks and row rules let it read, in every domain it reads. Each
+passage comes with what citing it takes: the document, its section or page, and the quoted text.
+
+The sections are searched by the one ``natural_language`` embedding mechanism (REQ-2282, amended
+2026-12-02): each domain's sections body is tagged ``natural_language``, so its companion
+embeddings (``provisa.vector.text_embedding``) are what the library is searched by, through the
+search_text machinery (``provisa.vector.text_search``). The library keeps no passage embeddings
+of its own.
 
 :func:`retrieve` is the passages nearest the question; :func:`retrieve_with_neighbours`, what an
 assistant is given, adds their neighbours within one passage budget, each passage labelled with
-how it was reached (``reached``) so the assistant can weigh it and cite only what it used. Where
-the passages are held and how the nearest and the neighbours are found is store.py's.
+how it was reached (``reached``) so the assistant can weigh it and cite only what it used.
 
 The library has one retrieval (ONE RETRIEVAL, NO SETTING): the glossary walk's candidates (GRAPH
 RETRIEVAL) come between the passages nearest the question and the neighbours, so when the walk
-reaches nothing the result is the passages nearest the question and their neighbours. The walk (graph.py) starts from the in-service terms the question names, the terms nearest it by
-embedding (terms.py) and the terms citing the passages nearest it, and each term it reaches offers
-the passages it cites, labelled with its path and given its definition as context.
+reaches nothing the result is the passages nearest the question and their neighbours. The walk
+(graph.py) starts from the in-service terms the question names, the terms nearest it by embedding
+(terms.py) and the terms citing the passages nearest it, and each term it reaches offers the
+passages it cites, labelled with its path and given its definition as context.
 """
 
-# Requirements: REQ-2185
+# Requirements: REQ-2185, REQ-2282
 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from provisa.reference_library import graph, store, terms
 from provisa.reference_library.library import Embedder
+from provisa.vector.text_embedding import lit, vectors
+from provisa.vector.text_search import cosine, search
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
     from provisa.core.database import Connection
-
-
-class LibraryModelChanged(ValueError):
-    """Library documents embedded by a model other than the org's vector model now."""
+    from provisa.vector.text_embedding import Store
+    from provisa.vector.text_search import ReadAsCaller, SearchColumn
 
 
 #: ``reached`` of a passage found by its nearness to the question.
@@ -97,24 +104,143 @@ def readable(allowed: AbstractSet[str] | None, domains: AbstractSet[str]) -> boo
     return readable_term(allowed, domains)
 
 
+# -- the sections as the caller reads them ------------------------------------------------------
+
+
+def section_key(document_id: int, ordinal: int) -> str:
+    """A section's id in the sections tables, and so its row key in their companion embeddings
+    (``meta.library_sections``: the document id and the section's ordinal)."""
+    return f"{int(document_id)}:{int(ordinal)}"
+
+
+def _place(key: str) -> tuple[int, int]:
+    document_id, ordinal = key.split(":", 1)
+    return int(document_id), int(ordinal)
+
+
+@dataclass(frozen=True)
+class SectionTable:
+    """One domain's sections table as the caller searches it: the search_text column of its
+    ``natural_language`` body, and the caller's quoted names of its heading and page (None: a
+    column the caller does not read)."""
+
+    column: SearchColumn
+    heading_sql: str | None
+    page_sql: str | None
+
+
+@dataclass(frozen=True)
+class Section:
+    """A section as the caller read it."""
+
+    document_id: int
+    ordinal: int
+    heading: str | None
+    page: int | None
+    body: str
+
+    @property
+    def key(self) -> str:
+        return section_key(self.document_id, self.ordinal)
+
+
+class Library:
+    """The sections tables a caller searches, the companion embeddings of their bodies made by
+    ``model_id``, and the caller's governed read. A section several domains hold is one passage:
+    its rows carry the same id and the same text, and so the same embedding."""
+
+    def __init__(
+        self, tables: Sequence[SectionTable], store: Store, model_id: str, read: ReadAsCaller
+    ) -> None:
+        self.tables = list(tables)
+        self._store = store
+        self._model_id = model_id
+        self._read = read
+        self._vectors: dict[str, list[float]] | None = None
+
+    async def vectors(self) -> dict[str, list[float]]:
+        """Every section's embedding in the companions of the tables searched, by section key."""
+        if self._vectors is None:
+            held: dict[str, list[float]] = {}
+            for table in self.tables:
+                held.update(await vectors(self._store, table.column.companion, self._model_id))
+            self._vectors = held
+        return self._vectors
+
+    async def nearest(
+        self, question: str, query: Sequence[float], k: int
+    ) -> list[tuple[str, float]]:
+        """The ``k`` sections best answering ``question`` (its vector ``query``), best first, by
+        search_text's ranking over the tables' bodies, each with its score: read as the caller,
+        so a section its row rules hide is never one of them."""
+        if not self.tables:
+            return []
+        found = await search(
+            question,
+            [t.column for t in self.tables],
+            [],
+            k * len(self.tables),
+            store=self._store,
+            model_id=self._model_id,
+            question_vector=query,
+            read=self._read,
+        )
+        best: dict[str, float] = {}
+        for hit in found["hits"]:
+            key, score = str(hit["row_key"]), float(hit["score"])
+            if key not in best or score > best[key]:
+                best[key] = score
+        ranked = sorted(best.items(), key=lambda kv: (-kv[1], _place(kv[0])))
+        return ranked[:k]
+
+    async def sections(self, keys: Collection[str]) -> dict[str, Section]:
+        """The sections of ``keys`` the caller reads, by key; a key it reads in no table is
+        absent."""
+        wanted = sorted(set(keys))
+        out: dict[str, Section] = {}
+        for table in self.tables:
+            todo = [k for k in wanted if k not in out]
+            if not todo:
+                break
+            col = table.column
+            heading = table.heading_sql or "NULL"
+            page = table.page_sql or "NULL"
+            listed = ", ".join(lit(k) for k in todo)
+            rows = await self._read(
+                f"SELECT {col.key_sql[0]}, {heading}, {page}, {col.column_sql} "
+                f"FROM {col.table_ref} WHERE CAST({col.key_sql[0]} AS TEXT) IN ({listed})"
+            )
+            for key, head, at, body in rows:
+                if body is None:
+                    continue
+                document_id, ordinal = _place(str(key))
+                out[str(key)] = Section(
+                    document_id, ordinal, head, None if at is None else int(at), str(body)
+                )
+        return out
+
+
+# -- retrieval ----------------------------------------------------------------------------------
+
+
 async def retrieve(
     conn: Connection,
     question: str,
-    allowed: AbstractSet[str] | None,
+    library: Library,
     embedder: Embedder,
     *,
     k: int = 5,
 ) -> list[Citation]:
-    """The ``k`` passages nearest ``question`` among the kept documents a role whose domains are
-    ``allowed`` (None: every domain) may read, nearest first."""
+    """The ``k`` passages nearest ``question`` among the sections ``library``'s caller reads,
+    nearest first."""
     _check(question, k)
-    documents = await _readable_documents(conn, allowed, embedder)
-    return await _nearest_question(conn, question, documents, embedder, k)
+    return await _nearest(conn, question, await _embed_question(question, embedder), library, k)
 
 
 async def retrieve_with_neighbours(
     conn: Connection,
     question: str,
+    library: Library,
     allowed: AbstractSet[str] | None,
     embedder: Embedder,
     *,
@@ -127,22 +253,22 @@ async def retrieve_with_neighbours(
     The passages nearest the question come first and are never displaced; neighbours fill the
     rest of the budget in this order: for each passage, the passage just after it in its document,
     the one just before, and the :data:`NEAR_PER_PASSAGE` passages nearest it by embedding. A
-    passage already given is not given again. Only the documents the role may read are drawn on,
-    neighbours' included. When the walk offers nothing, the result is the passages nearest the
+    passage already given is not given again. Only the sections the caller reads are drawn on,
+    neighbours' included; the walk keeps to the terms a role whose domains are ``allowed`` (None:
+    every domain) may read. When the walk offers nothing, the result is the passages nearest the
     question and their neighbours."""
     _check(question, k)
     if budget is None:
         budget = 2 * k
     if budget < k:
         raise ValueError(f"a budget of {budget} passages cannot hold the {k} nearest the question")
-    documents = await _readable_documents(conn, allowed, embedder)
-    if not documents:
+    if not library.tables:
         return []
     query = await _embed_question(question, embedder)
-    hits = await _nearest(conn, query, documents, k)
-    found = await _graph_candidates(conn, question, query, hits, documents, allowed, embedder)
+    hits = await _nearest(conn, question, query, library, k)
+    found = await _graph_candidates(conn, question, query, hits, library, allowed, embedder)
     first = await _fill(budget, hits, _each(found))
-    return await _fill(budget, first, _neighbours(conn, first, documents))
+    return await _fill(budget, first, _neighbours(conn, first, library))
 
 
 def _check(question: str, k: int) -> None:
@@ -152,47 +278,45 @@ def _check(question: str, k: int) -> None:
         raise ValueError("k must be a positive integer")
 
 
-async def _readable_documents(
-    conn: Connection, allowed: AbstractSet[str] | None, embedder: Embedder
-) -> dict[int, store.DocumentRow]:
-    """The kept documents a role whose domains are ``allowed`` may read, by id; refused by name
-    when one was embedded by another model than ``embedder``'s."""
-    documents = {
-        d.id: d
-        for d in await store.documents(conn, status=store.KEPT, ready=True)
-        if readable(allowed, frozenset(d.domains))
-    }
-    stale = sorted(d.title for d in documents.values() if d.embedding_model != embedder.model)
-    if stale:
-        raise LibraryModelChanged(
-            f"reference library documents {', '.join(repr(t) for t in stale)} were embedded by "
-            f"another vector model than the org's {embedder.model!r}: re-embed them on the "
-            "Admin Reference library page"
-        )
-    return documents
-
-
-async def _nearest_question(
-    conn: Connection,
-    question: str,
-    documents: Mapping[int, store.DocumentRow],
-    embedder: Embedder,
-    k: int,
-) -> list[Citation]:
-    if not documents:
-        return []
-    return await _nearest(conn, await _embed_question(question, embedder), documents, k)
-
-
 async def _embed_question(question: str, embedder: Embedder) -> list[float]:
     return list((await embedder.embed([question.strip()]))[0])
 
 
-async def _nearest(
-    conn: Connection, query: Sequence[float], documents: Mapping[int, store.DocumentRow], k: int
+async def _documents(conn: Connection, sections: Iterable[Section]) -> dict[int, store.DocumentRow]:
+    """The kept, ready documents of ``sections``, by id. A section whose document is no longer
+    kept (removed since its domain's table was written) is not drawn on: assistants draw only on
+    kept documents."""
+    ids = sorted({s.document_id for s in sections})
+    if not ids:
+        return {}
+    return {d.id: d for d in await store.documents(conn, ids=ids, status=store.KEPT, ready=True)}
+
+
+async def _citations(
+    conn: Connection,
+    sections: Mapping[str, Section],
+    ranked: Sequence[tuple[str, float | None, str]],
 ) -> list[Citation]:
-    hits = await store.nearest_passages(conn, query, documents, k)
-    return [_citation(documents, h, round(h.score, 4), NEAREST_QUESTION) for h in hits]
+    """A citation of each of ``ranked`` (section key, score, how it was reached) the caller read
+    in ``sections`` and whose document is kept, in order."""
+    documents = await _documents(conn, sections.values())
+    out = []
+    for key, score, reached in ranked:
+        section = sections.get(key)
+        if section is None or section.document_id not in documents:
+            continue
+        out.append(_citation(documents[section.document_id], section, score, reached))
+    return out
+
+
+async def _nearest(
+    conn: Connection, question: str, query: Sequence[float], library: Library, k: int
+) -> list[Citation]:
+    ranked = await library.nearest(question.strip(), query, k)
+    sections = await library.sections([key for key, _ in ranked])
+    return await _citations(
+        conn, sections, [(key, round(score, 4), NEAREST_QUESTION) for key, score in ranked]
+    )
 
 
 # -- the glossary walk's candidates (GRAPH RETRIEVAL) -------------------------------------------
@@ -228,22 +352,36 @@ async def _readable_terms(
     }
 
 
+async def _cited_sections(conn: Connection, document_ids: Collection[int]) -> dict[int, list[str]]:
+    """Each term's citations among ``document_ids``, as the sections holding the passages it
+    cites (terms.citations), in document and section order. A citation of a passage its document
+    no longer holds (its content was replaced since) names no section."""
+    cited = await terms.citations(conn, document_ids)
+    if not cited:
+        return {}
+    sections = await store.passage_sections(conn, document_ids)
+    out: dict[int, list[str]] = {}
+    for term_id, keys in cited.items():
+        held = sorted({sections[key] for key in keys if key in sections})
+        out[term_id] = [section_key(d, o) for d, o in held]
+    return out
+
+
 async def _graph_candidates(
     conn: Connection,
     question: str,
     query: Sequence[float],
     hits: Sequence[Citation],
-    documents: Mapping[int, store.DocumentRow],
+    library: Library,
     allowed: AbstractSet[str] | None,
     embedder: Embedder,
 ) -> list[Citation]:
     """The glossary walk's candidates, in priority order. The walk is seeded by the terms the
     question names, then the :data:`NEAREST_TERMS` nearest it by embedding, then the terms citing
     ``hits``; it reaches terms over the relationships between terms the role may read
-    (graph.walk), and each term reached offers up to :data:`PASSAGES_PER_TERM` of the passages it
-    cites in ``documents`` (those the role may read), the nearest the question first, a passage
-    already given or offered skipped, and so is a citation of a passage its document no longer
-    holds (its content was replaced since). Each is labelled with the term's path and carries the term's
+    (graph.walk), and each term reached offers up to :data:`PASSAGES_PER_TERM` of the sections
+    holding passages it cites that the caller reads, the nearest the question first, a section
+    already given or offered skipped. Each is labelled with the term's path and carries the term's
     definition. Every in-service term's embedding is brought up to date first (terms.refresh)."""
     from provisa.core.repositories.glossary import term_edges
 
@@ -251,8 +389,9 @@ async def _graph_candidates(
     readable = await _readable_terms(conn, allowed)
     if not readable:
         return []
-    cited = await terms.citations(conn, documents)
-    citing: dict[tuple[int, int], list[int]] = {}
+    held = await library.vectors()
+    cited = await _cited_sections(conn, sorted({_place(key)[0] for key in held}))
+    citing: dict[str, list[int]] = {}
     for term_id, keys in cited.items():
         for key in keys:
             citing.setdefault(key, []).append(term_id)
@@ -260,25 +399,37 @@ async def _graph_candidates(
     seeds = named_terms(question, readable)
     seeds += [t for t, _ in await terms.nearest_terms(conn, query, readable, NEAREST_TERMS)]
     for hit in hits:
-        seeds += [t for t in citing.get((hit.document_id, hit.ordinal), ()) if t in readable]
+        seeds += [
+            t for t in citing.get(section_key(hit.document_id, hit.ordinal), ()) if t in readable
+        ]
     reached = graph.walk(seeds, await term_edges(conn), readable)
 
-    offered = [key for r in reached for key in cited.get(r.term_id, ())]
-    scores = {
-        (p.document_id, p.ordinal): p for p in await store.scored_passages(conn, query, offered)
-    }
+    offered = {key for r in reached for key in cited.get(r.term_id, ()) if key in held}
+    scores = {key: cosine(query, held[key]) for key in offered}
+    sections = await library.sections(offered)
+    documents = await _documents(conn, sections.values())
     names = {t: readable[t].name for t in readable}
-    given = {(c.document_id, c.ordinal) for c in hits}
+    given = {section_key(c.document_id, c.ordinal) for c in hits}
     out: list[Citation] = []
     for r in reached:
         own = sorted(
-            (scores[key] for key in cited.get(r.term_id, ()) if key in scores and key not in given),
-            key=lambda p: (-p.score, p.document_id, p.ordinal),
+            (
+                key
+                for key in cited.get(r.term_id, ())
+                if key in sections and key not in given and sections[key].document_id in documents
+            ),
+            key=lambda key: (-scores[key], _place(key)),
         )[:PASSAGES_PER_TERM]
         term = readable[r.term_id]
-        for passage in own:
-            given.add((passage.document_id, passage.ordinal))
-            found = _citation(documents, passage, round(passage.score, 4), graph.label(r, names))
+        for key in own:
+            given.add(key)
+            section = sections[key]
+            found = _citation(
+                documents[section.document_id],
+                section,
+                round(scores[key], 4),
+                graph.label(r, names),
+            )
             out.append(replace(found, term=term.name, term_definition=term.definition))
     return out
 
@@ -289,21 +440,17 @@ async def _each(found: Sequence[Citation]) -> AsyncGenerator[Citation, None]:
 
 
 def _citation(
-    documents: Mapping[int, store.DocumentRow],
-    passage: store.Passage | store.PassageHit,
-    score: float | None,
-    reached: str,
+    document: store.DocumentRow, section: Section, score: float | None, reached: str
 ) -> Citation:
-    document = documents[passage.document_id]
     return Citation(
-        document_id=passage.document_id,
+        document_id=section.document_id,
         document_title=document.title,
         source=document.source,
-        section=passage.section,
-        page=passage.page,
-        quote=passage.text,
+        section=section.heading,
+        page=section.page,
+        quote=section.body,
         score=score,
-        ordinal=passage.ordinal,
+        ordinal=section.ordinal,
         reached=reached,
     )
 
@@ -313,24 +460,35 @@ def _named(citation: Citation) -> str:
     return f"passage {citation.ordinal} in {citation.document_title!r}"
 
 
+async def _near(library: Library, key: str, k: int) -> list[str]:
+    """The ``k`` sections nearest section ``key`` by embedding, nearest first, itself left out."""
+    held = await library.vectors()
+    seed = held.get(key)
+    if seed is None:
+        return []
+    others = sorted(
+        ((cosine(seed, v), _place(other), other) for other, v in held.items() if other != key),
+        key=lambda t: (-t[0], t[1]),
+    )
+    return [other for _, _, other in others[:k]]
+
+
 async def _neighbours(
-    conn: Connection, seeds: Iterable[Citation], documents: Mapping[int, store.DocumentRow]
+    conn: Connection, seeds: Iterable[Citation], library: Library
 ) -> AsyncGenerator[Citation, None]:
-    """The neighbours of ``seeds``, in :func:`retrieve_with_neighbours`' order, each fetched only
+    """The neighbours of ``seeds``, in :func:`retrieve_with_neighbours`' order, each read only
     when the budget still has room for it."""
     for seed in seeds:
-        beside = await store.adjacent_passages(conn, seed.document_id, seed.ordinal, documents)
-        after = [p for p in beside if p.ordinal > seed.ordinal]
-        before = [p for p in beside if p.ordinal < seed.ordinal]
-        for passage in after:
-            yield _citation(documents, passage, None, f"after {_named(seed)}")
-        for passage in before:
-            yield _citation(documents, passage, None, f"before {_named(seed)}")
-        near = await store.near_passage(
-            conn, seed.document_id, seed.ordinal, documents, NEAR_PER_PASSAGE
-        )
-        for hit in near:
-            yield _citation(documents, hit, None, f"near {_named(seed)}")
+        after = section_key(seed.document_id, seed.ordinal + 1)
+        before = section_key(seed.document_id, seed.ordinal - 1)
+        near = await _near(library, section_key(seed.document_id, seed.ordinal), NEAR_PER_PASSAGE)
+        ranked = [(after, None, f"after {_named(seed)}")]
+        if seed.ordinal > 0:
+            ranked.append((before, None, f"before {_named(seed)}"))
+        ranked += [(key, None, f"near {_named(seed)}") for key in near]
+        sections = await library.sections([key for key, _, _ in ranked])
+        for citation in await _citations(conn, sections, ranked):
+            yield citation
 
 
 async def _fill(
@@ -374,6 +532,28 @@ def role_domains(state: Any, role: str) -> frozenset[str] | None:
     return domains_within(sorted(domain_access_for_claims([role], state.roles)))
 
 
+def _quoted(name: str | None) -> str | None:
+    return None if name is None else '"' + name.replace('"', '""') + '"'
+
+
+async def caller_library(state: Any, role: str, model_id: str) -> Library:
+    """The sections tables ``role`` searches (provisa.vector.text_runtime.searchable, the domains'
+    library sections tables only), read as ``role``, their companions made by ``model_id``."""
+    from provisa.vector.text_runtime import caller_read, companion_store, searchable
+
+    columns, _skipped = await searchable(state, role, sections_only=True)
+    ctx = state.contexts[role]
+    tables = [
+        SectionTable(
+            column=c.column,
+            heading_sql=_quoted(ctx.physical_to_sql.get((c.meta.table_id, "heading"))),
+            page_sql=_quoted(ctx.physical_to_sql.get((c.meta.table_id, "page"))),
+        )
+        for c in columns
+    ]
+    return Library(tables, companion_store(state), model_id, caller_read(state, role))
+
+
 async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> list[dict]:
     """:func:`retrieve_with_neighbours` for ``role`` in the bound org, as an assistant's tool
     answers: the ``k`` passages nearest the question, and up to as many again of the glossary
@@ -381,11 +561,13 @@ async def search_for_role(state: Any, role: str, question: str, k: int = 5) -> l
     from provisa.security.selected_domains import narrowed
 
     embedder = await org_embedder(state)
+    library = await caller_library(state, role, embedder.model)
     pool = state.model_db
     assert pool is not None
     async with pool.acquire() as conn:
-        # REQ-2253: an AI-assisted call draws only on the selected domains' documents.
+        # REQ-2253: an AI-assisted call draws only on the selected domains' sections (searchable
+        # admits only them) and walks only their terms.
         found = await retrieve_with_neighbours(
-            conn, question, narrowed(role_domains(state, role)), embedder, k=k
+            conn, question, library, narrowed(role_domains(state, role)), embedder, k=k
         )
     return [c.as_dict() for c in found]

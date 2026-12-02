@@ -14,7 +14,6 @@
     "invite": "Invita una persona via email e scegli i ruoli che avrà.",
     "glossaryDomains": "Mostra solo i termini dei domini scelti.",
     "reviewsDue": "Mostra solo i documenti la cui data di revisione è passata.",
-    "reembedAll": "Ricalcola gli embedding di ricerca dei documenti letti con un modello precedente.",
     "addDocument": "Aggiungi un documento il cui testo può essere citato dal glossario e dagli agenti.",
     "addDomain": "Aggiungi un dominio: un gruppo di tabelle con propri proprietari e diritti.",
     "addPackageRegistry": "Aggiungi un registro da cui le origini di codice installano i loro pacchetti.",

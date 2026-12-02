@@ -3247,9 +3247,8 @@ CREATE TABLE IF NOT EXISTS code_source_vectors (
 
 -- REQ-2185: the org's reference library: documents its assistants draw on, each proposed or kept,
 -- with domains (a list, or '*' for the whole org, as a glossary term's). A document's content is
--- held as its passages, each embedded by the org's vector model; vector is the embedding, a pgvector
--- column of any dimension (provisa.core.pgvector), under one partial HNSW index per dimension in use
--- (provisa.reference_library.store). Mirrors schema_org.reference_documents,
+-- held as its passages; each domain's sections table made from them is searched by its
+-- natural_language companion embeddings (REQ-2282). Mirrors schema_org.reference_documents,
 -- reference_document_domains and reference_passages.
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
@@ -3261,7 +3260,6 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     content_sha256  TEXT NOT NULL,
     status          TEXT NOT NULL CONSTRAINT reference_documents_status_check
                         CHECK (status IN ('proposed', 'kept')),
-    embedding_model TEXT NOT NULL,
     added_by        TEXT,
     added_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     refreshed_at    TIMESTAMPTZ,
@@ -3302,7 +3300,6 @@ CREATE TABLE IF NOT EXISTS reference_passages (
     section     TEXT,
     page        INTEGER,
     text        TEXT NOT NULL,
-    vector      public.vector NOT NULL,
     tenant_id   UUID,
     UNIQUE (document_id, ordinal)
 );

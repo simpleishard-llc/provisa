@@ -167,13 +167,10 @@ async def _add_policy(srv) -> int:
                 media_type="text/markdown",
                 content_sha256="c" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by=_ADMIN,
                 domains=["policy"],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=0, section="Encryption", page=None, text=_POLICY, vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=0, section="Encryption", page=None, text=_POLICY)
                 ],
             )
     finally:

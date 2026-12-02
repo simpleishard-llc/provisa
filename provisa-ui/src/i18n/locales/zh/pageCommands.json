@@ -14,7 +14,6 @@
     "invite": "通过电子邮件邀请某人，并选择其拥有的角色。",
     "glossaryDomains": "仅显示所选域的术语。",
     "reviewsDue": "仅显示审阅日期已过的文档。",
-    "reembedAll": "重新计算使用旧模型读取的文档的搜索嵌入。",
     "addDocument": "添加一个文档，其文本可供术语表和代理引用。",
     "addDomain": "添加域：拥有自己所有者和权限的一组表。",
     "addPackageRegistry": "添加代码源安装软件包所用的注册表。",

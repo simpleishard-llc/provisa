@@ -289,6 +289,7 @@ async def test_a_selection_draws_only_on_its_reference_documents(control_plane):
     state = _state(control_plane)
     with (
         patch("provisa.reference_library.retrieve.org_embedder", new=AsyncMock()),
+        patch("provisa.reference_library.retrieve.caller_library", new=AsyncMock()),
         patch(
             "provisa.reference_library.retrieve.retrieve_with_neighbours",
             new=AsyncMock(return_value=[]),
@@ -297,9 +298,9 @@ async def test_a_selection_draws_only_on_its_reference_documents(control_plane):
         with within(SALES):
             await tools.search_reference_library(state, "analyst", "what is a lead")
         assert found.await_args is not None
-        assert found.await_args.args[2] == SALES
+        assert found.await_args.args[3] == SALES
         await tools.search_reference_library(state, "analyst", "what is a lead")
-        assert found.await_args.args[2] is None
+        assert found.await_args.args[3] is None
 
 
 # -- native source tools --------------------------------------------------------------------------

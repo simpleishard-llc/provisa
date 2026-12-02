@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 import types
 from pathlib import Path
 from typing import Any, cast
@@ -40,6 +41,7 @@ from provisa.core.schema_org import (
     glossary_terms,
 )
 from provisa.reference_library import graph, library, retrieve, store, terms
+from tests.unit.library_sections_double import caller_library, sections_of
 
 
 SCHEMA = "org_default"
@@ -188,6 +190,20 @@ async def _embed(texts: list[str]) -> list[list[float]]:
 EMBEDDER = library.Embedder(model="test-embed", embed=_embed)
 
 
+async def _retrieve(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
+    """:func:`retrieve.retrieve` over the sections a role whose domains are ``allowed`` reads,
+    their companions made by ``embedder``'s model."""
+    held = await caller_library(conn, allowed, embedder)
+    return await _retrieve(conn, question, held, embedder, **kw)
+
+
+async def _with_neighbours(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
+    """:func:`retrieve.retrieve_with_neighbours` over the sections a role whose domains are
+    ``allowed`` reads, their companions made by ``embedder``'s model."""
+    held = await caller_library(conn, allowed, embedder)
+    return await _with_neighbours(conn, question, held, allowed, embedder, **kw)
+
+
 @pytest.fixture
 def db(control_plane):
     with control_plane.engine().begin() as c:
@@ -205,7 +221,6 @@ async def _add(conn, name: str, data: bytes, scope: list[str]) -> int:
         source_kind=store.FILE,
         domains=scope,
         status=store.KEPT,
-        embedder=EMBEDDER,
         added_by="alice",
     )
 
@@ -269,6 +284,11 @@ def named_only(monkeypatch):
     monkeypatch.setattr(retrieve, "NEAREST_TERMS", 1)
 
 
+def _float4(vector: list[float]) -> list[float]:
+    """A vector as a companion holds it (REAL[]): each component a single-precision float."""
+    return list(struct.unpack(f"{len(vector)}f", struct.pack(f"{len(vector)}f", *vector)))
+
+
 def _keys(found: list[retrieve.Citation]) -> list[tuple[int, int]]:
     return [(c.document_id, c.ordinal) for c in found]
 
@@ -278,9 +298,9 @@ async def _by_nearness(
 ) -> list[retrieve.Citation]:
     """What passage retrieval gave, before the library had one retrieval: the ``k`` passages
     nearest the question, then their neighbours, within ``budget`` (default ``2 * k``)."""
-    documents = await retrieve._readable_documents(conn, allowed, embedder)
-    hits = await retrieve.retrieve(conn, question, allowed, embedder, k=k)
-    neighbours = retrieve._neighbours(conn, hits, documents)
+    held = await caller_library(conn, allowed, embedder)
+    hits = await retrieve.retrieve(conn, question, held, embedder, k=k)
+    neighbours = retrieve._neighbours(conn, hits, held)
     return await retrieve._fill(2 * k if budget is None else budget, hits, neighbours)
 
 
@@ -342,19 +362,18 @@ async def test_a_reached_term_offers_at_most_two_of_its_passages_nearest_the_que
     async with db.acquire() as conn:
         ids = await _library(conn)
         question = "What does the client policy say about a person's account closing?"
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=6
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=6)
         via_account = [c for c in found if c.term == "account"]
         assert len(via_account) == retrieve.PASSAGES_PER_TERM == 2
         # of the four passages "account" cites, the two nearest the question not already given
         given = set(_keys(found[:1]))
-        cited = await store.scored_passages(
-            conn, _vector(question), [(ids["rules"], o) for o in (0, 1, 2, 3)]
+        # each of the account rules' four passages is a section of its own
+        bodies = {(r[1], r[2]): r[5] for r in await sections_of(conn, None)}
+        scored = sorted(
+            (-retrieve.cosine(_vector(question), _float4(_vector(bodies[(ids["rules"], o)]))), o)
+            for o in (0, 1, 2, 3)
         )
-        nearest = [
-            (p.document_id, p.ordinal) for p in cited if (p.document_id, p.ordinal) not in given
-        ]
+        nearest = [(ids["rules"], o) for _, o in scored if (ids["rules"], o) not in given]
         assert _keys(via_account) == nearest[:2]
         first, second = (c.score for c in via_account)
         assert first is not None and second is not None and first >= second
@@ -367,12 +386,10 @@ async def test_graph_candidates_come_after_the_question_s_passages_and_before_ne
     async with db.acquire() as conn:
         ids = await _library(conn)
         question = "Who is a client?"
-        hits = await retrieve.retrieve(conn, question, None, EMBEDDER, k=1)
+        hits = await _retrieve(conn, question, None, EMBEDDER, k=1)
         assert _keys(hits) == [(ids["policy"], 0)]
 
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=8
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=8)
         assert found[0] == hits[0]
         kinds = [
             "hit"
@@ -395,13 +412,9 @@ async def test_graph_candidates_come_after_the_question_s_passages_and_before_ne
         assert neighbours[0].reached.endswith("passage 0 in 'Client policy'")
 
         # the same budget cuts: the walk never displaces the question's passages
-        short = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=2
-        )
+        short = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=2)
         assert _keys(short) == _keys(found)[:2]
-        same = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=1
-        )
+        same = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=1)
         assert same == hits
 
 
@@ -414,9 +427,7 @@ async def test_a_question_the_glossary_reaches_nothing_for_is_answered_by_nearne
         await _add(conn, "accounts.md", ACCOUNTS, ["*"])
         await _term(conn, "ledger", "The books.", {"sales"})
         question = "Who is a client?"
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=8
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=8)
         assert found == await _by_nearness(conn, question, None, EMBEDDER, k=1, budget=8)
         assert not any(c.reached.startswith("via ") for c in found)
         assert all(c.term is None and c.term_definition is None for c in found)
@@ -429,11 +440,9 @@ async def test_the_terms_citing_the_question_s_passages_seed_the_walk(db, monkey
         # "dormant" names no term; the question's passage is the account rules' dormancy, which
         # account cites, so account seeds the walk and offers its other passages
         question = "When is a holding dormant?"
-        (hit,) = await retrieve.retrieve(conn, question, None, EMBEDDER, k=1)
+        (hit,) = await _retrieve(conn, question, None, EMBEDDER, k=1)
         assert (hit.document_id, hit.ordinal) == (ids["rules"], 2)
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=10
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=10)
         labels = [c.reached for c in found if c.reached.startswith("via ")]
         assert labels[:2] == ["via account", "via account"]
         assert "via account -> client (part of)" not in labels  # client cites nothing
@@ -446,9 +455,7 @@ async def test_the_term_nearest_the_question_seeds_the_walk(db, named_only):
         # is the term nearest it
         question = "Which books?"
         assert retrieve.named_terms(question, await terms.in_service(conn)) == []
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=10
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=10)
         # the question's passage is the policy's statements, which ledger cites: not given again
         assert (found[0].document_id, found[0].ordinal) == (ids["policy"], 2)
         via = [c for c in found if c.reached.startswith("via ")]
@@ -462,9 +469,7 @@ async def test_a_citation_of_a_passage_no_longer_held_is_not_offered(db):
         ids = await _library(conn)
         # a new version of the account rules left no passage 9; the draft still names it
         await _cite(conn, ids["client"], ids["rules"], [9])
-        found = await retrieve.retrieve_with_neighbours(
-            conn, "Who is a client?", None, EMBEDDER, k=1, budget=20
-        )
+        found = await _with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1, budget=20)
         assert (ids["rules"], 9) not in _keys(found)
         assert any(c.term == "account" for c in found)
 
@@ -492,9 +497,7 @@ async def test_a_role_walks_only_the_terms_relationships_and_documents_it_may_re
         await _cite(conn, hidden, ids["rules"], [1])
         question = "Who is a client?"
 
-        everyone = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=20
-        )
+        everyone = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=20)
         # unscoped, the finance term conducts: ledger is reached through it at 1.0
         assert any(c.term == "vault" for c in everyone)
         assert any(
@@ -502,7 +505,7 @@ async def test_a_role_walks_only_the_terms_relationships_and_documents_it_may_re
         )
         assert secret in {c.document_id for c in everyone}
 
-        sales = await retrieve.retrieve_with_neighbours(
+        sales = await _with_neighbours(
             conn, question, frozenset({"sales"}), EMBEDDER, k=1, budget=20
         )
         assert sales
@@ -514,7 +517,7 @@ async def test_a_role_walks_only_the_terms_relationships_and_documents_it_may_re
         # nor is a passage of a document the role may not read offered, though account cites it
         assert secret not in {c.document_id for c in sales}
 
-        finance = await retrieve.retrieve_with_neighbours(
+        finance = await _with_neighbours(
             conn,
             question,
             frozenset({"finance"}),
@@ -618,11 +621,11 @@ async def test_every_term_is_embedded_again_when_the_model_changes(db):
 async def test_graph_retrieval_refreshes_the_terms_before_it_seeds_from_them(db):
     async with db.acquire() as conn:
         ids = await _library(conn)
-        await retrieve.retrieve_with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1)
+        await _with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1)
         assert set(await _held_vectors(conn)) == {ids["client"], ids["account"], ids["ledger"]}
         await glossary_repo.set_definition(conn, ids["ledger"], "The bank's books of account.")
         calls.clear()
-        await retrieve.retrieve_with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1)
+        await _with_neighbours(conn, "Who is a client?", None, EMBEDDER, k=1)
         assert ["ledger\nThe bank's books of account."] in calls
 
 
@@ -649,6 +652,15 @@ async def test_the_assistant_s_tool_walks_the_glossary(api, monkeypatch):
 
     monkeypatch.setattr(retrieve, "org_embedder", embedder)
     monkeypatch.setattr(tools, "require_role", lambda role, state: role)
+
+    async def sections(state, role, model_id):
+        # the analyst's sections: those of the domains it reads (searchable's work, tested in
+        # test_mcp_search_text), searched by EMBEDDER's companions
+        assert (role, model_id) == ("analyst", EMBEDDER.model)
+        async with api.acquire() as conn:
+            return await caller_library(conn, frozenset({"sales"}), EMBEDDER)
+
+    monkeypatch.setattr(retrieve, "caller_library", sections)
     state = types.SimpleNamespace(
         model_db=api,
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"], "capabilities": []}},
@@ -729,7 +741,6 @@ async def _ecfr(conn, section: str) -> int:
         source_kind=store.URL,
         domains=["banksecrecy"],
         status=store.KEPT,
-        embedder=DEMO_MODEL,
         added_by="alice",
     )
 
@@ -740,6 +751,11 @@ async def _passage(conn, document_id: int, opening: str) -> tuple[int, int]:
         o for o, _, _, t in await store.passages(conn, document_id) if t.startswith(opening)
     ]
     return document_id, ordinal
+
+
+async def _section(conn, passage: tuple[int, int]) -> tuple[int, int]:
+    """The section holding ``passage``, as a citation names it (its document and ordinal)."""
+    return (await store.passage_sections(conn, [passage[0]]))[passage]
 
 
 #: Where the scans found each term, as (section, the cited passage's opening): each passage names
@@ -759,15 +775,16 @@ CITED = {
 
 
 async def _demo_library(conn) -> dict[str, tuple[int, int]]:
-    """The demo's glossary, the bank's library and the scans' citations; each cited passage by
-    its section and opening."""
+    """The demo's glossary, the bank's library and the scans' citations; the section holding each
+    cited passage, by the passage's CFR section and opening."""
     ids = await _demo_glossary(conn)
     documents = {section: await _ecfr(conn, section) for section in SECTIONS}
     keys: dict[str, tuple[int, int]] = {}
     for name, cited in CITED.items():
         for section, opening in cited:
-            keys[f"{section} {opening}"] = key = await _passage(conn, documents[section], opening)
-            await _cite(conn, ids[name], key[0], [key[1]])
+            passage = await _passage(conn, documents[section], opening)
+            keys[f"{section} {opening}"] = await _section(conn, passage)
+            await _cite(conn, ids[name], passage[0], [passage[1]])
     return keys
 
 
@@ -775,7 +792,7 @@ async def _both(conn, question: str) -> tuple[list[retrieve.Citation], list[retr
     """What nearness alone (passage retrieval, recorded for comparison) and the library's one
     retrieval give an assistant for ``question``, k=5."""
     by_passage = await _by_nearness(conn, question, ROLE, DEMO_MODEL)
-    by_graph = await retrieve.retrieve_with_neighbours(conn, question, ROLE, DEMO_MODEL)
+    by_graph = await _with_neighbours(conn, question, ROLE, DEMO_MODEL)
     record = {
         mode: [f"{c.document_title} [{c.ordinal}] {c.reached}" for c in found]
         for mode, found in (("passage", by_passage), ("graph", by_graph))
@@ -813,10 +830,10 @@ async def test_both_retrievals_answer_which_deposits_need_a_report_with_the_aggr
         # The walk itself reaches the rule from the term the question names, whatever the
         # question's passages are: its candidates with none held.
         question = "which cash deposits need a currency transaction report"
-        documents = await retrieve._readable_documents(conn, ROLE, DEMO_MODEL)
+        held = await caller_library(conn, ROLE, DEMO_MODEL)
         query = await retrieve._embed_question(question, DEMO_MODEL)
         offered = await retrieve._graph_candidates(
-            conn, question, query, [], documents, ROLE, DEMO_MODEL
+            conn, question, query, [], held, ROLE, DEMO_MODEL
         )
         (found,) = [c for c in offered if (c.document_id, c.ordinal) == rule]
         assert found.reached == "via currency transaction report -> multiple transactions (part of)"

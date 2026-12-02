@@ -374,7 +374,7 @@ candidate terms. The step waits until the scan ends; a scan that stops fails the
 A scan asks the model call after call for minutes, so a demo scans ahead: at the bundle build,
 where the setup server runs Find terms through OpenRouter on the sandbox's model
 (`OPENROUTER_API_KEY` given to the build, as for a `polly` step). The build writes the scans out
-with the library documents they read (passages, embeddings, domains) as `seeded/term_scans.json`
+with the library documents they read (passages and domains) as `seeded/term_scans.json`
 (`provisa/term_finding/carry.py`). The demo's template loads them when it is prepared and at every
 rebuild of its model; a draft names the glossary term it matched by name, since the rebuild makes
 each term again. A template that does not hold them is not served as built, and every sandbox is

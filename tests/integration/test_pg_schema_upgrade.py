@@ -131,8 +131,8 @@ async def old_reference_documents(tenant_db):
             await conn.execute(f"ALTER TABLE reference_documents DROP COLUMN {column}")
         await conn.execute(
             "INSERT INTO reference_documents "
-            "(title, source_kind, source, media_type, content_sha256, status, embedding_model) "
-            "VALUES ('Old', 'file', 'old.pdf', 'application/pdf', 'abc', 'kept', 'model')"
+            "(title, source_kind, source, media_type, content_sha256, status) "
+            "VALUES ('Old', 'file', 'old.pdf', 'application/pdf', 'abc', 'kept')"
         )
     yield tenant_db
     async with tenant_db.acquire() as conn:
@@ -578,10 +578,10 @@ _CREATE_ONLY = {
         "reason expires_on purpose bases review_on decided_by decided_at evidence tenant_id"
     ),
     "reference_documents": (
-        "id title source_kind source media_type content_sha256 status embedding_model added_by "
+        "id title source_kind source media_type content_sha256 status added_by "
         "added_at refreshed_at replaced_at tenant_id"
     ),
-    "reference_passages": "id document_id ordinal section page text vector tenant_id",
+    "reference_passages": "id document_id ordinal section page text tenant_id",
     "registered_tables": "id source_id domain_id schema_name table_name",
     "rel_ids": "id composite_id rel_type properties",
     "relationship_candidates": (

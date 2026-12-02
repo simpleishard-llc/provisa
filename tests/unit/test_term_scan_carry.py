@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy import delete, insert, select
 
 from provisa.core import env_copy
@@ -38,12 +37,8 @@ RULE = (
     "https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311"
 )
 PASSAGES = [
-    store.StoredPassage(
-        0, "1010.311", None, "Each financial institution shall file a report.", [1.0, 0.0]
-    ),
-    store.StoredPassage(
-        1, "1010.311", None, "A transaction in currency of more than $10,000.", [0.0, 1.0]
-    ),
+    store.StoredPassage(0, "1010.311", None, "Each financial institution shall file a report."),
+    store.StoredPassage(1, "1010.311", None, "A transaction in currency of more than $10,000."),
 ]
 
 
@@ -78,7 +73,6 @@ async def _scanned(db) -> None:
             media_type="application/xml",
             content_sha256="ab" * 32,
             status=store.PROPOSED,
-            embedding_model="sentence-transformers/all-MiniLM-L6-v2",
             added_by="org_admin",
             domains=["bank"],
             passages=PASSAGES,
@@ -136,10 +130,12 @@ async def test_the_build_s_scan_is_written_out_and_loaded_under_the_template_s_o
     assert [d["source"] for d in carried["documents"]] == [RULE]
     # a setup scan step without keep: true leaves its document proposed, and it travels so
     assert [d["status"] for d in carried["documents"]] == [store.PROPOSED]
-    # each passage's embedding travels as a list of floats
-    assert [p["vector"] for p in carried["documents"][0]["passages"]] == [
-        pytest.approx(list(p.vector), rel=1e-14) for p in PASSAGES
+    # each passage travels as its place and text: the library keeps no passage embeddings
+    assert carried["documents"][0]["passages"] == [
+        {"ordinal": p.ordinal, "section": p.section, "page": p.page, "text": p.text}
+        for p in PASSAGES
     ]
+    assert "embedding_model" not in carried["documents"][0]
     assert [d["match_term"] for d in carried["scans"][0]["drafts"]] == ["cash transaction", None]
 
     await _forget(db)
@@ -153,12 +149,6 @@ async def test_the_build_s_scan_is_written_out_and_loaded_under_the_template_s_o
 
     assert (document.source, document.domains, document.passages) == (RULE, ("bank",), 2)
     assert [p[3] for p in passages] == [p.text for p in PASSAGES]
-    # loaded, the passages are searchable by their embeddings again, under the index
-    async with db.acquire() as conn:
-        hits = await store.nearest_passages(conn, [0.1, 0.9], [document.id], 2)
-        indexed = await _vector_indexes(conn, SCHEMA)
-    assert [h.ordinal for h in hits] == [1, 0]
-    assert indexed == {"reference_passages_vector_2"}
     (scanned,) = await _scans(db)
     assert (scanned.status, scanned.document_id, scanned.summary) == (
         "done",
@@ -253,8 +243,6 @@ async def test_a_sandbox_is_cloned_with_its_template_s_library_and_scans(control
         }
     # REQ-2208: the template's document carries no tags and no citations here, so none are copied
     assert [len(held[t]) for t in env_copy._SCAN_TABLES] == [1, 1, 2, 0, 0, 1, 2]
-    async with db.acquire() as conn:
-        assert await _vector_indexes(conn, "org_sandbox") == {"reference_passages_vector_2"}
     sandbox = Database(
         control_plane.engine(f"{control_plane.url}?options=-csearch_path%3Dorg_sandbox"),
         name="org-model",
@@ -262,8 +250,8 @@ async def test_a_sandbox_is_cloned_with_its_template_s_library_and_scans(control
     )
     async with sandbox.acquire() as conn:
         (document,) = await store.documents(conn)
-        hits = await store.nearest_passages(conn, [1.0, 0.1], [document.id], 1)
-    assert [h.text for h in hits] == [PASSAGES[0].text]
+        held = await store.passages(conn, document.id)
+    assert [p[3] for p in held] == [p.text for p in PASSAGES]
 
 
 async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_its_demo_scanned(
@@ -271,9 +259,11 @@ async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_it
 ):
     """REQ-2185's acceptance in the bank secrecy demo: the regulation the bundle's build scanned
     is what Polly cites in a sandbox. Through retrieve(), as search_reference_library calls it,
-    not store.nearest_passages: the library's own filter (kept documents a role reads) applies."""
+    over the sections the role reads (kept documents of its domains), searched by their companion
+    embeddings (REQ-2282)."""
     from provisa.reference_library.library import Embedder
     from provisa.reference_library.retrieve import retrieve
+    from tests.unit.library_sections_double import caller_library
 
     await _scanned(db)
     # the build's keep: setup.yaml's keep: true, through the keep a steward's PATCH runs
@@ -300,23 +290,14 @@ async def test_an_assistant_in_a_sandbox_finds_the_passages_of_the_regulation_it
 
     embedder = Embedder(model="sentence-transformers/all-MiniLM-L6-v2", embed=embed)
     async with sandbox.acquire() as conn:
+        held = await caller_library(conn, frozenset({"bank"}), embedder)
         found = await retrieve(
-            conn, "Which cash needs a currency transaction report?", {"bank"}, embedder, k=2
+            conn, "Which cash needs a currency transaction report?", held, embedder, k=2
         )
+    # the rule's two passages are its one section, 1010.311
     assert [(c.source, c.section, c.quote) for c in found] == [
-        (RULE, "1010.311", PASSAGES[0].text),
-        (RULE, "1010.311", PASSAGES[1].text),
+        (RULE, "1010.311", f"{PASSAGES[0].text}\n\n{PASSAGES[1].text}"),
     ]
-
-
-async def _vector_indexes(conn, schema: str) -> set[str]:
-    rows = await conn.execute_core(
-        sa.text(
-            "SELECT indexname FROM pg_indexes WHERE schemaname = :schema "
-            "AND tablename = 'reference_passages' AND indexname LIKE 'reference_passages_vector_%'"
-        ).bindparams(schema=schema)
-    )
-    return {r[0] for r in rows.fetchall()}
 
 
 def test_a_value_with_no_json_form_is_refused_by_its_type():

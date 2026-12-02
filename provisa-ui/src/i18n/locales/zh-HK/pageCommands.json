@@ -14,7 +14,6 @@
     "invite": "透過電郵邀請某人，並選擇其擁有的角色。",
     "glossaryDomains": "只顯示所選網域的術語。",
     "reviewsDue": "只顯示審閱日期已過的文件。",
-    "reembedAll": "重新計算以舊模型讀取的文件的搜尋嵌入。",
     "addDocument": "新增一份文件，其文字可供詞彙表和代理引用。",
     "addDomain": "新增網域：擁有自己擁有者和權限的一組表。",
     "addPackageRegistry": "新增代碼來源安裝套件所用的登錄庫。",

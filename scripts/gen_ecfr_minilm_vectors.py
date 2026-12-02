@@ -9,7 +9,8 @@
 ``tests/unit/test_reference_library_graph.py`` (REQ-2185, GRAPH RETRIEVAL) embeds with the demo's
 model, sentence-transformers/all-MiniLM-L6-v2, without loading it: every text the case embeds is
 looked up in ``tests/fixtures/ecfr/banksecrecy-minilm.json``. This writes that file with the real
-model: each passage of the 31 CFR sections in ``tests/fixtures/ecfr`` as the library cuts them,
+model: each section of the 31 CFR sections in ``tests/fixtures/ecfr`` as a domain's sections table
+holds it (its passages under one heading and page, joined as ``meta.library_sections`` joins them),
 each glossary term of the demo's config.yaml as a term is embedded (name, then definition), and the
 case's questions (:data:`QUESTIONS`, kept as the test's). Run it again after changing a section,
 the demo's glossary or a question.
@@ -48,11 +49,14 @@ QUESTIONS = (
 )
 
 
-def _passages() -> list[str]:
+def _sections() -> list[str]:
     texts: list[str] = []
     for path in sorted(ECFR.glob("31-cfr-*.xml")):
         document = extract.read(path.read_bytes(), "application/xml", path.name)
-        texts += [p.text for p in cut(document)]
+        grouped: dict[tuple[str | None, int | None], list[str]] = {}
+        for p in cut(document):
+            grouped.setdefault((p.section, p.page), []).append(p.text)
+        texts += ["\n\n".join(held) for held in grouped.values()]
     return texts
 
 
@@ -65,7 +69,7 @@ def _terms() -> list[str]:
 
 
 def main() -> None:
-    texts = list(dict.fromkeys([*_passages(), *_terms(), *QUESTIONS]))
+    texts = list(dict.fromkeys([*_sections(), *_terms(), *QUESTIONS]))
     vectors = SentenceTransformer(MODEL).encode(texts)
     OUT.write_text(json.dumps({t: [float(x) for x in v] for t, v in zip(texts, vectors)}))
     print(f"{OUT.relative_to(_REPO)}: {len(texts)} texts")
