@@ -129,7 +129,8 @@ def test_a_null_call_has_no_column_of_type_nothing(sql):
 
 def _typed(written: str, pg_sql: str) -> str:
     tree = sqlglot.parse_one(written, read="clickhouse")
-    return typed_null_columns(tree, pg_sql).sql(dialect="clickhouse")
+    given = sqlglot.parse_one(pg_sql, read="postgres")
+    return typed_null_columns(tree, given, pg_sql).sql(dialect="clickhouse")
 
 
 def test_a_null_column_postgresql_types_by_no_call_is_a_null_of_string():
@@ -153,7 +154,7 @@ def test_a_set_operation_s_null_takes_its_type_from_the_other_branch():
 
 def test_a_statement_of_no_null_column_is_unchanged():
     written = "SELECT x FROM t WHERE y IS NULL"
-    assert typed_null_columns(written, written) == written
+    assert _typed(written, written) == written
 
 
 @pytest.mark.parametrize(("sql", "want"), ANSWERED)

@@ -1656,29 +1656,31 @@ _DESCRIBED_NULL = "Nullable(FixedString(1))"
 def _untyped_null(value: exp.Expr) -> bool:
     """Whether ClickHouse types ``value`` Nullable(Nothing): a NULL, or a comparison one operand
     of which is a NULL (in_range of NULLs is NULL = 1)."""
-    node = value.unnest()
+    from provisa.transpiler.semantic_dialect import clickhouse_written
+
+    node = clickhouse_written(value.unnest()).unnest()
     if isinstance(node, exp.Null):
         return True
     return isinstance(node, (exp.EQ, exp.NEQ, exp.LT, exp.LTE, exp.GT, exp.GTE)) and any(
-        isinstance(side.unnest(), exp.Null) for side in (node.this, node.expression)
+        isinstance(clickhouse_written(side), exp.Null) for side in (node.this, node.expression)
     )
 
 
-def _described(pg_sql: str, count: int) -> tuple[bool, ...]:
-    """For each of a ``count``-column result of ``pg_sql``, whether pgwire describes it by
-    PostgreSQL's type of its expression: where cast_types.result_casts types it, read as pgwire
-    reads it (server._describe_casts), which describes no column of a statement whose columns it
-    does not count alike."""
-    from provisa.pgwire.cast_types import result_casts
+def _described(given: exp.Expr, said: str, count: int) -> tuple[bool, ...]:
+    """For each of a ``count``-column result of ``given`` (the statement as given; ``said`` its
+    text), whether pgwire describes it by PostgreSQL's type of its expression: where
+    cast_types.result_casts types it, read as pgwire reads it (server._describe_casts), which
+    describes no column of a statement whose columns it does not count alike."""
+    from provisa.pgwire.cast_types import tree_casts
 
-    casts = result_casts(pg_sql)
+    casts = tree_casts(given, said)
     if casts is None or len(casts) != count:
         return (False,) * count
     return tuple(cast is not None for cast in casts)
 
 
-def typed_null_columns(tree: exp.Expr, pg_sql: str) -> exp.Expr:
-    """``tree``, ``pg_sql`` as written for ClickHouse, with each column of its select list that
+def typed_null_columns(tree: exp.Expr, given: exp.Expr, said: str) -> exp.Expr:
+    """``tree``, the statement ``given`` (``said`` its text) as written for ClickHouse, with each column of its select list that
     ClickHouse types Nullable(Nothing) a NULL the server's Arrow output types, in place: the server
     sends its result as Arrow (REQ-986), and 24.3's Arrow output has no type for Nothing. A column
     pgwire describes by PostgreSQL's type is a NULL of ``_DESCRIBED_NULL``, any other a NULL of
@@ -1690,7 +1692,7 @@ def typed_null_columns(tree: exp.Expr, pg_sql: str) -> exp.Expr:
     columns = [c.unalias() for c in tree.selects]
     if not any(_untyped_null(c) for c in columns):
         return tree
-    for value, described in zip(columns, _described(pg_sql, len(columns))):
+    for value, described in zip(columns, _described(given, said, len(columns))):
         if not _untyped_null(value):
             continue
         typed = exp.DataType.build(

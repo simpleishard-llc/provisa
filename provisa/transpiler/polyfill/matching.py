@@ -21,6 +21,7 @@ guessed."""
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from typing import Any
@@ -194,8 +195,16 @@ def _depth(nodes: list[exp.Expr]) -> int:
     return max((int(m.group(1)) for m in found if m), default=0)
 
 
+@functools.cache
+def _binder(dialect: str, name: str) -> exp.Expr:
+    """The binder of ``dialect`` whose parameter is ``name``, read once (:data:`_BINDERS`)."""
+    # REQ-913: template -- a binder's form, parsed once per dialect and parameter; its holes take
+    # the value and the body.
+    return sqlglot.parse_one(_BINDERS[dialect].format(name=name), read=dialect)
+
+
 def _bind(dialect: str, name: str, value: exp.Expr, body: exp.Expr) -> exp.Expr:
-    written = sqlglot.parse_one(_BINDERS[dialect].format(name=name), read=dialect)
+    written = _binder(dialect, name).copy()
     parts = {"__x": value, "__body": body}
     return written.transform(
         lambda n: parts[n.name] if isinstance(n, exp.Column) and n.name in parts else n

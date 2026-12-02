@@ -642,18 +642,25 @@ def result_casts(sql: str) -> tuple[CastType | None, ...] | None:
     None for a column that is not such a cast; None for a statement that is not a single SELECT
     or that does not parse as PostgreSQL."""
     import sqlglot
-    import sqlglot.expressions as exp
     from sqlglot.errors import ParseError
-
-    from provisa.transpiler.pg_money import names_money, statement_columns
 
     try:
         tree = sqlglot.parse_one(sql, read="postgres")
     except ParseError:
         return None  # not PostgreSQL's grammar: the engine's own types describe it
+    return tree_casts(tree, sql)
+
+
+def tree_casts(tree: Any, said: str) -> tuple[CastType | None, ...] | None:  # REQ-913
+    """:func:`result_casts` of the statement ``tree`` (``said`` its text), read on the tree."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.pg_money import names_money, statement_columns
+
     if not isinstance(tree, exp.Select):
         return None
-    columns = statement_columns(tree) if names_money(sql) else None
+    # REQ-913: walk-test, decides only whether the money columns are walked
+    columns = statement_columns(tree) if names_money(said) else None
     out: list[CastType | None] = []
     xmltable = _xmltable_columns(tree) or _jsonb_columns(tree)
     for select in tree.selects:

@@ -76,6 +76,36 @@ SUPPORTED_DIALECTS: set[str] = {
 }
 
 
+#: The holes of a call's template (:func:`_called`), which its arguments take.
+_ARGUMENT = "provisa_arg_{}_"
+
+
+@functools.cache
+def _call_template(name: str, arity: int) -> exp.Expr:
+    """A call of ``name`` of ``arity`` holes, read once by PostgreSQL's parser: a function it reads
+    by syntax of its own (Parser.FUNCTION_PARSERS: trim, substring, overlay ...)."""
+    holes = ", ".join(_ARGUMENT.format(at) for at in range(arity))
+    # REQ-913: template -- a call's form with holes, parsed once per name and arity.
+    return sqlglot.parse_one(f"{name}({holes})", read="postgres")
+
+
+def _called(name: str, args: list[exp.Expr]) -> exp.Expr:
+    """A call of ``name`` of ``args`` built as PostgreSQL's parser builds one written by name: its
+    function's own node (``exp.func``), or, for a function read by syntax of its own, its
+    template's (:func:`_call_template`). date_part names its field as a keyword where the
+    statement writes it as a literal, as the parser does (``_parse_date_part``)."""
+    upper = name.upper()
+    if upper == "DATE_PART" and len(args) == 2:  # noqa: PLR2004
+        part, value = args
+        if isinstance(part, (exp.Column, exp.Literal)):
+            part = exp.var(part.name.upper())
+        return exp.Extract(this=part, expression=value)
+    if upper in Postgres.Parser.FUNCTION_PARSERS:
+        holes = {_ARGUMENT.format(at): arg for at, arg in enumerate(args)}
+        return _grafted(_call_template(name, len(args)), **holes)
+    return exp.func(name, *args, dialect="postgres")
+
+
 _WITHIN_GROUP = re.compile(r"\bWITHIN\s+GROUP\b", re.IGNORECASE)
 
 
@@ -95,8 +125,9 @@ def _within_group_unqualified(said: str, tree: exp.Expr) -> exp.Expr:
     for column in misread:
         call = column.this
         if isinstance(call.this, exp.Anonymous):
+            # Built as PostgreSQL's parser builds the call of its name (percentile_cont's own node).
             named = call.this
-            call.set("this", exp.Anonymous(this=named.name.lower(), expressions=named.expressions))
+            call.set("this", _called(named.name.lower(), list(named.expressions)))
         column.replace(call)
     return tree
 
@@ -346,15 +377,19 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
         )
         body = pair(f"{p}[1]", f"{p}[2]", depth - 1)
         if duck:
+            # REQ-913: template -- authored once per dialect, never of a request's values.
             zipped = f"list_zip({arr_a}, {arr_b}, true)"
             # REQ-913: template -- authored once per dialect, never of a request's values.
             decided = (
                 f"list_filter(list_transform({zipped}, LAMBDA {p} : {body}), LAMBDA {c} : {c} <> 0)"
             )
+            # REQ-913: template -- authored once per dialect, never of a request's values.
             return f"list_extract(list_append({decided}, {shorter}), 1)"
+        # REQ-913: template -- authored once per dialect, never of a request's values.
         zipped = (
             f"slice(zip({arr_a}, {arr_b}), 1, least(cardinality({arr_a}), cardinality({arr_b})))"
         )
+        # REQ-913: template -- authored once per dialect, never of a request's values.
         decided = f"filter(transform({zipped}, {p} -> {body}), {c} -> {c} <> 0)"
         # REQ-913: template -- authored once per dialect, never of a request's values.
         return f"element_at(concat({decided}, ARRAY[{shorter}]), 1)"
@@ -948,8 +983,11 @@ def _posix_zones_for_duckdb(tree: exp.Expr) -> None:  # REQ-2167
     """In place: each zone a statement writes as a literal that PostgreSQL reads as a fixed
     offset (``'12'``, ``'+05:30'``) written as the ICU zone of that offset, which DuckDB knows
     (pg_zones); DuckDB has no zone of PostgreSQL's text."""
+    # A date_trunc in a zone is written AT TIME ZONE on DuckDB, as AtTimeZone is.
     zones: list[tuple[exp.Expr, bool]] = [
-        (node.args["zone"], True) for node in tree.find_all(exp.AtTimeZone) if node.args.get("zone")
+        (node.args["zone"], True)
+        for node in tree.find_all(exp.AtTimeZone, exp.TimestampTrunc)
+        if node.args.get("zone")
     ]
     for call in tree.find_all(exp.Anonymous):
         at = _ZONE_ARGUMENTS.get(call.name.lower())
@@ -1007,7 +1045,7 @@ def _catalog_functions_unqualified(said: str, tree: exp.Expr) -> exp.Expr:  # RE
             # sqlglot reads the qualifier of an ordered-set aggregate as a column's table.
             ordered = node.this
             args = [a.copy() for a in ordered.this.expressions]
-            called = exp.func(ordered.this.name, *args, dialect="postgres")
+            called = _called(ordered.this.name, args)
             return exp.WithinGroup(this=called, expression=ordered.expression)
         if not (
             isinstance(node, exp.Dot)
@@ -1027,7 +1065,7 @@ def _catalog_functions_unqualified(said: str, tree: exp.Expr) -> exp.Expr:  # RE
             value = function.expressions[1].transform(_call)
             return exp.Extract(this=exp.var(part.this), expression=value)
         args = [a.transform(_call) for a in function.expressions]
-        return exp.func(function.name, *args, dialect="postgres")
+        return _called(function.name, args)
 
     return tree.transform(_call)
 
@@ -2255,7 +2293,9 @@ def _lowered(
     """``tree`` with every step of :func:`transpile` taken, each of the tree, ready to be written
     in ``target_dialect``; and whether every identifier is written quoted. ``said`` is the text
     the steps' mention tests read (REQ-913: walk-test)."""
-    given = said  # the statement as given, whose columns pgwire describes (REQ-2236)
+    # REQ-2236: the statement as given, whose columns pgwire describes (a NULL column's type on
+    # ClickHouse, typed_null_columns): the steps below change the tree in place.
+    given, given_said = (tree.copy(), said) if target_dialect == "clickhouse" else (tree, said)
     before = hash(tree)
     if target_dialect == "clickhouse":
         # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
@@ -2309,6 +2349,7 @@ def _lowered(
     # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
     said = _said_again(tree, said, before)
     tree = _lower_universal_regex(said, tree, target_dialect)
+    # REQ-913: walk-test, decides only the walk
     if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(said):
         # #362: a compiled statement's JSON (a relationship field's object and list) in
         # ClickHouse's text, before a form reads a function the grid would refuse untyped.
@@ -2349,6 +2390,7 @@ def _lowered(
     if function_macros.mentioned(said, target_dialect):
         # REQ-2167: each function the target does not have, in its form there, or refused by name.
         tree = function_macros.inline(tree, target_dialect, generated=generated)
+    # REQ-913: walk-test, decides only the walk
     if target_dialect not in ("postgres", "duckdb") and _CAST_LITERAL_NAMED.search(said):
         tree = literals_as_said(tree)
     if target_dialect != "postgres" and pg_held_types.mentioned(said):
@@ -2378,7 +2420,7 @@ def _lowered(
 
         tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
-        tree = typed_null_columns(tree, given)
+        tree = typed_null_columns(tree, given, given_said)
     if target_dialect == "exasol":
         tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
