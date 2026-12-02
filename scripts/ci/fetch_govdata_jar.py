@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 4e2c51f9-e915-4933-bd10-fe253f1065ce
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """Fetch the GovData engine jar (io.simpleishard:govdata) for the warehouse lane.
 
 Maven Central's location is the pin in tests/trino_plugins.py (_TRINO_PLUGIN_MAVEN), the one place
