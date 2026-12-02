@@ -274,7 +274,10 @@ def detect_pagination_args(args: list[dict]) -> dict:
     """Return pagination arg names by sniffing field args for common server patterns.
 
     Priority for limit: "first" (PostGraphile/Relay/pg_graphql) > "limit" (Hasura).
-    Returns {"limit_arg": str|None, "offset_arg": str|None, "cursor_arg": str|None}.
+    Returns {"limit_arg": str|None, "offset_arg": str|None, "cursor_arg": str|None,
+    "cursor_type": str|None}; ``cursor_type`` is the ``after`` argument's type as the schema
+    states it (``String``, PostGraphile's ``Cursor``), which a query declares its cursor
+    variable with.
     """
     arg_names = {a["name"] for a in (args or [])}
     if "first" in arg_names:
@@ -285,7 +288,39 @@ def detect_pagination_args(args: list[dict]) -> dict:
         limit_arg = None
     offset_arg = "offset" if "offset" in arg_names else None
     cursor_arg = "after" if "after" in arg_names else None
-    return {"limit_arg": limit_arg, "offset_arg": offset_arg, "cursor_arg": cursor_arg}
+    cursor_type = next((_gql_type_string(a["type"]) for a in args if a["name"] == "after"), None)
+    return {
+        "limit_arg": limit_arg,
+        "offset_arg": offset_arg,
+        "cursor_arg": cursor_arg,
+        "cursor_type": cursor_type,
+    }
+
+
+def cursor_type_in_schema(schema: dict, field_name: str, rows_path: list[str]) -> str:
+    """The type of the ``after`` argument of the connection a table reads, as ``schema`` (an
+    introspected schema) states it: for a table whose stored spec predates ``cursor_type``.
+    The connection field is the root field ``field_name`` itself, or the field ``rows_path``
+    names on the object it returns. Raises when the schema has no such field or it takes no
+    ``after``."""
+    types = schema["types"]
+    by_edges = rows_path[-2:] == ["edges", "node"]
+    holders = rows_path[: -2 if by_edges else -1]
+    root = _find_type(types, schema["queryType"]["name"]) or {}
+    current = next((f for f in root.get("fields") or [] if f["name"] == field_name), None)
+    for holder in holders:
+        if current is None:
+            break
+        _, type_name = _unwrap_type(current["type"])
+        owner = _find_type(types, type_name) or {}
+        current = next((f for f in owner.get("fields") or [] if f["name"] == holder), None)
+    after = next((a for a in (current or {}).get("args") or [] if a["name"] == "after"), None)
+    if after is None:
+        raise ValueError(
+            f"{field_name}: the source's stored schema has no connection field "
+            f"{'.'.join([field_name, *holders])} taking `after`, so the table's cursor type is unknown"
+        )
+    return _gql_type_string(after["type"])
 
 
 def _build_required_args(field: dict) -> list[dict]:
@@ -308,7 +343,9 @@ def _build_optional_args(field: dict) -> list[dict]:  # REQ-1986
     table: a steward may make one required. The page arguments Provisa itself sends
     (:func:`detect_pagination_args`) are not the caller's."""
     args = field.get("args") or []
-    paging = {name for name in detect_pagination_args(args).values() if name}
+    paging = {
+        name for key, name in detect_pagination_args(args).items() if name and key != "cursor_type"
+    }
     required = {a["name"] for a in _build_required_args(field)}
     return [
         {

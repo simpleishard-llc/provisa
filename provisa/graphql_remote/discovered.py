@@ -418,6 +418,7 @@ async def _rows_by_keys(config: dict, table: Table, values: list) -> list[dict]:
         variables=variables,
         required_args=[{"name": fetch["arg"], "gql_type": fetch["arg_type"]}],
         rows_path=table.read.rows_path if own else None,
+        pagination=table.read.pagination if own and table.read.rows_path else None,
         limit=config["max_list_items"] if own and table.read.rows_path else None,
     )
     return keyed_rows(answer.rows, table.key)
