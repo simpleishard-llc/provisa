@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 5e596f4b-ba06-4f9d-a513-684754b0acfe
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -53,6 +54,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "admin_rest_routes": "admin API introspection",
     "admin_mutation": "UI confirmation passthrough; each change has its own tool",
     "admin_request": "UI confirmation passthrough",
+    "upload_code": "hands written files to the browser as an admin request the person confirms",
     "source_types": "static metadata",
     "navigate": "UI route change",
     "present_choice": "UI widget",

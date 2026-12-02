@@ -285,9 +285,11 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
     monkeypatch.setattr(
         "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
     )
+    from provisa.api.metric_commands import list_metrics
+
     with selected_domains.within(frozenset({"sales"})):
-        assert tools.list_metrics(state, "analyst") == []
-    assert [m["name"] for m in tools.list_metrics(state, "analyst")] == ["revenue"]
+        assert await list_metrics({}, state, "analyst") == []
+    assert [m["name"] for m in await list_metrics({}, state, "analyst")] == ["revenue"]
 
 
 # -- the chat request ---------------------------------------------------------------------------

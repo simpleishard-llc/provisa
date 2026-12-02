@@ -172,9 +172,17 @@ def bound(commands: Iterable[dict], language: str) -> dict[str, dict]:
     return out
 
 
-def _builtin(language: str, name: str, *, function: bool) -> str | None:
-    """The built-in of ``language`` that ``name`` would shadow, or None."""
+# REQ-1008 (amended 2026-12-02): the namespace of the system commands Provisa ships, provisa.<name>,
+# in every language; only a system command (core/builtin_commands) is named in it.
+SYSTEM_NAMESPACE = "provisa."
+
+
+def _builtin(language: str, name: str, *, function: bool, system: bool = False) -> str | None:
+    """The built-in of ``language`` that ``name`` would shadow, or None. A system command is
+    Provisa's own, so the provisa namespace is its to use."""
     low = name.lower()
+    if low.startswith(SYSTEM_NAMESPACE):
+        return None if system else "system command namespace provisa"
     if language == "cypher":
         if any(low.startswith(ns) for ns in _CYPHER_RESERVED_NAMESPACES):
             return f"procedure namespace {low.split('.')[0]}"
@@ -195,7 +203,9 @@ def check_names(commands: Iterable[dict]) -> None:
             name = binding_name(command, language)
             if name is None:
                 continue
-            shadowed = _builtin(language, name, function=function)
+            shadowed = _builtin(
+                language, name, function=function, system=bool(command.get("system"))
+            )
             if shadowed is not None:
                 raise CommandBindingRefused(
                     f"command {command['name']!r}: its {language} command binding {name!r} "

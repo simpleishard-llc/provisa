@@ -68,6 +68,8 @@
       "column_value": "value",
       "table_ref": "table reference",
       "result_set": "result set"
-    }
+    },
+    "system": "System",
+    "systemNote": "A system command Provisa ships. Its definition cannot be edited; grant it to roles as any command."
   }
 }

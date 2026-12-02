@@ -44,9 +44,6 @@ _REGISTRY: dict[str, str] = {
 # The files the shipped commands are declared in, beside this module.
 _FILES = ("apoc_commands.yaml", "system_commands.yaml")
 
-# The namespace a system command is named in; no registered command may take a name in it.
-SYSTEM_NAMESPACE = "provisa."
-
 
 class BuiltinRefused(ValueError):
     """A ``builtin`` command whose binding names no built-in."""

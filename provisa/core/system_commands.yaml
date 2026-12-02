@@ -13,7 +13,8 @@
 # Each sits in the meta domain every role reaches and is granted to viewer, the standard role every
 # data role inherits (REQ-2155), where its tool needs no right; one whose tool needs a right is
 # granted as that right's holders are. GraphQL (and gRPC, which takes its GraphQL name) cannot
-# spell a dotted name, so each names its GraphQL binding provisa_<name>.
+# spell a dotted name, so each names its GraphQL binding provisa_<name>; it answers its rows as
+# JSON there, as the caller already reads them.
 functions:
 - name: provisa.list_metrics
   description: 'The governed metrics the caller may read: name, description, ai_context (what it
@@ -27,21 +28,6 @@ functions:
   binding:
     callable: provisa.list_metrics
   arguments: []
-  return_schema:
-    type: array
-    items:
-      type: object
-      properties:
-        name:
-          type: string
-        description:
-          type: string
-        ai_context:
-          type: string
-        datatype:
-          type: string
-        from_fact:
-          type: string
   visible_to:
   - viewer
   language_bindings:
