@@ -45,6 +45,7 @@ const edges = (over: Partial<EdgeReviewItem>): EdgeReviewItem => ({
   state: "rule",
   edge_type: "EMPLOYED_BY",
   guess: null,
+  guess_inverse: null,
   confidence: null,
   guess_error: null,
   signals: null,

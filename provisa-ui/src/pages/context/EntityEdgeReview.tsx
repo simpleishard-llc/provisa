@@ -24,6 +24,7 @@ import {
 } from "@mantine/core";
 import {
   acceptEdgeTypes,
+  createEdgeType,
   fetchEdgeReview,
   fetchEdgeThresholds,
   rejectEdgeRelationships,
@@ -46,6 +47,9 @@ import { useListSelection } from "../../components/list/listSelection";
 /** A score as a whole percent, or null where none was given. */
 const percentOf = (v: number | null): number | null =>
   v === null ? null : Number((v * 100).toFixed(0));
+
+/** A long proposed type name (no spaces to break at) wraps inside its cell. */
+const WRAP_NAME = { overflowWrap: "anywhere", whiteSpace: "normal" } as const;
 
 const SIGNALS: (keyof EdgeSignals)[] = [
   "confidence",
@@ -120,7 +124,8 @@ function ScoreCell({ t, item }: { t: TFunction; item: EdgeReviewItem }) {
  * or a type relating an entity to itself connect waits here with the model's guess and its hybrid
  * score, highest first; one below the org's floor is not listed. A steward picks a type per row
  * (the guess preselected) and accepts the rows selected in one step, or rejects them with a
- * reason. Below: the automatic applications (each undoable) and the rejected relationships (each
+ * reason. Where no type connects the entities the model proposes a new type's name and inverse
+ * (REQ-2371, amended 2026-12-02), which a steward confirms. Below: the automatic applications (each undoable) and the rejected relationships (each
  * reopened). The thresholds are shown, set in the Settings tab.
  */
 export function EntityEdgeReview() {
@@ -173,6 +178,25 @@ export function EntityEdgeReview() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** REQ-2371 (amended 2026-12-02): a steward confirms the type the model proposed, its name and
+   * inverse: it joins the list from the row's entity to the referenced one, and is accepted for
+   * the relationship. */
+  const confirmType = (r: EdgeReviewItem) => {
+    const name = r.guess as string;
+    return act(async () => {
+      await createEdgeType({
+        name,
+        inverse_name: r.guess_inverse as string,
+        from_entity: r.row_entity,
+        to_entity: r.end_entity,
+        hierarchical: false,
+        transitive: false,
+        description: null,
+      });
+      await acceptEdgeTypes({ [r.relationship_id]: name });
+    }, t("entityGraph.review.typeConfirmed", { name }));
   };
 
   if (review === null) return problem ? <Alert color="red">{problem}</Alert> : null;
@@ -306,19 +330,49 @@ export function EntityEdgeReview() {
                     data-testid={`entity-review-type-${r.relationship_id}`}
                   />
                 ) : (
-                  <Text fz="sm">
+                  <Stack gap={4} align="flex-start">
                     {r.guess !== null && (
-                      <Code data-testid={`entity-review-guess-${r.relationship_id}`}>
+                      <Code
+                        style={WRAP_NAME}
+                        title={r.guess}
+                        data-testid={`entity-review-guess-${r.relationship_id}`}
+                      >
                         {r.guess}
                       </Code>
-                    )}{" "}
-                    <EntityPageLink
-                      href="/context/entities?tab=types"
-                      testId={`entity-review-add-type-${r.relationship_id}`}
-                    >
-                      {t("entityGraph.review.addType")}
-                    </EntityPageLink>
-                  </Text>
+                    )}
+                    {r.guess !== null && r.guess_inverse !== null && (
+                      <Text fz="xs" c="dimmed" style={WRAP_NAME}>
+                        {t("entityGraph.review.inverse")}{" "}
+                        <Code
+                          style={WRAP_NAME}
+                          data-testid={`entity-review-guess-inverse-${r.relationship_id}`}
+                        >
+                          {r.guess_inverse}
+                        </Code>
+                      </Text>
+                    )}
+                    <Group gap="xs">
+                      {r.guess !== null && r.guess_inverse !== null && review.can_decide && (
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          disabled={busy}
+                          data-testid={`entity-review-confirm-type-${r.relationship_id}`}
+                          onClick={() => confirmType(r)}
+                        >
+                          {t("entityGraph.review.confirmType")}
+                        </Button>
+                      )}
+                      <Text fz="sm">
+                        <EntityPageLink
+                          href="/context/entities?tab=types"
+                          testId={`entity-review-add-type-${r.relationship_id}`}
+                        >
+                          {t("entityGraph.review.addType")}
+                        </EntityPageLink>
+                      </Text>
+                    </Group>
+                  </Stack>
                 )}
               </Table.Td>
             </ListRow>

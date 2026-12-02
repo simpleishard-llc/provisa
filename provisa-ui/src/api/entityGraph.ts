@@ -18,7 +18,9 @@ import type { EntityScan } from "./entities";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** A relationship type on the closed list. */
+/** A relationship type on the closed list. REQ-2371 (amended 2026-12-02): its name and inverse
+ * name are Cypher relationship types, upper snake case (PARENT_OF and CHILD_OF): one type read in
+ * two directions. */
 export interface EdgeType {
   name: string;
   from_entity: string;
@@ -27,7 +29,7 @@ export interface EdgeType {
   hierarchical: boolean;
   transitive: boolean;
   description: string | null;
-  /** The Cypher type its edges are served under (PARENT_OF). */
+  /** The Cypher type its edges are served under: its name. */
   cypher_type: string;
 }
 
@@ -84,6 +86,8 @@ export interface EdgeReviewItem {
   state: EdgeReviewState;
   edge_type: string | null;
   guess: string | null;
+  /** Where no type connects the entities: the inverse name of the type the model proposes. */
+  guess_inverse: string | null;
   confidence: number | null;
   guess_error: string | null;
   signals: EdgeSignals | null;
@@ -133,6 +137,9 @@ export const fetchEdgeTypes = () =>
 
 export const createEdgeType = (body: Omit<EdgeType, "cypher_type">) =>
   call<{ name: string }>("createEdgeType", "/admin/entity-graph/types", json(body));
+
+/** REQ-2371 (amended 2026-12-02): a type's name or inverse name, upper snake case. */
+export const EDGE_TYPE_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 
 export const removeEdgeType = (name: string) =>
   call<{ removed: string }>(

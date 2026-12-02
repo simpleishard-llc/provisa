@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   rejectEdgeRelationships: vi.fn(),
   undoEdgeType: vi.fn(),
   reopenEdgeRelationship: vi.fn(),
+  createEdgeType: vi.fn(),
   fetchEdgeThresholds: vi.fn(),
   saveEdgeThresholds: vi.fn(),
 }));
@@ -55,6 +56,7 @@ function item(id: string, over: Partial<EdgeReviewItem> = {}): EdgeReviewItem {
     state: "review",
     edge_type: null,
     guess: "CHILD_OF",
+    guess_inverse: null,
     confidence: 0.95,
     guess_error: null,
     signals: {
@@ -81,6 +83,7 @@ function review(over: Partial<EdgeReview> = {}): EdgeReview {
         end_entity: "region",
         options: [],
         guess: "LOCATED_IN",
+        guess_inverse: "LOCATION_OF",
         score: null,
         signals: null,
       }),
@@ -127,6 +130,31 @@ describe("EntityEdgeReview", () => {
     expect(screen.getByTestId("entity-review-hidden").textContent).toContain("1");
   });
 
+  // REQ-2371 (amended 2026-12-02): where no type connects the entities the model proposes a type's
+  // name and inverse; a steward confirms them, adding the type and accepting it for the row.
+  it("shows a proposed type with its inverse, and a steward confirms it", async () => {
+    api.createEdgeType.mockResolvedValue({ name: "LOCATED_IN" });
+    render(<EntityEdgeReview />);
+    await screen.findByTestId("entity-review-item-region");
+    expect(screen.getByTestId("entity-review-guess-inverse-region").textContent).toBe(
+      "LOCATION_OF",
+    );
+    await userEvent.click(screen.getByTestId("entity-review-confirm-type-region"));
+    expect(api.createEdgeType).toHaveBeenCalledWith({
+      name: "LOCATED_IN",
+      inverse_name: "LOCATION_OF",
+      from_entity: "lei",
+      to_entity: "region",
+      hierarchical: false,
+      transitive: false,
+      description: null,
+    });
+    expect(api.acceptEdgeTypes).toHaveBeenCalledWith({ region: "LOCATED_IN" });
+    expect(
+      await screen.findByText("Relationship type LOCATED_IN added and accepted."),
+    ).toBeInTheDocument();
+  });
+
   it("accepts the rows selected in one step with the types chosen", async () => {
     render(<EntityEdgeReview />);
     const parent = await screen.findByTestId("entity-review-item-parent");
@@ -164,6 +192,7 @@ describe("EntityEdgeReview", () => {
     expect(screen.getByTestId("entity-review-type-parent")).toBeDisabled();
     expect(screen.queryByTestId("entity-review-undo-auto")).toBeNull();
     expect(screen.queryByTestId("entity-review-reopen-gone")).toBeNull();
+    expect(screen.queryByTestId("entity-review-confirm-type-region")).toBeNull();
   });
 });
 

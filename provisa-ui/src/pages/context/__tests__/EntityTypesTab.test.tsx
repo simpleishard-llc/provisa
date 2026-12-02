@@ -114,4 +114,38 @@ describe("EntityTypesTab", () => {
     });
     expect(await screen.findByText("Relationship type OWNS added.")).toBeInTheDocument();
   });
+
+  // REQ-2371 (amended 2026-12-02): names are Cypher relationship types, a type and its inverse
+  // one type with two names, each unique across every type's names and inverses.
+  it("refuses a name not in upper snake case, an inverse equal to it, or a name taken", async () => {
+    serve(true);
+    const user = userEvent.setup();
+    render(<EntityTypesTab />);
+    await user.click(await screen.findByTestId("entity-graph-type-add"));
+    const name = screen.getByTestId("entity-graph-type-name");
+    const inverse = screen.getByTestId("entity-graph-type-inverse");
+    await user.type(name, "owns");
+    await user.type(inverse, "owned by");
+    await choose(user, "entity-graph-type-from", "lei");
+    await choose(user, "entity-graph-type-to", "lei");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(api.createEdgeType).not.toHaveBeenCalled();
+    expect(await screen.findAllByText("Use upper snake case, such as PARENT_OF.")).toHaveLength(2);
+
+    await user.clear(name);
+    await user.type(name, "OWNS");
+    await user.clear(inverse);
+    await user.type(inverse, "OWNS");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(await screen.findByText("The inverse needs a name of its own.")).toBeInTheDocument();
+    expect(api.createEdgeType).not.toHaveBeenCalled();
+
+    await user.clear(inverse);
+    await user.type(inverse, "CHILD_OF");
+    await user.click(screen.getByTestId("entity-graph-type-submit"));
+    expect(
+      await screen.findByText("CHILD_OF already names relationship type PARENT_OF."),
+    ).toBeInTheDocument();
+    expect(api.createEdgeType).not.toHaveBeenCalled();
+  });
 });
