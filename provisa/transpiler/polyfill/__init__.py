@@ -37,7 +37,7 @@ from provisa.transpiler.polyfill.grid import (
     written_in,
 )
 from provisa.transpiler.polyfill import hints, measured
-from provisa.transpiler.polyfill.matching import Bindings, graft, match
+from provisa.transpiler.polyfill.matching import Bindings, binds, graft, graft_once, match, once
 from provisa.transpiler.polyfill.notation import Refusal, Rewrite, RuleError, hole_name, holes
 
 #: The package's modules that hold no family: the grid, its notation and matching, the pages and
@@ -96,10 +96,13 @@ __all__ = [
     "RuleError",
     "Side",
     "Status",
+    "binds",
     "column_of",
     "graft",
+    "graft_once",
     "hole_name",
     "holes",
     "match",
+    "once",
     "written_in",
 ]
