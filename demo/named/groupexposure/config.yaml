@@ -255,9 +255,9 @@ glossary_terms:
   edges:
   - to: group of connected clients
     rel_type: PART_OF
-- name: group name
+- name: group
   approve: true
-  definition: "The name on Wikidata of the group an owner belongs to, the company at the top of its chain of parent organizations; in the group exposure view, the borrower's own name when nothing owns it."
+  definition: "The group an owner belongs to, by its name on Wikidata: the company at the top of its chain of parent organizations; in the group exposure view, the borrower itself when nothing owns it."
   domains:
   - groupexposure
   edges:

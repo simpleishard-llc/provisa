@@ -135,6 +135,9 @@ def tier(monkeypatch, tmp_path):
     monkeypatch.setenv("PROVISA_SANDBOX_SUPERVISOR_URL", "http://supervisor.test:9300")
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", TEMPLATE)
     monkeypatch.setenv(OPEN_KEY_ENV, KEY)
+    # Each process keeps its trace records in a folder of its own (sandbox_supervisor).
+    telemetry = tmp_path / "telemetry"
+    monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(telemetry / TEMPLATE))
 
     stores = tmp_path / "stores"
     stores.mkdir()
@@ -176,6 +179,7 @@ def tier(monkeypatch, tmp_path):
         # The sandbox's own process serves it: its PROVISA_SANDBOX_ORG is the sandbox's.
         assert port == PORT
         monkeypatch.setenv("PROVISA_SANDBOX_ORG", SANDBOX)
+        monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(telemetry / SANDBOX))
         try:
             transport = httpx.ASGITransport(app=_child_app(), raise_app_exceptions=False)
             async with httpx.AsyncClient(transport=transport, base_url="http://child") as client:
@@ -184,6 +188,7 @@ def tier(monkeypatch, tmp_path):
                 )
         finally:
             monkeypatch.setenv("PROVISA_SANDBOX_ORG", TEMPLATE)
+            monkeypatch.setenv("PROVISA_TELEMETRY_DIR", str(telemetry / TEMPLATE))
         if answer.status_code != 200:
             raise sandbox_process._refusal(f"the sandbox process on port {port}", answer)
         return answer.json()
@@ -262,6 +267,58 @@ async def test_the_file_is_written_and_closed_before_the_sandboxs_process_builds
     assert carried == [{"mv_id": "mv_standings", "row_count": 32}]
     assert rows_copied is True
     assert rows == (1,)  # the template's rows, in the sandbox's file
+
+
+def _refresh_records(folder: Path) -> list[tuple[str, str]]:
+    """The refresh records (REQ-862) landed in the telemetry folder ``folder``: trace and org."""
+    from provisa.observability import native_traces
+
+    return [
+        (r["trace_id"], r["tenant_id"])
+        for r in native_traces.refresh_records(str(folder / "parquet" / "traces"), ["view-v"])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_refreshes_its_history_carries_land_in_the_sandboxs_own_folder(tier, tmp_path):
+    """REQ-862: the records of the refreshes that built the demo's views' history are landed by the
+    sandbox's own process, in the telemetry folder its ops view reads; landed by its template's
+    process they were in the template's folder, and the sandbox's tour read no refresh."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from provisa.observability import native_traces
+    from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN, trace_row
+
+    _events, _seen, demo = tier
+    record = trace_row(
+        trace_id="ab" * 16,
+        span_id="cd" * 8,
+        parent_span_id=None,
+        name=MV_REFRESH_LINEAGE_SPAN,
+        kind=1,
+        attributes={"mv.id": "view-v", "lineage.definition_version": "sha256:d"},
+        resource_attributes={"service.name": "provisa"},
+        scope_name="provisa",
+        start_ns=1_790_000_000 * 1_000_000_000,
+        end_ns=1_790_000_000 * 1_000_000_000 + 1,
+        status_code=0,
+        status_message=None,
+    )
+    seeded = demo.directory / demo_replicas.SEED_DIR / demo_replicas.REFRESHES_STORE
+    seeded.parent.mkdir(parents=True)
+    pq.write_table(
+        pa.Table.from_pylist(
+            [{**record, "tenant_id": "default"}], schema=native_traces.TRACES_SCHEMA
+        ),
+        seeded,
+    )
+
+    await demo_sandbox.open_sandbox(DEMO_NAME, kind=demo_sandbox.VISITOR)
+
+    telemetry = tmp_path / "telemetry"
+    assert _refresh_records(telemetry / SANDBOX) == [("ab" * 16, SANDBOX)]
+    assert _refresh_records(telemetry / TEMPLATE) == []
 
 
 @pytest.mark.asyncio

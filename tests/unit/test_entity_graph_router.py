@@ -28,6 +28,7 @@ import provisa.api.app as appmod
 from provisa.api.admin import entity_graph_router as router
 from provisa.api.errors import ApiError
 from provisa.core import domain_policy
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
@@ -37,7 +38,7 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
-from provisa.entities import groundings, store
+from provisa.entities import graph_store, groundings, store
 
 ROLES = {
     "entity_steward": {
@@ -78,6 +79,8 @@ async def plane(monkeypatch, control_plane):
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+        # Seeded in every org: the source the entities' hubs and edge tables are tables of.
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         await conn.execute_core(insert(domains).values(id="gleif"))
         ids = {}
         for table, columns in (
@@ -124,6 +127,9 @@ async def plane(monkeypatch, control_plane):
                     source_column=column,
                     target_column=target,
                     cardinality="many-to-one",
+                    # Two relationships of level 2 to level 1: each its own field, or the build
+                    # refuses the model (RelationshipFieldTaken) before any declaration is judged.
+                    graphql_alias=rel_id,
                 )
             )
         term_id = await glossary_repo.create_abstract_term(
@@ -301,3 +307,99 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]
     [e] = (await router.list_exclusions(_request(steward)))["exclusions"]  # type: ignore[arg-type]
     assert (e["reason"], e["reversed"], e["reversal_reason"]) == ("ended", True, "resumed")
+
+
+# -- REQ-2281: a declaration the schema build would refuse is refused before it is stored --------
+
+
+@pytest.fixture
+def build_check(monkeypatch):
+    """The schema build's dry run, as the change's own transaction holds the model: refuses
+    (``RelationshipHidesColumn``) once a declaration states level 2's edges, as when the edge
+    table's generated relationship takes a field a column already is. Counts what it saw."""
+    from provisa.api import apply_dry_run
+    from provisa.compiler.context import RelationshipHidesColumn
+    from provisa.core.schema_org import entity_edge_declarations
+
+    seen: list[int] = []
+
+    async def check_model_build(conn, config) -> None:
+        assert config is None, "an entity change judges the store alone"
+        declared = len((await conn.execute_core(select(entity_edge_declarations.c.id))).fetchall())
+        seen.append(declared)
+        if declared:
+            raise RelationshipHidesColumn("Level1", "parentOf", "entity:lei:edges")
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    return seen
+
+
+async def _declared() -> list[dict]:
+    async with appmod.state.model_db.acquire() as conn:
+        return await graph_store.list_declarations(conn)
+
+
+async def test_a_declaration_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    table_id, changes = plane
+    await _add_type()
+    with pytest.raises(ApiError) as refused:
+        await router.declare(_request("gleif_steward", _declaration(table_id)))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params == {
+        "type": "Level1",
+        "field": "parentOf",
+        "refused": "entity:lei:edges",
+    }
+    # The build saw the declaration inside the change's transaction; nothing of it is stored.
+    assert build_check == [1]
+    assert await _declared() == [] and changes == []
+
+
+async def test_an_approved_edge_request_the_build_would_refuse_is_not_carried_out(
+    plane, build_check, monkeypatch
+):
+    from provisa.api.admin import capabilities
+
+    table_id, changes = plane
+    await _add_type()
+    monkeypatch.setattr(capabilities, "holds_right_in_domains", lambda info, right, domains: True)
+    monkeypatch.setattr(
+        capabilities,
+        "_identity_from_info",
+        lambda info: types.SimpleNamespace(user_id="u-gleif_steward"),
+    )
+    out = await router.carry_out_request(object(), _declaration(table_id))
+    assert (out.success, out.code) == (False, "model.relationship_hides_column")
+    assert out.params == {"type": "Level1", "field": "parentOf", "refused": "entity:lei:edges"}
+    assert build_check == [1]
+    assert await _declared() == [] and changes == []
+
+
+async def test_a_servable_edge_request_is_carried_out_after_the_build_judges_it(plane, monkeypatch):
+    from provisa.api import apply_dry_run
+    from provisa.api.admin import capabilities
+
+    table_id, changes = plane
+    await _add_type()
+    judged: list[int] = []
+
+    async def check_model_build(conn, config) -> None:
+        judged.append(len(await graph_store.list_declarations(conn)))
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    monkeypatch.setattr(capabilities, "holds_right_in_domains", lambda info, right, domains: True)
+    monkeypatch.setattr(
+        capabilities,
+        "_identity_from_info",
+        lambda info: types.SimpleNamespace(user_id="u-gleif_steward"),
+    )
+    out = await router.carry_out_request(object(), _declaration(table_id))
+    assert (out.success, out.code) == (True, "entity.edge_declared")
+    assert judged == [1]
+    assert [d["relationship_id"] for d in await _declared()] == ["level2_parent"]
+    assert changes == ["refreshed"]

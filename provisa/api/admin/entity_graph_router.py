@@ -37,7 +37,9 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
+from provisa.api.admin.entities_router import _servable, _unservable
 from provisa.api.errors import ApiError
+from provisa.compiler.context import ModelNotServable
 from provisa.entities import graph_store
 from provisa.entities.groundings import GROUNDING_RIGHT as DECLARE_RIGHT
 from provisa.entities.graph import EdgeCycle, EdgeType
@@ -283,9 +285,13 @@ async def declare(request: Request) -> dict:
             rid = await raise_request(c, REQUEST_TYPE, payload, _by(request), state=state)
             return {"requested": rid}
         try:
-            declaration_id = await graph_store.declare(c, payload, by=_by(request))
+            async with c.transaction():
+                declaration_id = await graph_store.declare(c, payload, by=_by(request))
+                await _servable(c)  # REQ-2281: refused before it is stored
         except EntityRefused as exc:
             raise _refused(exc) from exc
+        except ModelNotServable as exc:
+            raise _unservable(exc) from exc
     return {"id": declaration_id, "scan": await _after_change()}
 
 
@@ -335,8 +341,10 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
             )
         by = getattr(_identity_from_info(info), "user_id", None)
         try:
-            declaration_id = await graph_store.declare(c, _payload(payload), by=by)
-        except EntityRefused as exc:
+            async with c.transaction():
+                declaration_id = await graph_store.declare(c, _payload(payload), by=by)
+                await _servable(c)  # REQ-2281: refused before it is stored
+        except (EntityRefused, ModelNotServable) as exc:
             return MutationResult(
                 success=False, message=str(exc), code=exc.code, params=dict(exc.params)
             )

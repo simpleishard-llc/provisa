@@ -389,12 +389,12 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         await replica_state.record_copied(conn, copied)
 
 
-async def copy_views_to_sandbox(
-    template_org: str, org_id: str, tables: list[str], demo_directory: Path
-) -> None:
+async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str]) -> None:
     """The template's bitemporal views' append logs (``tables``), into a sandbox's own store: the
     sandbox keeps their history, and its first refresh over the demo's unchanged sources appends
-    nothing (REQ-1162). The refreshes that built it are landed as the sandbox's (REQ-862)."""
+    nothing (REQ-1162). The refreshes that built it are landed by the process that serves the
+    sandbox (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its
+    template's, whose telemetry folder the sandbox's own process never reads (REQ-862)."""
     from provisa.api import demo_region_seed
     from provisa.federation.materialize_broker import copy_schema
 
@@ -409,7 +409,6 @@ async def copy_views_to_sandbox(
         _views_schema(org_id),
         tables,
     )
-    await asyncio.to_thread(land_refreshes, demo_directory, org_id)
 
 
 def built_view_tables(config: Any) -> list[str]:

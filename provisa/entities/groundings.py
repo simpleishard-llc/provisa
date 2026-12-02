@@ -28,6 +28,7 @@ a role, and those of every term that is a kind of it.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -42,7 +43,10 @@ from provisa.core.schema_org import (
     profiler_classifications,
     registered_tables,
     table_columns,
+    tag_assignments,
 )
+from provisa.compiler.sql_types import is_integer_type
+from provisa.core.glossary import name_role
 from provisa.entities.model import MATCHED_ROLES, ROLES, SURVIVORSHIP, EntityRefused
 from provisa.security.masking import is_text_type
 from provisa.security.rights import Capability
@@ -207,22 +211,147 @@ async def accepted_kinds(conn: "Connection", table_ids: list[int]) -> dict[tuple
     return {(r.table_id, r.physical_column): r.kind for r in rows if _identifier_kind(r.kind)}
 
 
-def suggest(row: dict, kind: str | None) -> dict[str, Any]:
+#: REQ-2281 (amended 2026-12-01, "prose columns are never name groundings"): a text column longer
+#: than this many characters, declared or measured when undeclared, is prose.
+PROSE_LENGTH = 1024
+#: The system tag that marks a column as prose (REQ-2282).
+PROSE_TAG = "natural_language"
+
+_DECLARED_LENGTH = re.compile(r"\(\s*(\d+)\s*\)\s*$")
+
+
+def declared_length(data_type: str) -> int | None:
+    """A text type's declared length (``varchar(2000)`` -> 2000); None when it declares none."""
+    m = _DECLARED_LENGTH.search(data_type)
+    return None if m is None else int(m.group(1))
+
+
+def is_prose(data_type: str | None, tagged: bool, measured_max: int | None) -> bool:
+    """Whether a column is prose: tagged natural_language, or text longer than
+    :data:`PROSE_LENGTH` -- its declared length, or with none declared its profiled longest value
+    (``measured_max``; None while it has not been profiled)."""
+    if tagged:
+        return True
+    if data_type is None or not is_text_type(data_type):
+        return False
+    declared = declared_length(data_type)
+    length = declared if declared is not None else measured_max
+    return length is not None and length > PROSE_LENGTH
+
+
+async def _measured_max(conn: "Connection", table_id: int) -> dict[str, int]:
+    """Each column's longest value in the table's latest profile run, by physical column; empty
+    when the table has never been profiled."""
+    from provisa.judgments.evidence import latest_run
+    from provisa.profiler.schema import result_sa_table
+
+    reg = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if reg is None:
+        return {}
+    run = await latest_run(conn, None, dict(reg._mapping))
+    if run is None:
+        return {}
+    tid, run_id = run
+    columns = result_sa_table(reg.table_name, tid, "columns")
+    rows = (
+        await conn.execute_core(
+            select(columns.c.physical_column, columns.c.length_max).where(
+                columns.c.run_id == run_id
+            )
+        )
+    ).fetchall()
+    return {r.physical_column: int(r.length_max) for r in rows if r.length_max is not None}
+
+
+async def _tagged_prose(conn: "Connection", table_ids: list[int]) -> set[tuple[int, str]]:
+    rows = (
+        await conn.execute_core(
+            select(tag_assignments.c.table_id, tag_assignments.c.column_name).where(
+                (tag_assignments.c.base_tag_id == PROSE_TAG)
+                & (tag_assignments.c.object_type == "column")
+                & tag_assignments.c.table_id.in_(table_ids)
+            )
+        )
+    ).fetchall()
+    return {(r.table_id, r.column_name) for r in rows}
+
+
+async def prose_columns(conn: "Connection", rows: list[dict]) -> set[tuple[int, str]]:
+    """The ``(table_id, column_name)`` of ``rows`` (each with its ``data_type``) that are prose."""
+    table_ids = sorted({r["table_id"] for r in rows})
+    if not table_ids:
+        return set()
+    tagged = await _tagged_prose(conn, table_ids)
+    measured: dict[int, dict[str, int]] = {}
+    out: set[tuple[int, str]] = set()
+    for r in rows:
+        key = (r["table_id"], r["column_name"])
+        data_type = r.get("data_type")
+        undeclared = (
+            data_type is not None and is_text_type(data_type) and declared_length(data_type) is None
+        )
+        if undeclared and r["table_id"] not in measured:
+            measured[r["table_id"]] = await _measured_max(conn, r["table_id"])
+        longest = measured.get(r["table_id"], {}).get(r["column_name"])
+        if is_prose(data_type, key in tagged, longest):
+            out.add(key)
+    return out
+
+
+def _attribute(row: dict) -> dict[str, Any]:
+    return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
+
+
+def suggest(row: dict, kind: str | None, *, prose: bool = False) -> dict[str, Any]:
     """The role suggested for grounding ``row`` (a :func:`term_groundings` row) whose column a
-    steward classified as identifier kind ``kind`` (None: none)."""
+    steward classified as identifier kind ``kind`` (None: none). A prose column is an attribute,
+    never a name or identifier (REQ-2281 amended 2026-12-01). Otherwise the column's name speaks
+    when its keys and classification do not (REQ-2281 amended 2026-12-01, "every name-like column
+    of a class grounds to the class term, told apart by role"): a code is an identifier (its kind
+    left for the steward to name), an integer id or key a surrogate in its own column's key
+    space, a name, label or title a name, a nickname an attribute."""
+    if prose:
+        return _attribute(row)
+    own_key_space = f"{row['table_name']}.{row['column_name']}"
     if _unique(row):
-        return {"role": "surrogate", "key_space": f"{row['table_name']}.{row['column_name']}"}
+        return {"role": "surrogate", "key_space": own_key_space}
     if kind is not None:
         return {"role": "identifier", "key_space": kind}
-    if row.get("data_type") is not None and is_text_type(row["data_type"]):
+    data_type = row.get("data_type")
+    text = data_type is not None and is_text_type(data_type)
+    by_name = name_role(row["column_name"])
+    if by_name == "identifier":
+        return {"role": "identifier", "key_space": None}
+    if by_name == "surrogate" and data_type is not None and is_integer_type(data_type):
+        return {"role": "surrogate", "key_space": own_key_space}
+    if by_name == "attribute":
+        return _attribute(row)
+    if text:
         return {"role": "name", "key_space": None}
-    return {"role": "attribute", "key_space": row["column_name"], "survivorship": "most_complete"}
+    return _attribute(row)
 
 
 async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
     kinds = await accepted_kinds(conn, sorted({r["table_id"] for r in rows}))
+    prose = await prose_columns(conn, rows)
     return [
-        {**r, "suggested": suggest(r, kinds.get((r["table_id"], r["column_name"])))} for r in rows
+        {
+            **r,
+            "suggested": suggest(
+                r,
+                kinds.get((r["table_id"], r["column_name"])),
+                prose=(r["table_id"], r["column_name"]) in prose,
+            ),
+        }
+        for r in rows
     ]
 
 
@@ -340,6 +469,8 @@ async def confirm_role(
         assert table is not None  # the ref's table_id is a registered table's (FK)
         key_space = f"{table.table_name}.{column_name}"
     check_role(role, key_space, survivorship)
+    if role in MATCHED_ROLES:
+        await refuse_prose(conn, table_id, column_name, role)
     if role == "identifier":
         assert key_space is not None
         await _refuse_kind_without_rules(conn, term_id, key_space)
@@ -384,6 +515,32 @@ async def remove_role(conn: "Connection", table_id: int, column_name: str) -> bo
 
 
 # -- the refusals ----------------------------------------------------------------------------------
+
+
+async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role: str) -> None:
+    """Refuse, naming the column, a name or identifier role on a prose column (REQ-2281 amended
+    2026-12-01: "never a name or identifier grounding, whether ... confirmed by hand")."""
+    row = (
+        await conn.execute_core(
+            select(table_columns.c.data_type).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    data_type = None if row is None else row.data_type
+    found = await prose_columns(
+        conn, [{"table_id": table_id, "column_name": column_name, "data_type": data_type}]
+    )
+    if found:
+        raise EntityRefused(
+            f"Column {column_name!r} is prose (tagged {PROSE_TAG} or longer than "
+            f"{PROSE_LENGTH} characters), so it cannot be a {role} grounding; it may be an "
+            "attribute",
+            "entity.prose_not_name",
+            column=column_name,
+            role=role,
+        )
 
 
 async def _matched(conn: "Connection", term_id: int) -> list[dict]:
