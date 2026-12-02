@@ -1134,8 +1134,8 @@ def build_mcp_server(state: Any):
         kind: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Hub keys a name (or, with kind, an identifier) resolves to, normalized by the entity's
-        rules, with scores. min_score below 1 also matches names by similarity."""
+        """Hub keys a name (or, with kind, an identifier) resolves to, with scores and name-match
+        explanations. min_score below 1 also matches names by similarity."""
         resolved = _role(role)
         return await entity_tools.resolve_entity(
             state, resolved, _capability_request(resolved), entity, value, min_score, kind
