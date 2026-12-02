@@ -39,6 +39,12 @@ _REGISTRY: dict[str, str] = {
     # REQ-1008 (amended 2026-12-02): the system commands behind the MCP tools, each run as the caller.
     "provisa.list_metrics": "provisa.api.metric_commands:list_metrics",
     "provisa.query_metric": "provisa.api.metric_commands:query_metric",
+    # REQ-2090: statistics over a SQL result, its reads run as the caller.
+    "provisa.describe": "provisa.api.stats_commands:describe",
+    "provisa.correlate": "provisa.api.stats_commands:correlate",
+    "provisa.regress": "provisa.api.stats_commands:regress",
+    "provisa.compare": "provisa.api.stats_commands:compare",
+    "provisa.forecast": "provisa.api.stats_commands:forecast",
 }
 
 # The files the shipped commands are declared in, beside this module.

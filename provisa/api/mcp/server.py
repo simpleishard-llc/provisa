@@ -723,7 +723,9 @@ def build_mcp_server(state: Any):
     async def describe(sql: str, role: str | None = None) -> dict:
         """Per-column statistics of the result of sql: count, missing, distinct, mean, sd,
         quantiles, most frequent values. Returns statistics, not rows."""
-        return await tools.stats_describe(state, _role(role), sql)
+        # REQ-1008: the system command provisa.describe, called as the caller; one row.
+        (row,) = await tool_commands.call(state, _role(role), "describe", {"sql": sql})
+        return row
 
     @_tool
     async def correlate(
@@ -731,7 +733,14 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Correlation matrix (pearson or spearman) of numeric columns of the result of sql,
         with n. Returns the matrix, not rows."""
-        return await tools.stats_correlate(state, _role(role), sql, columns, method)
+        # REQ-1008: the system command provisa.correlate, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "correlate",
+            {"sql": sql, "columns": ",".join(columns), "method": method},
+        )
+        return row
 
     @_tool
     async def regress(
@@ -743,13 +752,24 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Regress target on features over the result of sql: kind linear (R²) or logistic (AUC;
         two-valued target). Returns coefficients, standard errors, p-values, n."""
-        return await tools.stats_regress(state, _role(role), sql, target, features, kind)
+        # REQ-1008: the system command provisa.regress, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "regress",
+            {"sql": sql, "target": target, "features": ",".join(features), "kind": kind},
+        )
+        return row
 
     @_tool
     async def compare(sql: str, value: str, group: str, role: str | None = None) -> dict:
         """Test whether value differs across the groups of column group in the result of sql:
         Welch's t-test (two groups) or one-way ANOVA (more), with effect size."""
-        return await tools.stats_compare(state, _role(role), sql, value, group)
+        # REQ-1008: the system command provisa.compare, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state, _role(role), "compare", {"sql": sql, "value": value, "group": group}
+        )
+        return row
 
     @_tool
     async def forecast(
@@ -762,9 +782,20 @@ def build_mcp_server(state: Any):
     ) -> dict:
         """Forecast value horizon steps past the last time in the result of sql by exponential
         smoothing (ETS), with 95% prediction intervals."""
-        return await tools.stats_forecast(
-            state, _role(role), sql, time, value, horizon, seasonal_periods
+        # REQ-1008: the system command provisa.forecast, called as the caller; one row.
+        (row,) = await tool_commands.call(
+            state,
+            _role(role),
+            "forecast",
+            {
+                "sql": sql,
+                "time": time,
+                "value": value,
+                "horizon": horizon,
+                "seasonal_periods": seasonal_periods,
+            },
         )
+        return row
 
     @_tool
     async def search_catalog(query: str, role: str | None = None, k: int = 5) -> list[dict]:

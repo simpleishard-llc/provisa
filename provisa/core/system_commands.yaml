@@ -37,6 +37,150 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: provisa.describe
+  description: 'Per-column statistics of the result of sql, read as the caller: count, missing,
+    distinct, mean, sd, min and max over every row; quantiles and most frequent values over the
+    rows read. One row of statistics, never the data rows.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: describe
+  returns: ''
+  binding:
+    callable: provisa.describe
+  arguments:
+  - name: sql
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_describe
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.correlate
+  description: 'Correlation matrix (pearson or spearman) of numeric columns (comma-separated) of
+    the result of sql, read as the caller, with n. One row: the matrix, never the data rows.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: correlate
+  returns: ''
+  binding:
+    callable: provisa.correlate
+  arguments:
+  - name: sql
+    type: text
+  - name: columns
+    type: text
+  - name: method
+    type: text
+    default: pearson
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_correlate
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.regress
+  description: 'Regression of target on features (comma-separated) over the result of sql, read
+    as the caller: kind linear (R squared) or logistic (AUC; two-valued target). One row:
+    coefficients, standard errors, p-values, n.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: regress
+  returns: ''
+  binding:
+    callable: provisa.regress
+  arguments:
+  - name: sql
+    type: text
+  - name: target
+    type: text
+  - name: features
+    type: text
+  - name: kind
+    type: text
+    default: linear
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_regress
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.compare
+  description: 'Whether value differs across the groups of column group in the result of sql,
+    read as the caller: Welch''s t-test (two groups) or one-way ANOVA (more), with effect size.
+    One row of results.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: compare
+  returns: ''
+  binding:
+    callable: provisa.compare
+  arguments:
+  - name: sql
+    type: text
+  - name: value
+    type: text
+  - name: group
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_compare
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.forecast
+  description: 'value forecast horizon steps past the last time in the result of sql, read as the
+    caller, by exponential smoothing (ETS) with 95% prediction intervals; seasonal_periods null
+    for none. One row of results.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: forecast
+  returns: ''
+  binding:
+    callable: provisa.forecast
+  arguments:
+  - name: sql
+    type: text
+  - name: time
+    type: text
+  - name: value
+    type: text
+  - name: horizon
+    type: integer
+  - name: seasonal_periods
+    type: integer
+    default: null
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_forecast
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: provisa.query_metric
   description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated
     column names, empty for one grand-total row) and narrowed by filters (a SQL boolean condition,
