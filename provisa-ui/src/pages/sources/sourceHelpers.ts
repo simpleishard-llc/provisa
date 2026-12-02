@@ -63,7 +63,7 @@ const REVERSE_TYPE_ALIAS: Record<string, string> = Object.fromEntries(
 );
 export const uiType = (backendValue: string) => REVERSE_TYPE_ALIAS[backendValue] ?? backendValue;
 
-export type ReachTag = "live" | "liveDev" | "replica" | "unreachable";
+export type ReachTag = "live" | "liveDev" | "liveDevIdentity" | "replica" | "unreachable";
 export interface ReachInfo {
   tag: ReachTag;
   /** LIVE (attach), LIVE IN DEV MODE (a code type whose built sources land) and REPLICA (landed)
@@ -94,8 +94,12 @@ export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachI
   if (current) {
     if ((current.live_source_types ?? []).includes(t))
       return { tag: "live", selectable: true, liveEngines };
-    if ((current.dev_live_source_types ?? []).includes(t))
+    if ((current.dev_live_source_types ?? []).includes(t)) {
+      // A built source is refused by name until the engine's server shares the identity directory.
+      if ((current.identity_gated_source_types ?? []).includes(t))
+        return { tag: "liveDevIdentity", selectable: true, liveEngines };
       return { tag: "liveDev", selectable: true, liveEngines };
+    }
     if ((current.reachable_source_types ?? []).includes(t))
       return { tag: "replica", selectable: true, liveEngines };
   }
@@ -104,7 +108,7 @@ export function reachInfoFor(uiValue: string, reach: SourceReach | null): ReachI
 
 export function reachSuffix(info: ReachInfo): string {
   if (info.tag === "live") return " · LIVE";
-  if (info.tag === "liveDev") return " · LIVE in dev mode";
+  if (info.tag === "liveDev" || info.tag === "liveDevIdentity") return " · LIVE in dev mode";
   if (info.tag === "replica") return " · REPLICA";
   return info.liveEngines.length ? ` · LIVE w/ ${info.liveEngines.join(", ")}` : " · unreachable";
 }

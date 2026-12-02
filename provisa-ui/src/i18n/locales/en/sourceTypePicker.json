@@ -8,6 +8,7 @@
     "browse": "Browse…",
     "reachLive": "Live (read in place)",
     "reachLiveDev": "Live in dev mode; built sources are copied",
+    "reachLiveDevIdentity": "Live in dev mode; built sources need the engine identity directory",
     "reachReplica": "Replica (a refreshed copy)",
     "reachLiveOn": "Live on {{engines}} only",
     "reachNone": "Not reachable from this engine",

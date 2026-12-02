@@ -9208,6 +9208,7 @@
   "fr/sourceTypePicker.json::sourceTypePicker.noMatch": "No source type matches.",
   "fr/sourceTypePicker.json::sourceTypePicker.reachLive": "Live (read in place)",
   "fr/sourceTypePicker.json::sourceTypePicker.reachLiveDev": "Live in dev mode; built sources are copied",
+  "fr/sourceTypePicker.json::sourceTypePicker.reachLiveDevIdentity": "Live in dev mode; built sources need the engine identity directory",
   "fr/sourceTypePicker.json::sourceTypePicker.reachLiveOn": "Live on {{engines}} only",
   "fr/sourceTypePicker.json::sourceTypePicker.reachNone": "Not reachable from this engine",
   "fr/sourceTypePicker.json::sourceTypePicker.reachReplica": "Replica (a refreshed copy)",

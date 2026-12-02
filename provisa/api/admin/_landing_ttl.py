@@ -253,12 +253,13 @@ def _code_host_built_types(engine: Any) -> frozenset[str]:
     REQ-2267): the picker's own rule (``federation.engine._code_host_reach``), since their
     connectors are an opt-in reach ``engine_attaches`` does not see. A dev-only engine
     (ClickHouse) lands a built source, so its types are not here; a Postgres engine sharing no
-    identity directory refuses a built source by name at its attach, which lands nothing."""
+    identity directory refuses a built source by name at its attach, which lands nothing, so its
+    types are here too (the picker's gated types)."""
     from provisa.federation.engine import _code_host_reach
 
     fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
-    built, _ = _code_host_reach(fed)
-    return built
+    live, _, gated = _code_host_reach(fed)
+    return live | gated
 
 
 def kind_lands(source_type: str) -> bool:

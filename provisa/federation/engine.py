@@ -1784,17 +1784,22 @@ def _built_engine(engine_key: str) -> Any:
         return None
 
 
-def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str]]:
+def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
     """The code source types the engine attaches over pgwire (REQ-2100, REQ-2267), from its
-    CodeHost connectors: those it attaches built and dev-mode alike (``attaches_built``), and
-    those it attaches in dev mode alone, a built source of which keeps its type's land reach
-    (ClickHouse). An attached code table is read live unless it is landed by its own settings
-    (codesource.attach.answered_live)."""
+    CodeHost connectors, read as the attach reads them: ``(live, dev_only, gated)``.
+
+    ``live``: built and dev-mode sources alike (``attaches_built`` and the identity the host
+    accepts given now, ``identity_given``). ``dev_only``: dev-mode sources alone; a built source of
+    the type is landed (ClickHouse, ``attaches_built`` False) or refused by name
+    (``refuse_built``: a Postgres engine sharing no identity directory). ``gated``: the part of
+    ``dev_only`` that is refused for want of the identity, a subset of it. An attached code table
+    is read live unless it is landed by its own settings (codesource.attach.answered_live)."""
     from provisa.federation.codehost_connectors import CodeHost
 
     hosts = {t: c for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
-    built = frozenset(t for t, c in hosts.items() if c.attaches_built)
-    return built, frozenset(hosts) - built
+    live = frozenset(t for t, c in hosts.items() if c.attaches_built and c.identity_given())
+    gated = frozenset(t for t, c in hosts.items() if c.attaches_built and not c.identity_given())
+    return live, frozenset(hosts) - live, gated
 
 
 def live_source_types(engine_key: str) -> list[str]:
@@ -1807,19 +1812,31 @@ def live_source_types(engine_key: str) -> list[str]:
     if engine is None:
         return []
     in_place = {t for t, c in engine.connectors.items() if c.reads_in_place}
-    built, _ = _code_host_reach(engine)
-    return sorted(in_place | built)
+    live, _, _ = _code_host_reach(engine)
+    return sorted(in_place | live)
 
 
 def dev_live_source_types(engine_key: str) -> list[str]:
     """REQ-2267: code source types the given engine reads LIVE in dev mode alone, through each
-    source's pgwire sidecar; a built source of the type is landed, the engine unable to present
-    the TLS identity its host accepts (``CodeHost.attaches_built``)."""
+    source's pgwire sidecar; a built source of the type is landed (the engine cannot present the
+    TLS identity its host accepts, ``CodeHost.attaches_built``) or refused by name (no identity
+    directory shared, see :func:`identity_gated_source_types`)."""
     engine = _built_engine(engine_key)
     if engine is None:
         return []
-    _, dev_only = _code_host_reach(engine)
+    _, dev_only, _ = _code_host_reach(engine)
     return sorted(dev_only)
+
+
+def identity_gated_source_types(engine_key: str) -> list[str]:
+    """The part of :func:`dev_live_source_types` whose built sources are refused by name for want
+    of the identity directory shared with the engine's server (a Postgres engine with
+    ``PROVISA_PG_ENGINE_FILES`` and ``PROVISA_PG_ENGINE_FILES_AT`` unset)."""
+    engine = _built_engine(engine_key)
+    if engine is None:
+        return []
+    _, _, gated = _code_host_reach(engine)
+    return sorted(gated)
 
 
 def reachable_source_types(engine_key: str) -> list[str]:
@@ -1865,6 +1882,7 @@ def _engine_reach(key: str) -> dict:
             "reachable_source_types": reachable_source_types(key),
             "live_source_types": live_source_types(key),
             "dev_live_source_types": dev_live_source_types(key),
+            "identity_gated_source_types": identity_gated_source_types(key),
             "unavailable": None,
         }
     except ImportError as exc:
@@ -1872,6 +1890,7 @@ def _engine_reach(key: str) -> dict:
             "reachable_source_types": [],
             "live_source_types": [],
             "dev_live_source_types": [],
+            "identity_gated_source_types": [],
             "unavailable": str(exc),
         }
 

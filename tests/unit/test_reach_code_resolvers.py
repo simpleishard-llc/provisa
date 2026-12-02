@@ -43,7 +43,7 @@ def _code_host(engine_key: str, source_type: str) -> CodeHost:
     return connector
 
 
-@pytest.mark.parametrize("engine_key", ["duckdb", "trino", "pg"])
+@pytest.mark.parametrize("engine_key", ["duckdb", "trino"])
 @pytest.mark.parametrize("source_type", [CODE_TYPE, BUILTIN_TYPE])
 def test_code_type_is_live_where_the_engine_attaches_built_and_dev_sources(engine_key, source_type):
     assert _code_host(engine_key, source_type).attaches_built
@@ -92,3 +92,58 @@ def test_registry_entries_carry_the_dev_live_face():
     engines = {e["key"]: e for e in engine_registry()}
     assert CODE_TYPE in engines["clickhouse"]["dev_live_source_types"]
     assert engines["duckdb"]["dev_live_source_types"] == []
+
+
+@pytest.mark.parametrize("source_type", [CODE_TYPE, BUILTIN_TYPE])
+def test_pg_without_the_identity_directory_reads_built_sources_by_refusal_dev_live(
+    monkeypatch, source_type
+):
+    """A pg engine sharing no identity directory refuses a built source by name
+    (``refuse_built``): live in dev mode alone, and named as needing the directory."""
+    from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
+    from provisa.federation.engine import identity_gated_source_types
+
+    monkeypatch.delenv(PG_FILES_ENV, raising=False)
+    monkeypatch.delenv(PG_FILES_AT_ENV, raising=False)
+    assert source_type not in live_source_types("pg")
+    assert source_type in dev_live_source_types("pg")
+    assert source_type in identity_gated_source_types("pg")
+    assert source_type in reachable_source_types("pg")
+
+
+@pytest.mark.parametrize("source_type", [CODE_TYPE, BUILTIN_TYPE])
+def test_pg_with_the_identity_directory_reads_code_sources_live(monkeypatch, tmp_path, source_type):
+    from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
+    from provisa.federation.engine import identity_gated_source_types
+
+    monkeypatch.setenv(PG_FILES_ENV, str(tmp_path))
+    monkeypatch.setenv(PG_FILES_AT_ENV, "/srv/provisa-files")
+    assert source_type in live_source_types("pg")
+    assert source_type not in dev_live_source_types("pg")
+    assert source_type not in identity_gated_source_types("pg")
+
+
+def test_clickhouse_is_dev_live_but_not_identity_gated():
+    from provisa.federation.engine import identity_gated_source_types
+
+    assert CODE_TYPE in dev_live_source_types("clickhouse")
+    assert CODE_TYPE not in identity_gated_source_types("clickhouse")
+
+
+@pytest.mark.parametrize("engine_key", ["duckdb", "trino"])
+def test_engines_given_the_identity_are_never_gated(engine_key):
+    from provisa.federation.engine import identity_gated_source_types
+
+    assert identity_gated_source_types(engine_key) == []
+
+
+def test_the_landing_judgement_reads_a_gated_pg_engine_in_place(monkeypatch):
+    """Without the directory a pg engine still attaches dev-mode sources in place and refuses a
+    built one (nothing lands): its code types are read in place, as before."""
+    from provisa.api.admin._landing_ttl import _code_host_built_types
+    from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
+
+    monkeypatch.delenv(PG_FILES_ENV, raising=False)
+    monkeypatch.delenv(PG_FILES_AT_ENV, raising=False)
+    assert CODE_TYPE in _code_host_built_types(_ENGINE_BUILDERS["pg"]())
+    assert CODE_TYPE not in _code_host_built_types(_ENGINE_BUILDERS["clickhouse"]())

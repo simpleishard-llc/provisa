@@ -8,6 +8,7 @@
     "browse": "参照…",
     "reachLive": "ライブ（その場で読み取り）",
     "reachLiveDev": "開発モードではライブ。ビルド済みのソースはコピーされます",
+    "reachLiveDevIdentity": "開発モードではライブ。ビルド済みのソースにはエンジンのIDディレクトリが必要です",
     "reachReplica": "レプリカ（更新されるコピー）",
     "reachLiveOn": "{{engines}} でのみライブ",
     "reachNone": "このエンジンからは到達できません",
