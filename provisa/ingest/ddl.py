@@ -77,6 +77,12 @@ def generate_create_table(table_name: str, columns: list[dict]) -> str:  # REQ-3
     return f"CREATE TABLE IF NOT EXISTS {table_name} (\n    {joined}\n)"
 
 
+def org_schema_ddl() -> list[str]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint): an
+    ingest backing table's system columns, beside the steward's own."""
+    return [generate_create_table("ingest_table", [])]
+
+
 def extract_value(payload: dict, path: str | None) -> Any:  # REQ-334
     """Extract a value from a nested dict using dot-notation *path*.
 
