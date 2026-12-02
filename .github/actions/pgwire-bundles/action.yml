@@ -1,0 +1,129 @@
+name: pgwire connector bundles
+description: >-
+  REQ-294: a running Provisa never fetches a pgwire connector bundle, so every job that serves a
+  bundled source stages them into ~/.cache/provisa/runtime_deps first. They are cached by their
+  pins (provisa/runtime_deps/pgwire_bundles.py: RELEASE_TAG, CONNECTOR_RELEASE and the connectors
+  of BUNDLE_CONNECTOR) and Maven Central is asked for them once per pin, by one job.
+
+  `phase: prime` is that job's: it restores the cache, and on a miss stages every connector's
+  bundle (`python -m provisa.runtime_deps.stage_pgwire_bundles`, each checked against its
+  .sha256) and saves them at once, then uploads them as the run's artifact. It needs the project's
+  Python environment (setup-python) first. `phase: restore` is every parallel job's, in a job that
+  `needs:` the priming one: a cache miss takes the bundles from that artifact, and each launcher
+  is verified before the job goes on. A parallel job never downloads: Demo bundles run
+  46896937727 started every demo at once, each fetched pgwire-shared-linux-x86_64 and its .sha256
+  from repo1.maven.org, and Maven answered HTTP 429 until the bounded Retry-After waits gave up.
+inputs:
+  phase:
+    description: prime | restore
+    required: true
+outputs:
+  cache-hit:
+    description: Whether the bundles came from the cache.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: pgwire bundle phase
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+      run: |
+        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ]; then
+          echo "::error::phase must be prime or restore, not '$PHASE'"; exit 1
+        fi
+
+    # The pins, read from the source without importing it (a restoring job may have no Python
+    # environment yet): the cache key moves with any of them, and the launchers are what a staged
+    # bundle is checked by (BundleResolver.launcher_path).
+    - name: pgwire bundle pins
+      id: pins
+      shell: bash
+      run: |
+        python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+        import ast, hashlib, json, os
+        tree = ast.parse(open("provisa/runtime_deps/pgwire_bundles.py").read())
+        pins = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                names, value = [t.id for t in node.targets if isinstance(t, ast.Name)], node.value
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names, value = [node.target.id], node.value
+            else:
+                continue
+            for name in names:
+                if name in ("RELEASE_TAG", "CONNECTOR_RELEASE", "BUNDLE_CONNECTOR"):
+                    pins[name] = ast.literal_eval(value)
+        connectors = sorted(set(pins["BUNDLE_CONNECTOR"].values()))
+        versions = {c: pins["CONNECTOR_RELEASE"].get(c, pins["RELEASE_TAG"]) for c in connectors}
+        digest = hashlib.sha256(json.dumps(versions, sort_keys=True).encode()).hexdigest()[:16]
+        root = os.path.expanduser("~/.cache/provisa/runtime_deps")
+        print(f"key=pgwire-bundles-{pins['RELEASE_TAG']}-{digest}")
+        print("launchers=" + " ".join(
+            f"{root}/{v}/pgwire-{c}/bin/pgwire-{c}" for c, v in versions.items()))
+        EOF
+
+    - name: Restore pgwire bundles
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/provisa/runtime_deps
+        key: ${{ steps.pins.outputs.key }}-${{ runner.os }}-${{ runner.arch }}
+        # A miss is answered below by the run's artifact, never by a download: the cache is
+        # branch-scoped and evictable.
+        fail-on-cache-miss: false
+
+    - name: Stage pgwire bundles
+      if: inputs.phase == 'prime' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles
+
+    - name: Cache pgwire bundles
+      if: inputs.phase == 'prime' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/provisa/runtime_deps
+        key: ${{ steps.pins.outputs.key }}-${{ runner.os }}-${{ runner.arch }}
+
+    # One tar, not the directory: an artifact keeps neither the launchers' executable bit nor the
+    # hard links each connector holds into the shared store.
+    - name: Pack the run's pgwire bundles
+      if: inputs.phase == 'prime'
+      shell: bash
+      run: tar -C "$HOME/.cache/provisa" -cf "$RUNNER_TEMP/pgwire-bundles.tar" runtime_deps
+
+    - name: Upload the run's pgwire bundles
+      if: inputs.phase == 'prime'
+      uses: actions/upload-artifact@v4
+      with:
+        name: pgwire-bundles
+        path: ${{ runner.temp }}/pgwire-bundles.tar
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - name: Download the run's pgwire bundles
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: pgwire-bundles
+        path: ${{ runner.temp }}/pgwire-bundles
+
+    - name: Unpack the run's pgwire bundles
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/provisa"
+        tar -C "$HOME/.cache/provisa" -xf "$RUNNER_TEMP/pgwire-bundles/pgwire-bundles.tar"
+        rm -f "$RUNNER_TEMP/pgwire-bundles/pgwire-bundles.tar"
+
+    - name: Verify pgwire bundles
+      shell: bash
+      env:
+        LAUNCHERS: ${{ steps.pins.outputs.launchers }}
+      run: |
+        missing=0
+        for launcher in $LAUNCHERS; do
+          [ -x "$launcher" ] || { echo "::error::$launcher is missing after the pgwire bundle step"; missing=1; }
+        done
+        exit "$missing"
