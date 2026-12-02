@@ -916,3 +916,37 @@ def test_a_mail_table_registered_with_the_landing_stamp_takes_it_as_its_watermar
     )
     default_mail_watermark(model, source_type)
     assert model.watermark_column == watermark
+
+
+@pytest.mark.parametrize("engine_key", ["duckdb", "pg", "clickhouse"])
+def test_a_kind_the_picker_tags_live_does_not_land(monkeypatch, engine_key):
+    """The form's Cache TTL follows the picker's rule (federation.engine.live_source_types): every
+    kind it tags live lands nothing, code kinds included. A dev-only engine's kinds are not tagged
+    live: a built source of one lands."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import kind_lands
+    from provisa.federation.engine import build_engine, live_source_types
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
+    for kind in live_source_types(engine_key):
+        assert kind_lands(kind) is False, kind
+
+
+@pytest.mark.parametrize(
+    "engine_key,kind,lands",
+    [
+        ("duckdb", "node", False),
+        ("duckdb", "odata", False),
+        ("pg", "node", False),
+        ("pg", "odata", False),
+        ("clickhouse", "node", True),
+        ("clickhouse", "odata", True),
+    ],
+)
+def test_kind_lands_pins_code_and_builtin_types_per_engine(monkeypatch, engine_key, kind, lands):
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import kind_lands
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
+    assert kind_lands(kind) is lands
