@@ -9,17 +9,16 @@
     "none": "不是来源",
     "columnOf": "锚定 {{term}} · {{type}} · 建议：{{suggested}}",
     "typeUnknown": "类型未知",
-    "keySpace": {
-      "identifier": "标识符类型",
-      "surrogate": "键空间",
-      "attribute": "属性名称"
-    },
-    "keySpaceHelp": {
-      "identifier": "同一类型的值（如 lei 或 email_address）在各来源间精确匹配。",
-      "surrogate": "此键定位行所在的键空间；留空：其自身列的键空间。",
-      "attribute": "中心表行保存此值所用的名称。"
-    },
+    "kindLabel": "标识符类型",
+    "kindPlaceholder": "选择或输入类型",
+    "kindHelp": "同一类型的值（如 lei 或 email_address）在各数据源之间精确匹配。整数列只能采用数值代码类型。",
+    "kindNone": "没有匹配的已知类型",
+    "createKind": "创建类型 {{kind}}",
+    "attributeLabel": "属性名称",
+    "attributeHelp": "中心表行保存此值所用的名称。",
     "survivorshipLabel": "选择方式",
+    "references": "通过 {{relationship}} 引用 {{entity}}（{{table_name}}.{{column_name}}）",
+    "referencesHelp": "外键：通过其关系引用实体的中心表行，不承担角色。",
     "noGroundings": "该术语未锚定到您可读取的任何列。"
   }
 }

@@ -14,9 +14,13 @@ An entity is a glossary term the Entities domain has made a shared key. Its valu
 term's groundings and those of every term that is a kind of it, each with a role (amended
 2026-12-01): a name (text, equal normalized names resolve to one hub row at a lower score than an
 identifier, weighted by how common the name is (REQ-2372), fuzzy matches are scored candidates),
-an identifier (a text code of a kind such as an LEI or an email, matched exactly across sources), a
-surrogate (a key of any type, never an entity value, which locates a row in its key space so that
-the row's name or identifier gives the hub row), or an attribute (carried for survivorship). Its hub (one row per resolved instance, a stable
+an identifier (a code of a kind such as an LEI or an email, matched exactly across sources; amended
+2026-12-02, the kind is one of the org's known kinds, and an integer column is one only of a
+declared numeric code kind), a surrogate (a key of any type, never an entity value, with no key
+space: which surrogate values denote the same row comes from the identity relationships between
+their columns, and the row's name or identifier gives the hub row), or an attribute (carried for
+survivorship). An entity needs a text grounding: a name or identifier whose column is text. Its hub
+(one row per resolved instance, a stable
 key) is a governed table of the Entities domain; each source domain's link table maps that
 domain's rows to hub keys with a score.
 """
@@ -53,8 +57,8 @@ SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
 #: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
 ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
-#: The roles whose values are the entity's own (human-readable text): a term becomes an entity
-#: only with a grounding in one of them.
+#: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
+#: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
 
@@ -103,7 +107,8 @@ class Entity:
         return IDENTIFIER_KIND_RULES.get(kind)
 
     def rules_for(self, role: str, key_space: str | None) -> tuple[str, ...]:
-        """The rules a value of ``role`` (in ``key_space``) is normalized by. Surrogates and
+        """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
+        Surrogates and
         attributes are compared as their text alone: a surrogate is only ever equal to itself,
         and an attribute is not compared. An identifier kind without rules is refused by name."""
         if role == "name":

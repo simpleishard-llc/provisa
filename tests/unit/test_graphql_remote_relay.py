@@ -254,6 +254,7 @@ async def test_a_connection_is_read_page_by_page_until_the_remote_has_no_next_pa
             variables={"owner": "o", "name": "n"},
             required_args=t["required_args"],
             rows_path=t["rows_path"],
+            pagination=t["pagination"],
             limit=100,
         )
     ).rows
@@ -274,7 +275,7 @@ async def test_a_request_read_stops_at_max_rows_and_says_it_was_cut():
     with collecting() as found:
         answer = await execute_remote(
             URL, None, t["field_name"], ["id"], variables={"owner": "o", "name": "n"},
-            required_args=t["required_args"], rows_path=t["rows_path"], limit=100, max_rows=3,
+            required_args=t["required_args"], rows_path=t["rows_path"], pagination=t["pagination"], limit=100, max_rows=3,
         )  # fmt: skip
     assert len(answer.rows) == 3 and route.call_count == 2 and answer.cut
     assert [(w.code, w.params) for w in found] == [
@@ -291,7 +292,7 @@ async def test_a_read_that_ends_exactly_at_max_rows_is_whole():
     with collecting() as found:
         answer = await execute_remote(
             URL, None, t["field_name"], ["id"], variables={"owner": "o", "name": "n"},
-            required_args=t["required_args"], rows_path=t["rows_path"], limit=100, max_rows=2,
+            required_args=t["required_args"], rows_path=t["rows_path"], pagination=t["pagination"], limit=100, max_rows=2,
         )  # fmt: skip
     assert [r["id"] for r in answer.rows] == ["1", "2"] and not answer.cut and found == []
 
@@ -328,6 +329,7 @@ async def test_a_build_reads_a_connection_a_page_at_a_time_and_fails_by_name_at_
         table="gh.advisories",
         page_size=100,
         max_rows=3,
+        cursor_type=t["pagination"]["cursor_type"],
     )
     first = await anext(pages)
     assert [r["id"] for r in first] == ["1", "2"] and route.call_count == 1  # one page held
@@ -355,6 +357,7 @@ async def test_a_build_of_a_connection_within_max_rows_reads_it_whole():
         table="gh.advisories",
         page_size=100,
         max_rows=2,
+        cursor_type=t["pagination"]["cursor_type"],
     )
     assert [[r["id"] for r in page] async for page in pages] == [["1"], ["2"]]
 
@@ -365,7 +368,7 @@ async def test_a_missing_parent_has_no_rows():
     t = _tables()["gh__repositoryIssues"]
     rows = (await execute_remote(
         URL, None, t["field_name"], ["id"], variables={"owner": "o", "name": "n"},
-        required_args=t["required_args"], rows_path=t["rows_path"], limit=100,
+        required_args=t["required_args"], rows_path=t["rows_path"], pagination=t["pagination"], limit=100,
     )).rows  # fmt: skip
     assert rows == []
 
@@ -376,7 +379,13 @@ async def test_a_connection_read_raises_what_the_remote_reports():
     t = _tables()["gh__advisories"]
     with pytest.raises(ValueError, match="boom"):
         await execute_remote(
-            URL, None, t["field_name"], ["id"], rows_path=t["rows_path"], limit=100
+            URL,
+            None,
+            t["field_name"],
+            ["id"],
+            rows_path=t["rows_path"],
+            pagination=t["pagination"],
+            limit=100,
         )
 
 
@@ -390,7 +399,13 @@ async def test_edges_connection_rows_are_the_edge_nodes():
     t = _tables()["gh__releases"]
     rows = (
         await execute_remote(
-            URL, None, t["field_name"], ["id"], rows_path=t["rows_path"], limit=100
+            URL,
+            None,
+            t["field_name"],
+            ["id"],
+            rows_path=t["rows_path"],
+            pagination=t["pagination"],
+            limit=100,
         )
     ).rows
     assert rows == [{"id": "r1"}]
@@ -408,7 +423,13 @@ async def test_a_rate_limit_with_a_wait_time_is_waited_out():
     t = _tables()["gh__advisories"]
     rows = (
         await execute_remote(
-            URL, None, t["field_name"], ["id"], rows_path=t["rows_path"], limit=100
+            URL,
+            None,
+            t["field_name"],
+            ["id"],
+            rows_path=t["rows_path"],
+            pagination=t["pagination"],
+            limit=100,
         )
     ).rows
     assert rows == [{"id": "1"}] and route.call_count == 2
@@ -420,7 +441,13 @@ async def test_a_refusal_that_names_no_wait_is_raised():
     t = _tables()["gh__advisories"]
     with pytest.raises(httpx.HTTPStatusError):
         await execute_remote(
-            URL, None, t["field_name"], ["id"], rows_path=t["rows_path"], limit=100
+            URL,
+            None,
+            t["field_name"],
+            ["id"],
+            rows_path=t["rows_path"],
+            pagination=t["pagination"],
+            limit=100,
         )
 
 

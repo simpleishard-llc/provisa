@@ -84,20 +84,12 @@ export function TextScanLine() {
   );
 }
 
-/** A type's handling choices: a type with no mapped entity can only be ignored. */
-function handlingOptions(t: (k: string) => string, entity: string | null) {
-  return TEXT_SCAN_HANDLINGS.map((h) => ({
-    value: h,
-    label: t(`entityTextScan.handling.${h}`),
-    disabled: entity === null && h !== "ignore",
-  }));
-}
-
 /**
- * REQ-2282 (amended 2026-11-30): the org's setting for the statistical model's entity types. Each
- * type is mapped to one entity and handled ignore, link only, review or add; the placement and its
- * budget. Value types are never listed. Read by anyone reaching the Entities domain, saved by the
- * org's administrators.
+ * REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
+ * prose. Each type is a built-in text entity of its own (Person (from text) and the rest), handled
+ * add, review or ignore, and optionally resolved against one table-based entity; then the
+ * placement and its budget. Value types are never listed. Read by anyone reaching the Entities
+ * domain, saved by the org's administrators.
  */
 export function TextScanSettingsForm() {
   const { t } = useTranslation();
@@ -123,14 +115,7 @@ export function TextScanSettingsForm() {
   }, []);
 
   const change = (type: string, next: Partial<TextScanType>) =>
-    setTypes((all) =>
-      all.map((row) => {
-        if (row.type !== type) return row;
-        const merged = { ...row, ...next };
-        // A type whose entity is taken away can only be ignored.
-        return merged.entity === null ? { ...merged, handling: "ignore" as const } : merged;
-      }),
-    );
+    setTypes((all) => all.map((row) => (row.type === type ? { ...row, ...next } : row)));
 
   const save = async () => {
     setSaving(true);
@@ -139,7 +124,11 @@ export function TextScanSettingsForm() {
     try {
       take(
         await saveTextScanSettings({
-          types,
+          types: types.map(({ type, handling, resolve_against }) => ({
+            type,
+            handling,
+            resolve_against,
+          })),
           placement,
           budget: typeof budget === "number" ? budget : Number(budget),
         }),
@@ -160,6 +149,10 @@ export function TextScanSettingsForm() {
     );
   const readOnly = !held.can_edit;
   const entityOptions = held.entities.map((name) => ({ value: name, label: name }));
+  const handlingOptions = TEXT_SCAN_HANDLINGS.map((h) => ({
+    value: h,
+    label: t(`entityTextScan.handling.${h}`),
+  }));
 
   return (
     <PanelBody data-testid="text-scan-settings">
@@ -167,27 +160,27 @@ export function TextScanSettingsForm() {
         <FormLayout>
           {types.map((row) => (
             <FieldGroup row key={row.type} data-testid={`text-scan-type-${row.type}`}>
-              <FormField size="medium">
+              <FormField size="medium" hint={t("entityTextScan.handlingHelp")}>
                 <Select
                   label={t(`entityTextScan.type.${row.type}`)}
-                  placeholder={t("entityTextScan.noEntity")}
-                  data={entityOptions}
-                  value={row.entity}
-                  clearable
-                  disabled={readOnly}
-                  onChange={(v) => change(row.type, { entity: v })}
-                  data-testid={`text-scan-entity-${row.type}`}
-                />
-              </FormField>
-              <FormField size="medium">
-                <Select
-                  label={t("entityTextScan.handlingLabel")}
-                  data={handlingOptions(t, row.entity)}
+                  data={handlingOptions}
                   value={row.handling}
                   allowDeselect={false}
                   disabled={readOnly}
                   onChange={(v) => v && change(row.type, { handling: v as TextScanHandling })}
                   data-testid={`text-scan-handling-${row.type}`}
+                />
+              </FormField>
+              <FormField size="medium" hint={t("entityTextScan.resolveHelp")}>
+                <Select
+                  label={t("entityTextScan.resolveLabel")}
+                  placeholder={t("entityTextScan.noEntity")}
+                  data={entityOptions}
+                  value={row.resolve_against}
+                  clearable
+                  disabled={readOnly || row.handling === "ignore"}
+                  onChange={(v) => change(row.type, { resolve_against: v })}
+                  data-testid={`text-scan-resolve-${row.type}`}
                 />
               </FormField>
             </FieldGroup>

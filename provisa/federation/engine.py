@@ -1774,23 +1774,55 @@ def _landed_types() -> frozenset[str]:
     return types_with("materialize_only") | types_with("pgwire_replica")
 
 
-def live_source_types(engine_key: str) -> list[str]:
-    """Source types the given engine reads LIVE via a live-attach connector (ATTACH_*): queried in
-    place, no replica, always fresh (REQ-947). The dropdown tags these ``LIVE``; everything else
-    reachable is a Provisa-landed ``REPLICA``."""
+def _built_engine(engine_key: str) -> Any:
+    """The engine of ``engine_key`` as built from the in-memory connector registry, or None for an
+    unknown key or a URL-driven engine (sqlalchemy) that cannot build without config: it
+    contributes no attach connectors, so it reads nothing live until configured."""
     builder = _ENGINE_BUILDERS.get(engine_key)
     if builder is None:
-        return []
-    # Building reads only the in-memory connector registry; a URL-driven engine that cannot build
-    # without config contributes no attach connectors (its replica reach still applies).
+        return None
     try:
-        engine = builder()
+        return builder()
     except ValueError:
-        # A URL-driven engine (sqlalchemy) cannot build without config; it contributes no attach
-        # connectors, so its live set is empty until configured.
+        return None
+
+
+def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str]]:
+    """The code source types the engine attaches over pgwire (REQ-2100, REQ-2267), from its
+    CodeHost connectors: those it attaches built and dev-mode alike (``attaches_built``), and
+    those it attaches in dev mode alone, a built source of which keeps its type's land reach
+    (ClickHouse). An attached code table is read live unless it is landed by its own settings
+    (codesource.attach.answered_live)."""
+    from provisa.federation.codehost_connectors import CodeHost
+
+    hosts = {t: c for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
+    built = frozenset(t for t, c in hosts.items() if c.attaches_built)
+    return built, frozenset(hosts) - built
+
+
+def live_source_types(engine_key: str) -> list[str]:
+    """Source types the given engine reads LIVE: queried in place, no replica, always fresh
+    (REQ-947). Its type's reach read in place (ATTACH_* or SCAN, REQ-951), or a code source type
+    whose every source the engine attaches, built or in dev mode (REQ-2100, REQ-2267). The
+    dropdown tags these ``LIVE``; everything else reachable is a Provisa-landed ``REPLICA``, but
+    for the types :func:`dev_live_source_types` names."""
+    engine = _built_engine(engine_key)
+    if engine is None:
         return []
-    # LIVE = read in place with no replica (ATTACH_* or SCAN) — always fresh (REQ-951).
-    return sorted(t for t, c in engine.connectors.items() if c.reads_in_place)
+    in_place = {t for t, c in engine.connectors.items() if c.reads_in_place}
+    built, _ = _code_host_reach(engine)
+    return sorted(in_place | built)
+
+
+def dev_live_source_types(engine_key: str) -> list[str]:
+    """REQ-2267: code source types the given engine reads LIVE in dev mode alone, through each
+    source's pgwire sidecar; a built source of the type is landed, the engine unable to present
+    the TLS identity its host accepts (``CodeHost.attaches_built``)."""
+    engine = _built_engine(engine_key)
+    if engine is None:
+        return []
+    _, dev_only = _code_host_reach(engine)
+    return sorted(dev_only)
 
 
 def reachable_source_types(engine_key: str) -> list[str]:
@@ -1835,10 +1867,16 @@ def _engine_reach(key: str) -> dict:
         return {
             "reachable_source_types": reachable_source_types(key),
             "live_source_types": live_source_types(key),
+            "dev_live_source_types": dev_live_source_types(key),
             "unavailable": None,
         }
     except ImportError as exc:
-        return {"reachable_source_types": [], "live_source_types": [], "unavailable": str(exc)}
+        return {
+            "reachable_source_types": [],
+            "live_source_types": [],
+            "dev_live_source_types": [],
+            "unavailable": str(exc),
+        }
 
 
 def engine_addressing(key: str) -> str:

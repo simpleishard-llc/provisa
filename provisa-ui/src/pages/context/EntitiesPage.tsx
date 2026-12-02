@@ -108,7 +108,9 @@ export function EntitiesPage() {
       {tab === "types" && <EntityTypesTab />}
       {tab === "review" && <EntityEdgeReview />}
       {tab === "settings" && (
-        <Stack gap="md" mt="md" data-testid="entities-settings">
+        // The setting takes its natural height and the page scrolls (.page-aux), as an open
+        // form does: inside the sticky-head page it was clipped past the window's bottom.
+        <Stack gap="md" mt="md" className="page-aux" data-testid="entities-settings">
           <TextScanLine />
           <TextScanSettingsForm />
           <EdgeThresholdsForm />

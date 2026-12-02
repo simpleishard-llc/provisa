@@ -11,8 +11,8 @@
 """REQ-2281 (amended 2026-12-01): the MCP server's entity tools over the Streamable-HTTP MCP
 transport of one real server, on the entity graph scenario's model (``test_entity_graph_e2e``):
 entity ``lei`` made from a grounded term, fed by GLEIF level 1's LEI (an identifier of kind lei)
-and legal name (a name) and level 2's child (an identifier), ``parent_of`` stated by every row of
-level 2's registered relationship, accepted as ``child_of`` in the review (B2 parent of A1, C3
+and legal name (a name) and level 2's child (an identifier), ``PARENT_OF`` stated by every row of
+level 2's registered relationship, accepted as ``CHILD_OF`` in the review (B2 parent of A1, C3
 parent of B2, A1 parent of Z9).
 
 * resolve_entity normalizes a name by the entity's name rules, and an identifier by its kind's, to
@@ -134,9 +134,9 @@ def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: 
     assert [n["depth"] for n in walked["neighbors"]] == [1, 1, 2]
     paths = {n["display_name"]: [s["rel"] for s in n["path"]] for n in walked["neighbors"]}
     assert paths == {
-        "Beta Holdings": ["child_of"],
-        "Zeta Branch": ["parent_of"],
-        "Gamma Group": ["child_of", "child_of"],
+        "Beta Holdings": ["CHILD_OF"],
+        "Zeta Branch": ["PARENT_OF"],
+        "Gamma Group": ["CHILD_OF", "CHILD_OF"],
     }
     assert walked["hidden_edges"] == 0
     hidden = _ok(

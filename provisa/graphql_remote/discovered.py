@@ -24,8 +24,11 @@ REQ-1986's grouping by row type:
   rows.
 
 A table the remote fetches by a list of keys (:func:`provisa.graphql_remote.by_keys.key_fetches`:
-``where: {key: {_in: [...]}}``, or ``nodes(ids: [...])``) declares a loader (REQ-2100): it takes
-the key column as an input, and a join's keys are fetched a batch at a time in one request.
+a filter on its own field -- ``where: {key: {_in: [...]}}``, ``where``/``filter: {key: {in:
+[...]}}`` --, a root field taking a list of keys -- ``nodes(ids: [...])``, ``usersByIds(ids:
+[...])`` --, or federation's ``_entities(representations: [...])``) declares a loader
+(REQ-2100): it takes the key column as an input, and a join's keys are fetched a batch at a time
+in one request, a batch at most one page of the remote's answer (``loader_batch``).
 
 Each item is read as the source reads it today: a table or query through
 :func:`provisa.graphql_remote.executor.execute_remote` (a connection page by page), a command as
@@ -51,7 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from provisa.compiler.naming import apply_sql_name
-from provisa.graphql_remote.by_keys import IDS, WHERE_IN, key_fetches
+from provisa.graphql_remote.by_keys import key_fetches, key_request, keyed_rows, reads_own_field
 from provisa.graphql_remote.mapper import (
     _build_required_args,
     _find_type,
@@ -397,19 +400,16 @@ async def _execute_read(
 
 
 async def _rows_by_keys(config: dict, table: Table, values: list) -> list[dict]:
-    """The rows of ``table`` whose key is one of ``values``, in one request."""
+    """The rows of ``table`` whose key is one of ``values``, in one request
+    (:func:`provisa.graphql_remote.by_keys.key_request`)."""
     from provisa.graphql_remote.executor import execute_remote
 
     fetch = table.key_fetch
     assert fetch is not None and table.key is not None  # only a table with a loader key
-    selections = [c.selection for c in table.columns]
-    if fetch["style"] == WHERE_IN:
-        variables = {fetch["arg"]: {fetch["key"]: {"_in": values}}}
-    else:
-        assert fetch["style"] == IDS
-        variables = {fetch["arg"]: values}
-        if fetch["on"] is not None:
-            selections = [f"... on {fetch['on']} {{ {' '.join(selections)} }}"]
+    variables, selections = key_request(fetch, values, [c.selection for c in table.columns])
+    # A filter on the table's own field answers its rows where the table's are: a connection's
+    # rows under its path, read at the page size the loader's batch is (loader_batch).
+    own = reads_own_field(fetch)
     answer = await execute_remote(
         url=config["url"],
         auth=_auth(config),
@@ -417,9 +417,11 @@ async def _rows_by_keys(config: dict, table: Table, values: list) -> list[dict]:
         columns=selections,
         variables=variables,
         required_args=[{"name": fetch["arg"], "gql_type": fetch["arg_type"]}],
+        rows_path=table.read.rows_path if own else None,
+        pagination=table.read.pagination if own and table.read.rows_path else None,
+        limit=config["max_list_items"] if own and table.read.rows_path else None,
     )
-    # A missing id answers null; an id of another type of the union, an object without the key.
-    return [r for r in answer.rows if isinstance(r, dict) and table.key in r]
+    return keyed_rows(answer.rows, table.key)
 
 
 async def read_table(plan: Plan, name: str, inputs: dict, keys: dict | None) -> Any:

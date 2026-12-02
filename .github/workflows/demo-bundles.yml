@@ -96,9 +96,28 @@ jobs:
         with:
           phase: prime
 
+  # The pgwire connector bundles every demo's build and walk serve (REQ-294) are asked of Maven
+  # Central once per pin, here: each demo job needs this one and restores its cache
+  # (.github/actions/pgwire-bundles), so the demos never fetch at once (run 46896937727: every demo
+  # fetched pgwire-shared-linux-x86_64 together and Maven answered HTTP 429).
+  pgwire-bundles:
+    name: pgwire bundles
+    needs: plan
+    if: needs.plan.outputs.demos != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   bundle:
     name: ${{ matrix.demo }}
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: needs.plan.outputs.demos != '[]'
     runs-on: ubuntu-latest
     # The build, then the walk: the demo's template built from the bundle and every tour step.
@@ -129,6 +148,11 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           cache: "true"
+      # Before the build: it and the walk find every connector bundle staged and fetch none.
+      - name: Restore pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
       - id: build
         uses: ./.github/actions/demo-bundle
         with:

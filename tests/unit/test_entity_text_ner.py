@@ -8,9 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2282 (amended 2026-11-30) STATISTICAL TYPES: each type mapped to an entity and handled
-ignore, link only, review or add; a type with no mapped entity can only be ignored; value types
-are never used; a narrowed tag uses only the types mapped to the entities it names.
+"""REQ-2282 (amended 2026-12-02) STATISTICAL TYPES: each type the model detects is a built-in text
+entity of its own, handled add, review or ignore (organization, person, place and product add by
+default, every other type ignored), optionally resolved against one table-based entity; value
+types are never used; a narrowed tag uses only the types whose text entity or resolve-against
+entity it names.
 
 The model's detections are given as the detector would give them, so the handling is tested
 without a staged model."""
@@ -25,23 +27,24 @@ import pytest
 
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.analyzer import Analyzer
+from provisa.entities.text.builtin import BY_KEY, TYPES
 from provisa.entities.text.matcher import MODEL, Detected, choose_spans
 from provisa.entities.text.ner import (
     ADD,
     IGNORE,
-    LINK_ONLY,
     REVIEW,
     Proposal,
     SettingRefused,
     TextScanSettings,
     TypeSetting,
     added_mentions,
+    default_types,
     handle,
     parse_settings,
 )
 
-_ORG = pl.EntityValues("organization", rows=(("k-acme", "acme corp", "Acme Corp"),))
-_PATTERNS = pl.build([_ORG], [], [])
+_COMPANY = pl.EntityValues("company", rows=(("k-acme", "acme corp", "Acme Corp"),))
+_PATTERNS = pl.build([_COMPANY], [], [])
 
 
 class _Detector:
@@ -63,66 +66,102 @@ _SPANS = [
 ]
 
 
-def _settings(handling: str) -> TextScanSettings:
-    return TextScanSettings({"ORG": TypeSetting("organization", handling)})
+def _settings(handling: str, against: str | None = None) -> TextScanSettings:
+    types = {k: TypeSetting(IGNORE) for k in BY_KEY}
+    types["organization"] = TypeSetting(handling, against)
+    return TextScanSettings(types)
 
 
-def _analyze(handling: str, names: frozenset[str] | None = None):
-    analyzer = Analyzer(
-        _PATTERNS.narrowed(frozenset({"organization"})), _Detector(_SPANS), _settings(handling)
-    )
+def _analyze(handling: str, names: frozenset[str] | None = None, against: str | None = None):
+    analyzer = Analyzer(_PATTERNS, _Detector(_SPANS), _settings(handling, against))
     return analyzer("Met Acme Corp and Globex on Jan 5.", names)
 
 
 # -- the setting -----------------------------------------------------------------------------------
 
 
-def test_no_setting_ignores_every_type():
-    assert parse_settings(None, []).types == {}
-    assert parse_settings(None, []).used(None) == {}
-
-
-def test_a_type_with_no_mapped_entity_can_only_be_ignored():
-    assert parse_settings({"types": {"ORG": {"handling": IGNORE}}}, []).types == {
-        "ORG": TypeSetting(None, IGNORE)
+def test_with_no_setting_organization_person_place_and_product_add_and_the_rest_are_ignored():
+    settings = parse_settings(None, [])
+    assert {k: s.handling for k, s in settings.types.items()} == {
+        "person": ADD,
+        "organization": ADD,
+        "place": ADD,
+        "product": ADD,
+        "group": IGNORE,
+        "event": IGNORE,
+        "work_of_art": IGNORE,
+        "law": IGNORE,
+        "language": IGNORE,
     }
-    with pytest.raises(SettingRefused) as refused:
-        parse_settings({"types": {"ORG": {"handling": LINK_ONLY}}}, [])
-    assert refused.value.code == "text_scan.unmapped_type"
+    assert all(s.resolve_against is None for s in settings.types.values())
+    assert set(settings.used(None)) == {"person", "organization", "place", "product"}
+
+
+def test_each_type_is_a_built_in_text_entity_and_place_gathers_the_models_place_labels():
+    assert [t.entity for t in TYPES][:4] == [
+        "text_person",
+        "text_organization",
+        "text_place",
+        "text_product",
+    ]
+    assert BY_KEY["place"].labels == ("GPE", "LOC", "FAC")
+
+
+def test_a_type_left_out_takes_its_default_and_one_given_is_set():
+    settings = parse_settings(
+        {"types": {"person": {"handling": REVIEW}, "law": {"handling": ADD}}}, []
+    )
+    assert settings.types["person"] == TypeSetting(REVIEW)
+    assert settings.types["law"] == TypeSetting(ADD)
+    assert settings.types["organization"] == default_types()["organization"]
+
+
+def test_a_type_may_resolve_against_a_table_based_entity_only():
+    settings = parse_settings(
+        {"types": {"organization": {"handling": ADD, "resolve_against": "company"}}}, ["company"]
+    )
+    assert settings.types["organization"] == TypeSetting(ADD, "company")
+    for against in ("nobody", "text_person"):
+        with pytest.raises(SettingRefused) as refused:
+            parse_settings(
+                {"types": {"organization": {"handling": ADD, "resolve_against": against}}},
+                ["company", "text_person"],
+            )
+        assert refused.value.code == "text_scan.unknown_entity"
 
 
 def test_a_value_type_is_never_offered():
     with pytest.raises(SettingRefused) as refused:
-        parse_settings(
-            {"types": {"DATE": {"entity": "organization", "handling": ADD}}}, ["organization"]
-        )
+        parse_settings({"types": {"date": {"handling": ADD}}}, [])
     assert refused.value.code == "text_scan.value_type"
 
 
-def test_an_unknown_handling_entity_or_type_is_refused_by_name():
+def test_an_unknown_handling_or_type_is_refused_by_name():
     for block, code in (
-        ({"types": {"ORG": {"entity": "organization", "handling": "merge"}}}, "unknown_handling"),
-        ({"types": {"ORG": {"entity": "nobody", "handling": ADD}}}, "unknown_entity"),
-        ({"types": {"ANIMAL": {"entity": "organization", "handling": ADD}}}, "unknown_type"),
+        ({"types": {"organization": {"handling": "link_only"}}}, "unknown_handling"),
+        ({"types": {"animal": {"handling": ADD}}}, "unknown_type"),
         ({"placement": "moon"}, "unknown_placement"),
         ({"budget": {"server": 0}}, "bad_budget"),
     ):
         with pytest.raises(SettingRefused) as refused:
-            parse_settings(block, ["organization"])
+            parse_settings(block, ["company"])
         assert refused.value.code == f"text_scan.{code}"
 
 
-def test_a_narrowed_tag_uses_only_the_types_mapped_to_the_entities_it_names():
-    settings = TextScanSettings(
-        {"ORG": TypeSetting("organization", ADD), "PERSON": TypeSetting("person", LINK_ONLY)}
-    )
-    assert set(settings.used(None)) == {"ORG", "PERSON"}
-    assert set(settings.used(frozenset({"person"}))) == {"PERSON"}
+def test_a_narrowed_tag_uses_only_the_types_whose_entities_it_names():
+    types = {k: TypeSetting(IGNORE) for k in BY_KEY}
+    types["organization"] = TypeSetting(ADD, "company")
+    types["person"] = TypeSetting(REVIEW)
+    settings = TextScanSettings(types)
+    assert set(settings.used(None)) == {"organization", "person"}
+    assert set(settings.used(frozenset({"text_person"}))) == {"person"}
+    assert set(settings.used(frozenset({"company"}))) == {"organization"}
     assert settings.used(frozenset({"product"})) == {}
 
 
-def test_the_settings_fingerprint_follows_each_types_handling():
+def test_the_settings_fingerprint_follows_each_types_handling_and_entity():
     assert _settings(ADD).fingerprint != _settings(REVIEW).fingerprint
+    assert _settings(ADD).fingerprint != _settings(ADD, "company").fingerprint
     assert _settings(ADD).fingerprint == _settings(ADD).fingerprint
 
 
@@ -135,64 +174,81 @@ def test_ignore_keeps_no_mention():
     assert scanned.proposals == ()
 
 
-def test_link_only_links_a_known_value_by_the_models_confidence_and_proposes_nothing():
-    outcome = handle(
-        _SPANS,
-        {"ORG": TypeSetting("organization", LINK_ONLY)},
-        lambda entity, phrase: (
-            "k-acme" if (entity, phrase) == ("organization", "acme corp") else None
-        ),
-    )
-    assert [(m.key.key, m.score, m.found_by) for m in outcome.mentions] == [("k-acme", 0.92, MODEL)]
-    assert outcome.proposals == []
-    # Through the analysis, the phrase match of the same value scores it exactly.
-    scanned = _analyze(LINK_ONLY)
-    assert [(m.key.key, m.score) for m in scanned.mentions] == [("k-acme", 1.0)]
-    assert scanned.proposals == ()
-
-
-def test_review_offers_an_unmatched_mention_to_the_stewards():
-    scanned = _analyze(REVIEW)
-    assert [m.key.key for m in scanned.mentions] == ["k-acme"]
-    assert scanned.proposals == (Proposal("organization", "Globex", 0.81, REVIEW),)
-
-
-def test_add_proposes_the_unmatched_mention_as_a_hub_row_linked_by_confidence():
+def test_add_makes_each_name_a_row_of_the_text_entity_linked_by_confidence():
     scanned = _analyze(ADD)
-    assert scanned.proposals == (Proposal("organization", "Globex", 0.81, ADD),)
-    added = added_mentions(scanned.proposals, {("organization", "Globex"): "globex"}, {}, {})
-    expected = hashlib.md5(b"organization|n||globex").hexdigest()
-    assert [(m.key.key, m.key.entity, m.score, m.found_by) for m in added] == [
-        (expected, "organization", 0.81, MODEL)
+    assert scanned.proposals == (
+        Proposal("text_organization", "Acme Corp", 0.92, ADD),
+        Proposal("text_organization", "Globex", 0.81, ADD),
+    )
+    added = added_mentions(
+        scanned.proposals,
+        {("text_organization", "Acme Corp"): "acme", ("text_organization", "Globex"): "globex"},
+    )
+    expected = hashlib.md5(b"text_organization|n||globex").hexdigest()
+    assert (expected, "text_organization", 0.81, MODEL) in [
+        (m.key.key, m.key.entity, m.score, m.found_by) for m in added
     ]
 
 
-def test_an_added_value_stays_subject_to_negative_aliases_and_exclusions():
-    proposal = Proposal("organization", "Globex", 0.81, ADD)
-    normalized = {("organization", "Globex"): "globex"}
-    assert added_mentions([proposal], normalized, {"organization": frozenset({"globex"})}, {}) == []
-    key = hashlib.md5(b"organization|n||globex").hexdigest()
-    assert added_mentions([proposal], normalized, {}, {"organization": frozenset({key})}) == []
-    assert added_mentions([proposal], {("organization", "Globex"): None}, {}, {}) == []
+def test_review_offers_each_name_and_links_none_until_approved():
+    scanned = _analyze(REVIEW)
+    assert [p.handling for p in scanned.proposals] == [REVIEW, REVIEW]
+    normalized = {(p.entity, p.surface): p.surface.lower() for p in scanned.proposals}
+    assert added_mentions(scanned.proposals, normalized) == []
 
 
-def test_a_review_proposal_adds_no_link():
-    proposal = Proposal("organization", "Globex", 0.81, REVIEW)
-    assert added_mentions([proposal], {("organization", "Globex"): "globex"}, {}, {}) == []
+def test_resolve_against_links_a_matching_mention_to_the_entitys_row_and_the_rest_stay_text():
+    scanned = _analyze(ADD, against="company")
+    # Acme Corp is the company's row (its phrase match scores it exactly); Globex is no company.
+    assert [(m.key.entity, m.key.key) for m in scanned.mentions] == [("company", "k-acme")]
+    assert scanned.proposals == (Proposal("text_organization", "Globex", 0.81, ADD),)
+    outcome = handle(
+        _SPANS,
+        {"organization": TypeSetting(ADD, "company")},
+        lambda entity, phrase: "k-acme" if (entity, phrase) == ("company", "acme corp") else None,
+    )
+    assert [(m.key.entity, m.key.key, m.score) for m in outcome.mentions] == [
+        ("company", "k-acme", 0.92)
+    ]
+    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, ADD)]
+
+
+def test_a_review_type_resolved_against_an_entity_still_links_a_match_and_offers_the_rest():
+    outcome = handle(
+        _SPANS,
+        {"organization": TypeSetting(REVIEW, "company")},
+        lambda entity, phrase: "k-acme" if phrase == "acme corp" else None,
+    )
+    assert [m.key.key for m in outcome.mentions] == ["k-acme"]
+    assert outcome.proposals == [Proposal("text_organization", "Globex", 0.81, REVIEW)]
+
+
+def test_a_name_that_normalizes_to_nothing_or_was_rejected_is_never_linked():
+    proposal = Proposal("text_organization", "Globex", 0.81, ADD)
+    assert added_mentions([proposal], {("text_organization", "Globex"): None}) == []
+    assert (
+        added_mentions(
+            [proposal],
+            {("text_organization", "Globex"): "globex"},
+            frozenset({("text_organization", "globex")}),
+        )
+        == []
+    )
 
 
 def test_value_types_are_dropped_whatever_the_setting():
     outcome = handle(
         [Detected("Jan 5", "DATE", 0.99)],
-        {"DATE": TypeSetting("organization", ADD)},
+        {k: TypeSetting(ADD) for k in BY_KEY},
         lambda _e, _p: None,
     )
     assert (outcome.mentions, outcome.proposals) == ([], [])
 
 
-def test_a_narrowed_tag_does_not_use_a_type_mapped_to_another_entity():
+def test_a_narrowed_tag_does_not_use_a_type_of_another_entity():
     scanned = _analyze(ADD, frozenset({"product"}))
-    assert scanned.mentions == () and scanned.proposals == ()
+    assert scanned.proposals == ()
+    assert [m for m in scanned.mentions if m.found_by == MODEL] == []
 
 
 def test_the_beam_spans_are_chosen_best_first_without_overlap_and_value_types_dropped():
@@ -214,3 +270,5 @@ def test_the_beam_spans_are_chosen_best_first_without_overlap_and_value_types_dr
 def test_a_used_type_needs_a_model():
     with pytest.raises(ValueError):
         Analyzer(_PATTERNS, None, _settings(ADD))
+    # Every type ignored: no model is needed.
+    Analyzer(_PATTERNS, None, _settings(IGNORE))

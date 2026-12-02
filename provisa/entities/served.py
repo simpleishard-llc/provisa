@@ -146,9 +146,11 @@ class ServedTable:
     columns: tuple[tuple[str, str], ...]
     key: str | None
     description: str
-    #: The model name it is served under: none for a hub or values table, served as its entity's
-    #: name (and ``<name>__values``), which no other table of the Entities domain shares; a link or
-    #: edge table is named for its domain
+    #: The model name it is served under: none for a hub, served as its entity's name, which no
+    #: other table of the Entities domain shares; a values table is served as ``<name>__values``,
+    #: given as its alias since a derived name reads the part before ``__`` as a domain prefix
+    #: (``naming.bare_field_name``) and would name every values table ``values``; a link or edge
+    #: table is named for its domain
     #: (REQ-2281: each domain's link and edge tables are served under its domain's name).
     alias: str | None
 
@@ -235,7 +237,7 @@ def values_table(entity_name: str, term_id: int) -> ServedTable:
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
             "each attribute's survivor and the broader entities' hub rows (REQ-2281)"
         ),
-        alias=None,
+        alias=f"{entity_name}{VALUES_SUFFIX}",
     )
 
 
@@ -294,8 +296,9 @@ def edge_build_rows(
 ) -> tuple[list[dict], list[dict]]:
     """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
     built edge table, and per domain and type it states, a relationship from the type's from hub
-    to its to hub through the domain's edge table, discriminated by ``type``. A reader walks an
-    edge only by reading that domain's edge table."""
+    to its to hub through the domain's edge table, discriminated by ``type`` and served under the
+    type's name, and one the other way round over the same edges served under its inverse name
+    (REQ-2371). A reader walks an edge only by reading that domain's edge table."""
     from provisa.entities.relationships import GeneratedRelationship
 
     listed = {t.name: t for t in types}
@@ -316,7 +319,7 @@ def edge_build_rows(
             source, target = hubs.get(t.from_entity), hubs.get(t.to_entity)
             if source is None or target is None or not (built(source) and built(target)):
                 continue
-            rel = GeneratedRelationship(
+            forward = GeneratedRelationship(
                 id=edge_relationship_id(name, domain_id),
                 source_table_id=source.id,
                 source_column="hub_key",
@@ -331,13 +334,31 @@ def edge_build_rows(
                 cardinality="one-to-many",
                 via_label_source="column",
             )
-            rels.append(
-                rel.as_row(
-                    target_table_name=target.table_name,
-                    via_table_name=EDGE_TABLE,
-                    naming_rules=naming_rules,
-                )
+            # REQ-2371 (amended 2026-12-02): the inverse name reads the same edges (those typed
+            # by the type's name) the other way round, so the two names cannot drift apart.
+            inverse = GeneratedRelationship(
+                id=edge_relationship_id(t.inverse_name, domain_id),
+                source_table_id=target.id,
+                source_column="hub_key",
+                target_table_id=source.id,
+                target_column="hub_key",
+                via_table_id=table.id,
+                via_source_column="to_key",
+                via_target_column="from_key",
+                via_type_column="type",
+                via_type_value=name,
+                alias=t.inverse_name,
+                cardinality="one-to-many",
+                via_label_source="fixed",
             )
+            for rel, reached in ((forward, target), (inverse, source)):
+                rels.append(
+                    rel.as_row(
+                        target_table_name=reached.table_name,
+                        via_table_name=EDGE_TABLE,
+                        naming_rules=naming_rules,
+                    )
+                )
     return [t.row(role_ids) for t in served_edges.values()], rels
 
 

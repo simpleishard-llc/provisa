@@ -10,12 +10,11 @@
 
 """REQ-2282: what text scanning leaves in the model store.
 
-FOUND VALUES (``entity_found_values``). A mention of a type handled ``review`` or ``add`` that no
-value or alias of its mapped entity matches: normalized by the entity's rules, with its count and
-a few examples. ``add`` approves it at once (the hub then resolves it as a name observation,
-``build.found_observations``);
-``review`` offers it to the entity's stewards, who approve or reject it. Either way it is marked
-found by the model.
+FOUND NAMES (``text_entity_names``). REQ-2282 (amended 2026-12-02): each name the model found for a
+built-in text entity (:mod:`.builtin`), normalized by its type's name rules, with its count and a
+few examples. ``add`` approves it at once (the text entity's hub then resolves it as a name
+observation, ``build.found_observations``); ``review`` offers it to the review list, where a
+steward approves or rejects it. Either way it is marked found by the model.
 
 FOUND EDGES (``entity_text_edges``). The ontology's found edges, aggregated from the row-level
 mentions: from a scanned text column (a mention in a share of its rows: the share is the score,
@@ -36,7 +35,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, delete, select, update
 
-from provisa.core.schema_org import entity_found_values, entity_text_edges
+from provisa.core.schema_org import entity_text_edges, text_entity_names
 from provisa.entities.text.matcher import Mention
 from provisa.entities.text.mentions import TextRow
 from provisa.entities.text.ner import ADD, Proposal
@@ -64,34 +63,46 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# -- found values ---------------------------------------------------------------------------------
+# -- found names ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """What recording a scan's proposals changed: the text entities that gained an approved name
+    (their hubs are refreshed), and the (entity, normalized name) pairs a steward rejected (never
+    linked)."""
+
+    added: frozenset[str]
+    rejected: frozenset[tuple[str, str]]
 
 
 async def record_proposals(
     conn: "Connection",
     proposals: Iterable[Proposal],
     normalized: dict[tuple[str, str], str | None],
-) -> None:
-    """Record each proposal under its normalized value: a new value is added (approved when its
+) -> Recorded:
+    """Record each proposal under its normalized name: a new name is added (approved when its
     type is handled ``add``), a known one counts one more mention, keeps its best confidence and
-    gains the text as an example while it has fewer than three. A value that normalizes to nothing
+    gains the text as an example while it has fewer than three. A name that normalizes to nothing
     is not recorded."""
+    added: set[str] = set()
+    rejected: set[tuple[str, str]] = set()
     for p in proposals:
         norm = normalized[(p.entity, p.surface)]
         if norm is None:
             continue
         held = (
             await conn.execute_core(
-                select(entity_found_values).where(
-                    (entity_found_values.c.entity == p.entity)
-                    & (entity_found_values.c.norm_value == norm)
+                select(text_entity_names).where(
+                    (text_entity_names.c.entity == p.entity)
+                    & (text_entity_names.c.norm_value == norm)
                 )
             )
         ).fetchone()
         if held is None:
             approved = p.handling == ADD
             await conn.execute_core(
-                entity_found_values.insert().values(
+                text_entity_names.insert().values(
                     entity=p.entity,
                     norm_value=norm,
                     display_value=p.surface,
@@ -105,15 +116,18 @@ async def record_proposals(
                     first_found=_now(),
                 )
             )
+            if approved:
+                added.add(p.entity)
             continue
+        if held.rejected:
+            rejected.add((p.entity, norm))
         examples = list(held.examples or [])
         if p.surface not in examples and len(examples) < _EXAMPLES:
             examples.append(p.surface)
         await conn.execute_core(
-            update(entity_found_values)
+            update(text_entity_names)
             .where(
-                (entity_found_values.c.entity == p.entity)
-                & (entity_found_values.c.norm_value == norm)
+                (text_entity_names.c.entity == p.entity) & (text_entity_names.c.norm_value == norm)
             )
             .values(
                 mentions=held.mentions + 1,
@@ -121,26 +135,26 @@ async def record_proposals(
                 examples=examples,
             )
         )
+    return Recorded(frozenset(added), frozenset(rejected))
 
 
 async def found_values(conn: "Connection", entity: str | None = None) -> list[dict]:
-    stmt = select(entity_found_values).order_by(
-        entity_found_values.c.entity, entity_found_values.c.norm_value
+    stmt = select(text_entity_names).order_by(
+        text_entity_names.c.entity, text_entity_names.c.norm_value
     )
     if entity is not None:
-        stmt = stmt.where(entity_found_values.c.entity == entity)
+        stmt = stmt.where(text_entity_names.c.entity == entity)
     return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
 
 
 async def approved_values(conn: "Connection", entity: str) -> list[tuple[str, str]]:
-    """The approved found values of ``entity`` as the hub reads them: (normalized, display)."""
+    """The approved names of text entity ``entity`` as its hub reads them: (normalized,
+    display)."""
     rows = (
         await conn.execute_core(
-            select(entity_found_values.c.norm_value, entity_found_values.c.display_value)
-            .where(
-                (entity_found_values.c.entity == entity) & entity_found_values.c.approved.is_(True)
-            )
-            .order_by(entity_found_values.c.norm_value)
+            select(text_entity_names.c.norm_value, text_entity_names.c.display_value)
+            .where((text_entity_names.c.entity == entity) & text_entity_names.c.approved.is_(True))
+            .order_by(text_entity_names.c.norm_value)
         )
     ).fetchall()
     return [(r.norm_value, r.display_value) for r in rows]
@@ -149,12 +163,11 @@ async def approved_values(conn: "Connection", entity: str) -> list[tuple[str, st
 async def decide_value(
     conn: "Connection", entity: str, norm_value: str, *, approve: bool, by: str | None
 ) -> bool:
-    """A steward approves or rejects a value offered for review; False when there is none."""
+    """A steward approves or rejects a name offered for review; False when there is none."""
     result = await conn.execute_core(
-        update(entity_found_values)
+        update(text_entity_names)
         .where(
-            (entity_found_values.c.entity == entity)
-            & (entity_found_values.c.norm_value == norm_value)
+            (text_entity_names.c.entity == entity) & (text_entity_names.c.norm_value == norm_value)
         )
         .values(approved=approve, rejected=not approve, decided_by=by, decided_at=_now())
     )

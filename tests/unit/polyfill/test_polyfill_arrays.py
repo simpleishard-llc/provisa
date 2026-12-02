@@ -92,7 +92,18 @@ def test_each_rule_is_the_form_the_translator_writes(feature, rule, dialect):
         expected = expected.transform(function_macros._thrown)  # noqa: SLF001
     # A dialect that quotes every identifier (Snowflake) writes the same column quoted, and one
     # that folds an unquoted name to upper case (Exasol) writes it so.
-    assert _unquoted(written, dialect).sql(dialect) == _unquoted(expected, dialect).sql(dialect)
+    # The grid's form is written through the dialect's generator, which may add the filter of NULL
+    # elements as text (`_e IS NOT NULL`, semantic_dialect._duckdb_joined) where the translator's
+    # tree, which carries that filter already, writes it as `NOT _e IS NULL`: the same tree once
+    # each text is read again.
+    assert _read_again(_unquoted(written, dialect), dialect) == _read_again(
+        _unquoted(expected, dialect), dialect
+    )
+
+
+def _read_again(node: exp.Expr, dialect: str) -> str:
+    """The node's text in ``dialect``, read and written again: one text for one tree."""
+    return sqlglot.parse_one(node.sql(dialect), read=dialect).sql(dialect)
 
 
 def _rewritten_as_the_row_writes(form: Rewrite, sql: str, dialect: str) -> None:

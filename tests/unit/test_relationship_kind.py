@@ -317,9 +317,11 @@ async def test_the_api_saves_a_stated_kind_confirmed_and_none_stated_as_suggeste
     assert await _kind(db, "billing-customer") == ("identity", True)
 
 
-async def test_a_changed_kind_rederives_the_entity_edges_where_a_type_is_listed(plane, monkeypatch):
+async def test_a_changed_kind_or_alias_rederives_the_entity_edges(plane, monkeypatch):
     # REQ-2281 (amended 2026-12-01): entity edges follow from the kind, so a save that changes it
-    # (or makes the relationship) refreshes them, where the org lists a relationship type.
+    # (or makes the relationship) refreshes them. REQ-2371 (amended 2026-12-02): every grounded
+    # association is an edge under its own name, so a changed alias of an association refreshes
+    # them too, whether or not the org lists a relationship type, once an entity is grounded.
     from provisa.api import _entity_tables
     from provisa.api.admin import schema_mutation
 
@@ -330,16 +332,26 @@ async def test_a_changed_kind_rederives_the_entity_edges_where_a_type_is_listed(
 
     monkeypatch.setattr(_entity_tables, "relationship_kind_changed", changed)
     assert (await _save(_input(), creating=True)).success
-    assert rederived == []  # no type listed: nothing yields an edge
+    assert rederived == []  # no entity is grounded: nothing yields an edge
+    assert (await _save(_input(relation_kind="identity"), creating=False)).success
+    assert rederived == []
 
-    async def listed(conn) -> bool:
+    async def grounded(conn) -> bool:
         return True
 
-    monkeypatch.setattr(schema_mutation, "_entity_edge_types_listed", listed)
-    assert (await _save(_input(alias="BILLED_TO"), creating=False)).success
-    assert rederived == []  # the kind did not change
-    assert (await _save(_input(relation_kind="identity"), creating=False)).success
-    assert rederived == ["edges"]
+    monkeypatch.setattr(schema_mutation, "_entities_grounded", grounded)
+    assert (await _save(_input(relation_kind="association"), creating=False)).success
+    assert rederived == ["edges"]  # its kind changed: its edges follow
+    assert (await _save(_input(relation_kind="association"), creating=False)).success
+    assert rederived == ["edges"]  # nothing changed
+    assert (
+        await _save(_input(alias="BILLED_TO", relation_kind="association"), creating=False)
+    ).success
+    assert rederived == ["edges", "edges"]  # its own name changed
+    assert (
+        await _save(_input(alias="BILLED_TO", relation_kind="identity"), creating=False)
+    ).success
+    assert rederived == ["edges", "edges", "edges"]  # its kind changed
 
 
 async def test_the_api_refuses_an_unknown_kind_by_name(plane):
