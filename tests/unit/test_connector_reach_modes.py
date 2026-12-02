@@ -46,12 +46,18 @@ def test_federate_attach_is_virtual_direct_fetch_is_materialized():
     pg = Source(
         id="pg", type=SourceType.postgresql, host="h", port=5432, database="d", username="u"
     )
+    lite = Source(id="lite", type=SourceType.sqlite, host="h", port=1, database="d.db")
     api = Source(
         id="api", type=SourceType.openapi, host="h", port=1, database="d", base_url="http://x"
     )
     eng = build_trino_engine()
     assert federate(pg, eng) is Strategy.VIRTUAL  # ATTACH_RW → engine reads live
-    assert federate(api, eng) is Strategy.MATERIALIZED  # FETCH → materialized replica
+    assert eng.connectors["sqlite"].mechanism is Mechanism.FETCH
+    assert federate(lite, eng) is Strategy.MATERIALIZED  # FETCH → materialized replica
+    # REQ-2267: an OpenAPI source's type reach is FETCH, yet as a built-in code source it asks for
+    # the code host attach of its sidecar, which the engine reads live.
+    assert eng.connectors["openapi"].mechanism is Mechanism.FETCH
+    assert federate(api, eng) is Strategy.VIRTUAL
 
 
 def test_scan_reach_mode_reads_in_place_and_federates_scan():  # REQ-951

@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.core.source_type_descriptor import declared, types_with
 from provisa.federation.connector_base import CatalogEntry, Connector
 
@@ -436,21 +436,19 @@ class FederationEngine:  # REQ-840
 
     @property
     def code_host_types(self) -> frozenset[str]:
-        """REQ-2100: the code source types whose built hosts this engine attaches."""
-        from provisa.codesource.source import CODE_SOURCE_TYPES
-
-        return frozenset(t for t in self.scan_connectors if t in CODE_SOURCE_TYPES)
+        """REQ-2100: the code source types whose built hosts this engine attaches; REQ-2267: the
+        built-ins among them (OpenAPI, remote GraphQL, OData), attached through their sidecar."""
+        return frozenset(t for t in self.scan_connectors if t in ATTACHED_CODE_TYPES)
 
     @staticmethod
     def asks_in_place(source: Any) -> bool:
         """Whether ``source`` asks to be read in place: ``reach: "scan"`` in its federation hints
         (REQ-1867), or a code source: in built mode its image on a remote host (REQ-2100), in dev
-        mode its pgwire sidecar (REQ-2267)."""
-        from provisa.codesource.source import CODE_SOURCE_TYPES
-
+        mode its pgwire sidecar (REQ-2267) -- a built-in one (OpenAPI, remote GraphQL, OData)
+        included."""
         if (getattr(source, "federation_hints", None) or {}).get("reach") == "scan":
             return True
-        return source.type.value in CODE_SOURCE_TYPES
+        return source.type.value in ATTACHED_CODE_TYPES
 
     def connector_for(self, source_type: str) -> Connector:
         if self.computes(source_type):
@@ -765,7 +763,7 @@ def duckdb_engine_connectors() -> list[Connector]:
     return [
         DuckDBPostgresConnector(),
         # REQ-2100: a built code host, attached as the Postgres server it speaks as.
-        *(DuckDBCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+        *(DuckDBCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
         DuckDBSqliteConnector(),
         DuckDBDuckdbConnector(),  # DuckDB attaches another DuckDB database in place (core)
         DuckDBCsvConnector(),
@@ -964,7 +962,7 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
             PostgresFdwConnector(),  # postgresql
             # REQ-2100: a built code host, through postgres_fdw (probe: a directory shared for its
             # identity).
-            *(PgCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+            *(PgCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
             PgFilesConnector(),  # files (pgwire bridge, live attach — REQ-1730)
             PgSharepointConnector(),  # sharepoint (pgwire bridge, live attach — REQ-1730)
             PgSalesforceConnector(),  # salesforce (pgwire bridge, live attach — REQ-1946)
@@ -1048,7 +1046,6 @@ def build_clickhouse_engine() -> FederationEngine:  # REQ-909 OLAP partial feder
         ClickHouseSplunkConnector,
         ClickHouseSqliteConnector,
     )
-    from provisa.codesource.source import CODE_SOURCE_TYPES
     from provisa.federation.clickhouse_backend import ClickHouseBackend
     from provisa.federation.clickhouse_connectors import ClickHouseCodeHostConnector
     from provisa.federation.custom_connectors import load_custom_connectors
@@ -1060,7 +1057,7 @@ def build_clickhouse_engine() -> FederationEngine:  # REQ-909 OLAP partial feder
     return FederationEngine(
         "clickhouse",
         [
-            *(ClickHouseCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+            *(ClickHouseCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
             *_warehouse_connectors(
                 "clickhouse",
                 attach=[

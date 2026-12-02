@@ -117,7 +117,7 @@ async def handle_api_query(  # REQ-119, REQ-295, REQ-297, REQ-298, REQ-299, REQ-
                 _cc,
                 _cs,
                 engine=engine,
-                source_catalog=_state.source_catalogs.get(endpoint.source_id),
+                source_catalog=_engine_cache.source_read_catalog(_state, endpoint.source_id),
             )
 
         _hit = ttl != 0 and await table_exists(engine, loc, tbl, ttl=ttl)

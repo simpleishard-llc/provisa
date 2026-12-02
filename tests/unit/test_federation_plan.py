@@ -59,7 +59,7 @@ def test_single_scan_source_routes_to_engine():
 
 def test_single_materialized_source_routes_to_engine():
     plan = build_execution_plan(
-        [_src("api", SourceType.openapi, base_url="http://x")], build_trino_engine(), _never_stale
+        [_src("api", SourceType.sqlite)], build_trino_engine(), _never_stale
     )
     assert plan.route is Route.ENGINE
 
@@ -68,14 +68,14 @@ def test_single_materialized_source_routes_to_engine():
 
 
 def test_stale_materialized_source_emits_prep_step():
-    api = _src("api", SourceType.openapi, base_url="http://x")
+    api = _src("api", SourceType.sqlite)
     plan = build_execution_plan([api], build_trino_engine(), _always_stale)
     assert [p.source_id for p in plan.prep] == ["api"]
     assert plan.prep[0].strategy is Strategy.MATERIALIZED
 
 
 def test_fresh_materialized_source_emits_no_prep():
-    api = _src("api", SourceType.openapi, base_url="http://x")
+    api = _src("api", SourceType.sqlite)
     plan = build_execution_plan([api], build_trino_engine(), _never_stale)
     assert plan.prep == []
 
@@ -90,14 +90,14 @@ def test_virtual_and_scan_sources_never_need_prep():
 
 def test_mixed_query_preps_only_the_materialized_stale_source():
     pg = _src("pg", SourceType.postgresql)  # VIRTUAL
-    api = _src("api", SourceType.openapi, base_url="http://x")  # MATERIALIZED
+    api = _src("api", SourceType.sqlite)  # MATERIALIZED
     plan = build_execution_plan([pg, api], build_trino_engine(), _always_stale)
     assert [p.source_id for p in plan.prep] == ["api"]
     assert plan.route is Route.ENGINE  # >1 source
 
 
 def test_prep_respects_per_source_staleness():
-    api1 = _src("a1", SourceType.openapi, base_url="http://x")
+    api1 = _src("a1", SourceType.sqlite)
     api2 = _src("a2", SourceType.mongodb)
     plan = build_execution_plan([api1, api2], build_trino_engine(), lambda sid: sid == "a1")
     assert [p.source_id for p in plan.prep] == ["a1"]  # only the stale one
