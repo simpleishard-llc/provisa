@@ -2422,6 +2422,20 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
     return None
 
 
+async def _embedding_follows_tag(model: Any, *, assigned: bool) -> None:  # REQ-2282, REQ-427
+    """Tagging a column ``natural_language`` declares its embedding companion; removing the tag
+    drops it (``provisa.vector.text_runtime``)."""
+    from provisa.entities.text.scope import SCAN_TAG
+
+    if model.base_tag_id() != SCAN_TAG or model.object_type != "column":
+        return
+    from provisa.api.app import state
+    from provisa.vector.text_runtime import tag_changed
+
+    assert model.table_id is not None and model.column_name is not None
+    await tag_changed(state, model.table_id, model.column_name, assigned=assigned)
+
+
 class _AssignRefused(Exception):
     """Carries a refusal out of the assignment's transaction, rolling it back."""
 
@@ -4896,6 +4910,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             covers = await _covers(cast("Connection", conn), model)  # REQ-2145
         await _refresh_config_tags()
         await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _embedding_follows_tag(model, assigned=True)  # REQ-2282
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} assigned",
@@ -4993,6 +5008,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
         await _refresh_config_tags()
         await _rebuild_if_tag_governs(model.tag_id, model.object_type)
+        await _embedding_follows_tag(model, assigned=False)  # REQ-2282
         return MutationResult(
             success=True,
             message=f"Tag {input.tag_id!r} unassigned",
