@@ -25,7 +25,10 @@ domain (:func:`found_observations`).
 
 RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
 identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
-surrogate in its key space. Two rows sharing a node are one hub row, and the hub rows are the
+surrogate in the space its relationships give it (amended 2026-12-02: a surrogate has no key space
+of its own; surrogates joined by identity relationships share one space and merge, an association
+never joins two, and a surrogate with no relationship identifies rows of its own table only --
+groundings.surrogate_spaces). Two rows sharing a node are one hub row, and the hub rows are the
 connected components, found by label propagation (:class:`Resolution`): each row takes the least
 node it reaches until no label moves. A component reached only through surrogates is no hub row:
 a surrogate only locates a row, whose name or identifier gives the hub row. A hub key is the
@@ -80,8 +83,9 @@ from provisa.entities.normalize import effective_rules, normalize_sql
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
     role: its domain, its registered table name (what links record), the SQL reference that reads
-    the table on the serving engine, its column, its role, its key space (an identifier's kind, a
-    surrogate's ``<table>.<column>``, an attribute's name; None for a name), the formatting rules
+    the table on the serving engine, its column, its role, its key space (an identifier's kind, the
+    ``<table>.<column>`` space a surrogate's relationships give it, an attribute's name; None for
+    a name), the formatting rules
     the column adds, the column that dates its table's rows when the table declares one (its
     watermark column, REQ-260), and an attribute's own survivorship rule."""
 

@@ -117,8 +117,8 @@ async def create_entity(
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
     term does not exist or is retired, when an entity of that name exists (names are org-wide,
-    and a term is one entity at most), or when the term has no name or identifier grounding
-    (REQ-2281, amended 2026-12-01). Returns the entity's name."""
+    and a term is one entity at most), or when the term has no text grounding, a name or an
+    identifier whose column is text (REQ-2281, amended 2026-12-02). Returns the entity's name."""
     from provisa.entities.groundings import refuse_without_name_or_identifier
 
     stored = normalization_of(normalization or {})
