@@ -90638,7 +90638,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     DataHub the org's Provisa node has a child node per role (Classes, Properties, Concepts) holding
     that role's terms. OpenMetadata's glossary has no node but a term, so each role is a group term
     of the Provisa glossary holding the role's top-level terms; a term with a KIND_OF parent stays
-    beneath that parent. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2334.)
+    beneath that parent. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2334.) (Amended 2026-12-02, maintainer) Where a table declares no primary key, a unique column named id or <table concept>_id is its key and grounds on its Class as a surrogate. Where a column named <concept>_id declares no foreign key, it is a key on that concept's Class when an approved relationship joins it to that Class's key, or else when its concept equals that Class's after the same folding as names. A steward removes a wrong grounding by hand.
   use_case: >-
     A curator grounds the word Customer in the tables that hold customers, and RDF tools, SPARQL and
     the graph see one class with its instances, its properties and the identity between its sources,
