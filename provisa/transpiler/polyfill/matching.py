@@ -161,8 +161,16 @@ _BINDERS = {
 }
 #: The lambda parameters a binder writes: ``_bound`` and its depth.
 _BOUND_NAME = re.compile(r"^_bound(\d+)$")
-#: A value as cheap to write twice as once: a column, a constant, a parameter.
-_SIMPLE = (exp.Column, exp.Literal, exp.Null, exp.Boolean, exp.Parameter, exp.Placeholder)
+#: What a value as cheap to write twice as once is made of: columns, constants and parameters, cast,
+#: negated or gathered in an array or a row; never a call of a function.
+_SIMPLE = (
+    exp.Column, exp.Identifier, exp.Literal, exp.Null, exp.Boolean, exp.Parameter,
+    exp.Placeholder, exp.Var, exp.Paren, exp.Cast, exp.DataType, exp.DataTypeParam, exp.Neg,
+    exp.Array, exp.Tuple, exp.Struct, exp.PropertyEQ,
+)  # fmt: skip
+#: What a lambda's body cannot hold (DuckDB: a subquery, UNNEST): a form holding it writes each
+#: operand where it names it.
+_NOT_IN_A_LAMBDA = (exp.Select, exp.Unnest, exp.Explode)
 
 
 def binds(dialect: str) -> bool:
@@ -173,9 +181,10 @@ def binds(dialect: str) -> bool:
 
 
 def _simple(node: exp.Expr) -> bool:
-    while isinstance(node, (exp.Paren, exp.Cast, exp.Neg)):
-        node = node.this
-    return isinstance(node, _SIMPLE)
+    return all(
+        isinstance(n, _SIMPLE) or (isinstance(n, exp.Anonymous) and n.name.lower() == "row")
+        for n in node.walk()
+    )
 
 
 def _depth(nodes: list[exp.Expr]) -> int:
@@ -224,7 +233,9 @@ def once(
 
 def graft_once(replacement: exp.Expr, bindings: Bindings, dialect: str) -> exp.Expr:
     """:func:`graft`, each subtree bound to a hole ``replacement`` names more than once evaluated
-    once (:func:`once`)."""
+    once (:func:`once`); a replacement a lambda cannot hold (_NOT_IN_A_LAMBDA) as graft writes it."""
+    if replacement.find(*_NOT_IN_A_LAMBDA) is not None:
+        return graft(replacement, bindings)
     named = [hole_name(n) for n in replacement.walk()]
     repeated = {h: bindings[h] for h in bindings if named.count(h) > 1}
     return once(
