@@ -278,3 +278,54 @@ async def test_the_name_of_the_thing_a_key_refers_to_is_that_things_term(control
     assert before["breed_name"] == "pet breed"
     assert after["breed_id"] == after["breed_name"] == "breed"
     assert resynced == after
+
+
+@pytest.mark.asyncio
+async def test_a_column_naming_a_thing_of_its_own_keeps_its_term(control_plane):
+    """pets.species (the e2e PetStore model's column, provisa-ui/e2e/glossary.spec.ts) names no
+    thing the table holds or a key refers to: it carries no name-kind suffix and its phrase is
+    neither "pet" nor "breed", so it stays the term "species" while pets.name folds onto "pet" and
+    pets.breed_name onto "breed" (REQ-1387 amended 2026-12-01)."""
+    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.repositories import relationship as relationship_repo
+
+    async with _conn(control_plane) as conn:
+        await _breeds(conn)
+        pets = Table(
+            source_id="__derived__",
+            domain_id="d",
+            schema_name="s",
+            table_name="pets",
+            columns=[
+                _col("id", "integer", is_primary_key=True),
+                _col("name"),
+                _col("breed_id", "integer"),
+                _col("breed_name"),
+                _col("species"),
+            ],
+            view_sql="SELECT 1",
+        )
+        await table_repo.upsert(conn, pets)
+        await relationship_repo.upsert(
+            conn,
+            Relationship(
+                id="pet-breed",
+                source_table_id="pets",
+                target_table_id="breeds",
+                source_column="breed_id",
+                target_column="breed_id",
+                cardinality=Cardinality.many_to_one,
+            ),
+        )
+        await table_repo.upsert(conn, pets)
+        pets_id = (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == "pets")
+            )
+        ).scalar_one()
+        terms = await _term_of(conn, pets_id)
+        found = [t["name"] for t in await glossary_repo.list_terms(conn, q="species")]
+    assert terms["species"] == "species"
+    assert terms["name"] == terms["id"] == "pet"
+    assert terms["breed_name"] == terms["breed_id"] == "breed"
+    assert found == ["species"]
