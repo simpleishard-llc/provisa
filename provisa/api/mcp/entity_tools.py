@@ -233,19 +233,23 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
     from provisa.entities.weights import similarity_sql
 
     sim = similarity_sql("v.value", value.sql(dialect="postgres"))
-    best = sqlglot.parse_one(
-        f"ROW_NUMBER() OVER (PARTITION BY h.hub_key ORDER BY {sim} DESC, v.value)",
-        dialect="postgres",
-    )
     scored = joined.select(
         *cols,
         exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
         exp.column("value", table="v"),
-        exp.alias_(best, "rn"),
     ).where(exp.and_(_live("h"), held))
+    # Each hub row's best is ranked by its computed score, never by the similarity expression:
+    # an engine guards its division (PostgreSQL's division by zero), and a guard that can raise
+    # is volatile, which DuckDB refuses in a window's ORDER BY.
+    best = sqlglot.parse_one(
+        "ROW_NUMBER() OVER (PARTITION BY hub_key ORDER BY score DESC, value)", dialect="postgres"
+    )
+    ranked = exp.select("hub_key", "display_name", "score", "value", exp.alias_(best, "rn")).from_(
+        scored.subquery("s")
+    )
     return (
         exp.select("hub_key", "display_name", "score", "value")
-        .from_(scored.subquery("s"))
+        .from_(ranked.subquery("r"))
         .where(
             exp.and_(
                 exp.EQ(this=exp.column("rn"), expression=exp.Literal.number(1)),
