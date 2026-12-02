@@ -3,7 +3,7 @@
     "page": "Page {{page}}",
     "wholeDocument": "Document entier",
     "none": "Rien n’est encore cité",
-    "document": "Document de la bibliothèque",
+    "document": "Document",
     "documentPlaceholder": "Choisir un document",
     "section": "Section",
     "add": "Ajouter une citation",
@@ -16,7 +16,7 @@
     "drifted": "Texte modifié",
     "driftedHelp": "Le texte de la section citée a changé depuis qu’elle a été citée. Relisez-la, puis confirmez la citation.",
     "broken": "Disparue",
-    "brokenHelp": "La section citée ou son document n’est plus dans la bibliothèque.",
+    "brokenHelp": "La section citée ou son document n'existe plus.",
     "needsReview": "À vérifier",
     "reviewHelp": "Une citation de ce tag doit être vérifiée : sa section a changé ou a disparu.",
     "definitionReviewHelp": "Une section qui définit ce tag a changé ou a disparu. Vérifiez sa citation.",
@@ -25,7 +25,7 @@
     "definedBy": "Défini par {{title}}",
     "definedByLabel": "Défini par",
     "requiresCitationLabel": "Les affectations exigent une citation",
-    "requiresCitationDesc": "Une affectation de ce tag sans section de la bibliothèque citée est signalée comme un manque.",
+    "requiresCitationDesc": "Une affectation de ce tag sans section de document citée est signalée comme une lacune.",
     "requiresCitationBadge": "Citation requise",
     "citedByTag": "Tag",
     "citedByOn": "Sur",
@@ -35,6 +35,6 @@
     "citationsLabel": "Citation",
     "neededForCoverage": "Requise",
     "definitionLabel": "Source de la définition",
-    "definitionDesc": "Le document de la bibliothèque et la section qui définissent ce tag. La citation d’une affectation se met sur cette affectation."
+    "definitionDesc": "Le document et la section qui définissent ce tag. Une citation pour une affectation se place sur cette affectation."
   }
 }

@@ -3,7 +3,7 @@
     "page": "Pagina {{page}}",
     "wholeDocument": "Heel document",
     "none": "Nog niets geciteerd",
-    "document": "Bibliotheekdocument",
+    "document": "Document",
     "documentPlaceholder": "Kies een document",
     "section": "Sectie",
     "add": "Citaat toevoegen",
@@ -16,7 +16,7 @@
     "drifted": "Tekst gewijzigd",
     "driftedHelp": "De tekst van de geciteerde sectie is gewijzigd sinds het citeren. Lees hem opnieuw en bevestig dan het citaat.",
     "broken": "Verdwenen",
-    "brokenHelp": "De geciteerde sectie of het document staat niet meer in de bibliotheek.",
+    "brokenHelp": "De geciteerde sectie of het document ervan bestaat niet meer.",
     "needsReview": "Beoordelen",
     "reviewHelp": "Een citaat bij deze tag moet worden beoordeeld: de sectie is gewijzigd of verdwenen.",
     "definitionReviewHelp": "Een sectie die deze tag definieert is gewijzigd of verdwenen. Beoordeel het citaat.",
@@ -25,7 +25,7 @@
     "definedBy": "Gedefinieerd door {{title}}",
     "definedByLabel": "Gedefinieerd door",
     "requiresCitationLabel": "Toewijzingen vereisen een citaat",
-    "requiresCitationDesc": "Een toewijzing van deze tag zonder geciteerde bibliotheeksectie wordt als lacune gemarkeerd.",
+    "requiresCitationDesc": "Een toewijzing van deze tag zonder geciteerde documentsectie wordt als hiaat gemarkeerd.",
     "requiresCitationBadge": "Citaat vereist",
     "citedByTag": "Tag",
     "citedByOn": "Op",
@@ -35,6 +35,6 @@
     "citationsLabel": "Citaat",
     "neededForCoverage": "Vereist",
     "definitionLabel": "Bron van de definitie",
-    "definitionDesc": "Het bibliotheekdocument en de sectie die deze tag definiëren. Een citaat voor één toewijzing hoort bij die toewijzing."
+    "definitionDesc": "Het document en de sectie die deze tag definiëren. Een citaat voor één toewijzing hoort bij die toewijzing."
   }
 }
