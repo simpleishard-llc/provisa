@@ -481,7 +481,7 @@ _SOURCE_ADMIN = ("catalog_read", "source_registration", "table_registration", "l
 #: source_admin's rights, ``env_admin`` org_admin's environment rights. ``no_right`` is granted
 #: every command and holds no right: the change inside asks the right again.
 _GRANTED = {
-    "provisa.graph_clear": ["analyst", "loader", "env_admin", "no_right"],
+    "provisa.graph_clear": ["viewer", "analyst", "loader", "env_admin", "no_right"],
     "provisa.refresh_mv": ["loader", "no_right"],
     "provisa.profiler_run": ["loader", "no_right"],
     "provisa.profile_table": ["loader", "no_right"],
@@ -518,6 +518,12 @@ def changes(monkeypatch):
             **meta,
         },
         "no_right": {"id": "no_right", "capabilities": ["catalog_read"], **meta},
+        # the standard viewer: every data domain, no reach into meta
+        "viewer": {
+            "id": "viewer",
+            "capabilities": ["glossary_read", "data_product_read", "environment_switch"],
+            "domain_access": ["*"],
+        },
         "outsider": {
             "id": "outsider",
             "capabilities": [
@@ -771,8 +777,11 @@ class TestDataChanges:
             "domain_access": ["sales"],
         }
         changes.state.contexts["no_meta"] = SimpleNamespace(tables={})
+        # granted every command that needs meta reach; a caller-scoped one needs none, so it is
+        # not granted here (test_a_viewer_clears_its_own_graph_session_on_every_surface)
         for command in changes.state.tracked_functions.values():
-            command["visible_to"] = [*command["visible_to"], "no_meta"]
+            if not command["caller_scoped"]:
+                command["visible_to"] = [*command["visible_to"], "no_meta"]
         with pytest.raises(ApiError, match="Unknown command"):
             await _cypher(cypher, refused, changes.state)
         sql = cypher.replace("CALL ", "SELECT * FROM ", 1)
@@ -883,6 +892,61 @@ class TestDataChanges:
             held = env_authority.ENVIRONMENT_OWNER_CAPABILITIES if owns else frozenset()
             assert request.state.identity.env_capabilities == held
             assert has_capability_request(request, "create_view") is owns
+
+    async def test_a_viewer_clears_its_own_graph_session_on_every_surface(self, changes):
+        """provisa.graph_clear is caller-scoped: viewer, with no reach into meta, is admitted by
+        its grant, and the session cleared is the caller's own."""
+        assert await _cypher("CALL provisa.graph_clear()", "viewer", changes.state) == [
+            {"cleared": True}
+        ]
+        assert await _sql("SELECT * FROM provisa.graph_clear()", "viewer", changes.state) == [
+            {"cleared": True}
+        ]
+        assert await tool_commands.call(changes.state, "viewer", "clear_graph_session", {}) == [
+            {"cleared": True}
+        ]
+        assert changes.made == [("graph_clear", "ada")] * 3
+
+    async def test_a_viewer_cannot_clear_another_principals_session(self, changes):
+        from provisa.api.errors import ApiError
+        from provisa.audit.context import audit_identity_scope
+
+        # the session is the bound principal's: no argument names another
+        with pytest.raises(ApiError, match="argument"):
+            await _cypher("CALL provisa.graph_clear('bob')", "viewer", changes.state)
+        with pytest.raises(ApiError, match="argument"):
+            await tool_commands.call(
+                changes.state, "viewer", "clear_graph_session", {"user_id": "bob"}
+            )
+        assert changes.made == []
+        # bob, acting as viewer, clears bob's and only bob's
+        with audit_identity_scope("bob", "mcp"):
+            await tool_commands.call(changes.state, "viewer", "clear_graph_session", {})
+        assert changes.made == [("graph_clear", "bob")]
+
+    async def test_only_a_caller_scoped_command_skips_the_reach_into_meta(self, changes):
+        from provisa.api.errors import ApiError
+
+        changes.state.tracked_functions["provisa.profiler_run"]["visible_to"].append("viewer")
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(changes.state, "viewer", "run_profiler", {"source_id": "prof"})
+        assert changes.made == []
+
+    def test_only_a_builtin_may_be_caller_scoped(self):
+        from provisa.core.models import Function
+
+        with pytest.raises(ValueError, match="only a builtin command is caller_scoped"):
+            Function.model_validate(
+                {
+                    "name": "mine",
+                    "source_id": "",
+                    "function_name": "mine",
+                    "returns": "",
+                    "impl_kind": "python",
+                    "binding": {"callable": "x:y"},
+                    "caller_scoped": True,
+                }
+            )
 
     async def test_the_second_generation_call_confirms_the_digest(self, changes):
         rows = await _cypher(

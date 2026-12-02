@@ -181,9 +181,13 @@ def command_reachable(command: dict, role: dict) -> bool:
     assigned the command and reaches its domain by rights.reaches_command_domain, which a
     capability opening a system domain does not widen. A role with no capabilities reaches no
     command. A read-only catalog command stays under catalog_read, and a system command of the
-    meta domain is admitted by its grant and meta reach alone."""
+    meta domain is admitted by its grant and meta reach alone; one that is caller-scoped, by its
+    grant alone."""
     if not command_assigned(command, str(role.get("id", ""))):
         return False
+    if _is_system_command(command) and command.get("caller_scoped"):
+        # It acts on the caller's own state alone (provisa.graph_clear): its grant admits it.
+        return True
     domain_id = command.get("domain_id") or ""
     if _is_catalog_command(command) or _is_system_command(command):
         return reaches_command_domain(role.get("domain_access"), domain_id)

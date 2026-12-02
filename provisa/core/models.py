@@ -2987,6 +2987,10 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # "schema.table", where it is known. After a call, what is held of that table's rows stops
     # being served, as after any write to it.
     writes_table: str | None = None
+    # REQ-1008: a built-in that acts only on the caller's own state (its graph session), reading
+    # and changing nothing of any domain: admitted to every role it is granted to, with no reach
+    # into meta (security/mutation_authz.command_reachable). Only a built-in declares it.
+    caller_scoped: bool = False
     # REQ-2168: the command's name per language (sql, cypher, graphql, rest, mcp, sparql). A
     # language left out offers it under its generated name; SQL cannot be excluded.
     language_bindings: dict[str, CommandBinding] = Field(default_factory=dict)
@@ -3022,6 +3026,13 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
             from provisa.core.builtin_commands import check
 
             check(self.name, self.binding)
+        return self
+
+    @model_validator(mode="after")
+    def _caller_scoped_is_a_builtin(self) -> "Function":  # REQ-1008
+        """Only a command Provisa ships may be caller-scoped: what it touches is its own code's."""
+        if self.caller_scoped and self.impl_kind != "builtin":
+            raise ValueError(f"command {self.name!r}: only a builtin command is caller_scoped")
         return self
 
     @model_validator(mode="after")

@@ -248,6 +248,9 @@ functions:
   binding:
     callable: provisa.graph_clear
   arguments: []
+  # It touches the caller's own graph session alone: every role granted it is admitted, with no
+  # reach into meta.
+  caller_scoped: true
   visible_to:
   - viewer
   language_bindings:
