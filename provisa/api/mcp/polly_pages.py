@@ -299,13 +299,17 @@ PAGES: dict[str, PollyPage] = {
         "entity-review-reopen-<id>; entity-review-hidden counts those in domains the reader "
         "cannot read. The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
-        "text-scan-problem) and text-scan-settings: each model entity type text-scan-type-<type> "
-        "with text-scan-entity-<type> and text-scan-handling-<type>, text-scan-placement, "
-        "text-scan-budget, and text-scan-save for the org's administrators; and the review's "
-        "thresholds entity-thresholds: entity-thresholds-auto (a guess scoring at or above it is "
-        "applied, logged and undoable) and entity-thresholds-floor (below it a guess is not "
-        "proposed), saved with entity-thresholds-save by the org's administrators "
-        "(entity-thresholds-saved)",
+        "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
+        "detects in prose is a built-in text entity of its own (person, organization, place, "
+        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
+        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
+        "place and product add by default) and the optional table-based entity it also resolves "
+        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "text-scan-save for the org's administrators; and the review's thresholds "
+        "entity-thresholds: entity-thresholds-auto (a guess scoring at or above it is applied, "
+        "logged and undoable) and entity-thresholds-floor (below it a guess is not proposed), "
+        "saved with entity-thresholds-save by the org's administrators (entity-thresholds-saved)",
         "query parameters: tab=<entities, types, review or settings>, entity=<name> (its panel), "
         "search=<text>",
     ),

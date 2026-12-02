@@ -146,9 +146,11 @@ class ServedTable:
     columns: tuple[tuple[str, str], ...]
     key: str | None
     description: str
-    #: The model name it is served under: none for a hub or values table, served as its entity's
-    #: name (and ``<name>__values``), which no other table of the Entities domain shares; a link or
-    #: edge table is named for its domain
+    #: The model name it is served under: none for a hub, served as its entity's name, which no
+    #: other table of the Entities domain shares; a values table is served as ``<name>__values``,
+    #: given as its alias since a derived name reads the part before ``__`` as a domain prefix
+    #: (``naming.bare_field_name``) and would name every values table ``values``; a link or edge
+    #: table is named for its domain
     #: (REQ-2281: each domain's link and edge tables are served under its domain's name).
     alias: str | None
 
@@ -235,7 +237,7 @@ def values_table(entity_name: str, term_id: int) -> ServedTable:
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
             "each attribute's survivor and the broader entities' hub rows (REQ-2281)"
         ),
-        alias=None,
+        alias=f"{entity_name}{VALUES_SUFFIX}",
     )
 
 

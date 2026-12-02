@@ -151,6 +151,15 @@ async def create_entity(
             "entity.term_not_found",
             termId=term_id,
         )
+    from provisa.entities.text.builtin import is_builtin
+
+    if is_builtin(term.name):
+        # REQ-2282 (amended 2026-12-02): text_<type> is a built-in text entity's name.
+        raise EntityRefused(
+            f"{term.name!r} is the name of a built-in text entity",
+            "entity.name_reserved",
+            name=term.name,
+        )
     taken = (
         await conn.execute_core(
             select(entities.c.name).where(

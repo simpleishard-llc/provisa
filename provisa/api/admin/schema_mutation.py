@@ -2378,6 +2378,7 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
 
     from provisa.core.schema_org import glossary_terms
     from provisa.entities import store as entity_store
+    from provisa.entities.text.builtin import TYPES as builtin_text_types
     from provisa.entities.text.scope import ScopeRefused, column_type, narrowing, unknown_names
     from provisa.security.masking import is_text_type
 
@@ -2388,6 +2389,8 @@ async def _scan_tag_refusal(conn: "Connection", model: Any) -> "MutationResult |
             success=False, message=str(exc), code=exc.code, params={"tag": model.tag_id}
         )
     known = [e["name"] for e in await entity_store.list_entities(conn)]
+    # REQ-2282 (amended 2026-12-02): a scan may be narrowed to a built-in text entity.
+    known.extend(t.entity for t in builtin_text_types)
     known.extend(
         r.name
         for r in (
