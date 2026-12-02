@@ -70,6 +70,10 @@
       "result_set": "結果集"
     },
     "system": "系統",
-    "systemNote": "Provisa 內置的系統命令。其定義不可編輯；可像任何命令一樣授予角色。"
+    "systemNote": "Provisa 內置的系統命令。其定義不可編輯；可像任何命令一樣授予角色。",
+    "editGrantAria": "編輯授予 {{name}} 的角色",
+    "grantDefault": "預設角色：{{roles}}",
+    "useDefaultGrant": "使用預設角色",
+    "grantResetMessage": "「{{name}}」已授予其預設角色"
   }
 }

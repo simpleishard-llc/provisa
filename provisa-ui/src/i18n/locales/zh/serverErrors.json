@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' 不是数据源 '{{source_id}}' 的已注册表",
       "function_exists": "函数 '{{name}}' 已存在",
       "webhook_exists": "Webhook '{{name}}' 已存在",
-      "mask_constant_not_text": "非文本列上的常量脱敏规则读取为 NULL；只能保存 NULL：{{column}} ({{type}})"
+      "mask_constant_not_text": "非文本列上的常量脱敏规则读取为 NULL；只能保存 NULL：{{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' 是系统命令：其定义不可编辑",
+      "system_command_not_found": "'{{name}}' 不是系统命令"
     },
     "ai_models": {
       "vector_model_fields_required": "每个 vector_models 条目都需要 id、provider 和 dimensions",

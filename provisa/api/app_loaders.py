@@ -1823,10 +1823,16 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
         }
         for r in fn_rows
     ]
-    # REQ-2168: the commands Provisa ships (the APOC set), beside the registered ones.
-    from provisa.core.builtin_commands import declared as _builtin_commands
+    # REQ-2168: the commands Provisa ships (the APOC set), beside the registered ones. REQ-1008
+    # (amended 2026-12-02): each granted as its org's override row says, else as shipped; an
+    # override row is a grant, never a command of its own.
+    from provisa.core import builtin_commands as _builtins
 
-    tracked_functions = [*_builtin_commands(), *tracked_functions]
+    grants = _builtins.grants_of(tracked_functions)
+    tracked_functions = [
+        *_builtins.effective(grants),
+        *(f for f in tracked_functions if f["impl_kind"] != _builtins.SYSTEM_GRANT),
+    ]
     # REQ-1942: the commands backed by a source bound to a synthetic store are not defined in a Test
     # (synthetic) environment -- omitted here, the one place every surface's commands come from,
     # and kept by name so a call to one is refused saying why (action_exec.invoke_command).

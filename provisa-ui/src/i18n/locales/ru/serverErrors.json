@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' не является зарегистрированной таблицей источника '{{source_id}}'",
       "function_exists": "Функция '{{name}}' уже существует",
       "webhook_exists": "Вебхук '{{name}}' уже существует",
-      "mask_constant_not_text": "Константная маска на нетекстовом столбце читается как NULL; сохранить можно только NULL: {{column}} ({{type}})"
+      "mask_constant_not_text": "Константная маска на нетекстовом столбце читается как NULL; сохранить можно только NULL: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' — системная команда: её определение нельзя изменить",
+      "system_command_not_found": "'{{name}}' не является системной командой"
     },
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
