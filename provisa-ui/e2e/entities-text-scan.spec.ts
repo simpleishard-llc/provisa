@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2282 (amended 2026-11-30), REQ-2281 (amended 2026-12-01): the Entities page's Settings tab --
-// the text scanner's status line, and the setting of the statistical model's entity types -- at
-// 1280 and at 1900 wide, with nothing pushing the page wider than the window.
+// REQ-2282 (amended 2026-12-02), REQ-2281 (amended 2026-12-01): the Entities page's Settings tab --
+// the text scanner's status line, and each type the statistical model detects as a built-in text
+// entity with its handling and the entity it also resolves against -- at 1280 and at 1900 wide,
+// with nothing pushing the page wider than the window.
 
 import { test, expect } from "./coverage";
 
@@ -24,8 +25,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("text-scan-status")).toBeVisible({ timeout: 60_000 });
     const form = page.getByTestId("text-scan-settings");
     await expect(form).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByTestId("text-scan-entity-ORG")).toBeVisible();
-    await expect(page.getByTestId("text-scan-handling-ORG")).toBeVisible();
+    await expect(page.getByTestId("text-scan-handling-organization")).toHaveValue("Add");
+    await expect(page.getByTestId("text-scan-resolve-organization")).toBeVisible();
+    await expect(page.getByText("Organization (from text)")).toBeVisible();
     await expect(page.getByTestId("text-scan-budget")).toBeVisible();
     await testInfo.attach(`entities-text-scan-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),

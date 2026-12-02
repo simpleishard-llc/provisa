@@ -261,9 +261,14 @@ PAGES: dict[str, PollyPage] = {
         "hierarchical type's edges shows entity-graph-scan-error. Edges are never declared here: "
         "they follow from relationship kinds. The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
-        "text-scan-problem) and text-scan-settings: each model entity type text-scan-type-<type> "
-        "with text-scan-entity-<type> and text-scan-handling-<type>, text-scan-placement, "
-        "text-scan-budget, and text-scan-save for the org's administrators",
+        "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
+        "detects in prose is a built-in text entity of its own (person, organization, place, "
+        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
+        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
+        "place and product add by default) and the optional table-based entity it also resolves "
+        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "text-scan-save for the org's administrators",
         "query parameters: tab=<entities, types or settings>, entity=<name> (its panel), "
         "search=<text>",
     ),
