@@ -945,17 +945,16 @@ async def test_a_role_named_foreign_key_lands_on_its_targets_class_and_leaves_wi
 
 
 @pytest.mark.asyncio
-async def test_a_foreign_key_by_name_alone_stays_a_property_until_it_is_declared(
-    control_plane, monkeypatch
-):
+async def test_a_foreign_key_by_name_alone_is_on_its_concepts_class(control_plane, monkeypatch):
+    # REQ-2141 amended 2026-12-02, "keys are inferred where a table declares none": named for the
+    # buyer class, buyer_id is a key on it before any relationship says so, and stays there after.
     async with _model(control_plane, monkeypatch) as db:
         async with db.acquire() as conn:
-            # named for the buyer class, but no relationship says so
-            assert await _term_of(conn, "orders", "buyer_id") == "order buyer"
+            assert await _term_of(conn, "orders", "buyer_id") == "buyer"
             await _relate(conn, "order-buyer", "orders", "buyer_id", "buyers")
             assert await _term_of(conn, "orders", "buyer_id") == "buyer"
             names = {t["name"] for t in await glossary_repo.list_terms(conn)}
-            assert "order buyer" not in names  # the stand-in Property, blank, went
+            assert "order buyer" not in names
 
 
 @pytest.mark.asyncio

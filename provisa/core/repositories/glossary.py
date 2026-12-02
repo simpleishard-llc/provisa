@@ -424,7 +424,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     business = {r.column_name: r.alias or r.column_name for r in rows}
     declared = {r.column_name for r in rows if r.is_alternate_key}
     # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
-    declared |= {c["columns"][0] for c in table.unique_constraints or [] if len(c["columns"]) == 1}
+    declared |= {c["columns"][0] for c in table.unique_constraints if len(c["columns"]) == 1}
     names = [r.column_name for r in rows]
     ranked = [c for c in names if own_key_rank(business[c], context) is not None]
     if not ranked:
