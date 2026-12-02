@@ -824,3 +824,94 @@ async def test_the_real_build_refuses_a_grounding_whose_relationship_hides_a_col
     assert refused.value.params["field"] == "isParty"
     assert refused.value.params["refused"] == "entity:party:customers"
     assert (await _stored(ids))[0] == []
+
+
+# -- REQ-2281: the Ontology's column move is judged by the build before it is stored -------------
+
+
+@pytest.fixture
+async def ontology_move(plane, monkeypatch):
+    """The glossary's refs/move as crm's steward (who holds the right to ground there) calls it,
+    with party an entity and customers' ``name`` column a ref of the term ``label``. Returns the
+    move's body and the label term's id."""
+    from provisa.api.admin import glossary_router
+    from tests.unit.gate_identity import serve_every_column
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        label = await glossary_repo.create_abstract_term(
+            conn, "label", definition="What it is called", domains={"crm"}
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"], domain_id="crm", column_name="name", data_type="varchar"
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=label, table_id=ids["customers"], column_name="name"
+            )
+        )
+
+    async def _pool():
+        return appmod.state.model_db
+
+    async def _nothing(*_args, **_kwargs) -> None:
+        return None
+
+    serve_every_column(monkeypatch)
+    monkeypatch.setattr(glossary_router, "_pool", _pool)
+    monkeypatch.setattr(glossary_router, "_notify", _nothing)
+    monkeypatch.setattr(glossary_router, "rebuild_if", _nothing)
+    # The glossary's own curation gates are test_glossary_*'s; here they must not block the move.
+    monkeypatch.setattr(glossary_router, "_require_glossary_rw", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_authority", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_require_term_curatable", _nothing)
+    return {"table_id": ids["customers"], "column_name": "name", "to_term_id": term_id}, label
+
+
+async def _ref_term(table_id: int, column: str) -> str:
+    async with appmod.state.model_db.acquire() as conn:
+        found = await glossary_repo.get_term_by_ref(conn, table_id, column)
+    assert found is not None
+    return found["name"]
+
+
+async def test_a_column_move_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check, ontology_move
+):
+    from provisa.api.admin import glossary_router
+
+    _term_id, ids = plane
+    move, _label = ontology_move
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    with pytest.raises(ApiError) as refused:
+        await glossary_router.move_ref(_request("crm_steward", move))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params == {
+        "type": "Customers",
+        "field": "isParty",
+        "refused": "entity:party:customers",
+    }
+    # The build judged the move inside its transaction; the store kept the column on label.
+    assert build_check, "the build judged the move"
+    assert await _ref_term(ids["customers"], "name") == "label"
+
+
+async def test_a_servable_column_move_is_stored_after_the_build_judges_it(
+    plane, build_check, ontology_move
+):
+    from provisa.api.admin import glossary_router
+
+    _term_id, ids = plane
+    move, _label = ontology_move
+    judged = len(build_check)
+    out = await glossary_router.move_ref(_request("crm_steward", move))  # type: ignore[arg-type]
+    assert out["ok"] is True
+    assert len(build_check) == judged + 1
+    assert await _ref_term(ids["customers"], "name") == "party"
