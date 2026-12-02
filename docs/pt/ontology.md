@@ -40,6 +40,26 @@ Enquanto houver um relacionamento de mesma entidade em uma tabela, a classe dela
 
 Uma classe ancorada em várias tabelas que os relacionamentos de mesma entidade não unem todas é sinalizada em **Para revisão** como *tabelas não vinculadas*.
 
+### Entidades fechadas e fontes canônicas {: #closed-entities-and-canonical-sources }
+
+A linha do hub de uma entidade reúne as linhas que descrevem uma mesma coisa em todas as suas tabelas. Uma fonte canônica é um ancoramento de nome ou de identificador que você classifica por ordem. O primeiro ancoramento classificado vinculado a uma linha do hub dá a ela o nome exibido e os identificadores de referência. Sem nenhum classificado, o nome exibido segue a regra de sobrevivência da entidade.
+
+Uma entidade é **aberta** por padrão: as linhas de qualquer fonte podem criar uma linha do hub. Ative **Fechada** e somente as fontes canônicas criam linhas do hub. As linhas de qualquer outra fonte se vinculam a uma linha do hub de uma fonte canônica ou são listadas como sem correspondência.
+
+### Tipos de identificador e chaves estrangeiras {: #identifier-kinds-and-foreign-keys }
+
+Um ancoramento assume uma função: nome, identificador, substituto ou atributo. Um ancoramento de identificador assume também um tipo, como `lei` ou `email_address`. Valores de um mesmo tipo correspondem exatamente entre fontes. Escolha um tipo conhecido ou digite um novo para criá-lo. Uma coluna inteira aceita apenas um tipo de código numérico.
+
+Uma coluna que é uma chave estrangeira para a própria linha do hub da entidade não assume função. A página da entidade a lista como referência, pelo relacionamento que carrega a chave.
+
+### Relacionamentos de identidade e de associação {: #identity-and-association-relationships }
+
+Um relacionamento entre duas tabelas tem um tipo. **Identidade** indica que a coluna de origem nomeia a mesma coisa que a coluna de destino. **Associação** indica que o relacionamento relaciona duas coisas diferentes. O Provisa sugere um tipo para cada relacionamento, e a sugestão permanece não confirmada até você escolher um. Escolher a confirma, e salvar sem escolher mantém a sugestão.
+
+### Tipos de relacionamento entre entidades {: #relationship-types-between-entities }
+
+Um tipo de relacionamento de entidade nomeia como duas entidades se relacionam. Seu nome é um tipo de relacionamento do Cypher: uma locução verbal em maiúsculas com sublinhados, lida da entidade de origem para a entidade de destino, como `PARENT_OF` ou `EMPLOYS`. Seu inverso nomeia o mesmo relacionamento lido da entidade de destino para a entidade de origem, como `CHILD_OF` ou `EMPLOYED_BY`. Uma consulta Cypher corresponde a qualquer um dos nomes.
+
 ## Como os termos são derivados {: #how-terms-are-derived }
 
 O Provisa cria automaticamente um termo em rascunho a partir de cada nome de coluna, usando uma regra de normalização determinística: unificação de maiúsculas e minúsculas, separação por separadores e camelCase, expansão de abreviações e remoção de tokens substitutos finais.

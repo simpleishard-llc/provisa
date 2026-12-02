@@ -40,6 +40,26 @@ Finché su una tabella esiste una relazione di stessa entità, la sua classe non
 
 Una classe ancorata in più tabelle che le relazioni di stessa entità non uniscono tutte viene segnalata in **Da rivedere** come *tabelle non collegate*.
 
+### Entità chiuse e fonti canoniche {: #closed-entities-and-canonical-sources }
+
+La riga dell'hub di un'entità raccoglie le righe che descrivono una stessa cosa nelle sue tabelle. Una fonte canonica è un ancoraggio di nome o di identificatore che si ordina per rango. Il primo ancoraggio classificato collegato a una riga dell'hub le dà il nome visualizzato e gli identificatori di riferimento. Se nessuno è classificato, il nome visualizzato segue la regola di sopravvivenza dell'entità.
+
+Un'entità è **aperta** per impostazione predefinita: le righe di qualsiasi fonte possono creare una riga dell'hub. Attivando **Chiusa**, solo le fonti canoniche creano righe dell'hub. Le righe di ogni altra fonte si collegano a una riga dell'hub di una fonte canonica o sono elencate come non abbinate.
+
+### Tipi di identificatore e chiavi esterne {: #identifier-kinds-and-foreign-keys }
+
+Un ancoraggio assume un ruolo: nome, identificatore, surrogato o attributo. Un ancoraggio di identificatore assume anche un tipo, come `lei` o `email_address`. I valori di uno stesso tipo corrispondono esattamente tra le fonti. Scelga un tipo noto, oppure ne digiti uno nuovo per crearlo. Una colonna intera accetta solo un tipo di codice numerico.
+
+Una colonna che è una chiave esterna verso la riga dell'hub della stessa entità non assume alcun ruolo. La pagina dell'entità la elenca come riferimento, tramite la relazione che porta la chiave.
+
+### Relazioni di identità e di associazione {: #identity-and-association-relationships }
+
+Una relazione tra due tabelle ha un tipo. **Identità** indica che la colonna di origine nomina la stessa cosa della colonna di destinazione. **Associazione** indica che la relazione collega due cose diverse. Provisa suggerisce un tipo per ogni relazione, e il suggerimento resta non confermato finché non ne sceglie uno. La scelta lo conferma, e un salvataggio senza scelta mantiene il suggerimento.
+
+### Tipi di relazione tra entità {: #relationship-types-between-entities }
+
+Un tipo di relazione tra entità nomina il modo in cui due entità sono in relazione. Il suo nome è un tipo di relazione Cypher: una locuzione verbale in maiuscolo con trattini bassi, letta dall'entità di origine all'entità di destinazione, come `PARENT_OF` o `EMPLOYS`. Il suo inverso nomina la stessa relazione letta dall'entità di destinazione all'entità di origine, come `CHILD_OF` o `EMPLOYED_BY`. Una query Cypher corrisponde a entrambi i nomi.
+
 ## Come si ricavano i termini {: #how-terms-are-derived }
 
 Provisa crea automaticamente un termine in bozza da ogni nome di colonna, con una regola di normalizzazione deterministica: uniformazione di maiuscole e minuscole, scomposizione su separatori e camelCase, espansione delle abbreviazioni e rimozione dei token sostitutivi finali.
