@@ -295,6 +295,42 @@ async def record_query_registration(
         domain_id,
         f"grpc_query:{query.full_method_path}",
     )
+    await remember_key_fetches(conn, source_id, query_table_name(namespace, query), query.by_keys)
+
+
+async def remember_key_fetches(
+    conn, source_id: str, table_name: str, by_keys: dict[str, dict]
+) -> None:  # REQ-2100, REQ-1865
+    """Keep how ``table_name``'s rows are fetched by a list of keys (grpc_remote.by_keys) with
+    its spec on the source's row, where the row-replication check reads it
+    (core.config_loader._table_fetches_by_keys) on a process that has not read the proto."""
+    from sqlalchemy import select
+
+    from provisa.grpc_remote.by_keys import BY_KEYS, TABLE_SPECS_KEY
+
+    row = (
+        await conn.execute_core(select(sources.c.mapping).where(sources.c.id == source_id))
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"grpc_remote source {source_id!r} has no row to keep its tables on")
+    mapping = dict(row.mapping or {})
+    specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
+    specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: by_keys}
+    mapping[TABLE_SPECS_KEY] = specs
+    await conn.execute_core(
+        sources.update().where(sources.c.id == source_id).values(mapping=mapping)
+    )
+
+
+def held_key_fetches(state, source_id: str, table_name: str) -> dict[str, dict]:  # REQ-2100
+    """The columns registered ``table_name`` fetches its rows by, a list at a time, as this
+    process's registration of the source holds them (read off its proto)."""
+    reg = state.grpc_remote_sources[source_id]
+    namespace = reg.get("namespace", "")
+    for q in reg.get("queries") or []:
+        if query_table_name(namespace, q) == table_name:
+            return q.by_keys
+    raise KeyError(f"source {source_id!r} offers no table {table_name!r}")
 
 
 async def registered_query_tables(

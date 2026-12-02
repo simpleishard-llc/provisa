@@ -9,7 +9,10 @@
 # permission from the copyright holder.
 
 """The commands Provisa ships (REQ-2168): the APOC set, declared in ``apoc_commands.yaml`` on the
-command-binding mechanism, and the built-in implementations a ``builtin`` command names.
+command-binding mechanism; the system commands behind the MCP tools, named ``provisa.<name>`` and
+declared in ``system_commands.yaml`` (REQ-1008, amended 2026-12-02); and the built-in
+implementations a ``builtin`` command names. Every command shipped here is a system command: its
+definition is Provisa's and cannot be edited, and it is granted to roles as any command is.
 
 Unlike a ``python`` command, which runs a deployment's own code and is host code
 (core/host_code.py), a built-in runs only what this registry names: code that ships with Provisa.
@@ -31,7 +34,15 @@ _REGISTRY: dict[str, str] = {
     "apoc.meta.data": "provisa.bolt.apoc_meta:meta_data",
     "apoc.meta.schema": "provisa.bolt.apoc_meta:meta_schema",
     "apoc.schema.nodes": "provisa.bolt.apoc_meta:schema_nodes",
+    # REQ-2282: prose searched by meaning and keyword, read as the caller.
+    "provisa.search_text": "provisa.vector.text_runtime:search_text_command",
+    # REQ-1008 (amended 2026-12-02): the system commands behind the MCP tools, each run as the caller.
+    "provisa.list_metrics": "provisa.api.metric_commands:list_metrics",
+    "provisa.query_metric": "provisa.api.metric_commands:query_metric",
 }
+
+# The files the shipped commands are declared in, beside this module.
+_FILES = ("apoc_commands.yaml", "system_commands.yaml")
 
 
 class BuiltinRefused(ValueError):
@@ -61,11 +72,22 @@ def _declared() -> tuple[dict, ...]:
 
     from provisa.core.models import Function
 
-    text = resources.files("provisa.core").joinpath("apoc_commands.yaml").read_text()
-    functions = [Function.model_validate(f) for f in yaml.safe_load(text)["functions"]]
+    functions = [
+        Function.model_validate(f)
+        for name in _FILES
+        for f in yaml.safe_load(resources.files("provisa.core").joinpath(name).read_text())[
+            "functions"
+        ]
+    ]
     return tuple(
-        {**f.model_dump(), "arguments": [a.stored() for a in f.arguments]} for f in functions
+        {**f.model_dump(), "arguments": [a.stored() for a in f.arguments], "system": True}
+        for f in functions
     )
+
+
+def is_system(command: dict) -> bool:
+    """Whether ``command`` is one Provisa ships: listed marked system, its definition not editable."""
+    return bool(command.get("system"))
 
 
 def declared() -> list[dict]:

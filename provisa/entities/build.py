@@ -25,7 +25,10 @@ domain (:func:`found_observations`).
 
 RESOLUTION. Every other statement reads and writes the store alone. A source row's name,
 identifier and surrogate values are nodes: a normalized name, an identifier in its kind, a
-surrogate in its key space. Two rows sharing a node are one hub row, and the hub rows are the
+surrogate in the space its relationships give it (amended 2026-12-02: a surrogate has no key space
+of its own; surrogates joined by identity relationships share one space and merge, an association
+never joins two, and a surrogate with no relationship identifies rows of its own table only --
+groundings.surrogate_spaces). Two rows sharing a node are one hub row, and the hub rows are the
 connected components, found by label propagation (:class:`Resolution`): each row takes the least
 node it reaches until no label moves. A component reached only through surrogates is no hub row:
 a surrogate only locates a row, whose name or identifier gives the hub row. A hub key is the
@@ -48,12 +51,20 @@ never link to a canonical hub row holding a row they conflict with, and a fuzzy 
 proposed between conflicting rows. Each vetoed pair, with both rows and both identifiers, is
 written to its domain's veto table, read by Context Health.
 
+NAME WEIGHTS (REQ-2372). A name agreement is weighted by how common the name is, as probabilistic
+record linkage weights it (:mod:`provisa.entities.weights`): u is the name's frequency among the
+entity's name rows, m is estimated from the rows sharing an identifier value, and a pair scores
+``m / (m + u)``. A name more frequent than the entity's name frequency threshold is a node of its
+own row alone, so it merges nothing, and each row holding it is a scored candidate of every other
+hub row holding it. Each domain's weights table holds the weights of its names.
+
 LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
 a score and how it matched: ``exact`` (score 1: an identifier, a surrogate shared with another
-row, or a row alone in its hub row), ``name`` (:data:`~provisa.entities.model.NAME_SCORE`: reached
-through an equal normalized name), ``fuzzy`` (a scored candidate of another hub row, which never
-merges) or ``unmatched``. A link an active exclusion names, and every link of an excluded hub row,
-is never written, so no refresh recreates them.
+row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
+the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
+another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
+similarity band) or ``unmatched``; a candidate never merges. A link an active exclusion names, and
+every link of an excluded hub row, is never written, so no refresh recreates them.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -65,23 +76,25 @@ after the canonical sources, and the broader entities' hub rows a narrower entit
 to. A surrogate is never one of them.
 """
 
-# Requirements: REQ-2281, REQ-2373
+# Requirements: REQ-2281, REQ-2372, REQ-2373
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from provisa.entities.model import NAME_SCORE, Entity, EntityRefused
+from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_sql
+from provisa.entities.weights import m_sql, pair_score_sql, score_sql, similarity_sql, weight_sql
 
 
 @dataclass(frozen=True)
 class Grounding:
     """A grounding of an entity's term (or of a term that is a kind of it) with its confirmed
     role: its domain, its registered table name (what links record), the SQL reference that reads
-    the table on the serving engine, its column, its role, its key space (an identifier's kind, a
-    surrogate's ``<table>.<column>``, an attribute's name; None for a name), the formatting rules
+    the table on the serving engine, its column, its role, its key space (an identifier's kind, the
+    ``<table>.<column>`` space a surrogate's relationships give it, an attribute's name; None for
+    a name), the formatting rules
     the column adds, the column that dates its table's rows when the table declares one (its
     watermark column, REQ-260), and an attribute's own survivorship rule."""
 
@@ -126,6 +139,7 @@ class BuildTargets:
     obs_ref: Callable[[str], str]
     values_ref: Callable[[str], str]
     veto_ref: Callable[[str], str]
+    weights_ref: Callable[[str], str]
 
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -193,6 +207,21 @@ VETO_COLUMNS: tuple[tuple[str, str], ...] = (
         for side in ("a", "b")
         for col in ("hub_key", "source_table", "source_column", "raw_value", "name", "row_key")
     ),
+)
+
+#: REQ-2372: each normalized name a domain's rows of an entity hold, with its weight as the last
+#: refresh computed it (:class:`provisa.entities.weights.NameWeight`).
+WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("norm_value", "TEXT"),
+    ("rows_n", "BIGINT"),
+    ("total", "BIGINT"),
+    ("frequency", "DOUBLE PRECISION"),
+    ("m", "DOUBLE PRECISION"),
+    ("m_pairs", "BIGINT"),
+    ("weight", "DOUBLE PRECISION"),
+    ("score", "DOUBLE PRECISION"),
+    ("merges", "BOOLEAN"),
 )
 
 #: The most label-propagation rounds a resolution runs: a component whose labels still move after
@@ -469,7 +498,22 @@ class Resolution:
     def stages(self) -> list[str]:
         return [
             self._st(p)
-            for p in ("obs", "ids", "rn", "pin", "lab", "lab2", "nl", "pair", "row", "link", "hub")
+            for p in (
+                "obs",
+                "ids",
+                "freq",
+                "mm",
+                "nw",
+                "rn",
+                "pin",
+                "lab",
+                "lab2",
+                "nl",
+                "pair",
+                "row",
+                "link",
+                "hub",
+            )
         ]
 
     def setup(self) -> list[str]:
@@ -500,10 +544,17 @@ class Resolution:
             f"norm_value FROM {self._st('obs')} WHERE role = 'identifier' "
             "AND domain_id IS NOT NULL"
         )
-        minting = " AND canon_rank IS NOT NULL" if self.entity.closed else ""
+        out.extend(self._name_weights())
+        minting = " AND o.canon_rank IS NOT NULL" if self.entity.closed else ""
+        # REQ-2372: a name too common to merge is a node of its own row alone.
+        node = (
+            "CASE WHEN o.role = 'name' AND NOT w.merges THEN 'n|' || o.row_key || '|' || "
+            f"o.norm_value ELSE {_node_case('o.')} END"
+        )
         out.append(
-            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT row_key, {_node_case()} AS node "
-            f"FROM {self._st('obs')} WHERE role <> 'attribute'{minting}"
+            f"CREATE TABLE {self._st('rn')} AS SELECT DISTINCT o.row_key, {node} AS node "
+            f"FROM {self._st('obs')} o LEFT JOIN {self._st('nw')} w ON o.role = 'name' "
+            f"AND w.norm_value = o.norm_value WHERE o.role <> 'attribute'{minting}"
         )
         # No row is pinned in the first pass.
         out.append(
@@ -517,6 +568,42 @@ class Resolution:
             f"FROM {self._st('rn')} GROUP BY row_key"
         )
         return out
+
+    def _name_weights(self) -> list[str]:
+        """REQ-2372: each normalized name's frequency among the entity's name rows, the entity's
+        m estimated from its confirmed pairs (rows sharing an identifier value) whose names
+        agree, and each name's exact band weight, score and whether it merges."""
+        obs, ids = self._st("obs"), self._st("ids")
+        freq, mm, nw = self._st("freq"), self._st("mm"), self._st("nw")
+        named = f"SELECT DISTINCT row_key, norm_value FROM {obs} WHERE role = 'name'"
+        pairs = (
+            f"SELECT DISTINCT x.row_key AS a, y.row_key AS b FROM {ids} x JOIN {ids} y "
+            "ON y.key_space = x.key_space AND y.norm_value = x.norm_value AND x.row_key < y.row_key"
+        )
+        agreeing = (
+            "SELECT p.a, p.b, MAX(CASE WHEN nb.row_key IS NULL THEN 0 ELSE 1 END) AS agree "
+            f"FROM ({pairs}) p JOIN (SELECT DISTINCT row_key FROM {obs} WHERE role = 'name') hb "
+            f"ON hb.row_key = p.b JOIN ({named}) na ON na.row_key = p.a "
+            f"LEFT JOIN ({named}) nb ON nb.row_key = p.b AND nb.norm_value = na.norm_value "
+            "GROUP BY p.a, p.b"
+        )
+        threshold = self.entity.name_frequency_threshold
+        merges = "TRUE" if threshold is None else f"frequency <= {float(threshold)!r}"
+        frequencies = (
+            "SELECT f.norm_value, f.n AS rows_n, t.total, "
+            "CAST(f.n AS DOUBLE PRECISION) / t.total AS frequency, mm.m, mm.pairs AS m_pairs "
+            f"FROM {freq} f CROSS JOIN (SELECT COUNT(DISTINCT row_key) AS total FROM {obs} "
+            f"WHERE role = 'name') t CROSS JOIN {mm} mm"
+        )
+        return [
+            f"CREATE TABLE {freq} AS SELECT norm_value, COUNT(DISTINCT row_key) AS n FROM {obs} "
+            "WHERE role = 'name' GROUP BY norm_value",
+            f"CREATE TABLE {mm} AS SELECT pairs, {m_sql('agree', 'pairs')} AS m FROM ("
+            f"SELECT COUNT(*) AS pairs, COALESCE(SUM(agree), 0) AS agree FROM ({agreeing}) a) c",
+            f"CREATE TABLE {nw} AS SELECT norm_value, rows_n, total, frequency, m, m_pairs, "
+            f"{weight_sql('m', 'frequency')} AS weight, {score_sql('m', 'frequency')} AS score, "
+            f"{merges} AS merges FROM ({frequencies}) x",
+        ]
 
     def step(self) -> list[str]:
         rn, lab, lab2, nl = self._st("rn"), self._st("lab"), self._st("lab2"), self._st("nl")
@@ -613,14 +700,18 @@ class Resolution:
         """Each resolved row's hub key, score and match."""
         e = self.entity
         rn, lab = self._st("rn"), self._st("lab")
+        nw = self._st("nw")
+        # REQ-2372: a row reached through a name scores the best name it shares.
         strength = (
             f"SELECT rn.row_key, MAX(CASE WHEN rn.node LIKE 'i|%' THEN 1 "
-            f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong "
+            f"WHEN rn.node LIKE 's|%' AND c.n > 1 THEN 1 ELSE 0 END) AS strong, "
+            "MAX(CASE WHEN rn.node LIKE 'n||%' AND c.n > 1 THEN w.score END) AS name_score "
             f"FROM {rn} rn JOIN (SELECT node, COUNT(*) AS n FROM {rn} GROUP BY node) c "
-            "ON c.node = rn.node GROUP BY rn.row_key"
+            f"ON c.node = rn.node LEFT JOIN {nw} w ON rn.node = 'n||' || w.norm_value "
+            "GROUP BY rn.row_key"
         )
         sizes = f"SELECT label, COUNT(*) AS size FROM {lab} GROUP BY label"
-        score = f"CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE {NAME_SCORE!r} END"
+        score = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 1.0 ELSE s.name_score END"
         match = "CASE WHEN s.strong = 1 OR z.size = 1 THEN 'exact' ELSE 'name' END"
         minted = (
             f"SELECT l.row_key, {_key(e.name, 'SUBSTRING(l.label, 2)')} AS hub_key, "
@@ -637,7 +728,8 @@ class Resolution:
         nl = f"SELECT rn.node, l.label FROM {rn} rn JOIN {lab} l ON l.row_key = rn.row_key"
         candidates = (
             f"SELECT DISTINCT o.row_key, nl.label, CASE WHEN nl.node LIKE 'n|%' THEN 0 ELSE 1 END "
-            f"AS strong FROM {obs} o JOIN ({nl}) nl ON nl.node = {_node_case('o.')} "
+            f"AS strong, w.score AS name_score FROM {obs} o JOIN ({nl}) nl "
+            f"ON nl.node = {_node_case('o.')} LEFT JOIN {nw} w ON nl.node = 'n||' || w.norm_value "
             f"WHERE o.role <> 'attribute' AND o.canon_rank IS NULL "
             "AND nl.label NOT LIKE '1s|%'"
         )
@@ -647,16 +739,18 @@ class Resolution:
         )
         linked = (
             f"SELECT row_key, {_key(e.name, 'SUBSTRING(label, 2)')} AS hub_key, "
-            f"CAST(CASE WHEN strong = 1 THEN 1.0 ELSE {NAME_SCORE!r} END AS DOUBLE PRECISION) "
+            "CAST(CASE WHEN strong = 1 THEN 1.0 ELSE name_score END AS DOUBLE PRECISION) "
             "AS score, CASE WHEN strong = 1 THEN 'exact' ELSE 'name' END AS match FROM ("
-            "SELECT row_key, label, strong, ROW_NUMBER() OVER (PARTITION BY row_key "
-            f"ORDER BY strong DESC, label) AS rn FROM ({allowed}) c) b WHERE rn = 1"
+            "SELECT row_key, label, strong, name_score, ROW_NUMBER() OVER (PARTITION BY row_key "
+            f"ORDER BY strong DESC, name_score DESC, label) AS rn FROM ({allowed}) c) b "
+            "WHERE rn = 1"
         )
         return f"{minted} UNION ALL {linked}"
 
     def finish(self) -> list[str]:
-        """Every statement after the labels settle: links, hub, values, the vetoed pairs, then
-        (for a closed entity) the unmatched rows and (with a threshold) the fuzzy candidates."""
+        """Every statement after the labels settle: links, hub, values, the vetoed pairs, the
+        name weights, the candidates of names too common to merge, then (for a closed entity) the
+        unmatched rows and (with a threshold) the fuzzy candidates."""
         e = self.entity
         obs, row, link = self._st("obs"), self._st("row"), self._st("link")
         out = [f"CREATE TABLE {row} AS {self._rows()}"]
@@ -681,6 +775,8 @@ class Resolution:
         out.extend(self._hub())
         out.extend(self._values())
         out.extend(self._vetoes())
+        out.extend(self._weights())
+        out.extend(self._common())
         if e.closed:
             out.extend(self._unmatched())
         if e.fuzzy_threshold is not None:
@@ -846,11 +942,54 @@ class Resolution:
             + ") v",
         ]
 
-    def _similarity(self, a: str, b: str) -> str:
-        return (
-            f"1.0 - CAST(levenshtein({a}, {b}) AS DOUBLE PRECISION) "
-            f"/ GREATEST(length({a}), length({b}))"
+    def _weights(self) -> list[str]:
+        """REQ-2372: each domain's names of ``entity`` with their weights, replacing the
+        entity's last ones: what a pair's explanation reads."""
+        e = self.entity
+        obs, nw = self._st("obs"), self._st("nw")
+        cols = _cols(WEIGHT_COLUMNS[1:], "w.")
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.weights_ref(d)
+            out.append(_create(ref, WEIGHT_COLUMNS))
+            out.append(f"DELETE FROM {ref} WHERE entity = {_lit(e.name)}")
+            out.append(
+                f"INSERT INTO {ref} ({_cols(WEIGHT_COLUMNS)}) SELECT {_lit(e.name)}, {cols} "
+                f"FROM {nw} w WHERE EXISTS (SELECT 1 FROM {obs} o WHERE o.role = 'name' "
+                f"AND o.norm_value = w.norm_value AND o.domain_id = {_lit(d)})"
+            )
+        return out
+
+    def _common(self) -> list[str]:
+        """REQ-2372: each name too common to merge (its frequency above the entity's
+        threshold), linked as a scored candidate (``candidate``) to every other hub row holding a
+        row of the same name, scored by its exact band. A candidate never merges; an excluded
+        link is never written as one, nor one between rows that conflict (REQ-2373)."""
+        link, nw = self._st("link"), self._st("nw")
+        scored = (
+            "SELECT l.entity, o.hub_key, l.source_ref, l.source_table, l.source_column, "
+            "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
+            "CAST(w.score AS DOUBLE PRECISION) AS score, 'candidate' AS match, l.seen_at, "
+            f"l.domain_id FROM {link} l JOIN {nw} w ON w.norm_value = l.norm_value "
+            f"AND NOT w.merges JOIN (SELECT DISTINCT hub_key, norm_value FROM {link} "
+            "WHERE role = 'name') o ON o.norm_value = l.norm_value AND o.hub_key <> l.hub_key "
+            "WHERE l.role = 'name'"
         )
+        where = (
+            f"NOT EXISTS (SELECT 1 FROM {link} m WHERE m.hub_key = c.hub_key "
+            f"AND {self._conflicts('c.row_key', 'm.row_key')})"
+        )
+        withheld = _withheld(self.exclusions)
+        if withheld:
+            where += f" AND NOT ({withheld})"
+        out: list[str] = []
+        for d in self.domains:
+            ref = self.targets.link_ref(d)
+            out.append(
+                f"INSERT INTO {ref} ({_cols(LINK_COLUMNS)}) SELECT DISTINCT {_cols(LINK_COLUMNS)} "
+                f"FROM ({scored}) c WHERE {where} AND domain_id = {_lit(d)}"
+            )
+        return out
 
     def _unmatched(self) -> list[str]:
         """REQ-2281 (amended 2026-12-01): a closed entity's rows that link to no canonical hub
@@ -862,19 +1001,21 @@ class Resolution:
             f"SELECT o.* FROM {obs} o WHERE o.role <> 'attribute' "
             f"AND NOT EXISTS (SELECT 1 FROM {row} r WHERE r.row_key = o.row_key)"
         )
+        sim = similarity_sql("u.norm_value", "h.norm_name")
+        # REQ-2372: scored by the band the two names agree in, against the candidate's name.
         best = (
-            "SELECT row_key, hub_key, sim FROM (SELECT u.row_key, h.hub_key, "
-            f"{self._similarity('u.norm_value', 'h.norm_name')} AS sim, ROW_NUMBER() OVER "
-            "(PARTITION BY u.row_key ORDER BY "
-            f"{self._similarity('u.norm_value', 'h.norm_name')} DESC, h.hub_key) AS rn "
+            "SELECT row_key, hub_key, score FROM (SELECT u.row_key, h.hub_key, "
+            f"{pair_score_sql(sim, 'w')} AS score, ROW_NUMBER() OVER "
+            f"(PARTITION BY u.row_key ORDER BY {sim} DESC, h.hub_key) AS rn "
             f"FROM ({rows}) u JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
             "AND excluded = FALSE AND norm_name IS NOT NULL) h ON TRUE "
+            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name "
             "WHERE u.role = 'name') c WHERE rn = 1"
         )
         listed = (
             "SELECT u.entity, b.hub_key, u.source_ref, u.source_table, u.source_column, "
             "u.raw_value, u.norm_value, u.role, u.key_space, u.row_key, "
-            f"CAST(b.sim * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
+            "CAST(b.score AS DOUBLE PRECISION) AS score, 'unmatched' AS match, "
             f"u.seen_at, u.domain_id FROM ({rows}) u LEFT JOIN ({best}) b ON b.row_key = u.row_key"
         )
         out: list[str] = []
@@ -889,20 +1030,21 @@ class Resolution:
     def _fuzzy(self) -> list[str]:
         """REQ-2281 MATCHING: each name linked to a hub row, also linked as a scored candidate to
         every other in-service hub row whose name is similar enough (``fuzzy_threshold``), scored
-        by that similarity times :data:`NAME_SCORE`. A candidate never merges; an excluded link is
-        never written as one, nor one between rows that conflict (REQ-2373)."""
+        by the Levenshtein similarity band the two names agree in against the frequency of the
+        candidate's name (REQ-2372). A candidate never merges; an excluded link is never written
+        as one, nor one between rows that conflict (REQ-2373)."""
         e = self.entity
         assert e.fuzzy_threshold is not None
         link, hub = self._st("link"), self.targets.hub_ref(e.name)
-        sim = self._similarity("l.norm_value", "h.norm_name")
+        sim = similarity_sql("l.norm_value", "h.norm_name")
         scored = (
             "SELECT l.entity, h.hub_key, l.source_ref, l.source_table, l.source_column, "
             "l.raw_value, l.norm_value, l.role, l.key_space, l.row_key, "
-            f"CAST(({sim}) * {NAME_SCORE!r} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
+            f"CAST({pair_score_sql(sim, 'w')} AS DOUBLE PRECISION) AS score, 'fuzzy' AS match, "
             f"l.seen_at, l.domain_id, {sim} AS sim FROM {link} l "
             f"JOIN (SELECT hub_key, norm_name FROM {hub} WHERE retired = FALSE "
             "AND excluded = FALSE AND norm_name IS NOT NULL) h ON h.hub_key <> l.hub_key "
-            "WHERE l.role = 'name'"
+            f"JOIN {self._st('nw')} w ON w.norm_value = h.norm_name WHERE l.role = 'name'"
         )
         where = (
             f"sim >= {float(e.fuzzy_threshold)!r} AND sim < 1 AND NOT EXISTS (SELECT 1 FROM {link} "

@@ -91,6 +91,7 @@ const PARTY: EntitySummary = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  name_frequency_threshold: null,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -117,12 +118,14 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_name: "customers",
   column_name: "email",
   data_type: "varchar",
+  integer: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  references: null,
   ...over,
 });
 
@@ -154,6 +157,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   can_edit: canEdit,
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   exclusions: [
     {
@@ -170,10 +174,10 @@ const detail = (canEdit: boolean): EntityDetail => ({
 });
 
 const EMPLOYS: EdgeType = {
-  name: "employs",
+  name: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
-  inverse_name: "employed_by",
+  inverse_name: "EMPLOYED_BY",
   hierarchical: false,
   transitive: false,
   description: null,
@@ -190,8 +194,8 @@ const STAFF: StatingRelationship = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
-  edge_type: "employs",
-  origin: "rule",
+  edge_type: "EMPLOYS",
+  origin: "accepted",
   row_entity: "party",
   end_entity: "company",
 };
@@ -253,7 +257,7 @@ describe("EntitiesPage", () => {
   it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
@@ -314,7 +318,7 @@ describe("EntitiesPage", () => {
     auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const edge = await screen.findByTestId("entity-edge-rel-9");
-    expect(edge.textContent).toContain("employs");
+    expect(edge.textContent).toContain("EMPLOYS");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",
@@ -342,6 +346,7 @@ describe("EntitiesPage", () => {
       disclosure: "count",
       survivorship: "most_complete",
       fuzzy_threshold: null,
+      name_frequency_threshold: null,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -351,6 +356,36 @@ describe("EntitiesPage", () => {
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();
     expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("shows the common-name threshold and lets a steward set and clear it (REQ-2372)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), name_frequency_threshold: 0.02 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const read = within(panel).getByTestId("entity-read-party");
+    expect(read.textContent).toContain("Common-name threshold");
+    expect(read.textContent).toContain("0.02");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const field = await screen.findByTestId("entity-name-frequency-threshold");
+    expect(field).toHaveValue("0.02");
+    await userEvent.clear(field);
+    await userEvent.type(field, "0.005");
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: 0.005, fuzzy_threshold: null }),
+    );
+    await userEvent.click(await screen.findByTestId("entity-edit-party"));
+    const again = await screen.findByTestId("entity-name-frequency-threshold");
+    await userEvent.clear(again);
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    // Blank lets every equal name merge.
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ name_frequency_threshold: null }),
+    );
   });
 
   it("confirms a grounding's role, and says when it went as a request", async () => {

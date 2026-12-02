@@ -198,11 +198,17 @@ async def row_materialize_save_refusal(
     source_type = await _stored_type(conn, source_id)
     own = None
     if fetches_by_keys_per_table(source_type):
-        from provisa.api.admin._graphql_table_registration import stored_key_fetches
         from provisa.api.app import state
         from provisa.graphql_remote.by_keys import has_key_fetch
 
-        fetches = await stored_key_fetches(state, source_id, table_name)
+        if source_type == "grpc_remote":  # REQ-2100: read off the source's proto
+            from provisa.api.admin.grpc_remote_router import held_key_fetches
+
+            fetches = held_key_fetches(state, source_id, table_name)
+        else:
+            from provisa.api.admin._graphql_table_registration import stored_key_fetches
+
+            fetches = await stored_key_fetches(state, source_id, table_name)
         own = has_key_fetch(fetches, pk_columns)
         if not own:
             return MutationResult(

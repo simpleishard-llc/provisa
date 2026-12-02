@@ -1235,6 +1235,10 @@ async def register_org_triggers(  # REQ-1003, REQ-1266
         register_org_review(scheduler, org_id)
         # REQ-2282: and its rotating text scanner, one cycle per TEXT_SCAN_CYCLE_MINUTES.
         register_org_text_scan(scheduler, org_id)
+        # REQ-2282, REQ-427: and its natural_language columns' embeddings, refreshed by text hash.
+        from provisa.vector.text_runtime import register_org as register_org_text_embeddings
+
+        register_org_text_embeddings(scheduler, org_id)
     finally:
         reset_current_env(env_token)
         reset_current_org(org_token)

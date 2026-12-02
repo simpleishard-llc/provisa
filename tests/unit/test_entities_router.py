@@ -405,6 +405,61 @@ async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(pl
     assert out["entity"] == "party"
 
 
+async def test_a_foreign_key_is_listed_as_a_reference_and_kinds_are_offered(plane):
+    """REQ-2281 (amended 2026-12-02): a foreign-key column is shown as referencing its entity
+    through its relationship, takes no role and is no source; the identifier kinds offered are the
+    org's known kinds, each saying whether it is a declared numeric code kind."""
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"],
+                domain_id="crm",
+                column_name="referrer_email",
+                data_type="varchar",
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=ids["customers"], column_name="referrer_email"
+            )
+        )
+        await conn.execute_core(
+            insert(relationships).values(
+                id="customer-referrer",
+                source_table_id=ids["customers"],
+                source_column="referrer_email",
+                target_table_id=ids["accounts"],
+                target_column="email",
+                cardinality="many-to-one",
+                relation_kind="association",
+                relation_kind_confirmed=True,
+            )
+        )
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    rows = {g["column_name"]: g for g in out["groundings"]}
+    referrer = rows["referrer_email"]
+    assert (referrer["role"], referrer["source"], referrer["not_a_source"]) == (
+        None,
+        False,
+        "foreign_key",
+    )
+    assert referrer["references"] == {
+        "entity": "party",
+        "relationship": "customer-referrer",
+        "table_name": "accounts",
+        "column_name": "email",
+    }
+    assert rows["email"]["references"] is None
+    kinds = {k["id"]: k for k in out["kinds"]}
+    assert kinds["email_address"]["numeric"] is False
+    assert kinds["us_ssn"]["numeric"] is True
+    assert "lei" in kinds
+
+
 async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monkeypatch):
     """REQ-2281 (amended 2026-12-01): the Ontology page's term panel shows Make an entity to a holder
     of table registration in the Entities domain, and Open entity once the term is one."""
@@ -620,6 +675,66 @@ async def test_context_health_lists_the_vetoed_pairs_in_the_domains_the_caller_r
         await entities_router.vetoed_pairs(_request("entity_reader"))  # type: ignore[arg-type]
 
 
+# -- REQ-2372: a name pair's explanation ----------------------------------------------------------
+
+
+async def test_a_steward_sets_the_name_frequency_threshold_and_a_reader_sees_it(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await entities_router.update_entity(
+        _request("entity_steward", {"name_frequency_threshold": 0.02}),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert read["name_frequency_threshold"] == 0.02
+    await entities_router.update_entity(
+        _request("entity_steward", {"name_frequency_threshold": None}),  # type: ignore[arg-type]
+        "party",
+    )
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert read["name_frequency_threshold"] is None
+    with pytest.raises(ApiError) as refused:
+        await entities_router.update_entity(
+            _request("entity_steward", {"name_frequency_threshold": "lots"}),  # type: ignore[arg-type]
+            "party",
+        )
+    assert refused.value.code == "entity.bad_name_frequency_threshold"
+
+
+async def test_a_pairs_explanation_names_its_band_frequency_and_weight(plane, monkeypatch):
+    from provisa.api import _entity_tables
+    from provisa.entities.weights import NameWeight, explain
+
+    term_id, _ids = plane
+    await _create(term_id)
+    held = NameWeight("john smith", 8, 22, 8 / 22, 0.9, 0, 1.3, 0.71, False)
+    asked: list[object] = []
+
+    async def name_weights(name, domains, names):
+        asked.append((name, domains, names))
+        return {n: held for n in names if n == "john smith"}
+
+    monkeypatch.setattr(_entity_tables, "name_weights", name_weights)
+    told = await entities_router.name_explanation(
+        _request("crm_steward"),  # type: ignore[arg-type]
+        "party",
+        a=" John  Smith ",
+        b="JOHN SMITH",
+    )
+    # Both names folded by the entity's name rules; only the domains the caller reaches are read.
+    assert asked == [("party", ["crm"], ["john smith"])]
+    assert told == explain("john smith", "john smith", held)
+    assert (told["band"], told["merges"]) == ("exact", False)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.name_explanation(
+            _request("crm_steward"),  # type: ignore[arg-type]
+            "party",
+            a="Ann Lee",
+            b="Ann Lee",
+        )
+    assert (refused.value.status_code, refused.value.code) == (404, "entity.name_not_weighted")
+
+
 # -- REQ-2281: a change the schema build would refuse is refused before it is stored -------------
 
 
@@ -751,6 +866,28 @@ async def test_a_grounding_the_build_would_refuse_is_answered_409_and_not_stored
     assert (ids["customers"], "email", "name") in build_check[-1][1]
     assert await _stored(ids) == before
     assert (ids["customers"], "email", "identifier") in before[1]
+
+
+async def test_a_names_clash_the_build_would_refuse_is_answered_409_naming_both(plane, monkeypatch):
+    # Integration run 46922495885: the build's NamesClashRefused reached the steward as a 500
+    # "Internal server error"; it is the build's refusal like any other, named.
+    from provisa.api import apply_dry_run
+    from provisa.compiler.names_table import NameClash, NamesClashRefused
+
+    term_id, ids = plane
+    clash = NameClash("sql", "values", "entities.a__values", "entities.party__values")
+
+    async def check_model_build(conn, config) -> None:
+        raise NamesClashRefused([clash])
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    before = await _stored(ids)
+    with pytest.raises(ApiError) as refused:
+        await _create(term_id)
+    assert (refused.value.status_code, refused.value.code) == (409, "model.names_clash")
+    assert refused.value.params == {"clashes": clash.message()}
+    assert "entities.party__values and entities.a__values" in str(refused.value.detail)
+    assert await _stored(ids) == before
 
 
 async def test_an_approved_grounding_request_the_build_would_refuse_is_not_carried_out(

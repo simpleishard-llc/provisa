@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on BigQuery. A
 
 When BigQuery is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 410, of which 270 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 411, of which 270 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of BigQuery: `bigquery` on none (the warehouse lane&#x27;s BigQuery project) (not judged by the last run). No run has verified them: run 46338523532, the last measured, judged none of its legs. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-288 of the grid's 649 features are native on BigQuery and left out.
+288 of the grid's 650 features are native on BigQuery and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -1052,6 +1052,9 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on bigquery</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 ## Hints

@@ -32,6 +32,7 @@ from pathlib import Path, PurePosixPath
 from defusedxml.ElementTree import parse as parse_xml
 
 from provisa.core.host_lock import FileLock
+from provisa.runtime_deps.rate_limit import RETRY_STATUSES, RateLimited, RateLimitWaiter
 from provisa.runtime_deps.pgwire_bundles import (
     BundleSpec,
     BundleUnavailable,
@@ -74,23 +75,46 @@ def artifact_url(artifact: str, version: str, repo: str | None = None) -> str:
     return f"{root}/{GROUP_PATH}/{artifact}/{version}/{artifact}-{version}.tar.gz"
 
 
+def _get_ok(url: str, consume) -> None:
+    """GET ``url`` and pass the 200 response to ``consume``. A 429 or 503 is waited out for its
+    Retry-After (``rate_limit``); a repository that keeps refusing is reported as rate-limiting."""
+    import httpx
+
+    waiter = RateLimitWaiter(url)
+    while True:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
+            if resp.status_code in RETRY_STATUSES:
+                try:
+                    waiter.wait(resp.status_code, resp.headers.get("Retry-After"))
+                except RateLimited as exc:
+                    raise BundleUnavailable(f"{exc}; Maven is rate-limiting") from exc
+                continue
+            if resp.status_code != HTTPStatus.OK:
+                raise BundleUnavailable(f"{url}: HTTP {resp.status_code}")
+            consume(resp)
+            return
+
+
 def _download(url: str, out: Path) -> None:
     """Fetch ``url`` into ``out`` and check it against the ``.sha256`` published beside it."""
     import httpx
 
+    digest: list[str] = []
+    sha = hashlib.sha256()
+
+    def _read_digest(resp) -> None:
+        digest.append(resp.read().decode(resp.encoding or "utf-8"))
+
+    def _write_bundle(resp) -> None:
+        with out.open("wb") as sink:
+            for chunk in resp.iter_bytes():
+                sha.update(chunk)
+                sink.write(chunk)
+
     try:
-        digest = httpx.get(f"{url}.sha256", follow_redirects=True, timeout=120.0)
-        if digest.status_code != HTTPStatus.OK:
-            raise BundleUnavailable(f"{url}.sha256: HTTP {digest.status_code}")
-        expected = sha256_digest(digest.text, f"{url}.sha256")
-        sha = hashlib.sha256()
-        with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-            if resp.status_code != HTTPStatus.OK:
-                raise BundleUnavailable(f"{url}: HTTP {resp.status_code}")
-            with out.open("wb") as sink:
-                for chunk in resp.iter_bytes():
-                    sha.update(chunk)
-                    sink.write(chunk)
+        _get_ok(f"{url}.sha256", _read_digest)
+        expected = sha256_digest(digest[0], f"{url}.sha256")
+        _get_ok(url, _write_bundle)
     except httpx.HTTPError as exc:
         raise BundleUnavailable(f"could not fetch {url}: {exc}") from exc
     if sha.hexdigest() != expected:

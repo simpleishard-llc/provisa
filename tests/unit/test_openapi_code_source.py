@@ -293,7 +293,7 @@ def test_a_get_with_no_row_schema_is_a_reading_command_and_no_table():
     "parameter, schema",
     [
         ("ids", {"type": "integer"}),  # not a list
-        ("names", {"type": "array", "items": {"type": "string"}}),  # no key's plural
+        ("colors", {"type": "array", "items": {"type": "string"}}),  # no key's plural
         ("ownerIds", {"type": "array", "items": {"type": "integer"}}),  # no row field ownerId
     ],
 )

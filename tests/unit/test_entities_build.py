@@ -34,7 +34,8 @@ from provisa.entities.build import (
     observation_store_statements,
     transpiled,
 )
-from provisa.entities.model import NAME_SCORE, Entity, EntityRefused
+from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.weights import DECLARED_M, NameWeight, explain
 
 TARGETS = BuildTargets(
     hub_ref=lambda entity: f'"hub_{entity}"',
@@ -43,6 +44,7 @@ TARGETS = BuildTargets(
     obs_ref=lambda domain: f'"obs_{domain}"',
     values_ref=lambda entity: f'"values_{entity}"',
     veto_ref=lambda domain: f'"vetoes_{domain}"',
+    weights_ref=lambda domain: f'"weights_{domain}"',
 )
 PARTY = Entity(name="party")
 
@@ -131,6 +133,20 @@ def _links(con, domain, entity="party"):
     ).fetchall()
 
 
+def _weight(con, domain, norm_value, entity="party") -> NameWeight:
+    [row] = con.execute(
+        "SELECT norm_value, rows_n, total, frequency, m, m_pairs, weight, score, merges "
+        f"FROM \"weights_{domain}\" WHERE entity = '{entity}' AND norm_value = ?",
+        [norm_value],
+    ).fetchall()
+    return NameWeight(*row)
+
+
+def _score(m: float, u: float) -> float:
+    """REQ-2372: a pair's score, m / (m + u)."""
+    return m / (m + u)
+
+
 def _values(con, role, entity="party"):
     return con.execute(
         f'SELECT hub_key, key_space, value, reference, reason FROM "values_{entity}" '
@@ -192,8 +208,11 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     [(key, display, reason, *_)] = _hub(con)
     # The most complete spelling, by the entity's survivorship rule: no canonical source.
     assert (display, reason) == ("Alphabet Inc.", "survivorship:most_complete")
-    assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, NAME_SCORE, "name")]
-    assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, NAME_SCORE, "name")]
+    # REQ-2372: both name rows hold the name, so its frequency is 1, and no confirmed pair moves
+    # m from the declared value.
+    score = pytest.approx(_score(DECLARED_M, 1.0))
+    assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, score, "name")]
+    assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, score, "name")]
     assert _values(con, "name") == [(key, None, "alphabet", False, None)]
 
 
@@ -211,12 +230,13 @@ def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
         ("5493 0012", 1.0, "exact"),
         ("Google LLC", 1.0, "exact"),
     }
-    assert _links(con, "crm") == [("customers", "name", "google", key, NAME_SCORE, "name")]
+    score = pytest.approx(_score(DECLARED_M, 1.0))
+    assert _links(con, "crm") == [("customers", "name", "google", key, score, "name")]
     # The LEI uppercased and its punctuation stripped, as the requirement states for the kind.
     assert _values(con, "identifier") == [(key, "lei", "54930012", False, "linked")]
 
 
-# -- surrogates and key spaces --------------------------------------------------------------------
+# -- surrogates and their spaces -------------------------------------------------------------------
 
 
 def test_a_surrogate_locates_its_row_and_is_never_a_value(con):
@@ -227,11 +247,14 @@ def test_a_surrogate_locates_its_row_and_is_never_a_value(con):
         _g("crm", "customers", "id", "surrogate", "customers.id"),
         _g("crm", "customers", "name", "name"),
     ]
+    # REQ-2281 (amended 2026-12-02): orders.customer_id shares customers.id's space because an
+    # identity relationship joins the two columns (groundings.surrogate_spaces); an association
+    # would make it a foreign key, no source at all.
     orders = _g("sales", "orders", "customer_id", "surrogate", "customers.id")
     _refresh(con, [*customers, orders])
     [(key, display, *_)] = _hub(con)
     assert display == "Acme Corp"
-    # Order rows locate customer 1 in its key space: the same hub row, exactly. Customer 7 is
+    # Order rows locate customer 1 in the shared space: the same hub row, exactly. Customer 7 is
     # located in no row with a name or identifier, so it is no hub row.
     assert _links(con, "sales") == [("orders", "customer_id", "1", key, 1.0, "exact")]
     stored = con.execute('SELECT DISTINCT role FROM "values_party"').fetchall()
@@ -249,7 +272,8 @@ def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
         _g("crm", "customers", "name", "name"),
         _g("ref", "gleif", "lei", "identifier", "lei"),
         _g("ref", "gleif", "legal_name", "name"),
-        # The crosswalk grounds crm_id in the customers' key space, beside an LEI.
+        # An identity relationship from xwalk.crm_id to customers.id puts the crosswalk's
+        # surrogate in the customers' space (REQ-2281 amended 2026-12-02), beside an LEI.
         _g("mdm", "xwalk", "crm_id", "surrogate", "customers.id"),
         _g("mdm", "xwalk", "lei", "identifier", "lei"),
     ]
@@ -264,6 +288,7 @@ def test_a_crosswalk_ties_two_key_spaces_rows_into_one_hub_row(con):
 
 
 def test_without_the_crosswalk_the_two_key_spaces_stay_apart(con):
+    # A surrogate with no relationship identifies rows of its own table only.
     con.execute("UPDATE customers SET name = 'Acme Corp'")
     con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
     con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")
@@ -397,11 +422,14 @@ def test_a_closed_entity_mints_hub_rows_only_from_its_canonical_sources(con, ref
     crm = {r[2]: r for r in _links(con, "crm") if r[1] == "cname"}
     # The CRM's Alphabet links by name to the canonical row; its Delta is listed as unmatched
     # with its best candidate and that score, below a name match.
-    assert crm["ALPHABET INC"][3:] == (alphabet, NAME_SCORE, "name")
+    # REQ-2372: three of the six name rows are Alphabet's; GLEIF's and Wikidata's Alphabet rows
+    # share an LEI and agree on the name, the one confirmed pair moving m above the declared value.
+    m = (1 + DECLARED_M * 10) / (1 + 10)
+    assert crm["ALPHABET INC"][3:] == (alphabet, pytest.approx(_score(m, 0.5)), "name")
     _t, _c, _raw, candidate, score, match = crm["Delta LLC"]
     assert match == "unmatched"
     assert candidate in {h[0] for h in hubs.values()}
-    assert 0 < score < NAME_SCORE
+    assert 0 < score < crm["ALPHABET INC"][4]
 
 
 # -- retirement, exclusions and aliases -----------------------------------------------------------
@@ -536,7 +564,9 @@ def test_a_similar_name_is_a_scored_candidate_never_merged(con, named):
     assert set(hubs) == {"Acme Widgets", "Acme Widget", "Zenith Partners"}
     fuzzy = [r for r in _links(con, "ap") if r[5] == "fuzzy"]
     assert [(r[2], r[3]) for r in fuzzy] == [("Acme Widget", hubs["Acme Widgets"][0])]
-    assert fuzzy[0][4] == pytest.approx((1 - 1 / 12) * NAME_SCORE)
+    # REQ-2372: similarity 11/12 is the near_90 band, half of m, against the frequency of the
+    # candidate's name (one of three name rows).
+    assert fuzzy[0][4] == pytest.approx(_score(DECLARED_M * 0.5, 1 / 3))
 
 
 def test_no_threshold_writes_no_candidates(con, named):
@@ -767,3 +797,213 @@ def test_a_closed_entitys_row_never_links_to_a_canonical_row_it_conflicts_with(c
     [veto] = _vetoes(con, "reg")
     assert {veto[5], veto[10]} == {"LEI-1", "LEI-2"}
     assert canonical in {veto[2], veto[7]}
+
+
+# -- REQ-2372: names weighted by how common they are -----------------------------------------------
+
+
+@pytest.fixture
+def common(con):
+    """Zyxtrol Holdings and John Smith each named once by the CRM and once by AP, and a contact
+    list of six more John Smiths among twelve other people: 22 name rows, Zyxtrol Holdings in 2
+    of them, John Smith in 8."""
+    con.execute("CREATE TABLE clients (cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('Zyxtrol Holdings'), ('John Smith')")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('ZYXTROL HOLDINGS'), ('john smith')")
+    con.execute("CREATE TABLE contacts (id INTEGER, pname VARCHAR)")
+    con.execute(
+        "INSERT INTO contacts SELECT i, CASE WHEN i <= 6 THEN 'John Smith' "
+        "ELSE 'Person ' || CAST(i AS VARCHAR) END FROM range(1, 19) t(i)"
+    )
+    return [
+        _g("crm", "clients", "cname", "name"),
+        _g("ap", "vendors", "vname", "name"),
+        _g("crm", "contacts", "id", "surrogate", "contacts.id"),
+        _g("crm", "contacts", "pname", "name"),
+    ]
+
+
+def _name_links(con, domain, raw):
+    return [r for r in _links(con, domain) if r[2] == raw]
+
+
+def test_a_rare_shared_name_scores_above_a_common_one(con, common):
+    _refresh(con, common)
+    [(_t, _c, _r, zyx, zyx_score, zyx_match)] = _name_links(con, "crm", "Zyxtrol Holdings")
+    [(_t, _c, _r, smith, smith_score, smith_match)] = [
+        r for r in _name_links(con, "crm", "John Smith") if r[0] == "clients"
+    ]
+    # Without a threshold every equal name merges, each scored by its frequency.
+    assert (zyx_match, smith_match) == ("name", "name")
+    assert _name_links(con, "ap", "ZYXTROL HOLDINGS")[0][3] == zyx
+    assert _name_links(con, "ap", "john smith")[0][3] == smith
+    assert zyx_score == pytest.approx(_score(DECLARED_M, 2 / 22))
+    assert smith_score == pytest.approx(_score(DECLARED_M, 8 / 22))
+    assert zyx_score > smith_score
+
+
+def test_a_name_more_common_than_the_threshold_is_a_scored_candidate_never_merged(con, common):
+    # The requirement's scenario: Zyxtrol Holdings resolves to one hub row with a high score;
+    # the John Smith rows are listed as scored candidates and are not merged.
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [zyx_crm] = _name_links(con, "crm", "Zyxtrol Holdings")
+    [zyx_ap] = _name_links(con, "ap", "ZYXTROL HOLDINGS")
+    assert zyx_crm[3] == zyx_ap[3] and zyx_crm[5] == zyx_ap[5] == "name"
+    assert zyx_crm[4] == pytest.approx(_score(DECLARED_M, 2 / 22))
+    crm_smith = _name_links(con, "crm", "John Smith")
+    ap_smith = _name_links(con, "ap", "john smith")
+    [(_t, _c, _r, own, score, match)] = [r for r in ap_smith if r[5] != "candidate"]
+    # Alone in its hub row.
+    assert (score, match) == (1.0, "exact")
+    smith_hubs = {r[3] for r in crm_smith if r[5] != "candidate"}
+    assert own not in smith_hubs and len(smith_hubs) == 7
+    candidates = [r for r in ap_smith if r[5] == "candidate"]
+    assert {r[3] for r in candidates} == smith_hubs
+    assert all(r[4] == pytest.approx(_score(DECLARED_M, 8 / 22)) for r in candidates)
+    assert all(r[4] < zyx_crm[4] for r in candidates)
+
+
+def test_the_threshold_is_the_frequency_at_or_below_which_a_name_merges(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.4))
+    # 8/22 is at most 0.4: John Smith merges.
+    assert len({r[3] for r in _links(con, "crm") if r[2] == "John Smith"}) == 1
+    assert [r for r in _links(con, "crm") if r[5] == "candidate"] == []
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.3))
+    assert (
+        len({r[3] for r in _links(con, "crm") if r[2] == "John Smith" and r[5] != "candidate"}) == 7
+    )
+
+
+def test_the_weights_table_holds_each_domains_names_with_their_frequency(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [(norm,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'John Smith'"
+    ).fetchall()
+    held = _weight(con, "crm", norm)
+    assert (held.rows, held.total, held.m, held.m_pairs, held.merges) == (
+        8,
+        22,
+        pytest.approx(DECLARED_M),
+        0,
+        False,
+    )
+    assert held.frequency == pytest.approx(8 / 22)
+    assert held.weight == pytest.approx(__import__("math").log2(DECLARED_M / (8 / 22)))
+    assert held.score == pytest.approx(_score(DECLARED_M, 8 / 22))
+    # The contact list's names are the CRM's alone.
+    person = con.execute(
+        "SELECT COUNT(*) FROM \"weights_ap\" WHERE norm_value LIKE 'person%'"
+    ).fetchone()
+    assert person == (0,)
+
+
+def test_a_near_miss_spelling_scores_in_its_band(con, common):
+    con.execute("INSERT INTO vendors VALUES ('Zyxtrol Holding')")
+    _refresh(con, common, entity=Entity(name="party", fuzzy_threshold=0.8))
+    [(near, hub_name)] = con.execute(
+        'SELECT l.norm_value, h.norm_name FROM "links_ap" l JOIN "hub_party" h '
+        "ON h.hub_key = l.hub_key WHERE l.raw_value = 'Zyxtrol Holding' AND l.match = 'fuzzy'"
+    ).fetchall()
+    [fuzzy] = [r for r in _name_links(con, "ap", "Zyxtrol Holding") if r[5] == "fuzzy"]
+    told = explain(near, hub_name, _weight(con, "crm", hub_name))
+    assert told["band"] == "near_90"
+    assert fuzzy[4] == pytest.approx(told["score"])
+    assert told["score"] == pytest.approx(_score(DECLARED_M * 0.5, 2 / 23))
+
+
+def test_the_explanation_lists_the_band_the_frequency_m_and_the_weight(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [(smith,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'John Smith'"
+    ).fetchall()
+    told = explain(smith, smith, _weight(con, "crm", smith))
+    assert told == {
+        "a": smith,
+        "b": smith,
+        "band": "exact",
+        "similarity": 1.0,
+        "frequency": pytest.approx(8 / 22),
+        "rows": 8,
+        "total": 22,
+        "m": pytest.approx(DECLARED_M),
+        "m_declared": DECLARED_M,
+        "m_pairs": 0,
+        "weight": pytest.approx(__import__("math").log2(DECLARED_M * 22 / 8)),
+        "score": pytest.approx(_score(DECLARED_M, 8 / 22)),
+        "merges": False,
+    }
+    near = explain(smith + "e", smith, _weight(con, "crm", smith))
+    assert (near["band"], near["merges"]) == ("near_90", False)
+    assert near["m"] == pytest.approx(DECLARED_M * 0.5)
+
+
+def test_m_is_estimated_from_the_rows_sharing_an_identifier(con):
+    # Two pairs share an email; one agrees on the name, the other does not.
+    con.execute("CREATE TABLE people (email VARCHAR, pname VARCHAR)")
+    con.execute(
+        "INSERT INTO people VALUES ('a@x.com', 'Ann Lee'), ('b@x.com', 'Bo Chan'), "
+        "('c@x.com', 'Cy Dunn')"
+    )
+    con.execute("CREATE TABLE staff (email VARCHAR, sname VARCHAR)")
+    con.execute("INSERT INTO staff VALUES ('a@x.com', 'Ann Lee'), ('b@x.com', 'Robert Chan')")
+    groundings = [
+        _g("crm", "people", "email", "identifier", "email_address"),
+        _g("crm", "people", "pname", "name"),
+        _g("hr", "staff", "email", "identifier", "email_address"),
+        _g("hr", "staff", "sname", "name"),
+    ]
+    _refresh(con, groundings)
+    [(ann,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'Ann Lee'"
+    ).fetchall()
+    held = _weight(con, "crm", ann)
+    assert held.m_pairs == 2
+    assert held.m == pytest.approx((1 + DECLARED_M * 10) / (2 + 10))
+
+
+def test_a_common_name_candidate_is_never_proposed_between_conflicting_rows(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'John Smith'), ('LEI-2', 'John Smith')")
+    con.execute("CREATE TABLE clients (cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('John Smith')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", name_frequency_threshold=0.5))
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    candidates = [r for r in _links(con, "reg") if r[5] == "candidate"]
+    # Each registry row is a candidate of the CRM's hub row only, never of the other's.
+    assert {(r[3]) for r in candidates} == {_hub_of(con, "crm", "John Smith")}
+    crm = [r for r in _links(con, "crm") if r[5] == "candidate"]
+    assert {r[3] for r in crm} == {one, two}
+
+
+def test_the_veto_still_wins_over_a_rare_shared_name(con, lei_rows):
+    # Acme Corp is 2 of 5 name rows, under the threshold: the name would merge its rows, and
+    # their different LEIs veto it.
+    registry, _clients = lei_rows
+    con.execute(
+        "INSERT INTO registry VALUES ('LEI-7', 'Beta GmbH'), ('LEI-8', 'Gamma AG'), "
+        "('LEI-9', 'Delta SA')"
+    )
+    _refresh(con, registry, entity=Entity(name="party", name_frequency_threshold=0.5))
+    assert _hub_of(con, "reg", "LEI-1") != _hub_of(con, "reg", "LEI-2")
+    [veto] = _vetoes(con, "reg")
+    assert veto[1] == 0.0
+    assert [r for r in _links(con, "reg") if r[5] == "candidate"] == []
+
+
+def test_the_weight_statements_reach_trino_and_postgres():
+    # REQ-2372: the name weights are ordinary SQL on every engine.
+    entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.8)
+    names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
+    resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
+    plan = [*resolution.setup(), *resolution.finish()]
+    for dialect in ("trino", "postgres"):
+        sql = transpiled(plan, dialect)
+        assert any("LN(" in s.upper() and "frequency <= 0.2" in s for s in sql)
+        assert any("'candidate'" in s for s in sql)

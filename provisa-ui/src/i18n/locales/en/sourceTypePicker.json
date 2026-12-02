@@ -7,6 +7,7 @@
     "noMatch": "No source type matches.",
     "browse": "Browse…",
     "reachLive": "Live (read in place)",
+    "reachLiveDev": "Live in dev mode; built sources are copied",
     "reachReplica": "Replica (a refreshed copy)",
     "reachLiveOn": "Live on {{engines}} only",
     "reachNone": "Not reachable from this engine",

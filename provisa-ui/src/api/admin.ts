@@ -1475,10 +1475,13 @@ export interface EngineRegistryEntry {
   managed?: string;
   description: string;
   config_fields: EngineConfigField[];
-  /** Types this engine reads LIVE via a live-attach connector (queried in place, always fresh). */
-  reachable_source_types?: string[];
   /** Every type configurable on this engine: live-attach ∪ landed-replica reach (REQ-947). */
+  reachable_source_types?: string[];
+  /** Types this engine reads LIVE (queried in place, always fresh): an attach connector, or a code
+   *  type whose built and dev-mode sources it attaches (REQ-2100, REQ-2267). */
   live_source_types?: string[];
+  /** Code types this engine reads LIVE in dev mode alone; their built sources land (REQ-2267). */
+  dev_live_source_types?: string[];
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
@@ -1507,7 +1510,12 @@ export interface SourceReach {
   engine: string;
   engines: Pick<
     EngineRegistryEntry,
-    "key" | "label" | "live_source_types" | "reachable_source_types" | "unavailable"
+    | "key"
+    | "label"
+    | "live_source_types"
+    | "dev_live_source_types"
+    | "reachable_source_types"
+    | "unavailable"
   >[];
 }
 

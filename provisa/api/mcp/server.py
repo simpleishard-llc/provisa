@@ -37,7 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api.mcp import entity_tools, tools
+from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
@@ -798,11 +798,27 @@ def build_mcp_server(state: Any):
         return await tools.search_reference_library(state, _role(role), question, k=k)
 
     @_tool
+    async def search_text(
+        question: str,
+        domains: list[str] | None = None,
+        tables: list[str] | None = None,
+        k: int = 5,
+        role: str | None = None,
+    ) -> dict:
+        """Find rows whose prose (natural_language columns: notes, descriptions, library
+        sections) answers a question, by meaning and keyword. Each hit: domain, table, row_key,
+        column, snippet, score, entity mentions. Use for what records say; search_catalog finds
+        tables, search_reference_library cites document passages."""
+        # REQ-2282: the built-in search_text table function, as the caller; not_searched lists
+        # the columns it could not search and why.
+        return await tools.search_text(state, _role(role), question, domains, tables, k=k)
+
+    @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
         datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
-        # REQ-1319.
-        return tools.list_metrics(state, _role(role))
+        # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
+        return await tool_commands.call(state, _role(role), "list_metrics", {})
 
     @_tool
     async def query_metric(
@@ -815,8 +831,12 @@ def build_mcp_server(state: Any):
         grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL
         boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
-        return await tools.query_metric(
-            state, _role(role), metric, dimensions or [], filters=filters
+        # REQ-1008: the system command provisa.query_metric, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "query_metric",
+            {"metric": metric, "dimensions": ",".join(dimensions or []), "filters": filters},
         )
 
     @_tool
@@ -1118,8 +1138,8 @@ def build_mcp_server(state: Any):
         kind: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Hub keys a name (or, with kind, an identifier) resolves to, normalized by the entity's
-        rules, with scores. min_score below 1 also matches names by similarity."""
+        """Hub keys a name (or, with kind, an identifier) resolves to, with scores and name-match
+        explanations. min_score below 1 also matches names by similarity."""
         resolved = _role(role)
         return await entity_tools.resolve_entity(
             state, resolved, _capability_request(resolved), entity, value, min_score, kind

@@ -12,7 +12,8 @@
 // out with the standard rhythm (PanelBody and its sections: groundings and roles, canonical
 // sources, normalization, scan, references, aliases, exclusions, edges) at 1280 and 1900 wide, with
 // nothing pushing the page wider than the window. The entity, its references and the entity graph
-// are the routes' answers, so the panel shows every section whatever the backend holds.
+// are the routes' answers, so the panel shows every section whatever the backend holds. REQ-2372: the
+// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths.
 
 import { test, expect } from "./coverage";
 
@@ -41,6 +42,7 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  name_frequency_threshold: 0.02,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -95,10 +97,10 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "party",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -120,8 +122,8 @@ const STATING = {
       target_table_id: 20,
       target_table_name: "companies",
       target_column: "id",
-      edge_type: "employs",
-      origin: "rule",
+      edge_type: "EMPLOYS",
+      origin: "accepted",
       row_entity: "party",
       end_entity: "company",
     },
@@ -163,7 +165,7 @@ for (const width of [1280, 1900]) {
       "crm.customers.full_name",
     );
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
-    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("employs");
+    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
     await expect(page.getByTestId("entity-alias-form")).toBeVisible();
     await testInfo.attach(`entities-panel-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
@@ -173,5 +175,19 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+    await expect(page.getByTestId("entity-read-party")).toContainText("Common-name threshold");
+    await page.getByTestId("entity-edit-party").click();
+    const threshold = page.getByTestId("entity-name-frequency-threshold");
+    await expect(threshold).toBeVisible();
+    await expect(threshold).toHaveValue("0.02");
+    await expect(page.getByTestId("entity-fuzzy-threshold")).toBeVisible();
+    await testInfo.attach(`entities-edit-form-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const editOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(editOverflow, "edit form wider than the window").toBeLessThanOrEqual(0);
   });
 }

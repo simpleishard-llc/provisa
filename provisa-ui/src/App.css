@@ -3033,8 +3033,13 @@ main {
   font-size: var(--mantine-font-size-xs);
   padding: 0.35rem 0.75rem;
 }
+/* The (?) is drawn above the control. A switch or tick's native input is an invisible box
+ * (position: absolute, 100% x 100%) over the whole body of its label, the (?) included: without a
+ * stacking level of its own the pointer lands on that input, so the icon never opens its card. */
 .form-help {
   display: inline-flex;
+  position: relative;
+  z-index: 1;
   color: var(--text-muted);
   cursor: help;
 }

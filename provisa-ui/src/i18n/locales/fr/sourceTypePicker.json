@@ -7,6 +7,7 @@
     "noMatch": "Aucun type de source ne correspond.",
     "browse": "Parcourir…",
     "reachLive": "Direct (lu sur place)",
+    "reachLiveDev": "Direct en mode développement ; les sources compilées sont copiées",
     "reachReplica": "Réplique (copie rafraîchie)",
     "reachLiveOn": "Direct uniquement sur {{engines}}",
     "reachNone": "Inaccessible depuis ce moteur",

@@ -62,6 +62,13 @@ on:
           caller primes them in a job this one needs (.github/actions/trino-plugins).
         type: boolean
         default: false
+      pgwire-bundles:
+        description: >-
+          Restore the pgwire connector bundles into ~/.cache/provisa/runtime_deps and verify them
+          (a lane whose prepare script stages one, or whose tests serve a bundled source); the
+          caller primes them in a job this one needs (.github/actions/pgwire-bundles).
+        type: boolean
+        default: false
       pyodide-downloads:
         description: >-
           Put Pyodide's files in PROVISA_NOTEBOOK_DOWNLOADS (a lane with a test that builds the app
@@ -309,6 +316,14 @@ jobs:
         id: trino-plugins
         if: inputs.trino-plugins
         uses: ./.github/actions/trino-plugins
+        with:
+          phase: restore
+
+      # Before the prepare script: its stage_pgwire_bundles finds every bundle staged and fetches
+      # none, so parallel lanes never ask Maven Central at once (HTTP 429, run 46896937727).
+      - name: Restore pgwire bundles
+        if: inputs.pgwire-bundles
+        uses: ./.github/actions/pgwire-bundles
         with:
           phase: restore
 
