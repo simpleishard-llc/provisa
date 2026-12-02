@@ -94278,7 +94278,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     removed. No reranking model is added: the passages nearest the question stay first and each passage
     still says how it was reached. (Amended 2026-11-19, PLACED IN THE CONTEXT GROUP:) Maintainer 2026-11-19.
     Its page sits in the Context navigation group under /context/ (REQ-2259), replacing its former top-level
-    link; any earlier placement stated here is superseded. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2341.)'
+    link; any earlier placement stated here is superseded. (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2341.) (Amended 2026-12-02, maintainer, supersedes the pgvector passage column, the Admin Re-embed for one document or all, and passage-level retrieval) Document search reads the companion embeddings of each domain''s sections body column (REQ-2282, REQ-427 amended 2026-12-02), the one mechanism every natural_language column uses. The library keeps no passage vectors of its own and has no re-embed action; a changed model is handled as the companion tables handle it.'
   scenario: 'Given a policy document in the reference library that defines "Client"
     When a steward asks the glossary to draft a definition for Client, or an agent asks over MCP what Client means
     Then the answer is drawn from the policy and cites its passage
