@@ -111,7 +111,7 @@ def test_a_type_with_a_fetch_by_keys_is_accepted(source_type):
     _validate(source_type)  # does not raise
 
 
-_DISTINCT = {"openapi", "grpc_remote", "govdata"}
+_DISTINCT = {"openapi", "govdata"}
 
 
 @pytest.mark.parametrize(
@@ -134,16 +134,17 @@ def test_a_type_refused_for_its_own_reason_says_that_reason(source_type):
 
 
 def test_the_maintainers_list_is_refused():
-    """REST/OpenAPI, gRPC-remote, SPARQL, code sources and Qdrant; a GraphQL-remote table with no
-    field returning its rows for a list of its key."""
-    for source_type in ("openapi", "grpc_remote", "sparql", "node", "python"):
+    """REST/OpenAPI, SPARQL, code sources and Qdrant; a GraphQL-remote or gRPC-remote table with
+    no field or method returning its rows for a list of its key (REQ-2100)."""
+    for source_type in ("openapi", "sparql", "node", "python"):
         assert source_registry.row_materialize_refusal("t", source_type) is not None
-    assert source_registry.row_materialize_refusal(
-        "t", "graphql_remote", table_fetches_by_keys=False
-    ) == (
-        "t: row_materialize needs row fetch by primary keys, and its remote schema has no field "
-        "that returns its rows for a list of its primary key"
-    )
+    for source_type in ("graphql_remote", "grpc_remote"):
+        assert source_registry.row_materialize_refusal(
+            "t", source_type, table_fetches_by_keys=False
+        ) == (
+            "t: row_materialize needs row fetch by primary keys, and its remote schema has no "
+            "field that returns its rows for a list of its primary key"
+        )
     assert source_registry.row_materialize_refusal("t", "qdrant") == (
         "t: row_materialize needs row fetch by primary keys, which qdrant sources don't support"
     )
@@ -195,5 +196,30 @@ def test_a_remote_graphql_table_without_one_is_refused_by_name(mapping):
 
 
 def test_a_per_table_type_must_be_told_the_tables_answer():
-    with pytest.raises(TypeError):
-        source_registry.row_materialize_refusal("t", "graphql_remote")
+    for source_type in ("graphql_remote", "grpc_remote"):
+        with pytest.raises(TypeError):
+            source_registry.row_materialize_refusal("t", source_type)
+
+
+# -- a remote gRPC table: its own fetch by keys (REQ-2100) -------------------------------------
+
+
+def _grpc_by_keys(column: str) -> dict:
+    """A gRPC source's stored mapping in which ``orders`` fetches its rows by ``column``."""
+    fetch = {"method": "BatchGetOrders", "arg": "ids", "rows_field": "orders", "key": column}
+    return {"tables": {"orders": {"by_keys": {column: fetch}}}}
+
+
+def test_a_remote_grpc_table_with_a_method_for_its_key_is_accepted():
+    _validate("grpc_remote", _grpc_by_keys("id"))  # does not raise
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [{}, {"tables": {"orders": {"by_keys": {}}}}, _grpc_by_keys("status")],
+    ids=["no spec", "no fetch", "a fetch by another column"],
+)
+def test_a_remote_grpc_table_without_one_is_refused_by_name(mapping):
+    with pytest.raises(ValueError) as refused:
+        _validate("grpc_remote", mapping)
+    assert str(refused.value).startswith("orders: row_materialize needs row fetch by primary keys")
