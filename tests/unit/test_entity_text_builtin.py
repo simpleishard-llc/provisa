@@ -221,3 +221,85 @@ def test_a_built_in_name_is_reserved():
 
     assert is_builtin("text_organization") and not is_builtin("organization")
     assert BY_KEY["organization"].entity == "text_organization"
+
+
+def _build_served_model(monkeypatch, tables: list[dict], relationships: list[dict]) -> None:
+    """The schema build (``app_loaders._build_and_register_schemas``) over ``tables``, unprefixed
+    domain names (the default), as a rebuild after an entity change runs it."""
+    import provisa.api.app as appmod
+    from provisa.api import app_loaders
+    from provisa.compiler.introspect import ColumnMetadata
+    from provisa.core import domain_policy
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    state = appmod.state
+    for name in ("roles", "schemas", "contexts", "rls_contexts", "table_path_maps", "proto_files"):
+        monkeypatch.setattr(state, name, {}, raising=False)
+    monkeypatch.setattr(state, "graphql_remote_sources", {}, raising=False)
+    monkeypatch.setattr(state, "source_types", {DERIVED_SOURCE_ID: "duckdb"}, raising=False)
+    monkeypatch.setattr(state, "source_catalogs", {DERIVED_SOURCE_ID: "derived"}, raising=False)
+    for t in tables:
+        t.setdefault("governance", "pre-approved")
+        t.setdefault("write_ops", [])
+        t.setdefault("write_returns_rows", True)
+        t.setdefault("write_refused_forms", [])
+    app_loaders._build_and_register_schemas(
+        roles=[
+            {
+                "id": "r",
+                "description": "Test role.",
+                "capabilities": ["usage"],
+                "domain_access": [ENTITIES_DOMAIN_ID],
+            }
+        ],
+        tables=tables,
+        relationships=relationships,
+        col_types_converted={
+            t["id"]: [
+                ColumnMetadata(column_name=c["column_name"], data_type="varchar", is_nullable=True)
+                for c in t["columns"]
+            ]
+            for t in tables
+        },
+        naming_rules=[],
+        domains=[{"id": ENTITIES_DOMAIN_ID}],
+        domain_prefix=False,
+        kafka_physical={},
+        tracked_functions=[],
+        tracked_webhooks=[],
+        gql_object_cols={},
+        rls_rules=[],
+        metrics=[],
+        withdrawn_tables=[],
+        withdrawn_relationships=[],
+    )
+
+
+@pytest.mark.parametrize("gql", ["snake", "apollo_graphql"])
+def test_every_built_values_table_is_served_under_its_own_sql_name(monkeypatch, gql):
+    # Integration run 46922495885 (GraphQL convention snake): with the built-in entities' values
+    # tables built beside party's, each ``<entity>__values`` table took SQL name 'values' (the
+    # part after '__', read as a domain prefix) and the build refused the model,
+    # NamesClashRefused.
+    from provisa.api.app import state
+    from provisa.compiler import naming
+    from provisa.compiler.names_table import build_model_names
+
+    # Restored after the test: the deployment's conventions are module state.
+    monkeypatch.setattr(naming, "_gql_convention", naming._gql_convention)
+    monkeypatch.setattr(naming, "_sql_convention", naming._sql_convention)
+    naming.configure(gql=gql, sql="snake")
+
+    rows = [*served_rows(), {"name": "party", "term_id": 3}]
+    tables, rels = served.build_rows(
+        rows, [], registered=[], naming_rules=[], role_ids=["r"], built=lambda _t: True
+    )
+    _build_served_model(monkeypatch, tables, rels)
+    from provisa.api.app_loaders import whole_model_context
+
+    model_input, context = whole_model_context(state, tables, [])
+    names = build_model_names(context, model_input, "refuse")
+    sql = {t["table_name"]: names.sql_address(t["id"])[1] for t in tables}
+    assert sql == {name: naming.apply_sql_name(name) for name in sql}
+    assert sql["party__values"] != sql["text_person__values"]

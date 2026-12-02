@@ -813,6 +813,28 @@ async def test_a_grounding_the_build_would_refuse_is_answered_409_and_not_stored
     assert (ids["customers"], "email", "identifier") in before[1]
 
 
+async def test_a_names_clash_the_build_would_refuse_is_answered_409_naming_both(plane, monkeypatch):
+    # Integration run 46922495885: the build's NamesClashRefused reached the steward as a 500
+    # "Internal server error"; it is the build's refusal like any other, named.
+    from provisa.api import apply_dry_run
+    from provisa.compiler.names_table import NameClash, NamesClashRefused
+
+    term_id, ids = plane
+    clash = NameClash("sql", "values", "entities.a__values", "entities.party__values")
+
+    async def check_model_build(conn, config) -> None:
+        raise NamesClashRefused([clash])
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    before = await _stored(ids)
+    with pytest.raises(ApiError) as refused:
+        await _create(term_id)
+    assert (refused.value.status_code, refused.value.code) == (409, "model.names_clash")
+    assert refused.value.params == {"clashes": clash.message()}
+    assert "entities.party__values and entities.a__values" in str(refused.value.detail)
+    assert await _stored(ids) == before
+
+
 async def test_an_approved_grounding_request_the_build_would_refuse_is_not_carried_out(
     plane, build_check, monkeypatch
 ):
