@@ -40,6 +40,26 @@ Tant qu'une relation de même entité existe sur une table, sa classe ne peut ê
 
 Une classe ancrée dans plusieurs tables que les relations de même entité ne joignent pas toutes est signalée sous **À examiner** comme *tables non reliées*.
 
+### Entités fermées et sources canoniques {: #closed-entities-and-canonical-sources }
+
+La ligne du hub d'une entité rassemble les lignes qui décrivent une même chose dans toutes ses tables. Une source canonique est un ancrage de nom ou d'identifiant que vous classez par rang. Le premier ancrage classé lié à une ligne du hub lui donne son nom affiché et ses identifiants de référence. Sans ancrage classé, le nom affiché suit la règle de survie de l'entité.
+
+Une entité est **ouverte** par défaut : les lignes de n'importe quelle source peuvent créer une ligne du hub. Activez **Fermée** et seules les sources canoniques créent des lignes du hub. Les lignes de toute autre source se lient à une ligne du hub d'une source canonique ou sont listées comme non appariées.
+
+### Types d'identifiant et clés étrangères {: #identifier-kinds-and-foreign-keys }
+
+Un ancrage prend un rôle : nom, identifiant, substitut ou attribut. Un ancrage d'identifiant prend aussi un type, comme `lei` ou `email_address`. Les valeurs d'un même type correspondent exactement d'une source à l'autre. Choisissez un type connu, ou saisissez-en un nouveau pour le créer. Une colonne entière n'accepte qu'un type de code numérique.
+
+Une colonne qui est une clé étrangère vers la propre ligne du hub de l'entité ne prend aucun rôle. La page de l'entité la liste comme référence, par la relation qui porte la clé.
+
+### Relations d'identité et d'association {: #identity-and-association-relationships }
+
+Une relation entre deux tables a un type. **Identité** signifie que la colonne source nomme la même chose que la colonne cible. **Association** signifie que la relation relie deux choses différentes. Provisa suggère un type pour chaque relation, et la suggestion reste non confirmée tant que vous n'en choisissez pas un. Le choix la confirme, et un enregistrement sans choix conserve la suggestion.
+
+### Types de relation entre entités {: #relationship-types-between-entities }
+
+Un type de relation d'entité nomme la façon dont deux entités sont liées. Son nom est un type de relation Cypher : une locution verbale en majuscules avec des tirets bas, lue de l'entité d'origine vers l'entité cible, comme `PARENT_OF` ou `EMPLOYS`. Son inverse nomme la même relation lue de l'entité cible vers l'entité d'origine, comme `CHILD_OF` ou `EMPLOYED_BY`. Une requête Cypher correspond à l'un ou l'autre nom.
+
 ## Comment les termes sont dérivés {: #how-terms-are-derived }
 
 Provisa crée automatiquement un terme en brouillon à partir de chaque nom de colonne, selon une règle de normalisation déterministe : uniformisation de la casse, découpage aux séparateurs et en camelCase, développement des abréviations et suppression des jetons substituts finaux.
