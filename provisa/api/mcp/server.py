@@ -37,7 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api import search_commands
+from provisa.api import data_change_commands, search_commands
 from provisa.api.mcp import entity_tools, tool_commands, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
@@ -940,10 +940,14 @@ def build_mcp_server(state: Any):
         )
 
     @_tool
-    async def clear_graph_session() -> dict:
+    async def clear_graph_session(role: str | None = None) -> dict:
         """Drop the labels, nodes and relationships your Cypher statements created, on every
         client."""
-        return await tools.clear_graph_session(state, _call_principal(state))
+        # REQ-1008: the system command provisa.graph_clear, called as the caller; one row.
+        return data_change_commands.answer(
+            "clear_graph_session",
+            await tool_commands.call(state, _role(role), "clear_graph_session", {}),
+        )
 
     @_tool
     async def render_graph(

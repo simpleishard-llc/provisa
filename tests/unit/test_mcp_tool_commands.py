@@ -28,6 +28,20 @@ from provisa.api.mcp import tool_commands
 from provisa.executor.result import QueryResult
 
 
+#: The data-change tools and the command each calls (docs/arch/mcp-tool-commands.md, job 4).
+_DATA_CHANGES = {
+    "refresh_mv": "refresh_mv",
+    "clear_graph_session": "graph_clear",
+    "run_profiler": "profiler_run",
+    "run_table_profile": "profile_table",
+    "generate_synthetic_dataset": "synthetic_generate",
+    "drop_synthetic_dataset": "synthetic_drop",
+    "generate_environment_model": "environment_generate_model",
+    "recopy_environment_sources": "environment_recopy_sources",
+    "reset_environment_mutations": "environment_reset_mutations",
+}
+
+
 def _every_tool() -> set[str]:
     from provisa.api.mcp.chat import _CLIENT_TOOLS, _TOOLS, _WEB_TOOLS
     from provisa.api.mcp.tool_groups import GROUP_OF
@@ -64,24 +78,30 @@ class TestParity:
         shipped = {f["name"]: f for f in declared()}
         for tool, command in tool_commands.COMMAND_OF.items():
             fn = shipped[command]
-            assert command == f"provisa.{tool}"
+            # a read takes its tool's name; a data change the name the audit gives it
+            name = tool if tool not in _DATA_CHANGES else _DATA_CHANGES[tool]
+            assert command == f"provisa.{name}"
             assert fn["system"] and fn["impl_kind"] == "builtin" and fn["domain_id"] == "meta"
+            # a change is a CALL; a read a query
+            assert fn["kind"] == ("mutation" if tool in _DATA_CHANGES else "query"), tool
             # the MCP tool is its MCP face; every other protocol offers it
             assert binding_name(fn, "mcp") is None
             assert binding_name(fn, "sql") == command
             assert binding_name(fn, "cypher") == command
-            assert binding_name(fn, "graphql") == f"provisa_{tool}"
+            assert binding_name(fn, "graphql") == f"provisa_{name}"
 
     def test_each_converted_tool_only_calls_its_command(self):
-        from provisa.api.mcp import server
+        from provisa.api.mcp import model_tool_server, server
+        from provisa.api.mcp.chat import _CLIENT_TOOL_NAMES
 
-        tree = ast.parse(inspect.getsource(server))
         bodies = {
             n.name: n
-            for n in ast.walk(tree)
+            for module in (server, model_tool_server)
+            for n in ast.walk(ast.parse(inspect.getsource(module)))
             if isinstance(n, ast.AsyncFunctionDef) and n.name in tool_commands.COMMAND_OF
         }
-        assert set(bodies) == set(tool_commands.COMMAND_OF)
+        # a tool the browser runs (refresh_mv, once the person confirms) calls its command there
+        assert set(bodies) == set(tool_commands.COMMAND_OF) - _CLIENT_TOOL_NAMES
         for name, body in bodies.items():
             calls = [ast.unparse(c.func) for c in ast.walk(body) if isinstance(c, ast.Call)]
             assert "tool_commands.call" in calls, name
@@ -537,3 +557,518 @@ class TestSearchCommands:
             if r["target"] == "notebook"
         )
         assert notebook["query"] is None and json.loads(notebook["cells"]) == ["%%sql\nSELECT 1"]
+
+
+# -- the data-change commands: CALL and MCP ------------------------------------------------------
+
+#: The standard source_admin's own rights (core/standard_roles.yaml).
+_SOURCE_ADMIN = ("catalog_read", "source_registration", "table_registration", "lineage_report")
+
+#: Each command's grant, mirroring the right its tool asks (standard_roles.yaml): ``loader`` holds
+#: source_admin's rights, ``env_admin`` org_admin's environment rights. ``no_right`` is granted
+#: every command and holds no right: the change inside asks the right again.
+_GRANTED = {
+    "provisa.graph_clear": ["viewer", "analyst", "loader", "env_admin", "no_right"],
+    "provisa.refresh_mv": ["loader", "no_right"],
+    "provisa.profiler_run": ["loader", "no_right"],
+    "provisa.profile_table": ["loader", "no_right"],
+    "provisa.synthetic_generate": ["env_admin", "no_right"],
+    "provisa.synthetic_drop": ["env_admin", "no_right"],
+    "provisa.environment_generate_model": ["env_admin", "no_right"],
+    "provisa.environment_recopy_sources": ["env_admin", "no_right"],
+    "provisa.environment_reset_mutations": ["env_admin", "no_right"],
+}
+
+
+@pytest.fixture
+def changes(monkeypatch):
+    """A state granting the data-change commands as the standard roles are, the caller ``ada``
+    bound in org ``acme``, and each change the command makes recorded instead of made."""
+    from provisa.api import data_change_commands, graph_session
+    from provisa.api.admin import environment_data_router, profiler_router, synthetic_router
+    from provisa.core.builtin_commands import declared
+
+    functions = {}
+    for fn in declared():
+        if fn["name"] in _GRANTED:
+            fn["visible_to"] = _GRANTED[fn["name"]]
+            functions[fn["name"]] = fn
+    # A system command is admitted by its grant and meta reach (REQ-1008): ``loader`` holds what
+    # the standard source_admin holds, command_execution not among it.
+    meta = {"domain_access": ["meta"]}
+    roles = {
+        "analyst": {"id": "analyst", "capabilities": ["catalog_read"], **meta},
+        "loader": {"id": "loader", "capabilities": list(_SOURCE_ADMIN), **meta},
+        "env_admin": {
+            "id": "env_admin",
+            "capabilities": ["catalog_read", "environment_management", "environment_data"],
+            **meta,
+        },
+        "no_right": {"id": "no_right", "capabilities": ["catalog_read"], **meta},
+        # the standard viewer: every data domain, no reach into meta
+        "viewer": {
+            "id": "viewer",
+            "capabilities": ["glossary_read", "data_product_read", "environment_switch"],
+            "domain_access": ["*"],
+        },
+        "outsider": {
+            "id": "outsider",
+            "capabilities": [
+                "command_execution",
+                "source_registration",
+                "table_registration",
+                "environment_management",
+                "environment_data",
+            ],
+            **meta,
+        },
+    }
+    state = SimpleNamespace(
+        tracked_functions=functions,
+        tracked_webhooks={},
+        undefined_commands={},
+        ruled_columns={},
+        meta_roles={},
+        role_chains={},
+        rls_contexts={},
+        model_stamp="stamp",
+        admin_db=None,
+        roles=roles,
+        contexts={r: SimpleNamespace(tables={}) for r in roles},
+    )
+    # the admin routes' own right checks read the app's roles
+    monkeypatch.setattr("provisa.api.app.state", state)
+    audited: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "provisa.audit.pipeline.enqueue_audit",
+        lambda pending, *a, **k: audited.append((pending.user_id, pending.query_text)),
+    )
+    made: list[tuple] = []
+
+    def as_caller(request) -> tuple:
+        ident = request.state.identity
+        return (ident.user_id, ident.acting_roles, request.state.active_org_id)
+
+    async def refresh_view(_state, mv_id, **_kw):
+        made.append(("refresh_mv", mv_id))
+        return {"success": True, "message": f"MV {mv_id!r} refreshed"}
+
+    async def clear(_state, user_id):
+        made.append(("graph_clear", user_id))
+
+    async def run_profiler(request, source_id):
+        made.append(("profiler_run", as_caller(request), source_id))
+        return [
+            {"table": "orders", "run_id": "r1", "error": None, "not_read": None},
+            {
+                "table": "events",
+                "run_id": None,
+                "error": None,
+                "not_read": "needs day",
+                "requires": ["day"],
+            },
+        ]
+
+    async def run_profile_now(request, table_id):
+        made.append(("profile_table", as_caller(request), table_id))
+        return {"runId": "r2", "rowCount": 10, "profiledRows": 10}
+
+    async def generate_dataset(request, dataset_id):
+        made.append(("synthetic_generate", as_caller(request), dataset_id))
+        return {"id": dataset_id, "status": "generated"}
+
+    async def drop_dataset(request, dataset_id):
+        made.append(("synthetic_drop", as_caller(request), dataset_id))
+        return {"id": dataset_id, "dropped": True}
+
+    async def recopy_sources(request, org_id, name, body):
+        made.append(("recopy", as_caller(request), org_id, name, body.sources))
+        return {"sources": body.sources or ["pg"], "refreshed": "ok"}
+
+    async def generate_model(request, org_id, name, body):
+        made.append(("generate", as_caller(request), org_id, name, body.runs, body.seed))
+        return {"status": "awaiting_confirmation", "warning": {"digest": "abc", "rows": 5}}
+
+    async def confirm_generation(request, org_id, name, body):
+        made.append(("confirm", as_caller(request), org_id, name, body.runs, body.digest))
+        return {"status": "generating", "tables": 1, "warning": body.digest}
+
+    async def reset_mutations(request, org_id, name):
+        made.append(("reset", as_caller(request), org_id, name))
+        return {"tables": [3, 4], "refreshed": "ok"}
+
+    real = {}
+    monkeypatch.setattr(data_change_commands, "refresh_view", refresh_view)
+    monkeypatch.setattr(graph_session, "clear", clear)
+    for module, fns in (
+        (profiler_router, (run_profiler, run_profile_now)),
+        (synthetic_router, (generate_dataset, drop_dataset)),
+        (
+            environment_data_router,
+            (recopy_sources, generate_model, confirm_generation, reset_mutations),
+        ),
+    ):
+        for fn in fns:
+            real[fn.__name__] = (module, getattr(module, fn.__name__))
+            monkeypatch.setattr(module, fn.__name__, fn)
+
+    from provisa.audit.context import audit_identity_scope
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org("acme")
+    with audit_identity_scope("ada", "mcp"):
+        yield SimpleNamespace(state=state, made=made, audited=audited, real=real)
+    reset_current_org(token)
+
+
+_ADA_AS = {
+    "loader": ("ada", ["loader"], "acme"),
+    "env_admin": ("ada", ["env_admin"], "acme"),
+}
+
+#: The changes whose command asks the right itself before the change.
+_RIGHT_ASKED_BY_THE_COMMAND = {
+    "refresh_mv",
+    "recopy_environment_sources",
+    "generate_environment_model",
+    "reset_environment_mutations",
+}
+
+_CHANGES = [
+    # tool, role, Cypher CALL, MCP arguments, the change made
+    (
+        "refresh_mv",
+        "loader",
+        "CALL provisa.refresh_mv('mv1')",
+        {"mv_id": "mv1"},
+        ("refresh_mv", "mv1"),
+    ),
+    (
+        "clear_graph_session",
+        "analyst",
+        "CALL provisa.graph_clear()",
+        {},
+        ("graph_clear", "ada"),
+    ),
+    (
+        "run_profiler",
+        "loader",
+        "CALL provisa.profiler_run('prof')",
+        {"source_id": "prof"},
+        ("profiler_run", _ADA_AS["loader"], "prof"),
+    ),
+    (
+        "run_table_profile",
+        "loader",
+        "CALL provisa.profile_table(7)",
+        {"table_id": 7},
+        ("profile_table", _ADA_AS["loader"], 7),
+    ),
+    (
+        "generate_synthetic_dataset",
+        "env_admin",
+        "CALL provisa.synthetic_generate('d1')",
+        {"dataset_id": "d1"},
+        ("synthetic_generate", _ADA_AS["env_admin"], "d1"),
+    ),
+    (
+        "drop_synthetic_dataset",
+        "env_admin",
+        "CALL provisa.synthetic_drop('d1')",
+        {"dataset_id": "d1"},
+        ("synthetic_drop", _ADA_AS["env_admin"], "d1"),
+    ),
+    (
+        "recopy_environment_sources",
+        "env_admin",
+        "CALL provisa.environment_recopy_sources('dev', 'pg,mongo')",
+        {"env": "dev", "sources": "pg,mongo"},
+        ("recopy", _ADA_AS["env_admin"], "acme", "dev", ["pg", "mongo"]),
+    ),
+    (
+        "generate_environment_model",
+        "env_admin",
+        "CALL provisa.environment_generate_model('dev', '{\"12\": \"r1\"}', 3)",
+        {"env": "dev", "runs": '{"12": "r1"}', "seed": 3},
+        ("generate", _ADA_AS["env_admin"], "acme", "dev", {12: "r1"}, 3),
+    ),
+    (
+        "reset_environment_mutations",
+        "env_admin",
+        "CALL provisa.environment_reset_mutations('dev')",
+        {"env": "dev"},
+        ("reset", _ADA_AS["env_admin"], "acme", "dev"),
+    ),
+]
+
+
+async def _cypher(cypher: str, role: str, state) -> list[dict]:
+    from provisa.api.data.action_exec import run_cypher_call
+    from provisa.cypher.command_call import parse_command_call
+
+    call = parse_command_call(cypher, {})
+    assert call is not None, cypher
+    _cols, rows = await run_cypher_call(call, state, role)
+    return rows
+
+
+class TestDataChanges:
+    def test_the_data_changes_are_off_the_backlog(self):
+        assert not set(_DATA_CHANGES) & set(tool_commands.PENDING)
+        assert {tool_commands.COMMAND_OF[t] for t in _DATA_CHANGES} == set(_GRANTED)
+
+    def test_each_change_is_granted_where_its_tools_right_first_enters(self):
+        """The default grant mirrors the right the tool asks: the standard role whose own
+        capabilities first name it (every role inheriting it is granted it too); a tool asking
+        none, viewer."""
+        from importlib import resources
+
+        import yaml
+
+        from provisa.api.mcp.tool_groups import RIGHTS_OF
+        from provisa.core.builtin_commands import declared
+
+        standard = yaml.safe_load(
+            resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
+        )
+        # refresh_mv is Polly's alone: the admin refresh's right (schema_mutation.refresh_mv)
+        rights = {**RIGHTS_OF, "refresh_mv": frozenset({"table_registration"})}
+        shipped = {f["name"]: f for f in declared()}
+        for tool in _DATA_CHANGES:
+            needs = rights[tool]
+            holders = sorted(r for r, d in standard.items() if needs & set(d["capabilities"]))
+            granted = shipped[tool_commands.COMMAND_OF[tool]]["visible_to"]
+            assert granted == (holders if needs else ["viewer"]), tool
+
+    @pytest.mark.parametrize(("tool", "role", "cypher", "arguments", "change"), _CHANGES)
+    async def test_call_and_mcp_make_the_same_change_as_the_caller(
+        self, changes, tool, role, cypher, arguments, change
+    ):
+        in_call = await _cypher(cypher, role, changes.state)
+        in_mcp = await tool_commands.call(changes.state, role, tool, arguments)
+        assert in_call == in_mcp and in_call
+        assert changes.made == [change, change]
+        # each call recorded as the caller's
+        assert [user for user, _ in changes.audited] == ["ada", "ada"]
+
+    @pytest.mark.parametrize(("tool", "role", "cypher", "arguments", "change"), _CHANGES)
+    @pytest.mark.parametrize("refused", ["outsider", "no_meta"])
+    async def test_a_role_not_granted_the_command_is_refused_on_both_and_nothing_changes(
+        self, changes, tool, role, cypher, arguments, change, refused
+    ):
+        from provisa.api.errors import ApiError
+
+        changes.state.roles["no_meta"] = {
+            "id": "no_meta",
+            "capabilities": ["command_execution", "source_registration", "environment_data"],
+            "domain_access": ["sales"],
+        }
+        changes.state.contexts["no_meta"] = SimpleNamespace(tables={})
+        # granted every command that needs meta reach; a caller-scoped one needs none, so it is
+        # not granted here (test_a_viewer_clears_its_own_graph_session_on_every_surface)
+        for command in changes.state.tracked_functions.values():
+            if not command["caller_scoped"]:
+                command["visible_to"] = [*command["visible_to"], "no_meta"]
+        with pytest.raises(ApiError, match="Unknown command"):
+            await _cypher(cypher, refused, changes.state)
+        sql = cypher.replace("CALL ", "SELECT * FROM ", 1)
+        assert await _sql(sql, refused, changes.state) is None
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(changes.state, refused, tool, arguments)
+        assert changes.made == []
+
+    @pytest.mark.parametrize(
+        ("tool", "role", "cypher", "arguments", "change"),
+        [c for c in _CHANGES if c[0] in _RIGHT_ASKED_BY_THE_COMMAND],
+    )
+    async def test_granted_without_the_right_the_change_is_refused_on_both(
+        self, changes, tool, role, cypher, arguments, change
+    ):
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError, match="Missing capability") as in_call:
+            await _cypher(cypher, "no_right", changes.state)
+        with pytest.raises(ApiError, match="Missing capability") as in_mcp:
+            await tool_commands.call(changes.state, "no_right", tool, arguments)
+        assert in_call.value.status_code == in_mcp.value.status_code == 403
+        assert changes.made == []
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "route"),
+        [
+            ("run_profiler", {"source_id": "prof"}, "run_profiler"),
+            ("run_table_profile", {"table_id": 7}, "run_profile_now"),
+            ("generate_synthetic_dataset", {"dataset_id": "d1"}, "generate_dataset"),
+            ("drop_synthetic_dataset", {"dataset_id": "d1"}, "drop_dataset"),
+        ],
+    )
+    async def test_granted_without_the_right_the_admin_route_refuses_it(
+        self, monkeypatch, changes, tool, arguments, route
+    ):
+        """These reach the admin route the UI calls, whose own guard asks the right before
+        anything is read: no database is bound, so a refusal after a read would fail on it."""
+        from provisa.api.errors import ApiError
+
+        module, real = changes.real[route]
+        monkeypatch.setattr(module, route, real)
+        with pytest.raises(ApiError, match="Missing capability") as refused:
+            await tool_commands.call(changes.state, "no_right", tool, arguments)
+        assert refused.value.status_code == 403
+        assert changes.made == []
+
+    def test_the_loader_holds_what_source_admin_holds(self):
+        from importlib import resources
+
+        import yaml
+
+        standard = yaml.safe_load(
+            resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
+        )
+        assert set(_SOURCE_ADMIN) == set(standard["source_admin"]["capabilities"])
+        assert "command_execution" not in _SOURCE_ADMIN
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("run_profiler", {"source_id": "prof"}),
+            ("run_table_profile", {"table_id": 7}),
+            ("refresh_mv", {"mv_id": "mv1"}),
+        ],
+    )
+    async def test_source_admin_keeps_its_tools_without_command_execution(
+        self, changes, tool, arguments
+    ):
+        assert await tool_commands.call(changes.state, "loader", tool, arguments)
+        assert len(changes.made) == 1
+
+    def test_a_user_command_still_needs_command_execution(self):
+        from provisa.security.mutation_authz import command_reachable
+
+        reach = {"id": "r", "domain_access": ["meta", "sales"]}
+        for domain in ("meta", "sales"):
+            mine = {"name": "mine", "kind": "mutation", "domain_id": domain, "visible_to": ["r"]}
+            assert not command_reachable(mine, {**reach, "capabilities": ["catalog_read"]})
+            assert command_reachable(
+                mine, {**reach, "capabilities": ["catalog_read", "command_execution"]}
+            )
+        # a system command outside meta is no exception either
+        shipped = {"name": "x", "kind": "mutation", "domain_id": "sales", "visible_to": ["r"]}
+        assert not command_reachable({**shipped, "system": True}, {**reach, "capabilities": []})
+
+    async def test_an_environment_owner_holds_what_owning_it_confers(self, monkeypatch, changes):
+        """The caller's rights are its identity's, as over HTTP: acting in an environment it
+        created, it holds what owning it confers (REQ-1528); in another's, nothing more."""
+        from provisa.api import data_change_commands
+        from provisa.api.admin.capabilities import has_capability_request
+        from provisa.core import env_authority
+        from provisa.core.request_context import reset_current_env, set_current_env
+
+        owner = {"dev": "ada", "qa": "bob"}
+
+        async def environment_owner(_db, _org, env):
+            return owner[env]
+
+        monkeypatch.setattr(env_authority, "environment_owner", environment_owner)
+        changes.state.admin_db = object()
+        for env, owns in (("dev", True), ("qa", False)):
+            token = set_current_env(env)
+            try:
+                request = await data_change_commands.caller_request(changes.state, "no_right")
+            finally:
+                reset_current_env(token)
+            held = env_authority.ENVIRONMENT_OWNER_CAPABILITIES if owns else frozenset()
+            assert request.state.identity.env_capabilities == held
+            assert has_capability_request(request, "create_view") is owns
+
+    async def test_a_viewer_clears_its_own_graph_session_on_every_surface(self, changes):
+        """provisa.graph_clear is caller-scoped: viewer, with no reach into meta, is admitted by
+        its grant, and the session cleared is the caller's own."""
+        assert await _cypher("CALL provisa.graph_clear()", "viewer", changes.state) == [
+            {"cleared": True}
+        ]
+        assert await _sql("SELECT * FROM provisa.graph_clear()", "viewer", changes.state) == [
+            {"cleared": True}
+        ]
+        assert await tool_commands.call(changes.state, "viewer", "clear_graph_session", {}) == [
+            {"cleared": True}
+        ]
+        assert changes.made == [("graph_clear", "ada")] * 3
+
+    async def test_a_viewer_cannot_clear_another_principals_session(self, changes):
+        from provisa.api.errors import ApiError
+        from provisa.audit.context import audit_identity_scope
+
+        # the session is the bound principal's: no argument names another
+        with pytest.raises(ApiError, match="argument"):
+            await _cypher("CALL provisa.graph_clear('bob')", "viewer", changes.state)
+        with pytest.raises(ApiError, match="argument"):
+            await tool_commands.call(
+                changes.state, "viewer", "clear_graph_session", {"user_id": "bob"}
+            )
+        assert changes.made == []
+        # bob, acting as viewer, clears bob's and only bob's
+        with audit_identity_scope("bob", "mcp"):
+            await tool_commands.call(changes.state, "viewer", "clear_graph_session", {})
+        assert changes.made == [("graph_clear", "bob")]
+
+    async def test_only_a_caller_scoped_command_skips_the_reach_into_meta(self, changes):
+        from provisa.api.errors import ApiError
+
+        changes.state.tracked_functions["provisa.profiler_run"]["visible_to"].append("viewer")
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(changes.state, "viewer", "run_profiler", {"source_id": "prof"})
+        assert changes.made == []
+
+    def test_only_a_builtin_may_be_caller_scoped(self):
+        from provisa.core.models import Function
+
+        with pytest.raises(ValueError, match="only a builtin command is caller_scoped"):
+            Function.model_validate(
+                {
+                    "name": "mine",
+                    "source_id": "",
+                    "function_name": "mine",
+                    "returns": "",
+                    "impl_kind": "python",
+                    "binding": {"callable": "x:y"},
+                    "caller_scoped": True,
+                }
+            )
+
+    async def test_the_second_generation_call_confirms_the_digest(self, changes):
+        rows = await _cypher(
+            "CALL provisa.environment_generate_model('dev', null, 0, 1.0, 'abc')",
+            "env_admin",
+            changes.state,
+        )
+        assert rows == [{"status": "generating", "tables": 1, "warning": '"abc"'}]
+        assert changes.made == [("confirm", _ADA_AS["env_admin"], "acme", "dev", {}, "abc")]
+
+    async def test_the_mcp_tools_read_their_rows_back_as_they_answered(self, changes):
+        from provisa.api.data_change_commands import answer
+
+        call = tool_commands.call
+        st = changes.state
+        assert answer(
+            "run_profiler", await call(st, "loader", "run_profiler", {"source_id": "p"})
+        ) == [
+            {"table": "orders", "run_id": "r1", "error": None, "not_read": None, "requires": None},
+            {
+                "table": "events",
+                "run_id": None,
+                "error": None,
+                "not_read": "needs day",
+                "requires": ["day"],
+            },
+        ]
+        assert answer(
+            "generate_environment_model",
+            await call(st, "env_admin", "generate_environment_model", {"env": "dev"}),
+        ) == {"status": "awaiting_confirmation", "warning": {"digest": "abc", "rows": 5}}
+        assert answer(
+            "reset_environment_mutations",
+            await call(st, "env_admin", "reset_environment_mutations", {"env": "dev"}),
+        ) == {"tables": [3, 4], "refreshed": "ok"}
+        assert answer(
+            "clear_graph_session", await call(st, "analyst", "clear_graph_session", {})
+        ) == {"cleared": True}

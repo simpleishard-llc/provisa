@@ -13,18 +13,22 @@ every capability-gated tool Polly has is on the MCP server too).
 
 Each wrapper resolves the caller's role the way every MCP tool does and hands
 :mod:`provisa.api.mcp.model_tools` the request-shaped shim ``server._capability_request`` builds,
-so the admin route behind the tool reads the caller's identity and org from it. Its description is
-the one Polly reads (:data:`provisa.api.mcp.model_tool_specs.SPECS`).
+so the admin route behind the tool reads the caller's identity and org from it. A data change
+calls its system command instead (REQ-1008, api/mcp/tool_commands.py), which runs as the caller.
+Its description is the one Polly reads (:data:`provisa.api.mcp.model_tool_specs.SPECS`).
 """
 
 # Requirements: REQ-1934, REQ-1494, REQ-1939, REQ-1919, REQ-1857
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
+from provisa.api.data_change_commands import answer
 from provisa.api.mcp import model_tools as mt
+from provisa.api.mcp import tool_commands
 from provisa.api.mcp.model_tool_specs import SPECS, TAG_SPECS
 
 _DESCRIPTIONS = {s["name"]: s["description"] for s in [*SPECS, *TAG_SPECS]}
@@ -62,11 +66,21 @@ def register(
 
     @described
     async def run_profiler(source_id: str, role: str | None = None) -> list[dict]:
-        return await mt.run_profiler(*ctx(role), source_id)
+        return answer(
+            "run_profiler",
+            await tool_commands.call(
+                state, role_of(role), "run_profiler", {"source_id": source_id}
+            ),
+        )
 
     @described
     async def run_table_profile(table_id: int, role: str | None = None) -> dict:
-        return await mt.run_table_profile(*ctx(role), table_id)
+        return answer(
+            "run_table_profile",
+            await tool_commands.call(
+                state, role_of(role), "run_table_profile", {"table_id": table_id}
+            ),
+        )
 
     @described
     async def declare_table_profile(table_id: int, profile: dict, role: str | None = None) -> dict:
@@ -210,7 +224,12 @@ def register(
 
     @described
     async def generate_synthetic_dataset(dataset_id: str, role: str | None = None) -> dict:
-        return await mt.generate_synthetic_dataset(*ctx(role), dataset_id)
+        return answer(
+            "generate_synthetic_dataset",
+            await tool_commands.call(
+                state, role_of(role), "generate_synthetic_dataset", {"dataset_id": dataset_id}
+            ),
+        )
 
     @described
     async def get_synthetic_report(dataset_id: str, role: str | None = None) -> list[dict]:
@@ -218,7 +237,12 @@ def register(
 
     @described
     async def drop_synthetic_dataset(dataset_id: str, role: str | None = None) -> dict:
-        return await mt.drop_synthetic_dataset(*ctx(role), dataset_id)
+        return answer(
+            "drop_synthetic_dataset",
+            await tool_commands.call(
+                state, role_of(role), "drop_synthetic_dataset", {"dataset_id": dataset_id}
+            ),
+        )
 
     @described
     async def get_environment_detail(env: str, role: str | None = None) -> dict:
@@ -250,7 +274,15 @@ def register(
     async def recopy_environment_sources(
         env: str, sources: list[str] | None = None, role: str | None = None
     ) -> dict:
-        return await mt.recopy_environment_sources(*ctx(role), env, sources)
+        return answer(
+            "recopy_environment_sources",
+            await tool_commands.call(
+                state,
+                role_of(role),
+                "recopy_environment_sources",
+                {"env": env, "sources": None if sources is None else ",".join(sources)},
+            ),
+        )
 
     @described
     async def get_environment_synthetic_plan(env: str, role: str | None = None) -> dict:
@@ -265,11 +297,30 @@ def register(
         digest: str | None = None,
         role: str | None = None,
     ) -> dict:
-        return await mt.generate_environment_model(*ctx(role), env, runs, seed, scale, digest)
+        return answer(
+            "generate_environment_model",
+            await tool_commands.call(
+                state,
+                role_of(role),
+                "generate_environment_model",
+                {
+                    "env": env,
+                    "runs": None if runs is None else json.dumps(runs),
+                    "seed": seed,
+                    "scale": scale,
+                    "digest": digest,
+                },
+            ),
+        )
 
     @described
     async def reset_environment_mutations(env: str, role: str | None = None) -> dict:
-        return await mt.reset_environment_mutations(*ctx(role), env)
+        return answer(
+            "reset_environment_mutations",
+            await tool_commands.call(
+                state, role_of(role), "reset_environment_mutations", {"env": env}
+            ),
+        )
 
     @described
     async def export_model_config(role: str | None = None) -> dict:
