@@ -10,13 +10,13 @@
 
 """REQ-2281 HUB AND LINKS: when the hubs and links are refreshed, as a materialized view is.
 
-* a change a tagged table's change signal reports (a replica build landing, a feed, a write:
+* a change a grounded table's change signal reports (a replica build landing, a feed, a write:
   ``scheduler.table_triggers.table_changed``) refreshes the entities its columns feed;
 * the scheduler that keeps the materialized views (the event loop's) refreshes every entity on the
   views' default cadence, for inputs whose changes nothing reports.
 
-Either refresh rebuilds only the domains whose input token moved (``runner.refresh_plan``); a tag
-change and a steward's Refresh still refresh at once.
+Either refresh rebuilds only the domains whose input token moved (``runner.refresh_plan``); a
+grounding change and a steward's Refresh still refresh at once.
 """
 
 # Requirements: REQ-2281
@@ -29,7 +29,7 @@ from typing import Any
 
 def entities_fed_by(declared: Iterable[dict], key: tuple[str, str, str]) -> set[str]:
     """The entities a column of the table ``key`` (source, schema, table) feeds, by the
-    ``store.declared_columns`` rows."""
+    ``groundings.entity_sources`` rows."""
     return {
         c["entity"] for c in declared if (c["source_id"], c["schema_name"], c["table_name"]) == key
     }

@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "文本扫描",
+    "command": "选择如何处理统计模型在文本中发现的实体类型",
+    "title": "文本扫描",
+    "loading": "正在加载文本扫描设置...",
+    "intro": "在标记为 natural_language 的列中搜索实体、术语表术语以及表名和列名。统计模型检测到的每种类型都可以映射到一个实体：忽略它、仅链接到该实体的现有值、将新值提交审核，或添加它们。没有实体的类型会被忽略。日期、金额和数字从不使用。",
+    "typesTitle": "实体类型",
+    "runTitle": "运行位置",
+    "noEntity": "无实体",
+    "handlingLabel": "处理方式",
+    "handling": {
+      "ignore": "忽略",
+      "link_only": "仅链接",
+      "review": "审核",
+      "add": "添加"
+    },
+    "type": {
+      "PERSON": "人物",
+      "NORP": "国籍或群体",
+      "ORG": "组织",
+      "GPE": "国家、城市或州",
+      "LOC": "地点",
+      "FAC": "建筑或设施",
+      "PRODUCT": "产品",
+      "EVENT": "事件",
+      "WORK_OF_ART": "艺术作品",
+      "LAW": "法律",
+      "LANGUAGE": "语言"
+    },
+    "placementLabel": "部署位置",
+    "placementHelp": "统计模型的运行位置。",
+    "placement": {
+      "server": "Provisa 服务器",
+      "remote": "已配对的远程工作器"
+    },
+    "budgetLabel": "预算",
+    "budgetHelp": "每个周期重新扫描的文本数。",
+    "saved": "文本扫描设置已保存",
+    "scanNow": "立即扫描"
+  }
+}

@@ -11,12 +11,6 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 
-# Pins are overridable so the builder can bump CPython without editing this file.
-# Match macOS build-dmg.sh (PBS_RELEASE / PBS_PYTHON) so both tiers ship the same
-# interpreter version.
-$PbsRelease = if ($env:PBS_RELEASE) { $env:PBS_RELEASE } else { '20250612' }
-$PbsPython  = if ($env:PBS_PYTHON)  { $env:PBS_PYTHON }  else { '3.12.11' }
-
 Write-Host '[build-sfx] Preparing build directory...' -ForegroundColor Cyan
 
 # -- Assemble build tree -------------------------------------------------------
@@ -65,23 +59,29 @@ if (-not (Test-Path $UiDist)) {
 Write-Host '[build-sfx] Using prebuilt provisa-ui\dist.' -ForegroundColor Cyan
 
 # -- Bundle the standalone native Python runtime (REQ-979) ---------------------
-# Download python-build-standalone (relocatable CPython for Windows x86_64),
-# pip-install provisa + uvicorn INTO it, and drop the built UI where ui_server
+# python-build-standalone (relocatable CPython for Windows x86_64) at the build Provisa pins
+# (provisa/runtime_deps/python_runtime_wheels.py), taken out of the provisa-python-runtime wheel
+# this release's run built (release-prebuilt.yml) and publishes to PyPI -- never a GitHub release.
+# build_wheels.py extract checks the wheel's pinned SHA-256, then the archive's. CI stages the
+# wheels into packaging\python-runtime\dist; a local build makes them with build_wheels.py build.
+# Then pip-install provisa + uvicorn INTO it, and drop the built UI where ui_server
 # resolves it (<site-packages>\static). first-launch-native.ps1 stages this to
 # %USERPROFILE%\.provisa\runtime and provisa-native.ps1 runs uvicorn against it.
 $RuntimeDst = Join-Path $BuildDir 'runtime'
-$Tarball    = "cpython-$PbsPython+$PbsRelease-x86_64-pc-windows-msvc-install_only.tar.gz"
-$PbsUrl     = "https://github.com/astral-sh/python-build-standalone/releases/download/$PbsRelease/$Tarball"
+$PbsWheels  = Join-Path $RepoRoot 'packaging\python-runtime\dist'
 $Tmp        = Join-Path $ScriptDir 'tmp-pbs'
 if (Test-Path $Tmp) { Remove-Item $Tmp -Recurse -Force }
 New-Item -ItemType Directory -Path $Tmp -Force | Out-Null
+if (-not (Test-Path $PbsWheels)) {
+  throw "packaging\python-runtime\dist not found. CI must stage this run's provisa-python-runtime wheels there before running build-sfx.ps1."
+}
 
-Write-Host "[build-sfx] Downloading python-build-standalone $PbsPython (Windows x86_64)..." -ForegroundColor Cyan
-$TarballPath = Join-Path $Tmp $Tarball
-Invoke-WebRequest -Uri $PbsUrl -OutFile $TarballPath -UseBasicParsing
+Write-Host '[build-sfx] Taking python-build-standalone (Windows x86_64) out of its provisa-python-runtime wheel...' -ForegroundColor Cyan
+$TarballPath = & python (Join-Path $RepoRoot 'packaging\python-runtime\build_wheels.py') extract $PbsWheels win_amd64 $Tmp | Select-Object -Last 1
+if ($LASTEXITCODE -ne 0) { throw "the provisa-python-runtime wheel was refused" }
 # bsdtar (bundled with Windows 10+) extracts .tar.gz natively.
 & tar -xzf $TarballPath -C $Tmp
-if ($LASTEXITCODE -ne 0) { throw "tar extraction failed for $Tarball" }
+if ($LASTEXITCODE -ne 0) { throw "tar extraction failed for $TarballPath" }
 
 $PbsPy = Join-Path $Tmp 'python\python.exe'   # PBS extracts to $Tmp\python\
 if (-not (Test-Path $PbsPy)) { throw "python-build-standalone extraction failed (no python\python.exe)" }

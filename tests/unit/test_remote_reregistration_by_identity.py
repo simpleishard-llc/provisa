@@ -74,6 +74,7 @@ async def _relate(db: Database, ids: dict[str, int], source: str, target: str) -
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=f"{source}_{target}",
                 source_table_id=ids[source],
                 target_table_id=ids[target],

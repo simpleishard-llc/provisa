@@ -154,7 +154,8 @@ def test_the_grants_are_asserted_whether_or_not_the_layout_runs(control_plane, r
 
 def test_each_part_of_a_layout_is_timed_inside_a_timed_act(control_plane, caplog):
     """Inside a timed act (a sandbox's open, REQ-2006) a layout names what it spent where: its
-    stamp's read, its script, its columns, roles and stamps, its audit schema and its stamp's
+    stamp's read, its script, its columns, roles and stamps, its relationship kinds, its audit
+    schema and its stamp's
     write; a current stamp names only its read."""
     from provisa.core import step_clock
 
@@ -176,6 +177,7 @@ def test_each_part_of_a_layout_is_timed_inside_a_timed_act(control_plane, caplog
         "its stamp read",
         "its script",
         "its columns, roles and stamps",
+        "its relationship kinds",  # REQ-2371
         "its audit schema",
         "its stamp written",
     ]

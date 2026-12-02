@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Invalid AskAmerica API Key: {{error}}",
       "invalid_calendar": "invalid calendar: {{error}}",
       "invalid_cardinality": "Invalid cardinality: '{{cardinality}}'",
+      "invalid_relation_kind": "Invalid relationship kind: '{{kind}}'",
       "invalid_off_peak_window": "invalid off-peak window: {{error}}",
       "load_protection_gate_required": "{{who}}: load protection requires at least one refresh gate. Set an off-peak window, a cache_ttl cadence, or a probing change_signal (probe/ttl_probe)",
       "metric_deleted": "Metric '{{metric}}' deleted",
@@ -977,7 +978,9 @@
       "bad_column_type": "Column types not offered for a Wikidata property: {{types}}",
       "filter_required": "This class has {{count}} instances, more than {{limit}}: choose a filter",
       "filter_too_wide": "The filter leaves more than {{limit}} instances",
-      "unreachable": "Wikidata could not be reached: {{reason}}"
+      "unreachable": "Wikidata could not be reached: {{reason}}",
+      "rate_limited": "Wikidata is rate-limiting requests: retry in {{seconds}} seconds",
+      "rate_limited_unstated": "Wikidata is rate-limiting requests and named no time to wait: retry later"
     },
     "access_review": {
       "not_found": "No such access review",

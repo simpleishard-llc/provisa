@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Ungültiger AskAmerica-API-Schlüssel: {{error}}",
       "invalid_calendar": "ungültiger Kalender: {{error}}",
       "invalid_cardinality": "Ungültige Kardinalität: '{{cardinality}}'",
+      "invalid_relation_kind": "Ungültige Beziehungsart: '{{kind}}'",
       "invalid_off_peak_window": "ungültiges Nebenzeiten-Fenster: {{error}}",
       "load_protection_gate_required": "{{who}}: Lastschutz erfordert mindestens ein Aktualisierungs-Gate. Legen Sie ein Nebenzeitfenster, eine cache_ttl-Kadenz oder ein prüfendes change_signal (probe/ttl_probe) fest",
       "metric_deleted": "Metrik '{{metric}}' gelöscht",
@@ -977,7 +978,9 @@
       "bad_column_type": "Für eine Wikidata-Eigenschaft nicht angebotene Spaltentypen: {{types}}",
       "filter_required": "Diese Klasse hat {{count}} Instanzen, mehr als {{limit}}: Wählen Sie einen Filter",
       "filter_too_wide": "Der Filter lässt mehr als {{limit}} Instanzen übrig",
-      "unreachable": "Wikidata ist nicht erreichbar: {{reason}}"
+      "unreachable": "Wikidata ist nicht erreichbar: {{reason}}",
+      "rate_limited": "Wikidata begrenzt die Anfragerate: in {{seconds}} Sekunden erneut versuchen",
+      "rate_limited_unstated": "Wikidata begrenzt die Anfragerate und nennt keine Wartezeit: später erneut versuchen"
     },
     "access_review": {
       "not_found": "Keine solche Zugriffsprüfung",

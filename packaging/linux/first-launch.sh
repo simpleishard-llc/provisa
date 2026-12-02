@@ -1075,12 +1075,24 @@ services:
       # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
       PROVISA_SANDBOX_PORTS: "18200-18239"
       PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # How many of them may be starting at once (their interpreter and imports, CPU-bound): the
+      # CPUs the supervisor may run on. Past it a start waits its turn, a visitor's ahead of the
+      # templates' background starts; ~31 started at once on 8 vCPUs took over 3 minutes each to
+      # reach their app's startup (provisa/sandbox_supervisor.py, starts_at_once_from_env).
+      PROVISA_SANDBOX_STARTS_AT_ONCE: "cpus"
+      # The children's connector servers (a code source's pgwire sidecar, a connector's Calcite
+      # server): this range carved into a block of 16 ports per child port above (8 servers), each child
+      # given its own as PROVISA_PGWIRE_PORTS, so two children starting at once never pick the
+      # same port (provisa/sandbox_supervisor.py, CHILD_PGWIRE_PORTS). Inside the container on
+      # its loopback: never published.
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
       # REQ-2006: the control-plane connections the children hold together, divided over the
-      # processes above (provisa/core/sandbox_pg_budget.py): 12 each, two per pool. Under the
-      # control-db's max_connections (terraform/gcp-saas/main.tf) with room for the coordinator's
-      # API and UI server and the regions tier's nodes
-      # (tests/unit/test_sandbox_supervisor_deploy.py).
-      PROVISA_SANDBOX_PG_CONNECTIONS: "480"
+      # processes above (provisa/core/sandbox_pg_budget.py): 36 each, a pool of 10 per handle,
+      # the least a child runs its open, its background loops and its requests at once in
+      # (CHILD_POOL_FLOOR). Under the control-db's max_connections
+      # (terraform/gcp-saas/control-db.compose.yml.tftpl) with room for the coordinator's API and
+      # UI server and the regions tier's nodes (tests/unit/test_sandbox_supervisor_deploy.py).
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
       PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
       PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"
@@ -1204,6 +1216,9 @@ services:
     restart: unless-stopped
     # REQ-2185: a region's store holds org schemas, whose reference library needs pgvector.
     image: pgvector/pgvector:pg16-trixie
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     environment:
       POSTGRES_USER: provisa
       POSTGRES_PASSWORD: "\${PROVISA_PG_PASSWORD:?the deployment database password}"

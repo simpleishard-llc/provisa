@@ -48,7 +48,7 @@ from provisa.api import (
 from provisa.api.demo_templates import PublishedDemo
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import own_org, template_org_id
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.federation.materialize_broker import copy_schema
 from provisa.sandbox_supervisor import OPEN_KEY_ENV, Supervisor
 
@@ -409,7 +409,8 @@ def test_each_supervisor_gives_its_children_a_key_of_its_own():
             admit=lambda org: None,
             max_children=2,
             telemetry_root=Path("/nonexistent/telemetry"),  # no child is started
-            pg_connections=2 * child_connections(1),
+            pg_connections=2 * child_connections(CHILD_POOL_FLOOR),
+            starts_at_once=2,
             env={},
         )
 

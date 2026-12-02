@@ -46,7 +46,7 @@ def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
     ``add_missing_columns``.
 
     That connection is a mock, so a test using this pool patches what runs on it
-    (``add_missing_columns``, the config stamp's install) — the real ones inspect a live connection. Unpatched, a mock connection raised
+    (``add_missing_columns``, the config stamp's install, the role's idle-transaction default) — the real ones inspect a live connection. Unpatched, a mock connection raised
     NoInspectionAvailable when this file ran alone and passed in a full run only because
     ``sqlalchemy.orm`` (imported by some other module by then) registers an inspector for
     ``object`` that accepts a MagicMock."""
@@ -228,9 +228,13 @@ class TestInitSchema:
         with (
             patch("provisa.core.db.add_missing_columns") as add_missing,
             patch("provisa.core.config_stamp.install") as install_stamp,
+            # REQ-2006: the role default is set on the server through the store's engine; the
+            # engine here is a mock, so the call is checked rather than run.
+            patch("provisa.core.database.set_role_idle_txn_timeout") as set_timeout,
         ):
             await init_schema(mock_pool, "SELECT 1", org_id="myorg", env=env)
 
+        set_timeout.assert_called_once_with(mock_pool.engine)
         sa_conn = mock_pool.engine.begin.return_value.__enter__.return_value
         add_missing.assert_called_once_with(sa_conn, schema_org.metadata.sorted_tables, expected)
         # ...seeding the kinds no trigger advances beside the trigger-advanced ones (REQ-826).
@@ -567,6 +571,20 @@ def _seeding_conn() -> AsyncMock:
     return conn
 
 
+def _registered_schemas(monkeypatch) -> list[str]:
+    """The schema each table the seed registers is registered in
+    (startup_seed._register_seeded_tables), captured instead of written."""
+    from provisa.api import startup_seed
+
+    schemas: list[str] = []
+
+    async def _register(conn, source_id, schema_name, tables, *, prune_columns):
+        schemas.extend(schema_name for _ in tables)
+
+    monkeypatch.setattr(startup_seed, "_register_seeded_tables", _register)
+    return schemas
+
+
 class TestDemoSeedOrgScoping:
     def test_seed_meta_domain_uses_org_id_schema_name(self):  # REQ-702
         import inspect
@@ -577,9 +595,10 @@ class TestDemoSeedOrgScoping:
         assert "org_{org_id}" in src or "org_" in src
 
     @pytest.mark.asyncio
-    async def test_seed_meta_domain_registers_tables_in_org_schema(self):  # REQ-702
+    async def test_seed_meta_domain_registers_tables_in_org_schema(self, monkeypatch):  # REQ-702
         from provisa.api.startup_seed import _seed_meta_domain
 
+        registered = _registered_schemas(monkeypatch)
         mock_conn = _seeding_conn()
         mock_conn.reflect_columns = AsyncMock(return_value=[])  # empty → skip column loops
         mock_conn.upsert_returning = AsyncMock(return_value=1)
@@ -590,17 +609,15 @@ class TestDemoSeedOrgScoping:
 
         await _seed_meta_domain(mock_conn, org_id="demo")
 
-        # org_<id> schema name reaches the portable reflection and the registered_tables upsert.
-        all_calls = [
-            str(c)
-            for c in mock_conn.reflect_columns.await_args_list
-            + mock_conn.reflect_columns_many.await_args_list
-            + mock_conn.upsert_returning.await_args_list
-        ]
-        assert any("org_demo" in c for c in all_calls)
+        # org_<id> schema name reaches the portable reflection and the registration.
+        reflected = [str(c) for c in mock_conn.reflect_columns_many.await_args_list]
+        assert any("org_demo" in c for c in reflected)
+        assert registered and set(registered) == {"org_demo"}
 
     @pytest.mark.asyncio
-    async def test_seed_meta_domain_registers_tables_in_the_environment_schema(self):  # REQ-1488
+    async def test_seed_meta_domain_registers_tables_in_the_environment_schema(  # REQ-1488
+        self, monkeypatch
+    ):
         """A branch's runtime seeds its OWN schema.
 
         The seed runs once per runtime, and a branch runtime is scoped to ``org_<id>_env_<name>``.
@@ -611,6 +628,7 @@ class TestDemoSeedOrgScoping:
         from provisa.api.startup_seed import _seed_meta_domain, _seed_ops_domain
 
         for seed in (_seed_meta_domain, _seed_ops_domain):
+            registered = _registered_schemas(monkeypatch)
             mock_conn = _seeding_conn()
             mock_conn.reflect_columns = AsyncMock(return_value=[])
             mock_conn.upsert_returning = AsyncMock(return_value=1)
@@ -621,13 +639,13 @@ class TestDemoSeedOrgScoping:
 
             await seed(mock_conn, org_id="demo", env="dev")
 
-            registered = [str(c) for c in mock_conn.upsert_returning.await_args_list]
             assert registered, f"{seed.__name__} registered nothing"
-            assert all("org_demo_env_dev" in c for c in registered)
-            assert not any("'org_demo'" in c for c in registered)
+            assert set(registered) == {"org_demo_env_dev"}
 
     @pytest.mark.asyncio
-    async def test_seed_retires_registrations_naming_a_sibling_environment(self):  # REQ-1488
+    async def test_seed_retires_registrations_naming_a_sibling_environment(  # REQ-1488
+        self, monkeypatch
+    ):
         """A schema seeded by the env-blind version of this code is repaired on the next boot.
 
         The rows are unreachable and fatal — two registrations of every meta table fail
@@ -636,6 +654,7 @@ class TestDemoSeedOrgScoping:
         """
         from provisa.api.startup_seed import _seed_meta_domain
 
+        _registered_schemas(monkeypatch)
         mock_conn = _seeding_conn()
         mock_conn.reflect_columns = AsyncMock(return_value=[])
         mock_conn.upsert_returning = AsyncMock(return_value=1)

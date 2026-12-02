@@ -117,3 +117,30 @@ def test_wikidata_unreachable_is_a_502(client):
         params={"q": "city", "language": "en", "kind": "item"},
     )
     assert answer.status_code == 502
+
+
+@respx.mock
+def test_wikidata_rate_limiting_is_a_429_saying_when_to_retry(client, monkeypatch):
+    monkeypatch.setattr(wikidata, "query_timeout", lambda: 10.0)
+    respx.post(wikidata.ENDPOINT).mock(
+        return_value=httpx.Response(429, headers={"Retry-After": "120"})
+    )
+    answer = client.post(
+        "/admin/sources/sparql/wikidata/class-table",
+        json={"class_id": "Q515", "properties": [], "filter": None, "language": "en"},
+    )
+    assert answer.status_code == 429
+    assert answer.headers["Retry-After"] == "120"
+    assert "rate-limiting" in answer.json()["detail"]
+    assert "120 seconds" in answer.json()["detail"]
+
+
+def test_the_rate_limit_refusal_carries_its_code_and_wait():
+    from provisa.api.admin.wikidata_router import _refused
+
+    error = _refused(wikidata.WikidataRateLimited(120))
+    assert (error.status_code, error.code, error.params) == (
+        429,
+        "wikidata.rate_limited",
+        {"seconds": 120},
+    )

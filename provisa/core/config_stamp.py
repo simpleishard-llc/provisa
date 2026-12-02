@@ -111,6 +111,7 @@ TENANT_TABLES: dict[str, str] = {
     "entities": MODEL,
     "entity_aliases": MODEL,
     "entity_column_rules": MODEL,
+    "entity_groundings": MODEL,
     "entity_exclusions": MODEL,
     # REQ-2282: the build reads which tables and columns found text mentions name (each role's
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.

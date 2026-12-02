@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "名称",
+      "identifier": "标识符",
+      "surrogate": "代理键",
+      "attribute": "属性"
+    },
+    "none": "不是来源",
+    "columnOf": "锚定 {{term}} · {{type}} · 建议：{{suggested}}",
+    "typeUnknown": "类型未知",
+    "keySpace": {
+      "identifier": "标识符类型",
+      "surrogate": "键空间",
+      "attribute": "属性名称"
+    },
+    "keySpaceHelp": {
+      "identifier": "同一类型的值（如 lei 或 email_address）在各来源间精确匹配。",
+      "surrogate": "此键定位行所在的键空间；留空：其自身列的键空间。",
+      "attribute": "中心表行保存此值所用的名称。"
+    },
+    "survivorshipLabel": "选择方式",
+    "noGroundings": "该术语未锚定到您可读取的任何列。"
+  }
+}

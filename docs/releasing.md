@@ -46,9 +46,9 @@ Each job that builds a release asset attaches it to the draft release itself, ri
 
 The attach step runs only on a real release: its `if: inputs.publish` is true only when the run was started on the tag it names with `publish` checked. A dry run attaches nothing. It uploads each asset to the run as a workflow artifact instead, and that upload fails when the file is missing, so a green dry run shows every asset was built. On a release, a job keeps a workflow artifact only when another job of the same run reads it: the PyPI jobs read the client and notebook wheels, and the installers read the UI build, the image tarballs and the Trino plugins.
 
-The publish job ("Release: attach and publish", `release-publish.yml`) downloads nothing and attaches nothing. It reads the draft's asset list and refuses to undraft if any expected installer, image tarball, JAR or wheel (one `provisa` wheel per platform, the client and the notebook) is missing. Then it undrafts the release and regenerates the wheel index on GitHub Pages. The JDBC JAR's Sigstore attestation is made in the job that builds the JAR.
+The publish job ("Release: attach and publish", `release-publish.yml`) downloads nothing and attaches nothing. It reads the draft's asset list and refuses to undraft if any expected installer, image tarball, JAR or wheel (one `provisa` wheel per platform, the client and the notebook) is missing. Then it undrafts the release. The JDBC JAR's Sigstore attestation is made in the job that builds the JAR.
 
-To publish a release whose publish job did not run, dispatch "Release: attach and publish" by hand with the release's `version` and `publish` checked. The assets are already on the draft, so the dispatch verifies them, undrafts the release, writes the index and pushes the engine and Flight proxy images.
+To publish a release whose publish job did not run, dispatch "Release: attach and publish" by hand with the release's `version` and `publish` checked. The assets are already on the draft, so the dispatch verifies them, undrafts the release and pushes the engine and Flight proxy images.
 
 ## Release Assets
 
@@ -82,10 +82,11 @@ Every Python package of a release goes to PyPI with trusted publishing: the job'
 | ------- | -------- | --- | ----------- |
 | `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | any |
 | `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa-python-runtime` | `build-dmg.yml` | `publish-python-runtime-pypi` | `pypi-python-runtime` |
 | `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, after `publish-pypi` (it pins `provisa-notebook`) | any |
 | `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | any |
 
-Both `build-dmg.yml` jobs run in the GitHub environment `pypi`: PyPI allows one pending publisher per repository, workflow and environment, and a token from that environment satisfies the pending publishers registered with environment `pypi` or with any environment. A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
+The `publish-pypi` and `publish-provisa-pypi` jobs run in the GitHub environment `pypi`, and `publish-python-runtime-pypi` in `pypi-python-runtime`: PyPI allows one pending publisher per repository, workflow and environment, and a token from that environment satisfies the pending publishers registered with environment `pypi` or with any environment. A project not yet on PyPI takes a pending publisher with the same workflow. The uploads run only on a release (a run started on its tag with `publish` checked), after every leg has built, and the release is undrafted only after they succeed. PyPI refuses a trusted-publisher token issued to a reusable workflow, so every upload is a job of the top-level workflow, never of a `release-*.yml` leg.
 
 ## Signing and Supply Chain
 

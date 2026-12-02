@@ -28,6 +28,7 @@ from sqlalchemy import select
 
 from provisa.api.admin import join_through
 from provisa.core import relationship_naming
+from provisa.core.models import RelationKind
 from provisa.core.schema_org import registered_tables
 from provisa.discovery import dimension
 from provisa.discovery import proposals as proposals_repo
@@ -211,7 +212,11 @@ async def accept(
             ):
                 _made(
                     await _save_relationship_as_caller(
-                        info, _edge_input(edge, named), creating=True
+                        info,
+                        _edge_input(edge, named),
+                        creating=True,
+                        # REQ-2371: a shared dimension is never identity.
+                        proposed_kind=RelationKind.association,
                     ),
                     f"The relationship {named.rel_id}",
                 )
@@ -220,6 +225,7 @@ async def accept(
             # junction-backed relationship between two ends is.
             joined = dimension.through(planned, dimension_id)
             if await join_through.existing(conn, joined) is None:
+                # REQ-2371: junction-backed, so suggested association.
                 result, joined_id = await join_through.create(info, conn, joined, None)
                 _made(result, f"The relationship {joined_id}")
                 made.append(joined_id)

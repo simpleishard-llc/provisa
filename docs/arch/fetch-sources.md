@@ -5,8 +5,7 @@ run time, from PyPI, Maven Central and npm only. Enterprise Artifactory proxies 
 usually refuse GitHub release assets and GitHub Pages. The installers (DMG, AppImage, Windows,
 install-host under `packaging/`) may use GitHub; they assume no firewall.
 
-GitHub hosting of our own packages is a stopgap while we are locked out of PyPI. The `provisa` server
-wheel also hit PyPI's 10 GB project size limit at v0.1.0-alpha.510 (`docs/releasing.md`).
+Our own packages install from PyPI only (rule amended 2026-12-01); no index on GitHub Pages remains.
 
 `tests/unit/test_pip_path_no_github_fetch.py` fails when code on the pip path names a github.com,
 github.io or githubusercontent.com host outside its explicit list. Each listed entry names the
@@ -22,13 +21,13 @@ the hosts a dependency reaches by its own default, which no URL in Provisa's cod
 
 | What | From | Pip path | Registry home |
 |---|---|---|---|
-| `provisa` wheel | Pages index `pkgs.provisa.dev/simple/` linking GitHub release assets | yes | PyPI (needs the size-limit increase or a smaller wheel) |
-| `provisa-duckdb-ext` (non-core DuckDB extensions, Query.Farm crypto and airport) | Pages index, GitHub release assets | yes | PyPI |
-| `provisa-notebook` (Pyodide), `provisa-client` | Pages index (`scripts/release_wheel_index.py` `PROJECTS`); `docs/cli.md` still says PyPI | yes | PyPI |
+| `provisa` wheel | PyPI | yes | PyPI |
+| `provisa-duckdb-ext` (non-core DuckDB extensions, Query.Farm crypto and airport) | PyPI | yes | PyPI |
+| `provisa-notebook` (Pyodide), `provisa-client` | PyPI | yes | PyPI |
 | `duckdb-extension-*` (postgres_scanner, httpfs, sqlite_scanner, iceberg, azure, delta, avro) | PyPI, third-party wheels | yes | PyPI already; later Provisa's own per-extension projects |
 | `torch` (vector extra) | PyPI; Linux docs add `download.pytorch.org/whl/cpu` | yes | PyPI; the CPU index is a PyPI-protocol remote an Artifactory can proxy |
 | every other declared dependency | PyPI | yes | PyPI already |
-| `provisa-pg-ext` (FDW bundle, optional) | Pages index | optional | PyPI |
+| `provisa-pg-ext` (FDW bundle, optional) | PyPI | optional | PyPI |
 
 No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`). The
 `[tool.uv.index]` and `[tool.uv.sources]` tables are uv-only and do not reach the wheel's metadata.
@@ -53,12 +52,12 @@ No declared dependency is a direct GitHub URL (the test checks `pyproject.toml`)
 |---|---|---|---|
 | pgwire connector bundles (file, SharePoint, Splunk and the rest), tarball and `.sha256` | `github.com/simpleishard-llc/calcite/releases/download/engine-v0.128.9/` | a source of that type is first used; pre-stageable per connector through its bundle-dir setting | Maven Central, published by the calcite engine release as per-platform classifier artifacts |
 | Node | `nodejs.org/dist` | first JavaScript code source on Node | npm per-platform Node packages |
-| Bun | GitHub release | first code source on Bun | npm `@oven/bun-<platform>` |
-| Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` |
+| Bun | npm `@oven/bun-<platform>` from the configured npm registry (`npm_config_registry`), checked against npm's published sha512 integrity | first code source on Bun | npm already |
+| Deno | GitHub release | first code source on Deno | npm `@deno/<platform>` (published there only up to 2.9.6; the pin is 2.9.7) |
 | CPython for a Python code source | none: the interpreter Provisa runs on (the one pip installed it into, or the installer's bundled one) | never fetched | none needed |
 | uv | the `uv` wheel, a declared dependency, from PyPI at install time | never fetched | PyPI already |
-| CPython (python-build-standalone) for a remote host's image | GitHub release | first image built for a Python code source | open question |
-| Linux `provisa` wheel for a code source's build image | the wheelhouse cache, then the GitHub release of the running version (`api.github.com` listing, release asset), then a local source build | first build image with no cached wheel | PyPI |
+| CPython (python-build-standalone) for a remote host's image | the `provisa-python-runtime` wheel for the image's platform, by `pip download --require-hashes` from the index pip is configured for; the archive inside is checked against python-build-standalone's published SHA-256 | first image built for a Python code source | PyPI, republished by the release (`packaging/python-runtime`) |
+| Linux `provisa` wheel for a code source's build image | the wheelhouse cache, then PyPI at the running version (`pypi.org` JSON listing, file from `files.pythonhosted.org`, SHA-256 checked), then a local source build | first build image with no cached wheel | PyPI |
 | Go toolchain | `go.dev/dl` | first Go code source | open question |
 | Rust toolchain | `static.rust-lang.org` | first Rust code source | open question |
 | pyarrow wheel for the Python host | `files.pythonhosted.org` | first Python code source | PyPI already, but the URL is fixed |

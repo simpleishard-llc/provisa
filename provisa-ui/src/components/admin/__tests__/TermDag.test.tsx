@@ -73,6 +73,8 @@ const term: GlossaryTermDetail = {
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 };
 
 /** ``term`` as the ontology's query reads it around the term: its neighbours, its column and

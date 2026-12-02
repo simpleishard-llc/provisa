@@ -187,6 +187,7 @@ async def accept(
                 alias=named.alias,
                 graphql_alias=named.graphql_alias,
             ),
+            # REQ-2371: the kind its measured cardinality suggests, for a steward to confirm.
             derive_target_key=False,
         )
 

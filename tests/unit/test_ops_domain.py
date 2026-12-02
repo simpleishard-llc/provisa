@@ -57,6 +57,33 @@ def _seeding_conn(**answers) -> AsyncMock:
     return conn
 
 
+def _reflecting(conn: AsyncMock, columns) -> None:
+    """``conn`` reflects every relation as ``columns(name)``, one at a time or in one pass."""
+
+    async def _one(name, schema=None):
+        return columns(name)
+
+    async def _many(names, schema=None):
+        return {name: columns(name) for name in names}
+
+    conn.reflect_columns = AsyncMock(side_effect=_one)
+    conn.reflect_columns_many = AsyncMock(side_effect=_many)
+
+
+def _registrations(monkeypatch) -> list:
+    """What the seed registers (startup_seed._register_seeded_tables): (source, schema, table)
+    for each table, captured instead of written."""
+    from provisa.api import startup_seed
+
+    seen: list = []
+
+    async def _register(conn, source_id, schema_name, tables, *, prune_columns):
+        seen.extend((source_id, schema_name, t) for t in tables)
+
+    monkeypatch.setattr(startup_seed, "_register_seeded_tables", _register)
+    return seen
+
+
 class TestOpsRegistry:
     def test_query_audit_log_registered_as_ops_log(self):
         # REQ-884: the audit log is in the ops-log registry, exposed via a view.
@@ -91,7 +118,7 @@ class TestOpsRegistry:
             in schema_sql
         )
 
-    def test_seed_registers_under_ops_domain(self):
+    def test_seed_registers_under_ops_domain(self, monkeypatch):
         # REQ-884: _seed_ops_domain registers query_audit_log under source
         # provisa-admin / domain ops with the curated view's columns.
         from provisa.api.startup_seed import _seed_ops_domain
@@ -102,22 +129,21 @@ class TestOpsRegistry:
             {"column_name": "status_code", "data_type": "integer", "is_primary_key": False},
         ]
         conn = _seeding_conn()
-        conn.upsert_returning = AsyncMock(return_value=42)
-        conn.reflect_columns = AsyncMock(return_value=view_cols)
+        _reflecting(conn, lambda _name: view_cols)
+        seen = _registrations(monkeypatch)
 
         asyncio.run(_seed_ops_domain(conn, org_id="default"))
 
-        reg_call = conn.upsert_returning.await_args_list[0]
-        payload = reg_call.args[1]
-        assert payload["domain_id"] == "ops"
-        assert payload["source_id"] == "provisa-admin"
-        assert payload["table_name"] == "query_audit_log"
+        source_id, _schema, table = seen[0]
+        assert table.domain_id == "ops"
+        assert source_id == "provisa-admin"
+        assert table.table_name == "query_audit_log"
 
-        registered_col_names = {call.args[1]["column_name"] for call in conn.upsert.await_args_list}
+        registered_col_names = {c.name for c in table.columns}
         assert {"id", "user_id", "status_code"} <= registered_col_names
         assert "query_text_enc" not in registered_col_names
 
-    def test_seed_registers_report_views_and_no_steward(self):
+    def test_seed_registers_report_views_and_no_steward(self, monkeypatch):
         # REQ-1386: every report view is registered under ops with pk `id`. REQ-2219 (amended
         # 2026-11-23): ops is a system domain, so the seed names no steward for it.
         from provisa.api.startup_seed import _seed_ops_domain
@@ -127,19 +153,18 @@ class TestOpsRegistry:
             {"column_name": "user_id", "data_type": "text", "is_primary_key": False},
         ]
         conn = _seeding_conn()
-        conn.upsert_returning = AsyncMock(return_value=42)
-        conn.reflect_columns = AsyncMock(return_value=view_cols)
+        _reflecting(conn, lambda _name: view_cols)
+        seen = _registrations(monkeypatch)
 
         asyncio.run(_seed_ops_domain(conn, org_id="default"))
 
-        registered = {
-            call.args[1]["table_name"]: call.args[1]
-            for call in conn.upsert_returning.await_args_list
-        }
+        registered = {table.table_name: (source, table) for source, _schema, table in seen}
         for view_name in _OPS_REPORT_VIEWS:
             assert view_name in registered, f"report view {view_name!r} not registered"
-            assert registered[view_name]["domain_id"] == "ops"
-            assert registered[view_name]["source_id"] == "provisa-admin"
+            source, table = registered[view_name]
+            assert table.domain_id == "ops"
+            assert source == "provisa-admin"
+            assert {c.name for c in table.columns if c.is_primary_key} == {"id"}
 
         statements = [str(c.args[0]) for c in conn.execute_core.await_args_list if c.args]
         assert not any("UPDATE domains" in s for s in statements)
@@ -298,14 +323,13 @@ class TestOpsStewardGrant:
         # (EngineBackend.has_otel_catalog), so the seed runs behind that capability.
         monkeypatch.setattr(startup_seed.state, "federation_engine", _OtelEngine(True))
         conn = _seeding_conn()
-        conn.upsert_returning = AsyncMock(return_value=7)
+        seen = _registrations(monkeypatch)
 
         asyncio.run(_seed_ops_pg(conn))
 
-        assert conn.upsert.await_args_list, "no ops telemetry columns seeded"
-        for call in conn.upsert.await_args_list:
-            payload = call.args[1]
-            assert payload["visible_to"] == ["org_admin"], payload["column_name"]
+        assert any(table.columns for *_, table in seen), "no ops telemetry columns seeded"
+        for *_, table in seen:
+            assert table.visible_to == ("org_admin",), table.table_name
 
     def test_engine_without_otel_catalog_drops_the_rows(self, monkeypatch):
         # An engine with no `otel` catalog would advertise unreachable tables: an unlabeled
@@ -316,11 +340,11 @@ class TestOpsStewardGrant:
 
         monkeypatch.setattr(startup_seed.state, "federation_engine", _OtelEngine(False))
         conn = _seeding_conn()
-        conn.upsert_returning = AsyncMock(return_value=7)
+        seen = _registrations(monkeypatch)
 
         asyncio.run(_seed_ops_pg(conn))
 
-        assert not conn.upsert.await_args_list, "ops rows seeded on an engine without otel"
+        assert not seen, "ops rows seeded on an engine without otel"
         assert conn.execute_core.await_args_list, "stale provisa-otel rows not deleted"
 
     def test_a_native_engine_registers_the_traces_it_lands_and_the_views_over_them(
@@ -335,11 +359,11 @@ class TestOpsStewardGrant:
         engine.landed_signals = frozenset({"traces"})
         monkeypatch.setattr(startup_seed.state, "federation_engine", engine)
         conn = _seeding_conn()
-        conn.upsert_returning = AsyncMock(return_value=7)
+        seen = _registrations(monkeypatch)
 
         asyncio.run(_seed_ops_pg(conn))
 
-        registered = {call.args[1]["table_name"] for call in conn.upsert_returning.await_args_list}
+        registered = {table.table_name for *_, table in seen}
         assert registered == {"traces", "mv_refresh_lineage"}
         [removal] = [str(c.args[0]) for c in conn.execute_core.await_args_list]
         assert "NOT IN" in removal  # every provisa-otel row but those two is removed
@@ -356,22 +380,24 @@ class TestOpsStewardGrant:
             def all(self):
                 return rows
 
-        calls: list = []
+        written: list = []
 
         async def _execute_core(stmt):
-            calls.append(stmt)
             return _Result()
+
+        async def _execute_core_many(stmt, params):
+            written.extend(params)
 
         conn = _seeding_conn()
         conn.execute_core = _execute_core
+        conn.execute_core_many = _execute_core_many
 
         asyncio.run(_ensure_ops_steward_grant(conn))
 
-        updates = [s for s in calls[1:]]
-        assert len(updates) == 2, "expected exactly the two ungranted columns to be updated"
-        assert [u.compile().params["visible_to"] for u in updates] == [
-            ["org_admin", "sandbox"],
-            ["analyst", "org_admin", "sandbox"],
+        # One statement, its parameters exactly the two ungranted columns'.
+        assert written == [
+            {"b_id": 1, "b_visible_to": ["org_admin", "sandbox"]},
+            {"b_id": 2, "b_visible_to": ["analyst", "org_admin", "sandbox"]},
         ]
 
 

@@ -18,6 +18,9 @@ name: provisa-demo-quality
 services:
   postgres:
     image: postgres:16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     restart: unless-stopped
     labels:
       <<: *demo-labels
@@ -42,6 +45,9 @@ services:
   # landed is left as it is, so a restart lands nothing twice.
   seeder:
     image: postgres:16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
     restart: "no"
     labels:
       <<: *demo-labels

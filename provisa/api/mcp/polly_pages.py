@@ -71,7 +71,9 @@ PAGES: dict[str, PollyPage] = {
         tags=True,
     ),
     "/relationships": PollyPage(
-        "relationships, as a list or the same ERD",
+        "relationships, as a list or the same ERD. A relationship's edit form sets its Kind "
+        "(relationship-kind: identity or association); until a steward picks one the Select "
+        "shows the suggested kind, and the detail reads it as suggested",
         "query parameters: view=erd, relationship=<id>, domains, objects, collapsed, layout, "
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
         "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "
@@ -160,7 +162,17 @@ PAGES: dict[str, PollyPage] = {
         "findTerms=<scan id> (the review of that scan's drafts). Find terms (glossary-generate-menu, "
         "then glossary-find-terms-btn) "
         "reads a document by URL or file, or a registered table; find-terms-start starts the "
-        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm",
+        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm. A term "
+        "that is an entity has term-open-entity, which opens its panel on /context/entities; "
+        "otherwise a holder of table registration in the Entities domain has term-make-entity, "
+        "which opens term-entity-form: each grounding of the term (and of every narrower term) "
+        "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
+        "<column> (name, identifier, surrogate, attribute, or not a source), started at its "
+        "confirmed or suggested role, with term-entity-key-space-<table id>.<column> and, for an "
+        "attribute, term-entity-survivorship-<table id>.<column> (term-entity-no-groundings when "
+        "there are none, term-entity-hidden counting those in domains the caller cannot read); "
+        "term-entity-submit makes the entity and opens it, and a term with no name or identifier "
+        "grounding is refused with the server's reason",
         "inputs: panel, term, termName, editing, graph, findTerms (the dialog is open)",
         tags=True,
     ),
@@ -211,11 +223,49 @@ PAGES: dict[str, PollyPage] = {
         "glossary-letters jumps to a letter section; terms are edited elsewhere"
     ),
     "/context/entities": PollyPage(
-        "entities: each one's definition, owner, feeding domains and tables and last scan; "
-        "entities-add opens the + Entity form for a holder of rights in the Entities domain, and "
-        "an entity's panel holds its rules, references by domain, aliases and exclusions, with "
-        "entity-edit-<name> and entity-refresh-<name>",
-        "query parameters: entity=<name> (its panel), search=<text>",
+        "entities, on four tabs (entities-tabs; each tab entities-tab-<tab>). An entity is made "
+        "from its term's panel on /context/ontology, never here; with none, entities-empty says so "
+        "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
+        "entities-intro, entities-filter, entities-split): the list entities-table, one row "
+        "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
+        "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>. The panel "
+        "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
+        "survivorship, fuzzy threshold, closed, owner); entity-groundings, each grounding "
+        "entity-grounding-<table id>.<column> with its role (name, identifier, surrogate, "
+        "attribute) or not a source, and entity-hidden-groundings counting those in domains the "
+        "reader cannot read; entity-canonical, the canonical setting as the ordered list "
+        "entity-canonical-list of domain.table.column groundings; entity-normalization (name rules "
+        "and rules per identifier kind); entity-references, by domain entity-references-<domain>, "
+        "with entity-hidden-references; entity-aliases-section (entity-aliases, "
+        "entity-alias-remove-<alias>, and entity-alias-form with entity-alias-submit); "
+        "entity-exclusions-section (entity-exclusions, entity-reverse-<id> opening "
+        "entity-reverse-form, whose reason is required, and entity-reverse-submit); and "
+        "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
+        "entity-edge-relationship-<id> linking to the relationship that states it (none: "
+        "entity-edges-empty). A steward of the entity has entity-refresh-<name> and "
+        "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
+        "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
+        "exact matching only), the canonical sources in order of precedence as picked, "
+        "entity-closed, and each grounding's role entity-edit-role-<table id>.<column> (in "
+        "entity-edit-grounding-<table id>.<column>, with entity-edit-key-space-<table id>.<column> "
+        "and, for an attribute, entity-edit-survivorship-<table id>.<column>; "
+        "entity-edit-no-groundings when there are none); entity-edit-submit saves, a role change in "
+        "a domain where the steward may not create relationships going to that domain's stewards "
+        "as a request. The Relationship types tab (entity-graph, entity-graph-types): the closed "
+        "list entity-graph-types-table, one row entity-graph-type-<name> with its from and to "
+        "entities, inverse, hierarchical and transitive; a steward of the Entities domain has "
+        "entity-graph-type-add, opening entity-graph-type-form (entity-graph-type-name, "
+        "entity-graph-type-inverse, entity-graph-type-from, entity-graph-type-to, "
+        "entity-graph-type-hierarchical, entity-graph-type-transitive, "
+        "entity-graph-type-submit), and entity-graph-type-remove-<name>; a cycle in a "
+        "hierarchical type's edges shows entity-graph-scan-error. Edges are never declared here: "
+        "they follow from relationship kinds. The Settings tab (entities-settings): the text "
+        "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
+        "text-scan-problem) and text-scan-settings: each model entity type text-scan-type-<type> "
+        "with text-scan-entity-<type> and text-scan-handling-<type>, text-scan-placement, "
+        "text-scan-budget, and text-scan-save for the org's administrators",
+        "query parameters: tab=<entities, types or settings>, entity=<name> (its panel), "
+        "search=<text>",
     ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(

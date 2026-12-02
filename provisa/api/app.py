@@ -2284,6 +2284,26 @@ async def ensure_org_runtime(
     return runtime
 
 
+async def rebuild_org_runtime(
+    org_id: str, env: str | None = None, *, model_cloned: bool = False
+) -> OrgRuntime:  # REQ-1266, REQ-1942
+    """The org environment's runtime built again in place: what it is built from has changed (a
+    Test environment's sources bound to its generated store, REQ-1942). The runtime it replaces
+    serves until the new one is registered (``OrgRegistry.rebuild``). Dropped first and built
+    after (``invalidate``, then :func:`ensure_org_runtime`), every piece of work bound to the
+    environment in between -- the detached wiring and passes of the runtime it replaced, a peer's
+    request -- was refused with RuntimeNotBuilt. ``model_cloned`` as :func:`ensure_org_runtime`'s."""
+    from provisa.api.redaction_load import ensure_loaded
+
+    await ensure_org_encryption(org_id)
+    runtime = await state.org_registry.rebuild(
+        runtime_key(org_id, env),
+        lambda _key: build_on_its_lane(org_id, env, model_cloned=model_cloned),
+    )
+    await ensure_loaded(org_id)
+    return runtime
+
+
 async def build_on_its_lane(  # REQ-1266, REQ-1922
     org_id: str, env: str | None, *, model_cloned: bool = False
 ) -> OrgRuntime:

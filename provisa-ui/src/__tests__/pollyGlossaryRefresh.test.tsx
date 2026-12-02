@@ -101,6 +101,8 @@ const detailOf = (term: GlossaryTermSummary): GlossaryTermDetail => ({
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 });
 
 // The city's neighborhood, a draft with no definition, is the term on screen; the enterprise's

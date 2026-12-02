@@ -110,6 +110,7 @@ async def model(control_plane, monkeypatch):
         )
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders-ledger",
                 source_table_id=ids["orders"],
                 target_table_id=ids["ledger"],

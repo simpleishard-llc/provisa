@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Ongeldige AskAmerica API-sleutel: {{error}}",
       "invalid_calendar": "ongeldige kalender: {{error}}",
       "invalid_cardinality": "Ongeldige kardinaliteit: '{{cardinality}}'",
+      "invalid_relation_kind": "Ongeldige relatiesoort: '{{kind}}'",
       "invalid_off_peak_window": "ongeldig dalurenvenster: {{error}}",
       "load_protection_gate_required": "{{who}}: belastingbescherming vereist minstens één verversingsvoorwaarde. Stel een daluurvenster, een cache_ttl-cadans of een pollend change_signal (probe/ttl_probe) in",
       "metric_deleted": "Metric '{{metric}}' verwijderd",
@@ -977,7 +978,9 @@
       "bad_column_type": "Kolomtypen die niet worden aangeboden voor een Wikidata-eigenschap: {{types}}",
       "filter_required": "Deze klasse heeft {{count}} instanties, meer dan {{limit}}: kies een filter",
       "filter_too_wide": "Het filter laat meer dan {{limit}} instanties over",
-      "unreachable": "Wikidata is niet bereikbaar: {{reason}}"
+      "unreachable": "Wikidata is niet bereikbaar: {{reason}}",
+      "rate_limited": "Wikidata beperkt het aantal verzoeken: probeer het over {{seconds}} seconden opnieuw",
+      "rate_limited_unstated": "Wikidata beperkt het aantal verzoeken en noemt geen wachttijd: probeer het later opnieuw"
     },
     "access_review": {
       "not_found": "Geen dergelijke toegangsreview",

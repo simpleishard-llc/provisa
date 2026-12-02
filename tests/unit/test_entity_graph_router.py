@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """REQ-2281 (amended 2026-11-30): the entity graph's endpoints. The list of relationship types is
-kept in the Entities domain (adding one is the entity steward's right there); a declaration is
-made by a steward of the table's own domain with the same right and request flow as an entity
-tag; an edge exclusion is recorded with a reason and reversible."""
+kept in the Entities domain (adding one is the entity steward's right there); a declaration names
+a registered relationship (amended 2026-12-01) and is made by a steward of its source table's
+domain, or asked of them; each end must resolve through a grounding; an edge exclusion is recorded
+with a reason and reversible."""
 
 # Requirements: REQ-2281
 
@@ -28,8 +29,15 @@ from provisa.api.admin import entity_graph_router as router
 from provisa.api.errors import ApiError
 from provisa.core import domain_policy
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import domains, registered_tables, sources, table_columns
-from provisa.entities import store
+from provisa.core.schema_org import (
+    domains,
+    glossary_term_refs,
+    registered_tables,
+    relationships,
+    sources,
+    table_columns,
+)
+from provisa.entities import groundings, store
 
 ROLES = {
     "entity_steward": {
@@ -71,30 +79,69 @@ async def plane(monkeypatch, control_plane):
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
         await conn.execute_core(insert(domains).values(id="gleif"))
-        await conn.execute_core(
-            insert(registered_tables).values(
-                source_id="pg", domain_id="gleif", schema_name="public", table_name="level2"
-            )
-        )
-        table_id = (
-            await conn.execute_core(
-                select(registered_tables.c.id).where(registered_tables.c.table_name == "level2")
-            )
-        ).scalar_one()
-        for column, data_type in (
-            ("child", "varchar"),
-            ("parent", "varchar"),
-            ("kind", "varchar"),
-            ("rank", "integer"),
+        ids = {}
+        for table, columns in (
+            ("level1", (("lei", "varchar"), ("legal_name", "varchar"), ("region", "varchar"))),
+            (
+                "level2",
+                (
+                    ("child", "varchar"),
+                    ("parent", "varchar"),
+                    ("kind", "varchar"),
+                    ("rank", "integer"),
+                ),
+            ),
         ):
             await conn.execute_core(
-                insert(table_columns).values(
-                    table_id=table_id, domain_id="gleif", column_name=column, data_type=data_type
+                insert(registered_tables).values(
+                    source_id="pg", domain_id="gleif", schema_name="public", table_name=table
+                )
+            )
+            ids[table] = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(registered_tables.c.table_name == table)
+                )
+            ).scalar_one()
+            for column, data_type in columns:
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=ids[table],
+                        domain_id="gleif",
+                        column_name=column,
+                        data_type=data_type,
+                    )
+                )
+        for rel_id, column, target in (
+            ("level2_parent", "parent", "lei"),
+            ("level2_region", "kind", "region"),
+        ):
+            await conn.execute_core(
+                insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
+                    id=rel_id,
+                    source_table_id=ids["level2"],
+                    target_table_id=ids["level1"],
+                    source_column=column,
+                    target_column=target,
+                    cardinality="many-to-one",
                 )
             )
         term_id = await glossary_repo.create_abstract_term(
             conn, "lei", definition="A Legal Entity Identifier", domains={"entities"}
         )
+        for table, column, role, space in (
+            ("level1", "lei", "identifier", "lei"),
+            ("level1", "legal_name", "name", None),
+            ("level2", "child", "identifier", "lei"),
+        ):
+            await conn.execute_core(
+                insert(glossary_term_refs).values(
+                    term_id=term_id, table_id=ids[table], column_name=column
+                )
+            )
+            await groundings.confirm_role(
+                conn, ids[table], column, role=role, key_space=space, by="s"
+            )
         await store.create_entity(conn, term_id, by="u-entity_steward")
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
@@ -106,7 +153,7 @@ async def plane(monkeypatch, control_plane):
         return {"state": "built", "refreshed_at": None, "domains": [], "error": None}
 
     monkeypatch.setattr(router, "_after_change", after_change)
-    return table_id, changes
+    return ids["level2"], changes
 
 
 _PARENT = {
@@ -123,12 +170,12 @@ async def _add_type(role: str = "entity_steward") -> dict:
 
 
 def _declaration(table_id: int, **over) -> dict:
+    """Level 2's parent foreign key to level 1's LEI: the row (its child) is the child."""
+    del table_id  # the relationship names its source table
     return {
-        "table_id": table_id,
-        "from_column": "parent",
-        "to_column": "child",
+        "relationship_id": "level2_parent",
         "kind_column": "kind",
-        "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "parent_of"},
+        "kind_map": {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
         **over,
     }
 
@@ -165,12 +212,18 @@ async def test_a_steward_of_the_tables_domain_declares_its_edges(plane):
     assert made["scan"]["state"] == "built" and changes == ["refreshed"]
     listed = await router.list_declarations(_request("gleif_steward"))  # type: ignore[arg-type]
     [d] = listed["declarations"]
-    assert (d["table_name"], d["kind_map"], d["can_withdraw"]) == (
+    assert (d["relationship_id"], d["table_name"], d["kind_map"], d["can_withdraw"]) == (
+        "level2_parent",
         "level2",
-        {"IS_DIRECTLY_CONSOLIDATED_BY": "parent_of"},
+        {"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"},
         True,
     )
-    assert [t["table_name"] for t in listed["tables"]] == ["level2"]
+    assert (d["source_column"], d["target_table_name"], d["target_column"]) == (
+        "parent",
+        "level1",
+        "lei",
+    )
+    assert sorted(r["id"] for r in listed["relationships"]) == ["level2_parent", "level2_region"]
 
 
 async def test_a_holder_of_the_tag_right_alone_asks_the_domains_stewards(plane, monkeypatch):
@@ -203,9 +256,11 @@ async def test_with_neither_right_there_is_nothing_to_ask_for(plane):
 @pytest.mark.parametrize(
     "over, code",
     [
-        ({"from_column": "rank"}, "entity.tag_not_varchar"),
-        ({"to_column": "nope"}, "entity.edge_column_not_found"),
+        ({"relationship_id": "nope"}, "entity.edge_relationship_not_found"),
+        ({"kind_column": "nope"}, "entity.edge_column_not_found"),
         ({"kind_map": {"X": "sibling_of"}}, "entity.edge_type_not_found"),
+        # level 1's region is no grounding of the entity: the foreign key's end resolves nowhere.
+        ({"relationship_id": "level2_region"}, "entity.edge_end_not_grounded"),
     ],
 )
 async def test_a_declaration_is_refused_by_name(plane, over, code):

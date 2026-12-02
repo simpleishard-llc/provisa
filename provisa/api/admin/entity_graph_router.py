@@ -14,10 +14,11 @@ types, the declarations that tables state edges, and edge exclusions.
 * The list is kept in the Entities domain: reading it is reaching that domain; adding or removing
   a type, and excluding an edge, is the right that registers a hub there (``table_registration``
   in the Entities domain), as creating an entity is.
-* A declaration is made by a steward of the table's own domain with the same right and request
-  flow as an entity tag: ``create_relationship`` there declares it; a holder of only the ordinary
-  tag right there raises an ``entity_edge`` request to that domain's stewards, whose approval
-  declares it; with neither right there is nothing to ask for.
+* A declaration names a registered relationship (amended 2026-12-01) and is made by a steward of
+  its source table's domain with the same right as an entity grounding: ``create_relationship``
+  there declares it; a holder of only the ordinary tag right there raises an ``entity_edge``
+  request to that domain's stewards, whose approval declares it; with neither right there is
+  nothing to ask for.
 * A declaration in a domain the caller cannot reach is counted, never shown.
 """
 
@@ -36,10 +37,9 @@ from provisa.api.admin.capabilities import (
     require_right_in_domains_request,
     right_domain_refusal,
 )
-from provisa.api.admin.entity_tag_gate import TAG_RIGHT
 from provisa.api.errors import ApiError
 from provisa.entities import graph_store
-from provisa.entities.declare import DECLARE_RIGHT
+from provisa.entities.groundings import GROUNDING_RIGHT as DECLARE_RIGHT
 from provisa.entities.graph import EdgeCycle, EdgeType
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.security.rights import Capability
@@ -51,28 +51,22 @@ if TYPE_CHECKING:
 STEWARD_RIGHT = Capability.TABLE_REGISTRATION.value
 #: The request type of a declaration raised by someone without :data:`DECLARE_RIGHT`.
 REQUEST_TYPE = "entity_edge"
+#: The ordinary right to tag a column (``schema_mutation._require_tag_assignment_right``): who
+#: holds it in the source table's domain without :data:`DECLARE_RIGHT` raises a request.
+TAG_RIGHT = Capability.TABLE_REGISTRATION.value
 
 router = APIRouter(prefix="/admin/entity-graph", tags=["admin", "entities"])
 
 _STATUS = {
     "entity.not_found": 404,
     "entity.edge_type_not_found": 404,
-    "entity.edge_table_not_found": 404,
+    "entity.edge_relationship_not_found": 404,
     "entity.edge_type_name_taken": 409,
     "entity.edge_type_in_use": 409,
 }
 
 #: The declaration fields a request carries.
-_DECLARATION_FIELDS = (
-    "table_id",
-    "from_column",
-    "to_column",
-    "edge_type",
-    "kind_column",
-    "kind_map",
-    "valid_from_column",
-    "valid_to_column",
-)
+_DECLARATION_FIELDS = graph_store.DECLARATION_FIELDS
 
 
 async def _pool() -> "Database":
@@ -180,11 +174,14 @@ async def remove_type(request: Request, name: str) -> dict:
 def _declaration_row(d: dict) -> dict:
     return {
         "id": d["id"],
+        "relationship_id": d["relationship_id"],
         "table_id": d["table_id"],
         "table_name": d["table_name"],
         "domain_id": d["domain_id"],
-        "from_column": d["from_column"],
-        "to_column": d["to_column"],
+        "source_column": d["source_column"],
+        "target_table_id": d["target_table_id"],
+        "target_table_name": d["target_table_name"],
+        "target_column": d["target_column"],
         "edge_type": d["edge_type"],
         "kind_column": d["kind_column"],
         "kind_map": d["kind_map"],
@@ -196,20 +193,20 @@ def _declaration_row(d: dict) -> dict:
 
 @router.get("/declarations")
 async def list_declarations(request: Request) -> dict:
-    """The declarations in domains the caller reaches, how many others there are, and the tables
-    the caller may declare edges of."""
+    """The declarations in domains the caller reaches, how many others there are, and the
+    registered relationships the caller may declare edges of."""
     require_active_org_id(request)
     allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         rows = await graph_store.list_declarations(cast("Connection", conn))
-        tables = await graph_store.declarable_tables(cast("Connection", conn), allowed)
+        rels = await graph_store.declarable_relationships(cast("Connection", conn), allowed)
     shown = [d for d in rows if allowed is None or d["domain_id"] in allowed]
     return {
-        # The tables the caller may declare (or ask to declare) edges of, with their columns.
-        "tables": [
+        # The relationships the caller may declare (or ask to declare) edges of.
+        "relationships": [
             t
-            for t in tables
+            for t in rels
             if _holds(request, DECLARE_RIGHT, t["domain_id"])
             or _holds(request, TAG_RIGHT, t["domain_id"])
         ],
@@ -247,30 +244,39 @@ async def _after_change() -> dict:
     return _scan()
 
 
+async def _relationship_domain(conn: "Connection", payload: dict) -> str:
+    """The domain of the declared relationship's source table; an unknown one is refused."""
+    if payload["relationship_id"] is None:
+        raise ApiError(
+            400, "entity.edge_relationship_not_found", "A declaration names its relationship"
+        )
+    try:
+        await graph_store.check_declaration(conn, payload)
+    except EntityRefused as exc:
+        raise _refused(exc) from exc
+    rel = await graph_store._relationship(conn, str(payload["relationship_id"]))
+    return await _table_domain(conn, rel.source_table_id)
+
+
 @router.post("/declarations")
 async def declare(request: Request) -> dict:
-    """Declare that a table states edges: as a steward of its domain, or as a request to them."""
+    """Declare that a registered relationship states edges: as a steward of its source table's
+    domain, or as a request to them."""
     from provisa.api.admin.request_queue import raise_request
     from provisa.api.app import state
 
     require_active_org_id(request)
     payload = _payload(await request.json())
-    if payload["table_id"] is None:
-        raise ApiError(400, "entity.edge_table_not_found", "A declaration names its table")
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        domain = await _table_domain(c, int(payload["table_id"]))
-        try:
-            await graph_store.check_declaration(c, payload)
-        except EntityRefused as exc:
-            raise _refused(exc) from exc
+        domain = await _relationship_domain(c, payload)
         if not _holds(request, DECLARE_RIGHT, domain):
             if not _holds(request, TAG_RIGHT, domain):
                 raise ApiError(
                     403,
                     "entity.edge_request_needs_tag_right",
-                    f"Declaring a table's edges needs {DECLARE_RIGHT!r} in domain {domain!r}, "
+                    f"Declaring a relationship's edges needs {DECLARE_RIGHT!r} in domain {domain!r}, "
                     f"or {TAG_RIGHT!r} there to ask its stewards",
                     domain=domain,
                 )
@@ -311,11 +317,19 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        domain = await _table_domain(c, int(payload["table_id"]))
+        try:
+            rel = await graph_store._relationship(c, str(payload["relationship_id"]))
+        except EntityRefused as exc:
+            return MutationResult(
+                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+            )
+        domain = await _table_domain(c, rel.source_table_id)
         if not holds_right_in_domains(info, DECLARE_RIGHT, {domain}):
             return MutationResult(
                 success=False,
-                message=f"Declaring a table's edges needs {DECLARE_RIGHT!r} in domain {domain!r}",
+                message=(
+                    f"Declaring a relationship's edges needs {DECLARE_RIGHT!r} in domain {domain!r}"
+                ),
                 code="auth.domain_denied",
                 params={"domain": domain, "right": DECLARE_RIGHT},
             )
@@ -329,7 +343,10 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
     await _after_change()
     return MutationResult(
         success=True,
-        message=f"Declared edges of table {payload['table_id']} (declaration {declaration_id})",
+        message=(
+            f"Declared edges of relationship {payload['relationship_id']} "
+            f"(declaration {declaration_id})"
+        ),
         code="entity.edge_declared",
         params={"id": declaration_id},
     )

@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Crea un'entità",
+    "makeTip": "Rendi {{name}} un'entità",
+    "makeTitle": "Rendi {{name}} un'entità",
+    "open": "Apri l'entità {{name}}",
+    "intro": "Conferma il ruolo di ogni colonna a cui è ancorato il termine. Ogni ancoraggio con un ruolo diventa una fonte; serve almeno un nome o un identificatore.",
+    "loading": "Caricamento degli ancoraggi del termine...",
+    "hidden": "Ancoraggi in domini che non puoi leggere: {{count}}"
+  }
+}

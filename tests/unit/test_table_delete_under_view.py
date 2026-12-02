@@ -171,6 +171,7 @@ async def test_a_code_resolver_set_retires_together_and_then_its_tables_go(plane
         # REQ-2249: a set holds its bridge and one junction relationship through it.
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=set_names.edge,
                 source_table_id=stores,
                 target_table_id=regions,

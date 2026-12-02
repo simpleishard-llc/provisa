@@ -1,0 +1,42 @@
+{
+  "entityTextScan": {
+    "open": "Analyse de texte",
+    "command": "Choisir comment traiter les types d'entité que le modèle statistique trouve dans le texte",
+    "title": "Analyse de texte",
+    "loading": "Chargement du paramètre d'analyse de texte...",
+    "intro": "Les colonnes étiquetées natural_language sont parcourues à la recherche d'entités, de termes du glossaire et de noms de tables et de colonnes. Chaque type détecté par le modèle statistique peut être associé à une entité : l'ignorer, le lier uniquement aux valeurs existantes de cette entité, proposer les nouvelles valeurs en revue ou les ajouter. Un type sans entité est ignoré. Les dates, montants et nombres ne sont jamais utilisés.",
+    "typesTitle": "Types d'entité",
+    "runTitle": "Où il s'exécute",
+    "noEntity": "Aucune entité",
+    "handlingLabel": "Traitement",
+    "handling": {
+      "ignore": "Ignorer",
+      "link_only": "Lier uniquement",
+      "review": "Revue",
+      "add": "Ajouter"
+    },
+    "type": {
+      "PERSON": "Personne",
+      "NORP": "Nationalité ou groupe",
+      "ORG": "Organisation",
+      "GPE": "Pays, ville ou État",
+      "LOC": "Lieu",
+      "FAC": "Bâtiment ou installation",
+      "PRODUCT": "Produit",
+      "EVENT": "Événement",
+      "WORK_OF_ART": "Œuvre d'art",
+      "LAW": "Loi",
+      "LANGUAGE": "Langue"
+    },
+    "placementLabel": "Emplacement",
+    "placementHelp": "Où le modèle statistique s'exécute.",
+    "placement": {
+      "server": "Serveur Provisa",
+      "remote": "Worker distant appairé"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Textes réanalysés par cycle.",
+    "saved": "Paramètre d'analyse de texte enregistré",
+    "scanNow": "Analyser maintenant"
+  }
+}

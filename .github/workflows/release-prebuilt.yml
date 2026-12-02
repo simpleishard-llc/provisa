@@ -133,6 +133,35 @@ jobs:
     with:
       publish: false
 
+  # ── python-build-standalone on PyPI ─────────────────────────────────────────
+
+  # Maintainer 2026-12-01: runtime assets come from the registries. The pinned python-build-standalone
+  # archives (provisa/runtime_deps/python_runtime_wheels.py) have no registry home, so each goes into
+  # one platform wheel of provisa-python-runtime, built reproducibly to its pinned SHA-256: an image's
+  # Python is pip-downloaded from it, the Windows installer takes its own from this run's artifact,
+  # and build-dmg.yml's publish-pypi job uploads the wheels (skip-existing: their version moves only
+  # with the pin). The one fetch from python-build-standalone's GitHub release is here, each archive
+  # checked against its pinned sum.
+  package-python-runtime:
+    name: provisa-python-runtime wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the wheels
+        run: python3 packaging/python-runtime/build_wheels.py build dist-python-runtime
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-python-runtime-wheels
+          path: dist-python-runtime/
+          if-no-files-found: error
+          compression-level: 0
+
   # ── Image pull jobs (one per layer) ─────────────────────────────────────────
 
   pull-images-core:

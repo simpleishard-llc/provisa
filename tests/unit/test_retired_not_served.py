@@ -418,6 +418,7 @@ def catalog(embedded_postgres, control_plane_template):
                     source_column="id",
                     target_column="id",
                     cardinality="many-to-one",
+                    relation_kind="association",  # REQ-2371
                     retired=retired,
                 )
             )

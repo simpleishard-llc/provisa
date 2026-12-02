@@ -7,7 +7,9 @@
 """REQ-2281: the Context > Entities page's endpoints. Reading needs the Entities domain; creating
 an entity and editing it is the steward's right there (ordinary rights: an org that grants nobody
 rights in the Entities domain has no entities page). A feeding table in a domain the caller cannot
-reach is counted, never named."""
+reach is counted, never named. An entity's sources are its term's groundings (amended
+2026-12-01): confirming a grounding's role is the right to create relationships in the column's
+domain, or a request to its stewards."""
 
 # Requirements: REQ-2281
 
@@ -23,14 +25,16 @@ import provisa.api.app as appmod
 from provisa.api.admin import entities_router
 from provisa.api.errors import ApiError
 from provisa.core import domain_policy
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
+    glossary_term_refs,
     registered_tables,
     sources,
     table_columns,
-    tag_assignments,
 )
+from provisa.entities import groundings
 
 ROLES = {
     "entity_steward": {
@@ -43,6 +47,11 @@ ROLES = {
         "id": "outsider",
         "capabilities": ["table_registration"],
         "domain_access": ["crm"],
+    },
+    "crm_steward": {
+        "id": "crm_steward",
+        "capabilities": ["table_registration", "create_relationship"],
+        "domain_access": ["entities", "crm"],
     },
 }
 
@@ -66,6 +75,8 @@ async def plane(monkeypatch, control_plane):
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+        # Seeded in every org: the source the entities' hubs and link tables are tables of.
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         for domain_id in ("crm", "billing"):
             await conn.execute_core(insert(domains).values(id=domain_id))
         ids = {}
@@ -88,28 +99,37 @@ async def plane(monkeypatch, control_plane):
                     data_type="varchar",
                 )
             )
-            await conn.execute_core(
-                insert(tag_assignments).values(
-                    tag_id="entity:party",
-                    base_tag_id="entity",
-                    object_type="column",
-                    table_id=ids[table],
-                    column_name="email",
-                    object_key=f"column:{ids[table]}:email",
-                )
-            )
         term_id = await glossary_repo.create_abstract_term(
             conn, "party", definition="Someone we deal with", domains={"entities"}
         )
+        # Each domain's stewards grounded its email column to party as an identifier.
+        for table in ("customers", "accounts"):
+            await conn.execute_core(
+                insert(glossary_term_refs).values(
+                    term_id=term_id, table_id=ids[table], column_name="email"
+                )
+            )
+            await groundings.confirm_role(
+                conn, ids[table], "email", role="identifier", key_space="email_address", by="s"
+            )
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    changed: list[set[str]] = []
+
+    async def after_grounding_change(names: set[str]) -> bool:
+        changed.append(set(names))
+        return bool(names)
+
+    from provisa.api import _entity_tables
+
+    monkeypatch.setattr(_entity_tables, "after_grounding_change", after_grounding_change)
     return term_id, ids
 
 
 async def _create(term_id: int, role: str = "entity_steward") -> dict:
     return await entities_router.create_entity(
-        _request(role, {"term_id": term_id, "rules": ["trim", "lowercase"]})  # type: ignore[arg-type]
+        _request(role, {"term_id": term_id})  # type: ignore[arg-type]
     )
 
 
@@ -172,7 +192,7 @@ async def test_an_exclusion_with_a_negative_alias_and_its_reversal(plane):
     }
     out = await entities_router.exclude(_request("entity_steward", body), "party")  # type: ignore[arg-type]
     detail = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert [(a["alias"], a["negative"]) for a in detail["aliases"]] == [("bob@x.com", True)]
+    assert [(a["alias"], a["negative"]) for a in detail["aliases"]] == [("bobxcom", True)]
     assert [e["id"] for e in detail["exclusions"] if not e["reversed"]] == [out["id"]]
     await entities_router.reverse_exclusion(
         _request("entity_steward", {"reason": "same Bob"}),
@@ -203,8 +223,8 @@ async def test_an_exclusion_in_a_domain_the_reader_cannot_reach_is_not_named(pla
 async def test_the_tables_page_reads_which_entity_a_column_feeds(plane):
     term_id, ids = plane
     await _create(term_id)
-    shown = await entities_router.tagged_columns(_request("entity_steward"))  # type: ignore[arg-type]
-    assert shown == {str(ids["customers"]): {"email": "party"}}
+    shown = await entities_router.grounded_columns(_request("entity_steward"))  # type: ignore[arg-type]
+    assert shown == {str(ids["customers"]): {"email": ["party"]}}
 
 
 async def test_each_entity_carries_its_scan_status(plane, monkeypatch):
@@ -362,3 +382,397 @@ async def test_a_link_its_row_rule_excludes_is_not_shown(plane, monkeypatch):
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {}
     assert out["hidden_count"] == 1
+
+
+# -- groundings (REQ-2281, amended 2026-12-01) ------------------------------------------------------
+
+
+async def test_a_terms_groundings_are_listed_with_their_roles_and_suggestions(plane):
+    term_id, _ids = plane
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert out["entity"] is None and out["can_create"] is True
+    [customers] = out["groundings"]
+    assert (customers["table_name"], customers["role"], customers["key_space"]) == (
+        "customers",
+        "identifier",
+        "email_address",
+    )
+    # Text with no key and no classified kind is suggested as a name.
+    assert customers["suggested"] == {"role": "name", "key_space": None}
+    assert out["hidden_groundings"] == 1
+    await _create(term_id)
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert out["entity"] == "party"
+
+
+async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monkeypatch):
+    """REQ-2281 (amended 2026-12-01): the Ontology page's term panel shows Make an entity to a holder
+    of table registration in the Entities domain, and Open entity once the term is one."""
+    from provisa.api.admin import glossary_router
+    from provisa.api.admin.read_rights import DependentsReader
+
+    term_id, _ids = plane
+
+    async def _pool():
+        return appmod.state.model_db
+
+    reader = DependentsReader(
+        column=lambda table_id, column: True,
+        metric=lambda row: True,
+        term=lambda term_domains: True,
+        command=lambda name: True,
+    )
+    monkeypatch.setattr(glossary_router, "_pool", _pool)
+    monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_require_term_readable", _no_refusal)
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+    term = await glossary_router.get_term(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert (term["entity"], term["can_make_entity"]) == (None, True)
+    term = await glossary_router.get_term(_request("entity_reader"), term_id)  # type: ignore[arg-type]
+    assert term["can_make_entity"] is False
+    await _create(term_id)
+    term = await glossary_router.get_term(_request("entity_reader"), term_id)  # type: ignore[arg-type]
+    assert term["entity"] == "party"
+
+
+async def _no_refusal(conn, term_id, request) -> None:
+    return None
+
+
+async def test_creating_from_a_term_with_no_name_or_identifier_is_refused_by_name(plane):
+    _term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        bare = await glossary_repo.create_abstract_term(
+            conn, "vessel", definition="A ship", domains={"entities"}
+        )
+    with pytest.raises(ApiError) as refused:
+        await _create(bare)
+    assert refused.value.code == "entity.term_without_name_or_identifier"
+    assert refused.value.params["term"] == "vessel"
+
+
+async def test_creating_confirms_the_roles_it_lists_with_the_right_in_their_domains(plane):
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "sources": [
+            {"table_id": ids["customers"], "column_name": "email", "role": "name"},
+        ],
+    }
+    # The Entities steward holds no right to create relationships in crm.
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("entity_steward", body))  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
+    assert await entities_router.create_entity(_request("crm_steward", body)) == {"name": "party"}  # type: ignore[arg-type]
+    detail = await entities_router.get_entity(_request("crm_steward"), "party")  # type: ignore[arg-type]
+    assert [(s["table_name"], s["role"]) for s in detail["sources"]] == [("customers", "name")]
+
+
+async def test_confirming_a_role_without_the_right_raises_a_request(plane, monkeypatch):
+    from provisa.api.admin import request_queue
+
+    term_id, ids = plane
+    raised: list[tuple] = []
+
+    async def raise_request(conn, kind, payload, by, *, state):
+        raised.append((kind, payload, by))
+        return 41
+
+    monkeypatch.setattr(request_queue, "raise_request", raise_request)
+    body = {"role": "name"}
+    out = await entities_router.confirm_grounding(
+        _request("outsider", body),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out == {"requested": 41}
+    assert raised == [
+        (
+            "entity_grounding",
+            {
+                "table_id": ids["customers"],
+                "column_name": "email",
+                "role": "name",
+                "key_space": None,
+                "survivorship": None,
+            },
+            "u-outsider",
+        )
+    ]
+    out = await entities_router.confirm_grounding(
+        _request("crm_steward", body),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out["entities"] == []
+
+
+async def test_the_last_name_or_identifier_grounding_cannot_be_withdrawn(plane):
+    term_id, ids = plane
+    await _create(term_id)
+    # crm's steward withdraws customers' role: accounts' identifier still feeds the entity.
+    out = await entities_router.withdraw_grounding_role(
+        _request("crm_steward"),  # type: ignore[arg-type]
+        ids["customers"],
+        "email",
+    )
+    assert out["entities"] == ["party"]
+    async with appmod.state.model_db.acquire() as conn:
+        with pytest.raises(Exception) as refused:
+            await groundings.remove_role(conn, ids["accounts"], "email")
+    assert getattr(refused.value, "code", None) == "entity.last_grounding"
+
+
+async def test_grounding_a_column_to_an_entitys_term_needs_the_right_or_asks(plane, monkeypatch):
+    # REQ-2281 (amended 2026-12-01): the Ontology's column move (glossary refs/move) grounding a
+    # column to an entity's term is the right to create relationships in the column's domain, or
+    # a request to its stewards; moving the last name or identifier grounding away is refused,
+    # naming the entity.
+    from provisa.api.admin import glossary_router, request_queue
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        label = await glossary_repo.create_abstract_term(
+            conn, "label", definition="What it is called", domains={"crm"}
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=ids["customers"], domain_id="crm", column_name="name", data_type="varchar"
+            )
+        )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=label, table_id=ids["customers"], column_name="name"
+            )
+        )
+    raised: list[str] = []
+
+    async def raise_request(conn, kind, payload, by, *, state):
+        raised.append(kind)
+        return 41
+
+    monkeypatch.setattr(request_queue, "raise_request", raise_request)
+    move = {"table_id": ids["customers"], "column_name": "name", "to_term_id": term_id}
+    async with appmod.state.model_db.acquire() as conn:
+        asked = await glossary_router._entity_grounding_gate(
+            conn, _request("outsider"), move, "crm", label
+        )
+        assert (asked, raised) == (41, ["entity_grounding"])
+        touched = await glossary_router._entity_grounding_gate(
+            conn, _request("crm_steward"), move, "crm", label
+        )
+        assert touched == {"party"}
+        await groundings.remove_role(conn, ids["customers"], "email")
+        away = {"table_id": ids["accounts"], "column_name": "email", "to_term_id": label}
+        with pytest.raises(ApiError) as refused:
+            await glossary_router._entity_grounding_gate(
+                conn, _request("crm_steward"), away, "billing", term_id
+            )
+    assert (refused.value.status_code, refused.value.code) == (409, "entity.last_grounding")
+
+
+# -- REQ-2281: a change the schema build would refuse is refused before it is stored -------------
+
+
+def _clashing_column(ids: dict) -> Any:
+    """A column of customers whose GraphQL field is the one party's generated relationship takes
+    (``IS_PARTY`` is ``isParty``): the build refuses the relationship hiding it."""
+    return insert(table_columns).values(
+        table_id=ids["customers"], domain_id="crm", column_name="is_party", data_type="boolean"
+    )
+
+
+@pytest.fixture
+def build_check(monkeypatch):
+    """The schema build's dry run, as the change's own transaction holds the model: refuses
+    (``RelationshipHidesColumn``) once party is an entity whose grounding relates customers,
+    which has a column named for the relationship's field. Records what it saw."""
+    from provisa.api import apply_dry_run
+    from provisa.compiler.context import RelationshipHidesColumn
+    from provisa.core.schema_org import entities as entities_t
+    from provisa.core.schema_org import entity_groundings
+
+    seen: list[tuple[list[str], list[tuple]]] = []
+
+    async def check_model_build(conn, config) -> None:
+        assert config is None, "an entity change judges the store alone"
+        names = [r[0] for r in (await conn.execute_core(select(entities_t.c.name))).fetchall()]
+        roles = [
+            tuple(r)
+            for r in (
+                await conn.execute_core(
+                    select(
+                        entity_groundings.c.table_id,
+                        entity_groundings.c.column_name,
+                        entity_groundings.c.role,
+                    ).order_by(entity_groundings.c.table_id)
+                )
+            ).fetchall()
+        ]
+        seen.append((names, roles))
+        clash = (
+            await conn.execute_core(
+                select(table_columns.c.table_id).where(table_columns.c.column_name == "is_party")
+            )
+        ).first()
+        if "party" in names and clash is not None:
+            raise RelationshipHidesColumn("Customers", "isParty", "entity:party:customers")
+
+    monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
+    return seen
+
+
+async def _stored(ids: dict) -> tuple[list[str], list[tuple]]:
+    from provisa.core.schema_org import entities as entities_t
+    from provisa.core.schema_org import entity_groundings
+
+    async with appmod.state.model_db.acquire() as conn:
+        names = [r[0] for r in (await conn.execute_core(select(entities_t.c.name))).fetchall()]
+        roles = [
+            tuple(r)
+            for r in (
+                await conn.execute_core(
+                    select(
+                        entity_groundings.c.table_id,
+                        entity_groundings.c.column_name,
+                        entity_groundings.c.role,
+                    ).order_by(entity_groundings.c.table_id)
+                )
+            ).fetchall()
+        ]
+    return names, roles
+
+
+async def test_an_entity_the_build_would_refuse_is_answered_409_and_not_stored(plane, build_check):
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    body = {
+        "term_id": term_id,
+        "sources": [{"table_id": ids["customers"], "column_name": "email", "role": "name"}],
+    }
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params == {
+        "type": "Customers",
+        "field": "isParty",
+        "refused": "entity:party:customers",
+    }
+    # The build judged the change as its transaction held it: the entity and its confirmed role.
+    [(names, roles)] = build_check
+    assert names == ["party"]
+    assert (ids["customers"], "email", "name") in roles
+    # Rolled back: neither the entity nor the role it confirmed is stored.
+    assert await _stored(ids) == before
+    assert before[0] == []
+
+
+async def test_a_servable_entity_is_stored_after_the_build_judges_it(plane, build_check):
+    term_id, ids = plane
+    assert await _create(term_id) == {"name": "party"}
+    assert build_check == [(["party"], (await _stored(ids))[1])]
+    assert (await _stored(ids))[0] == ["party"]
+
+
+async def test_a_grounding_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.confirm_grounding(
+            _request("crm_steward", {"role": "name"}),  # type: ignore[arg-type]
+            ids["customers"],
+            "email",
+        )
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params["field"] == "isParty"
+    # The build saw the role the change confirmed; the store kept the one before it.
+    assert (ids["customers"], "email", "name") in build_check[-1][1]
+    assert await _stored(ids) == before
+    assert (ids["customers"], "email", "identifier") in before[1]
+
+
+async def test_an_approved_grounding_request_the_build_would_refuse_is_not_carried_out(
+    plane, build_check, monkeypatch
+):
+    from provisa.api.admin import capabilities
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    before = await _stored(ids)
+    monkeypatch.setattr(capabilities, "holds_right_in_domains", lambda info, right, domains: True)
+    monkeypatch.setattr(
+        capabilities,
+        "_identity_from_info",
+        lambda info: types.SimpleNamespace(user_id="u-crm_steward"),
+    )
+    payload = {"table_id": ids["customers"], "column_name": "email", "role": "name"}
+    out = await entities_router.carry_out_request(object(), payload)
+    assert (out.success, out.code) == (False, "model.relationship_hides_column")
+    assert out.params == {
+        "type": "Customers",
+        "field": "isParty",
+        "refused": "entity:party:customers",
+    }
+    assert await _stored(ids) == before
+
+
+async def test_an_entity_update_the_build_would_refuse_is_answered_409_and_not_stored(
+    plane, build_check
+):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    with pytest.raises(ApiError) as refused:
+        await entities_router.update_entity(
+            _request("entity_steward", {"disclosure": "hidden"}),  # type: ignore[arg-type]
+            "party",
+        )
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    async with appmod.state.model_db.acquire() as conn:
+        disclosure = (
+            await conn.execute_core(
+                select(entities_t.c.disclosure).where(entities_t.c.name == "party")
+            )
+        ).scalar_one()
+    assert disclosure == "count"
+
+
+async def test_the_real_build_refuses_a_grounding_whose_relationship_hides_a_column(plane):
+    # The symptom (alpha, 2026-12-01): an entity's generated relationship (``IS_<ENTITY>``, the
+    # field ``is<Entity>``) took a field a column of the grounded table already was. The build
+    # refused it only after the change was stored, and every request answered 500. The schema
+    # build's own dry run (apply_dry_run.check_model_build, entities included) refuses it first.
+    term_id, ids = plane
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(_clashing_column(ids))
+    with pytest.raises(ApiError) as refused:
+        await _create(term_id)
+    assert (refused.value.status_code, refused.value.code) == (
+        409,
+        "model.relationship_hides_column",
+    )
+    assert refused.value.params["field"] == "isParty"
+    assert refused.value.params["refused"] == "entity:party:customers"
+    assert (await _stored(ids))[0] == []

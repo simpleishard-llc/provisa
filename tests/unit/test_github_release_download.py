@@ -143,18 +143,21 @@ def test_a_github_release_address_names_its_asset():
 
 
 def test_a_runtime_archive_on_a_github_release_is_fetched_through_the_api(monkeypatch):
-    """code_runtimes.fetch_https (bun, deno, python-build-standalone, Temurin, and the provisa wheel
+    """code_runtimes.fetch_https (deno, python-build-standalone, Temurin, and the provisa wheel
     and reasoner jars that reuse it) never fetches a github.com release address."""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     github = GitHubDouble()
-    github.publish("oven-sh/bun", "bun-v1.4.2", "bun-linux-x64.zip", b"zip")
+    github.publish("denoland/deno", "v2.9.7", "deno-x86_64-unknown-linux-gnu.zip", b"zip")
     github.install(monkeypatch)
-    url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip"
+    url = (
+        "https://github.com/denoland/deno/releases/download/v2.9.7/"
+        "deno-x86_64-unknown-linux-gnu.zip"
+    )
     assert code_runtimes.fetch_https(url) == b"zip"
     assert not [u for u in github.requests if u.startswith("https://github.com/")]
-    github.asset_status["bun-linux-x64.zip"] = EXPIRED
+    github.asset_status["deno-x86_64-unknown-linux-gnu.zip"] = EXPIRED
     monkeypatch.setattr(github_release, "_listings", {})
     with pytest.raises(RuntimeUnavailable, match="HTTP 618"):
         code_runtimes.fetch_https(url)
     with pytest.raises(RuntimeUnavailable, match="has no asset"):
-        code_runtimes.fetch_https(url.replace("bun-linux-x64.zip", "bun-windows.zip"))
+        code_runtimes.fetch_https(url.replace("unknown-linux-gnu.zip", "pc-windows.zip"))

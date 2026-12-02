@@ -20,9 +20,16 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import insert
 
-from provisa.core.schema_org import glossary_terms
-from provisa.entities import store
-from provisa.entities.build import BuildTargets, hub_statements
+from provisa.core.schema_org import (
+    domains,
+    glossary_term_refs,
+    glossary_terms,
+    registered_tables,
+    sources,
+    table_columns,
+)
+from provisa.entities import groundings, store
+from provisa.entities.build import FOUND_SOURCE, found_observations
 from provisa.entities.model import Entity
 from provisa.entities.text import found
 from provisa.entities.text.ner import ADD, REVIEW, Proposal
@@ -32,8 +39,24 @@ _TARGET = ScanTarget(5, "pg", "public", "notes", "sales", "body")
 
 
 async def _with_entity(conn) -> None:
+    """Entity ``organization``, made from a term grounded as a name (REQ-2281, amended
+    2026-12-01: an entity is created from a term with a name or identifier grounding)."""
     await conn.execute_core(insert(glossary_terms).values(id=40, name="organization"))
-    await store.create_entity(conn, 40, rules=["trim", "lowercase"], by="steward")
+    await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+    await conn.execute_core(insert(domains).values(id="crm"))
+    table_id = await conn.insert_returning(
+        registered_tables,
+        {"source_id": "pg", "domain_id": "crm", "schema_name": "public", "table_name": "orgs"},
+        returning="id",
+    )
+    await conn.execute_core(
+        insert(table_columns).values(table_id=table_id, column_name="name", data_type="varchar")
+    )
+    await conn.execute_core(
+        insert(glossary_term_refs).values(term_id=40, table_id=table_id, column_name="name")
+    )
+    await groundings.confirm_role(conn, table_id, "name", role="name", key_space=None, by="steward")
+    await store.create_entity(conn, 40, by="steward")
 
 
 @pytest.mark.asyncio
@@ -66,20 +89,12 @@ async def test_an_added_value_is_approved_and_marked_found_by_the_model(control_
 
 
 def test_the_hub_holds_the_approved_found_values_never_a_negative_alias():
+    # Each approved found value is a name observation the hub resolves (build.found_observations).
     entity = Entity("organization", negative_aliases=frozenset({"initech"}))
-    targets = BuildTargets(lambda n: f"hub_{n}", lambda d: f"links_{d}", lambda n: f"stage_{n}")
-    plan = hub_statements(
-        entity,
-        [],
-        [],
-        targets,
-        now="2026-12-01 00:00:00",
-        found=[("globex", "Globex"), ("initech", "Initech")],
-    )
-    stage = next(s for s in plan if s.startswith("CREATE TABLE stage_organization AS"))
-    assert "'globex' AS norm_value" in stage and "'Globex' AS raw_value" in stage
-    assert "md5('organization|' || 'globex')" in stage
-    assert "initech" not in stage
+    [observed] = found_observations(entity, [("globex", "Globex"), ("initech", "Initech")])
+    assert "'globex' AS norm_value" in observed and "'Globex' AS raw_value" in observed
+    assert "'name' AS role" in observed and f"'{FOUND_SOURCE}' AS source_ref" in observed
+    assert "initech" not in observed
 
 
 @pytest.mark.asyncio
