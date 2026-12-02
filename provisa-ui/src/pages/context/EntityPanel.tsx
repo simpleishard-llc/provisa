@@ -382,6 +382,10 @@ export function EntityPanel({
                     </Text>
                   )}
                 </>
+              ) : g.references !== null ? (
+                <Text span fz="xs" c="dimmed">
+                  {t("groundingRoles.references", { ...g.references })}
+                </Text>
               ) : (
                 <Text span fz="xs" c="dimmed">
                   {t("entitiesPage.notASource", {

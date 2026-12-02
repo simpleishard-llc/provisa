@@ -9,17 +9,16 @@
     "none": "Geen bron",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
     "typeUnknown": "type onbekend",
-    "keySpace": {
-      "identifier": "Soort identificatie",
-      "surrogate": "Sleutelruimte",
-      "attribute": "Attribuutnaam"
-    },
-    "keySpaceHelp": {
-      "identifier": "Waarden van één soort, zoals lei of email_address, komen exact overeen tussen bronnen.",
-      "surrogate": "De sleutelruimte waarin deze sleutel rijen vindt; leeg: die van zijn eigen kolom.",
-      "attribute": "De naam waaronder de hubrij deze waarde draagt."
-    },
+    "kindLabel": "Soort identificatie",
+    "kindPlaceholder": "Kies of typ een soort",
+    "kindHelp": "Waarden van één soort, zoals lei of email_address, komen over bronnen exact overeen. Een kolom met gehele getallen neemt alleen een numerieke codesoort aan.",
+    "kindNone": "Geen bekende soort komt overeen",
+    "createKind": "Soort {{kind}} aanmaken",
+    "attributeLabel": "Attribuutnaam",
+    "attributeHelp": "De naam waaronder de hubrij deze waarde draagt.",
     "survivorshipLabel": "Gekozen door",
+    "references": "Verwijst via {{relationship}} naar {{entity}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Een refererende sleutel: verwijst via zijn relatie naar de hubrij van de entiteit en krijgt geen rol.",
     "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen."
   }
 }

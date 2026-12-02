@@ -273,6 +273,7 @@ export function EntityEditForm({
         </FormChecks>
         <GroundingRolesFields
           groundings={entity.groundings}
+          kinds={entity.kinds}
           choices={choices}
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
           testPrefix="entity-edit"

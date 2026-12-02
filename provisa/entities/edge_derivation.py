@@ -27,9 +27,11 @@ time or in bulk, or adds one to the list.
 
 THE HYBRID SCORE. A guess is scored once per relationship by the geometric mean of the signals it
 has: the model's confidence; the fit of both ends to the type's entities; the fit of its shape to
-the type (a hierarchical type expects a self-reference, many to one); the share of its rows whose
-ends resolve to hub rows, weighted by their link scores, where measured; and agreement with the
-relationships already typed between the same two entities. At or above the org's auto threshold it
+the type (a hierarchical type expects a self-reference, many to one, whose edges close no cycle in
+a sample); the share of its referencing rows whose ends resolve to hub rows, weighted by their link
+scores; and agreement with the relationships already typed between the same two entities. The
+resolution and the cycle are measured on the serving engine by SQL over the relationship's source
+table and the link tables (:func:`resolution_sql`, :func:`cycle_sql`). At or above the org's auto threshold it
 is applied, logged with a one-step undo; between the floor and the auto threshold it is listed in
 the review by score; below the floor it is not proposed. A guess outside the options scores 0.
 
@@ -60,11 +62,13 @@ from provisa.core.schema_org import (
     registered_tables,
     relationships,
 )
-from provisa.entities.graph import EdgeType
-from provisa.entities.model import MATCHED_ROLES, EntityRefused
+from provisa.entities.build import Grounding, _ident, _lit, row_key_sql, value_sql
+from provisa.entities.graph import EdgeEnd, EdgeType, _links
+from provisa.entities.model import MATCHED_ROLES, Entity, EntityRefused
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.entities.runner import EntityStore
 
 #: A decision's states (``entity_relationship_edges.state``).
 PROPOSED, AUTO, ACCEPTED, REJECTED = "proposed", "auto", "accepted", "rejected"
@@ -85,6 +89,12 @@ SETTINGS_KEY = "entity_edges"
 #: when every signal is strong, and one that every signal rates poorly is not proposed.
 DEFAULT_AUTO_THRESHOLD = 0.9
 DEFAULT_FLOOR = 0.3
+#: REQ-2281 (amended 2026-12-01, "without cycles in a sample"): the cycle check walks from at most
+#: this many of a relationship's row ends, at most this many steps each. Design defaults: a
+#: hierarchy deeper than the walk or a cycle among rows outside the sample goes unseen here, and
+#: the edge build still refuses it by name (:class:`provisa.entities.graph.EdgeCycle`).
+CYCLE_SAMPLE = 1000
+CYCLE_DEPTH = 16
 
 
 def _now() -> datetime:
@@ -162,11 +172,17 @@ def type_of(types: Iterable[EdgeType], name: str) -> EdgeType | None:
     return None
 
 
-def shape_fit(edge_type: EdgeType, *, self_reference: bool, cardinality: str) -> float:
+def shape_fit(
+    edge_type: EdgeType, *, self_reference: bool, cardinality: str, cyclic: bool | None = None
+) -> float:
     """How the relationship's shape fits ``edge_type``: a hierarchical type expects a
-    self-reference, many to one (each row names one parent); any other type a key relationship
-    between two tables, many to one or one to many."""
+    self-reference, many to one (each row names one parent), whose edges close no cycle (``cyclic``
+    as measured; None where it was not): edges that do fit it not at all, since the edge build
+    refuses them; any other type a key relationship between two tables, many to one or one to
+    many."""
     if edge_type.hierarchical:
+        if cyclic:
+            return 0.0
         if not self_reference:
             return 0.25
         return 1.0 if cardinality == "many-to-one" else 0.5
@@ -328,13 +344,13 @@ def signals_of(
     *,
     types: Iterable[EdgeType],
     typed: Iterable[Derived],
-    resolution: float | None = None,
+    measured: "Measured",
 ) -> dict[str, float | None]:
     """The signals a guess of ``derived``'s type is scored by: the model's ``confidence``; whether
     the guess connects its two entities (``domain_fit``, 0 outside its options); its shape's fit to
-    the type; the share of its rows resolving (``resolution``, where measured); and the share of
-    the relationships already ``typed`` between the same entities that carry the guessed type
-    (``agreement``, None where none is typed)."""
+    the type, with the cycle ``measured``; the share of its referencing rows resolving
+    (``resolution``, as ``measured``); and the share of the relationships already ``typed`` between
+    the same entities that carry the guessed type (``agreement``, None where none is typed)."""
     listed = list(types)
     t = None if guess is None else type_of(listed, guess)
     rel = derived.relationship
@@ -359,10 +375,210 @@ def signals_of(
             t,
             self_reference=rel["table_id"] == rel["target_table_id"],
             cardinality=str(rel["cardinality"]),
+            cyclic=measured.cyclic,
         ),
-        "resolution": resolution,
+        "resolution": measured.resolution,
         "agreement": agreement,
     }
+
+
+# -- the measured signals, on the serving engine --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Measured:
+    """What the serving engine measured of a relationship's referencing rows: the share whose
+    ends resolve to hub rows, weighted by their link scores (None where no row references a value,
+    or an end's entity has no link table built yet: nothing to measure), and whether its edges
+    close a cycle (None where not measured: its ends are different entities, or no option is a
+    hierarchical type)."""
+
+    resolution: float | None = None
+    cyclic: bool | None = None
+
+
+@dataclass(frozen=True)
+class Referencing:
+    """A relationship's referencing rows as the serving engine reads them: the source table (its
+    registered name and SQL reference), its foreign key column, the entity its rows are and the
+    columns grounding it there (what keys a row: ``build.row_key_sql``), the entity the referenced
+    column grounds with that grounding (``end``), and the link tables of each entity in the
+    store."""
+
+    table_name: str
+    table_ref: str
+    fk_column: str
+    row_entity: str
+    row_columns: tuple[str, ...]
+    end_entity: Entity
+    end: EdgeEnd
+    row_links: tuple[str, ...]
+    end_links: tuple[str, ...]
+
+
+def _referencing_rows(r: Referencing) -> str:
+    """Each source row holding a key: its row key and the normalized value its key holds, as the
+    referenced column's grounding compares it (as the edge build reads it)."""
+    grounding = Grounding(
+        domain_id="",
+        table_name=r.end.table_name,
+        table_ref="",
+        column_name=r.end.column_name,
+        role=r.end.role,
+        key_space=r.end.key_space,
+        column_rules=r.end.column_rules,
+    )
+    fk = _ident(r.fk_column)
+    read = (
+        f"SELECT {row_key_sql(r.row_entity, r.table_name, r.row_columns)} AS row_key, "
+        f"CAST({fk} AS TEXT) AS fk FROM {r.table_ref} WHERE {fk} IS NOT NULL"
+    )
+    return (
+        f"SELECT row_key, {value_sql(r.end_entity, grounding, 'fk')} AS end_value FROM ({read}) r0"
+    )
+
+
+def _end_links(r: Referencing) -> str:
+    """The links resolving a referenced value: the referenced column's role in its key space."""
+    space = (
+        "key_space IS NULL" if r.end.key_space is None else f"key_space = {_lit(r.end.key_space)}"
+    )
+    return (
+        f"SELECT norm_value, hub_key, score FROM ({_links(r.end_entity.name, r.end_links)}) l "
+        f"WHERE role = {_lit(r.end.role)} AND {space}"
+    )
+
+
+def resolution_sql(r: Referencing) -> str:
+    """The referencing rows (``rows_n``) and their resolved weight (``resolved``): each row weighs
+    the product of its two ends' best link scores, as its edge scores, and a row whose end resolves
+    to no hub row weighs 0."""
+    return (
+        # COALESCE: an end resolving to no hub row is the unresolved share, weight 0 by definition.
+        "SELECT COUNT(*) AS rows_n, "
+        "SUM(COALESCE(f.score, 0) * COALESCE(t.score, 0)) AS resolved "
+        f"FROM ({_referencing_rows(r)}) e "
+        "LEFT JOIN (SELECT row_key, MAX(score) AS score "
+        f"FROM ({_links(r.row_entity, r.row_links)}) l GROUP BY row_key) f "
+        "ON f.row_key = e.row_key "
+        f"LEFT JOIN (SELECT norm_value, MAX(score) AS score FROM ({_end_links(r)}) l "
+        "GROUP BY norm_value) t ON t.norm_value = e.end_value"
+    )
+
+
+def cycle_sql(r: Referencing, *, sample: int = CYCLE_SAMPLE, depth: int = CYCLE_DEPTH) -> str:
+    """How many of a sample of the relationship's row ends reach themselves along its own edges
+    (each row's hub row to the hub row its key resolves to) within ``depth`` steps. Plain joins,
+    one per step, so every serving engine runs it."""
+    pairs = (
+        "SELECT DISTINCT f.hub_key AS from_key, t.hub_key AS to_key "
+        f"FROM ({_referencing_rows(r)}) e "
+        f"JOIN ({_links(r.row_entity, r.row_links)}) f ON f.row_key = e.row_key "
+        f"JOIN ({_end_links(r)}) t ON t.norm_value = e.end_value"
+    )
+    walks = [
+        "w1 AS (SELECT from_key AS start, to_key AS node FROM pairs WHERE from_key IN "
+        "(SELECT from_key FROM (SELECT DISTINCT from_key FROM pairs) k "
+        f"ORDER BY from_key LIMIT {int(sample)}))"
+    ]
+    for step in range(2, depth + 1):
+        walks.append(
+            f"w{step} AS (SELECT DISTINCT w.start, p.to_key AS node FROM w{step - 1} w "
+            "JOIN pairs p ON p.from_key = w.node WHERE w.start <> w.node)"
+        )
+    reached = " UNION ALL ".join(f"SELECT start, node FROM w{step}" for step in range(1, depth + 1))
+    return (
+        f"WITH pairs AS ({pairs}), {', '.join(walks)} "
+        f"SELECT COUNT(*) AS cyclic FROM ({reached}) x WHERE start = node"
+    )
+
+
+Reader = Callable[[str], Awaitable[list[tuple]]]
+
+
+async def measure(r: Referencing, read: Reader, *, cycle: bool) -> Measured:
+    """The relationship's resolution and, when ``cycle``, whether its edges close a cycle, each
+    one query ``read`` runs on the serving engine."""
+    if not r.row_links or not r.end_links:
+        return Measured()
+    [(rows_n, resolved)] = await read(resolution_sql(r))
+    resolution = None if not rows_n else round(float(resolved) / int(rows_n), 4)
+    cyclic = None
+    if cycle:
+        [(found,)] = await read(cycle_sql(r))
+        cyclic = int(found) > 0
+    return Measured(resolution, cyclic)
+
+
+Measurer = Callable[["Derived"], Awaitable[Measured]]
+
+
+async def engine_measurer(
+    conn: "Connection",
+    built: "EntityStore",
+    table_ref: Callable[[dict], Awaitable[str]],
+) -> Measurer:
+    """The measurer of the serving engine: ``built`` is the store the link tables stand in (and
+    runs each query), ``table_ref`` names a relationship's source table there. The groundings, the
+    column rules, the types, the entities and their link tables are read once."""
+    from provisa.entities import graph_store, store
+    from provisa.entities.groundings import entity_sources
+    from provisa.entities.served import link_table
+
+    sources = await entity_sources(conn)
+    rules = await store.column_rules(conn)
+    types = await graph_store.list_types(conn)
+    named = sorted({row["name"] for row in await store.list_entities(conn)})
+    entities = {n: await store.entity_for_build(conn, n) for n in named}
+    links: dict[str, tuple[str, ...]] = {}
+    for n in named:
+        domains = sorted({s["domain_id"] for s in sources if s["entity"] == n})
+        links[n] = tuple(
+            [built.ref(link_table(dm)) for dm in domains if await built.exists(link_table(dm))]
+        )
+
+    async def measured(d: Derived) -> Measured:
+        rel = d.relationship
+        [end] = [
+            s
+            for s in sources
+            if s["entity"] == d.end_entity
+            and s["table_id"] == rel["target_table_id"]
+            and s["column_name"] == rel["target_column"]
+            and s["role"] in END_ROLES
+        ]
+        row_columns = tuple(
+            sorted(
+                {
+                    s["column_name"]
+                    for s in sources
+                    if s["entity"] == d.row_entity and s["table_id"] == rel["table_id"]
+                }
+            )
+        )
+        hierarchical = any(
+            t.hierarchical for t in types if {t.name, t.inverse_name} & set(d.options)
+        )
+        r = Referencing(
+            table_name=str(rel["table_name"]),
+            table_ref=await table_ref(dict(rel)),
+            fk_column=str(rel["source_column"]),
+            row_entity=d.row_entity,
+            row_columns=row_columns,
+            end_entity=entities[d.end_entity],
+            end=EdgeEnd(
+                table_name=end["table_name"],
+                column_name=end["column_name"],
+                role=end["role"],
+                key_space=end["key_space"],
+                column_rules=tuple(rules.get((end["table_name"], end["column_name"]), [])),
+            ),
+            row_links=links[d.row_entity],
+            end_links=links[d.end_entity],
+        )
+        return await measure(r, built.read, cycle=hierarchical and d.row_entity == d.end_entity)
+
+    return measured
 
 
 # -- the stating relationships, as the edge build reads them -------------------------------------
@@ -678,11 +894,12 @@ async def score_pending(
     conn: "Connection",
     guesser: Guesser,
     *,
-    resolution: Mapping[str, float] | None = None,
+    measure: Measurer,
 ) -> ScoreResult:
     """Guess and score each relationship waiting in the review with no guess against its current
-    options, and apply each one at or above the auto threshold (logged, undoable). A guess the
-    model could not give is recorded with its error, listed unscored."""
+    options, its resolution and cycle measured on the serving engine (``measure``), and apply each
+    one at or above the auto threshold (logged, undoable). A guess the model could not give, or a
+    measurement the engine could not take, is recorded with its error, listed unscored."""
     from provisa.entities import graph_store
 
     types = await graph_store.list_types(conn)
@@ -698,6 +915,7 @@ async def score_pending(
         )
         undone = d.decision is not None and d.decision.auto_undone
         try:
+            measured = await measure(d)
             guess = await guesser(ask)
         except Exception as exc:  # noqa: BLE001 -- recorded on the decision and shown in review
             await _write(
@@ -716,7 +934,7 @@ async def score_pending(
             guess.confidence,
             types=types,
             typed=typed,
-            resolution=None if resolution is None else resolution.get(d.id),
+            measured=measured,
         )
         score = hybrid_score(signals) if d.options else None
         applies = (

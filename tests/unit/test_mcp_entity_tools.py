@@ -779,7 +779,7 @@ async def test_request_entity_grounding_of_an_ungrounded_column_is_refused_by_na
 async def test_request_entity_grounding_refuses_a_role_that_does_not_fit():
     from provisa.api.errors import ApiError
 
-    with pytest.raises(ApiError, match="name has no key space"):
+    with pytest.raises(ApiError, match="name and a surrogate have no key space"):
         await _ground(_TERM_CODE, grounding_role="name", key_space="lei")
 
 
@@ -855,3 +855,45 @@ async def test_the_entity_tools_are_registered_in_their_group():
     }
     assert tools <= names
     assert {GROUP_OF[t] for t in tools} == {"entities"}
+
+
+def _duckdb_hub():
+    import duckdb
+
+    conn = duckdb.connect()
+    conn.execute("CREATE SCHEMA entities")
+    conn.execute(
+        "CREATE TABLE entities.lei (hub_key VARCHAR, display_name VARCHAR, excluded BOOLEAN, "
+        "retired BOOLEAN)"
+    )
+    conn.execute(
+        "CREATE TABLE entities.lei__values (hub_key VARCHAR, role VARCHAR, key_space VARCHAR, "
+        "value VARCHAR)"
+    )
+    conn.execute(
+        "INSERT INTO entities.lei VALUES ('k1', 'Alpha Ltd', FALSE, FALSE), "
+        "('k2', 'Beta', FALSE, FALSE), ('k3', 'Alpho Gone', TRUE, FALSE)"
+    )
+    conn.execute(
+        "INSERT INTO entities.lei__values VALUES ('k1', 'name', NULL, 'alpha'), "
+        "('k1', 'name', NULL, 'alpha holdings'), ('k1', 'identifier', 'lei', 'A1'), "
+        "('k2', 'name', NULL, 'beta'), ('k3', 'name', NULL, 'alpho')"
+    )
+    return conn
+
+
+async def test_resolve_sql_runs_on_duckdb_by_similarity_and_exactly():
+    """REQ-2281, REQ-2372: the resolve read runs on DuckDB as the governed pipeline transpiles it.
+    A similarity read ranks each hub row's names by their computed score: DuckDB refuses the
+    transpiled similarity (a division guarded by a raise, so volatile) in a window's ORDER BY."""
+    from provisa.transpiler.transpile import transpile_to_duckdb
+
+    conn = _duckdb_hub()
+
+    def run(sql: str) -> list[tuple]:
+        return conn.execute(transpile_to_duckdb(sql, generated=True)).fetchall()
+
+    near = run(entity_tools._resolve_sql("lei", "alpho", None, 0.75))
+    assert [(k, dn, round(s, 6), v) for k, dn, s, v in near] == [("k1", "Alpha Ltd", 0.8, "alpha")]
+    assert run(entity_tools._resolve_sql("lei", "alpha", None, None)) == [("k1", "Alpha Ltd", 1.0)]
+    assert run(entity_tools._resolve_sql("lei", "A1", "lei", None)) == [("k1", "Alpha Ltd", 1.0)]

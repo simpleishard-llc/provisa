@@ -4,10 +4,12 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2282 (amended 2026-11-30): the org's setting for the statistical model's entity types, on
-// the Entities page. Asserted here: each type is mapped to an entity and given a handling; a type
-// with no entity can only be ignored; an administrator saves the setting; a reader without the
-// right changes nothing; the scanner's status line, with Scan now for a steward.
+// REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
+// prose, on the Entities page's Settings tab. Asserted here: each type is a built-in text entity
+// shown as "<Type> (from text)" with its handling (add, review, ignore) and the optional entity it
+// also resolves against; the intro says spaCy finds these names and each type is its own entity;
+// an administrator saves the setting; an ignored type resolves against nothing; a reader without
+// the right changes nothing; the scanner's status line, with Scan now for a steward.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
@@ -29,48 +31,86 @@ import { TextScanLine, TextScanSettingsForm } from "../EntityTextScan";
 
 const settings = (canEdit: boolean): TextScanSettings => ({
   types: [
-    { type: "ORG", entity: "organization", handling: "add" },
-    { type: "PERSON", entity: null, handling: "ignore" },
+    {
+      type: "organization",
+      entity: "text_organization",
+      labels: ["ORG"],
+      handling: "add",
+      resolve_against: "company",
+    },
+    {
+      type: "person",
+      entity: "text_person",
+      labels: ["PERSON"],
+      handling: "review",
+      resolve_against: null,
+    },
+    { type: "law", entity: "text_law", labels: ["LAW"], handling: "ignore", resolve_against: null },
   ],
   placement: "server",
   budget: 200,
-  entities: ["organization", "person"],
+  entities: ["company", "customer"],
   can_edit: canEdit,
 });
+
+/** The options of the dropdown a Select input controls. */
+const optionsOf = async (input: HTMLElement) => {
+  await userEvent.click(input);
+  const id = input.getAttribute("aria-controls");
+  expect(id).not.toBeNull();
+  return within(document.getElementById(id as string) as HTMLElement);
+};
+
+const saved = (types: TextScanSettings["types"]) =>
+  types.map(({ type, handling, resolve_against }) => ({ type, handling, resolve_against }));
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe("TextScanSettingsForm", () => {
-  it("shows each type's entity and handling, and a type with no entity can only be ignored", async () => {
+  it("shows each type as its text entity with its handling and the entity it resolves against", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     render(<TextScanSettingsForm />);
-    expect(await screen.findByTestId("text-scan-entity-ORG")).toHaveValue("organization");
-    expect(screen.getByTestId("text-scan-handling-ORG")).toHaveValue("Add");
-    await userEvent.click(screen.getByTestId("text-scan-handling-PERSON"));
-    // ORG's handling list offers Add; PERSON's, with no entity, does not.
-    const adds = await screen.findAllByRole("option", { name: "Add", hidden: true });
-    expect(adds.map((o) => o.getAttribute("data-combobox-disabled"))).toEqual([null, "true"]);
+    const org = await screen.findByTestId("text-scan-handling-organization");
+    expect(org).toHaveValue("Add");
+    expect(screen.getByText("Organization (from text)")).toBeInTheDocument();
+    expect(screen.getByText("Person (from text)")).toBeInTheDocument();
+    expect(screen.getByTestId("text-scan-handling-person")).toHaveValue("Review");
+    expect(screen.getByTestId("text-scan-resolve-organization")).toHaveValue("company");
+    expect(screen.getByTestId("text-scan-resolve-person")).toHaveValue("");
+    // An ignored type resolves against nothing.
+    expect(screen.getByTestId("text-scan-resolve-law")).toBeDisabled();
+    expect(screen.getByText(/statistical model \(spaCy\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Each type it detects is an entity of its own/)).toBeInTheDocument();
+    // Every handling is offered.
+    const options = await optionsOf(org);
+    expect(options.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual([
+      "Add",
+      "Review",
+      "Ignore",
+    ]);
   });
 
-  it("saves the types, the placement and the budget", async () => {
+  it("saves each type's handling and entity, the placement and the budget", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
     render(<TextScanSettingsForm />);
     await userEvent.click(await screen.findByTestId("text-scan-save"));
     expect(api.saveTextScanSettings).toHaveBeenCalledWith({
-      types: settings(true).types,
+      types: saved(settings(true).types),
       placement: "server",
       budget: 200,
     });
   });
 
-  it("taking a type's entity away leaves it ignored", async () => {
+  it("changes a type's handling and clears the entity it resolves against", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
     render(<TextScanSettingsForm />);
-    const row = await screen.findByTestId("text-scan-type-ORG");
+    const options = await optionsOf(await screen.findByTestId("text-scan-handling-person"));
+    await userEvent.click(options.getByRole("option", { name: "Ignore", hidden: true }));
+    const row = screen.getByTestId("text-scan-type-organization");
     const clear = row.querySelector("button");
     expect(clear).not.toBeNull();
     await userEvent.click(clear as HTMLButtonElement);
@@ -78,8 +118,9 @@ describe("TextScanSettingsForm", () => {
     expect(api.saveTextScanSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         types: [
-          { type: "ORG", entity: null, handling: "ignore" },
-          { type: "PERSON", entity: null, handling: "ignore" },
+          { type: "organization", handling: "add", resolve_against: null },
+          { type: "person", handling: "ignore", resolve_against: null },
+          { type: "law", handling: "ignore", resolve_against: null },
         ],
       }),
     );
@@ -88,7 +129,8 @@ describe("TextScanSettingsForm", () => {
   it("a reader without the right changes nothing", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(false));
     render(<TextScanSettingsForm />);
-    expect(await screen.findByTestId("text-scan-entity-ORG")).toBeDisabled();
+    expect(await screen.findByTestId("text-scan-handling-organization")).toBeDisabled();
+    expect(screen.getByTestId("text-scan-resolve-organization")).toBeDisabled();
     expect(screen.queryByTestId("text-scan-save")).not.toBeInTheDocument();
   });
 });

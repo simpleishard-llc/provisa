@@ -173,12 +173,19 @@ PAGES: dict[str, PollyPage] = {
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
         "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
-        "<column> (name, identifier, surrogate, attribute, or not a source), started at its "
-        "confirmed or suggested role, with term-entity-key-space-<table id>.<column> and, for an "
-        "attribute, term-entity-survivorship-<table id>.<column> (term-entity-no-groundings when "
-        "there are none, term-entity-hidden counting those in domains the caller cannot read); "
-        "term-entity-submit makes the entity and opens it, and a term with no name or identifier "
-        "grounding is refused with the server's reason",
+        "<column> (name, identifier, surrogate, attribute, or not a source; an integer column is "
+        "offered surrogate and attribute, and identifier only when the org declares a numeric "
+        "code kind), started at its confirmed or suggested role; an identifier has its kind "
+        "term-entity-kind-<table id>.<column>, a searchable select of the org's known kinds, near "
+        "matches first, whose term-entity-kind-<table id>.<column>-create row creates the typed "
+        "kind normalized (lowercase, underscores); an attribute has its name "
+        "term-entity-attribute-name-<table id>.<column> and term-entity-survivorship-<table id>."
+        "<column>; a surrogate has no key space. A foreign-key column has no role, only the "
+        "read-only term-entity-references-<table id>.<column>: it references the entity via its "
+        "relationship (term-entity-no-groundings when there are none, term-entity-hidden counting "
+        "those in domains the caller cannot read); term-entity-submit makes the entity and opens "
+        "it, and a term with no text grounding (a name or identifier whose column is text) is "
+        "refused with the server's reason",
         "inputs: panel, term, termName, editing, graph, findTerms (the dialog is open)",
         tags=True,
     ),
@@ -256,8 +263,10 @@ PAGES: dict[str, PollyPage] = {
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
         "merges), the canonical sources in order of precedence as picked, "
         "entity-closed, and each grounding's role entity-edit-role-<table id>.<column> (in "
-        "entity-edit-grounding-<table id>.<column>, with entity-edit-key-space-<table id>.<column> "
-        "and, for an attribute, entity-edit-survivorship-<table id>.<column>; "
+        "entity-edit-grounding-<table id>.<column>, with an identifier's kind "
+        "entity-edit-kind-<table id>.<column>, an attribute's entity-edit-attribute-name-<table "
+        "id>.<column> and entity-edit-survivorship-<table id>.<column>, and a foreign key's "
+        "read-only entity-edit-references-<table id>.<column> in place of a role; "
         "entity-edit-no-groundings when there are none); entity-edit-submit saves, a role change in "
         "a domain where the steward may not create relationships going to that domain's stewards "
         "as a request. The Relationship types tab (entity-graph, entity-graph-types): the closed "
@@ -290,13 +299,17 @@ PAGES: dict[str, PollyPage] = {
         "entity-review-reopen-<id>; entity-review-hidden counts those in domains the reader "
         "cannot read. The Settings tab (entities-settings): the text "
         "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
-        "text-scan-problem) and text-scan-settings: each model entity type text-scan-type-<type> "
-        "with text-scan-entity-<type> and text-scan-handling-<type>, text-scan-placement, "
-        "text-scan-budget, and text-scan-save for the org's administrators; and the review's "
-        "thresholds entity-thresholds: entity-thresholds-auto (a guess scoring at or above it is "
-        "applied, logged and undoable) and entity-thresholds-floor (below it a guess is not "
-        "proposed), saved with entity-thresholds-save by the org's administrators "
-        "(entity-thresholds-saved)",
+        "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
+        "detects in prose is a built-in text entity of its own (person, organization, place, "
+        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
+        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
+        "place and product add by default) and the optional table-based entity it also resolves "
+        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "text-scan-save for the org's administrators; and the review's thresholds "
+        "entity-thresholds: entity-thresholds-auto (a guess scoring at or above it is applied, "
+        "logged and undoable) and entity-thresholds-floor (below it a guess is not proposed), "
+        "saved with entity-thresholds-save by the org's administrators (entity-thresholds-saved)",
         "query parameters: tab=<entities, types, review or settings>, entity=<name> (its panel), "
         "search=<text>",
     ),

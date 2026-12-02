@@ -93,6 +93,23 @@ class TestSystemDomainIds:
         assert domain_policy.system_domain_ids() == ["", "meta", "ops", "ontology"]
 
 
+class TestSystemLikeDomains:  # REQ-2281
+    def test_entities_listed_with_system_domains(self):
+        assert domain_policy.system_like_domain_ids() == ["", "meta", "ops", "ontology", "entities"]
+        assert domain_policy.is_system_like_domain("entities")
+        assert not domain_policy.is_system_like_domain("sales")
+
+    def test_system_domain_ids_unchanged_so_no_grant_path_reads_entities(self):
+        assert "entities" not in domain_policy.system_domain_ids()
+
+    def test_single_domain_default_is_system_like(self):
+        domain_policy.configure(False, "global")
+        assert domain_policy.system_like_domain_ids()[-2:] == ["global", "entities"]
+
+    def test_kept_is_system_like(self):
+        assert domain_policy.kept_domain_ids() == domain_policy.system_like_domain_ids()
+
+
 class TestImportDefault:
     def test_legacy_preserves_default_literal(self):
         # Hasura/FK importers historically used "default"; legacy keeps that.

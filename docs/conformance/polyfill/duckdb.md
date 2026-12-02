@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on DuckDB. A f
 
 When DuckDB is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 423, of which 334 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 424, of which 334 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of DuckDB: `duckdb` on in-process (duckdb); `motherduck` on none (a scratch database in the warehouse lane&#x27;s MotherDuck account) (not judged by the last run). They were last verified by run 46338523532 at 315dabb20f, on duckdb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-270 of the grid's 649 features are native on DuckDB and left out.
+270 of the grid's 650 features are native on DuckDB and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.duckdb_of_dimensions: On DuckDB, a call of an array of more than one dimension the statement writes or casts, as</code></pre></td><td><ul><li>Only an array the statement writes, or casts to an array of arrays, is read by its dimensions: a column of DuckDB&#x27;s list of lists keeps DuckDB&#x27;s own answer.</li><li>array_larger and array_smaller of arrays of different dimensions answer only for integer arrays of constants, as each answers a list of its own nesting: any other pair is refused. <code>0A000</code> array_larger() and array_smaller() of arrays of different dimensions have no form on duckdb unless both are integer arrays of constants</li></ul></td><td></td><td></td></tr>
@@ -1066,6 +1066,9 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 ## Hints

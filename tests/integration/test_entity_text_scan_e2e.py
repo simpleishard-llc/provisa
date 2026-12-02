@@ -260,6 +260,25 @@ async def scanned(tmp_path_factory):
         await _sections_built(srv, document)
         ids = await _table_ids(srv)
         await _tag(srv, "natural_language:product", ids["sales_notes"], "body")
+        # REQ-2282 (amended 2026-12-02): organization, person, place and product add by default,
+        # which runs the statistical model; this scenario is the phrase matching, so every type is
+        # ignored and no model is loaded (the types' handling is covered with the model stubbed,
+        # tests/unit/test_entity_text_builtin.py).
+        setting = await _send(srv, "GET", "/admin/entity-text/settings")
+        saved = await _send(
+            srv,
+            "PUT",
+            "/admin/entity-text/settings",
+            {
+                "types": [
+                    {"type": t["type"], "handling": "ignore", "resolve_against": None}
+                    for t in setting["types"]
+                ],
+                "placement": "server",
+                "budget": setting["budget"],
+            },
+        )
+        assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
         yield srv, ids

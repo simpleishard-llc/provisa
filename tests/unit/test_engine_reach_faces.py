@@ -21,6 +21,7 @@ from provisa.federation.engine import (
     live_source_types,
     reachable_source_types,
 )
+from provisa.federation.codehost_connectors import CodeHost
 from provisa.federation.connector import Mechanism
 
 
@@ -87,8 +88,11 @@ def test_reachable_is_pure_projection_of_completed_connectors():  # REQ-947
         engine = _ENGINE_BUILDERS[key]().complete_reach()
         assert set(reachable_source_types(key)) == set(engine.connectors)
         live = set(live_source_types(key))
+        # REQ-2100/REQ-2267: a code type is read live through its CodeHost attach, an opt-in
+        # reach beside the type's own land reach (scan_connectors).
+        code_hosts = {t for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
         for stype, connector in engine.connectors.items():
-            if stype in live:
+            if stype in live and stype not in code_hosts:
                 assert connector.reads_in_place  # ATTACH/SCAN
             else:
                 assert connector.mechanism in (Mechanism.DIRECT, Mechanism.FETCH)  # landed replica

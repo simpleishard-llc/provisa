@@ -1407,10 +1407,11 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
--- matched (an identifier exactly within its kind, key_space); a surrogate (key_space: the column
--- whose rows it locates, '<table>.<column>') only locates a row; an attribute (key_space: its
--- attribute name) is carried for survivorship by its own rule. A row is read only while the
--- column is still grounded to term_id.
+-- matched (an identifier exactly within its kind, key_space); a surrogate only locates a row and
+-- has no key space (amended 2026-12-02: which surrogate values denote the same row comes from the
+-- relationships between their columns); an attribute (key_space: its attribute name) is carried
+-- for survivorship by its own rule. A row is read only while the column is still grounded to
+-- term_id.
 CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
@@ -1422,10 +1423,16 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
-    CONSTRAINT entity_groundings_key_space CHECK ((role = 'name') = (key_space IS NULL)),
+    CONSTRAINT entity_groundings_role_key_space
+        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
         CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
 );
+
+-- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
+-- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
+-- surrogates' stored key spaces stay and are never read (entities/groundings.py).
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
@@ -1478,14 +1485,14 @@ CREATE TABLE IF NOT EXISTS entity_exclusions (
     )
 );
 
--- REQ-2282: a value the statistical model found for an entity (its type handled 'review' or
--- 'add'): normalized by the entity's rules, with its display form, the model's best confidence,
--- how many texts it was found in and a few of them. An 'add' value is approved at once; a 'review'
--- value waits for the entity's stewards. An approved value is a name observation the hub resolves
--- (build.found_observations),
--- marked found by the model here; exclusions and negative aliases still apply to it.
-CREATE TABLE IF NOT EXISTS entity_found_values (
-    entity        TEXT NOT NULL REFERENCES entities(name) ON DELETE CASCADE,
+-- REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity
+-- (text_person, text_organization, ...; its type handled 'review' or 'add'): normalized by its
+-- type's name rules, with its display form, the model's best confidence, how many texts it was
+-- found in and a few of them. An 'add' name is approved at once; a 'review' name waits in the
+-- review list. An approved name is a name observation the text entity's hub resolves
+-- (build.found_observations), marked found by the model here.
+CREATE TABLE IF NOT EXISTS text_entity_names (
+    entity        TEXT NOT NULL,
     norm_value    TEXT NOT NULL,
     display_value TEXT NOT NULL,
     confidence    DOUBLE PRECISION NOT NULL,
@@ -1499,7 +1506,7 @@ CREATE TABLE IF NOT EXISTS entity_found_values (
     first_found   TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (entity, norm_value),
-    CONSTRAINT entity_found_values_one_decision CHECK (NOT (approved AND rejected))
+    CONSTRAINT text_entity_names_one_decision CHECK (NOT (approved AND rejected))
 );
 
 -- REQ-2282: a found ontology edge, aggregated from the row-level mentions of one scanned text
@@ -3284,6 +3291,13 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- Maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): the library keeps one
+-- embedding, the sections tables' natural_language companion; the per-document model name and the
+-- passage vector are retired. A control plane laid out before still has both columns NOT NULL, so
+-- an insert that omits them fails; dropping them (and, with the vector column, its per-dimension
+-- reference_passages_vector_<n> indexes, which depend on it) is idempotent. This is a design-required
+-- schema change, not a fallback.
+ALTER TABLE reference_documents DROP COLUMN IF EXISTS embedding_model;
 
 CREATE TABLE IF NOT EXISTS reference_document_domains (
     id          SERIAL PRIMARY KEY,
@@ -3303,6 +3317,9 @@ CREATE TABLE IF NOT EXISTS reference_passages (
     tenant_id   UUID,
     UNIQUE (document_id, ordinal)
 );
+-- Same maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): see
+-- reference_documents above. DROP COLUMN removes the column's per-dimension HNSW indexes with it.
+ALTER TABLE reference_passages DROP COLUMN IF EXISTS vector;
 
 -- REQ-2208: the registry's tags on library documents and their sections. They live with the library,
 -- the environment's own as the documents are (env_classes), never in tag_assignments, which travels

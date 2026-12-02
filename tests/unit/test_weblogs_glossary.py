@@ -109,8 +109,9 @@ async def test_the_derived_terms_are_approved_but_two_left_proposed(loaded):
     assert {name for name in derived if terms[name].id not in live} == PROPOSED
     # every non-key column's business name, and each keyed table's Class (REQ-2141); a thing's
     # name is its Class's, so customers.name and products.name derive no term of their own
-    # (REQ-1387 amended 2026-12-01)
-    assert len(derived) == 70
+    # (REQ-1387 amended 2026-12-01); nor does products.description (REQ-1387 amended 2026-12-02,
+    # "description-like columns fold onto the class term as attributes")
+    assert len(derived) == 69
 
 
 async def test_the_views_name_their_columns_so_they_derive_the_shops_own_terms(loaded):

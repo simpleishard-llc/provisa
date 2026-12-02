@@ -115,12 +115,17 @@ async def entity_rows(
     from provisa.entities import graph_store, served, store
     from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import served_rows
 
     entities = await store.list_entities(conn)
+    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values tables are served
+    # in the Entities domain like any entity's, once built; it has no groundings, so no
+    # relationship is generated to a source table.
+    with_builtin = [*entities, *served_rows()]
     declared = await entity_sources(conn)
-    hubs, links = await _candidates(conn, entities, declared)
+    hubs, links = await _candidates(conn, with_builtin, declared)
     rows, rels = served.build_rows(
-        entities,
+        with_builtin,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
@@ -219,9 +224,10 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     from provisa.entities import served, store
     from provisa.entities.edge_derivation import stating_relationships
     from provisa.entities.groundings import entity_sources
+    from provisa.entities.text.builtin import served_rows
 
     hubs, links = await _candidates(
-        conn, await store.list_entities(conn), await entity_sources(conn)
+        conn, [*await store.list_entities(conn), *served_rows()], await entity_sources(conn)
     )
     edges = served.served_edge_candidates(await stating_relationships(conn))
     writer = entity_store(state, "built tables")
@@ -248,18 +254,8 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
-    if with_edges:
-        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
-        # review with no guess against its options is guessed and scored, and applied at or
-        # above the org's auto threshold, before the edges are built.
-        from provisa.entities.edge_derivation import model_guesser, score_pending
-
-        guesser = await model_guesser(state.model_db)
-        async with state.model_db.acquire() as conn:
-            await score_pending(conn, guesser)
     async with state.model_db.acquire() as conn:
         plans = await load_plans(conn, table_ref)
-        edge_plan = await load_edge_plan(conn, table_ref) if with_edges else None
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for plan in plans:
@@ -279,7 +275,25 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     if any(names is None or p.entity.name in names for p in plans):
         async with held(_LOCKS, (*_bound(), "")):
             await map_broader(plans, entity_store(state, "broader entities"))
-    if edge_plan is not None:
+    if with_edges:
+        # REQ-2281 (amended 2026-12-01): each association waiting in the entity relationship
+        # review with no guess against its options is guessed and scored, and applied at or
+        # above the org's auto threshold, before the edges are built. Scored after the hubs, so
+        # its resolution and cycle are measured on the link tables this refresh built.
+        from provisa.entities.edge_derivation import (
+            engine_measurer,
+            model_guesser,
+            score_pending,
+        )
+
+        guesser = await model_guesser(state.model_db)
+        async with state.model_db.acquire() as conn:
+            measurer = await engine_measurer(
+                conn, entity_store(state, "entity edge scores"), table_ref
+            )
+            await score_pending(conn, guesser, measure=measurer)
+        async with state.model_db.acquire() as conn:
+            edge_plan = await load_edge_plan(conn, table_ref)
         # REQ-2281 (amended 2026-11-30): an edge's ends are hub rows the links resolve, so the
         # edges are refreshed after the hubs, from their own declarations.
         async with held(_LOCKS, (*_bound(), "")):
@@ -417,6 +431,18 @@ async def _refresh_named(names: set[str]) -> None:
         # The change has its answer; the refresh's failure is each entity's scan status
         # (runner.refresh_plan records it), shown on the Entities page, and logged here.
         log.exception("entities %s: refresh after a grounding change failed", sorted(names))
+
+
+def refresh_in_background(names: set[str]) -> None:
+    """Refresh entities ``names`` on a background worker, as a grounding change does: a failure
+    is each entity's scan status, shown on the Entities page, and logged."""
+    from provisa.core.connection_loop import spawn_background
+
+    future = spawn_background(
+        _refresh_named(set(names)), name=f"entities:refresh:{','.join(sorted(names))}"
+    )
+    _REFRESHES.add(future)
+    future.add_done_callback(_REFRESHES.discard)
 
 
 async def after_grounding_change(names: set[str]) -> bool:
