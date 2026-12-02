@@ -1902,8 +1902,8 @@
         "description": "De woorden van de regel staan gedefinieerd in 31 CFR 1010.100: persoon, werkdag, financiële instelling, opsplitsen. Elke definitie is een eigen passage, dus elk begrip komt met de alinea die het definieert."
       },
       "banksecrecyLibrary": {
-        "title": "Bewaard in de referentiebibliotheek",
-        "description": "Bij het bouwen van de demo werd elk gescand document in de referentiebibliotheek bewaard, zodat de regelgeving als beheerde referentie bij het model blijft: Polly en de agents van de organisatie citeren de passages als ze antwoorden."
+        "title": "Bij het model bewaard",
+        "description": "De build van de demo heeft elk gescand document bewaard, zodat de regelgeving als beheerde referentie bij het model blijft: Polly en de agenten van de organisatie citeren de passages wanneer ze antwoorden."
       },
       "banksecrecyGrounded": {
         "title": "De woorden van de wet, verankerd",

@@ -3,7 +3,7 @@
     "page": "Página {{page}}",
     "wholeDocument": "Documento inteiro",
     "none": "Nada citado ainda",
-    "document": "Documento da biblioteca",
+    "document": "Documento",
     "documentPlaceholder": "Escolha um documento",
     "section": "Seção",
     "add": "Adicionar citação",
@@ -16,7 +16,7 @@
     "drifted": "Texto alterado",
     "driftedHelp": "O texto da seção citada mudou desde que foi citada. Leia-a de novo e, em seguida, confirme a citação.",
     "broken": "Removida",
-    "brokenHelp": "A seção citada ou o seu documento não está mais na biblioteca.",
+    "brokenHelp": "A seção citada ou o seu documento não existe mais.",
     "needsReview": "Revisar",
     "reviewHelp": "Uma citação desta tag precisa de revisão: a seção mudou ou foi removida.",
     "definitionReviewHelp": "Uma seção que define esta tag mudou ou foi removida. Revise a citação dela.",
@@ -25,7 +25,7 @@
     "definedBy": "Definida por {{title}}",
     "definedByLabel": "Definida por",
     "requiresCitationLabel": "As atribuições exigem uma citação",
-    "requiresCitationDesc": "Uma atribuição desta tag sem seção da biblioteca citada é marcada como lacuna.",
+    "requiresCitationDesc": "Uma atribuição desta tag sem seção de documento citada é marcada como lacuna.",
     "requiresCitationBadge": "Citação obrigatória",
     "citedByTag": "Tag",
     "citedByOn": "Em",
@@ -35,6 +35,6 @@
     "citationsLabel": "Citação",
     "neededForCoverage": "Obrigatória",
     "definitionLabel": "Fonte da definição",
-    "definitionDesc": "O documento da biblioteca e a seção que definem esta tag. A citação de uma atribuição vai nessa atribuição."
+    "definitionDesc": "O documento e a seção que definem esta tag. Uma citação para uma atribuição vai nessa atribuição."
   }
 }

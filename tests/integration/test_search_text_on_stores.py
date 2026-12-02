@@ -68,11 +68,11 @@ QUESTION_VECTOR = [1.0, 0.0, 0.2]
 TABLE_ID = 7
 
 
-def _pg_dsn(host: str | None = None) -> str:
+def _pg_dsn(host: str | None = None, port: str | None = None) -> str:
     return (
         f"postgresql://{os.environ.get('PG_USER', 'provisa')}:"
         f"{os.environ.get('PG_PASSWORD', 'provisa')}@{host or os.environ.get('PG_HOST', 'localhost')}:"
-        f"{os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
+        f"{port or os.environ.get('PG_PORT', '5432')}/{os.environ.get('PG_DATABASE', 'provisa')}"
     )
 
 
@@ -237,8 +237,18 @@ def built(request, tmp_path_factory):
             port=int(os.environ["TRINO_PORT"]),
             user="itest",
         )
-        # The test stack's own coordinator reaches the stack's PostgreSQL by its service name.
-        register_catalog(engine.trino, store_catalog_spec(CATALOG, _pg_dsn("postgres")))
+        # The coordinator runs inside the compose network: it reaches the stack's PostgreSQL at the
+        # engine-visible address (tests/conftest.py sets these), not the host-mapped PG_PORT.
+        register_catalog(
+            engine.trino,
+            store_catalog_spec(
+                CATALOG,
+                _pg_dsn(
+                    os.environ["PROVISA_ENGINE_CONTROL_PLANE_HOST"],
+                    os.environ["PROVISA_ENGINE_CONTROL_PLANE_PORT"],
+                ),
+            ),
+        )
     runtime = Runtime(engine)
     state = SimpleNamespace(
         model_db=_Pool(),

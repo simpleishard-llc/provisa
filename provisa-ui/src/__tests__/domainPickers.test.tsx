@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// Every picker that chooses the domain something is put into leaves out meta and ops, the domains
-// Provisa generates for itself (lib/internalDomains), whatever list its page hands it: the model
+// Every picker that chooses the domain something is put into leaves out meta, ops and entities, the system
+// domains (lib/internalDomains), whatever list its page hands it: the model
 // form, both tabs of the New view form (the Metrics tab's own picker; the SQL tab saves through
 // the SQL editor's view modal), the data product form and the command form.
 
@@ -38,9 +38,9 @@ import { EMPTY_FORM as EMPTY_PRODUCT, type DataProductForm } from "../pages/data
 import { CommandFormFields } from "../pages/commands/CommandFormFields";
 import { EMPTY_FORM as EMPTY_COMMAND, type FormState } from "../pages/commands/types";
 
-const IDS = ["sales", "meta", "ops", "finance"];
+const IDS = ["sales", "meta", "ops", "entities", "finance"];
 const DOMAINS: Domain[] = IDS.map(
-  (id) => ({ id, description: "", isSystem: id === "meta" || id === "ops" }) as unknown as Domain,
+  (id) => ({ id, description: "", isSystem: id === "meta" || id === "ops" || id === "entities" }) as unknown as Domain,
 );
 
 /** The options a Mantine Select offers once opened. */
@@ -57,7 +57,7 @@ async function offered(testId: string): Promise<string[]> {
 function expectAssignable(options: string[]) {
   expect(options.some((o) => o.startsWith("sales"))).toBe(true);
   expect(options.some((o) => o.startsWith("finance"))).toBe(true);
-  expect(options.filter((o) => /^(meta|ops)\b/.test(o))).toEqual([]);
+  expect(options.filter((o) => /^(meta|ops|entities)\b/.test(o))).toEqual([]);
 }
 
 describe("the pickers of the domain something is put into", () => {

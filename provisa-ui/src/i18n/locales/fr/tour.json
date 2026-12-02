@@ -1902,8 +1902,8 @@
         "description": "Les mots de la règle sont définis dans 31 CFR 1010.100 : personne, jour ouvrable, établissement financier, fractionnement. Chaque définition est un passage distinct, chaque terme est donc proposé avec le paragraphe qui le définit."
       },
       "banksecrecyLibrary": {
-        "title": "Conservé dans la bibliothèque de référence",
-        "description": "La construction de la démo a conservé chaque document numérisé dans la bibliothèque de référence : la réglementation reste ainsi avec le modèle comme référence gouvernée, et Polly et les agents de l'organisation citent ses passages quand ils répondent."
+        "title": "Conservé avec le modèle",
+        "description": "Le build de la démo a conservé chaque document analysé, de sorte que la réglementation reste avec le modèle comme référence gouvernée : Polly et les agents de l'organisation en citent les passages quand ils répondent."
       },
       "banksecrecyGrounded": {
         "title": "Les mots de la loi, ancrés",
