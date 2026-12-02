@@ -164,6 +164,34 @@ async def execute_query(  # REQ-325, REQ-327
         return [_msg_to_dict(response)]
 
 
+async def execute_by_keys(  # REQ-2100
+    channel: grpc.aio.Channel, pb2, fetch: dict, values: list
+) -> list[dict]:
+    """The rows keyed ``values`` from one call of the method ``fetch`` names
+    (grpc_remote.by_keys.key_fetches), as the remote answered them: one batch, at most a page."""
+    from provisa.grpc_remote.by_keys import answer_rows, key_request
+
+    request = key_request(pb2, fetch, values)
+    output_cls = getattr(pb2, fetch["output_message"], None)
+    if output_cls is None:
+        raise ValueError(f"Output message type {fetch['output_message']!r} not found")
+    if fetch["server_streaming"]:
+        stream = channel.unary_stream(
+            fetch["full_method_path"],
+            request_serializer=request.__class__.SerializeToString,
+            response_deserializer=output_cls.FromString,
+        )
+        answers = [_msg_to_dict(response) async for response in stream(request)]
+    else:
+        unary = channel.unary_unary(
+            fetch["full_method_path"],
+            request_serializer=request.__class__.SerializeToString,
+            response_deserializer=output_cls.FromString,
+        )
+        answers = [_msg_to_dict(await unary(request))]
+    return answer_rows(fetch, answers)
+
+
 async def execute_mutation(  # REQ-326, REQ-327
     channel: grpc.aio.Channel,
     full_method_path: str,
