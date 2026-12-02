@@ -17,10 +17,12 @@ import pytest
 import yaml
 
 from provisa.api.mcp import chat as chat_mod
+from provisa.api import search_commands
 from provisa.api.mcp import tools as mcp_tools
 from provisa.core import secrets as secrets_mod
 from provisa.core.request_context import current_org
 from tests.role_state import RoleState
+from tests.system_commands import catalog_hit, grant_system_commands
 
 
 def _block(**kw):
@@ -162,9 +164,12 @@ def _a_configured_vendor_key(monkeypatch):
 
 def _state():
     ctx = SimpleNamespace(tables={}, joins={})
-    return RoleState(
-        contexts={"analyst": ctx},
-        config=SimpleNamespace(roles=[SimpleNamespace(id="analyst", domain_access=["sales"])]),
+    return grant_system_commands(
+        RoleState(
+            contexts={"analyst": ctx},
+            config=SimpleNamespace(roles=[SimpleNamespace(id="analyst", domain_access=["sales"])]),
+        ),
+        "analyst",
     )
 
 
@@ -198,9 +203,9 @@ class TestChatLoop:
         async def fake_search(state, role, query, k=5):
             seen["role"] = role
             seen["query"] = query
-            return [{"schema": "sales", "table": "customers"}]
+            return [catalog_hit("sales", "customers")]
 
-        monkeypatch.setattr(mcp_tools, "search_catalog", fake_search)
+        monkeypatch.setattr(search_commands, "search_catalog", fake_search)
 
         events = [
             ev
@@ -439,9 +444,9 @@ class TestChatLoop:
         _install_fake_anthropic(monkeypatch, [resp1])
 
         async def fake_search(state, role, query, k=5):
-            return [{"schema": "sales", "table": "orders"}]
+            return [catalog_hit("sales", "orders")]
 
-        monkeypatch.setattr(mcp_tools, "search_catalog", fake_search)
+        monkeypatch.setattr(search_commands, "search_catalog", fake_search)
 
         events = [
             ev
@@ -490,9 +495,9 @@ class TestChatLoop:
         _install_fake_anthropic(monkeypatch, [resp1, resp2])
 
         async def fake_search(state, role, query, k=5):
-            return [{"schema": "sales", "table": "orders"}]
+            return [catalog_hit("sales", "orders")]
 
-        monkeypatch.setattr(mcp_tools, "search_catalog", fake_search)
+        monkeypatch.setattr(search_commands, "search_catalog", fake_search)
 
         events = [
             ev
@@ -1577,7 +1582,7 @@ class TestABlankAnswerIsNeverShownAsIs:
             return []
 
         monkeypatch.setattr(mcp_tools, "list_tables", fake_list_tables)
-        monkeypatch.setattr(mcp_tools, "search_catalog", fake_search)
+        monkeypatch.setattr(search_commands, "search_catalog", fake_search)
         events = [
             ev
             async for ev in chat_mod.run_chat(

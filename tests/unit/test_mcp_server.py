@@ -18,6 +18,8 @@ becomes a silent empty result or an admin default).
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -835,7 +837,9 @@ async def test_generate_explore_queries_returns_per_target_queries_and_errors(st
         patch("provisa.llm.client.ProvisaLLMClient"),
         patch("provisa.nl.runner.run_nl_job", fake_run_nl_job),
     ):
-        result = await tools.generate_explore_queries(state, "analyst", "top orders by revenue")
+        result = await search_commands.generate_explore_queries(
+            state, "analyst", "top orders by revenue"
+        )
 
     assert result["sql"] == {"query": "SELECT 1", "error": None}
     assert result["graphql"] == {"query": None, "error": "NOT_APPLICABLE"}
@@ -846,7 +850,7 @@ async def test_generate_explore_queries_enforces_the_same_nl_rate_limit(state):
     state.rate_limiter = SimpleNamespace(allow=AsyncMock(return_value=(False, 12.0)))
 
     with pytest.raises(ValueError, match="rate limit"):
-        await tools.generate_explore_queries(state, "analyst", "top orders by revenue")
+        await search_commands.generate_explore_queries(state, "analyst", "top orders by revenue")
 
     state.rate_limiter.allow.assert_called_once_with("rl:nl:analyst", 5, 60.0)
 

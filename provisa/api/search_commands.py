@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 1c2f72c4-f0b2-4b39-8560-873437b6780a
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -178,15 +179,21 @@ def terms_from_rows(rows: list[dict]) -> list[dict]:
 # -- search_reference_library -----------------------------------------------------------------
 
 
-async def search_reference_library_command(args: dict, state: Any, role: str) -> list[dict]:
-    """The built-in ``provisa.search_reference_library(question, k)``: the reference library's
-    passages that best answer ``question`` (REQ-2185), from the kept documents ``role`` may read:
-    those whose domains it reads, and every ``*`` document, with their neighbours
-    (retrieve.retrieve_with_neighbours). Each row carries what citing it takes -- the document,
-    its section or page, the quoted text -- and how it was reached."""
+async def search_reference_library(state: Any, role: str, question: str, k: int = 5) -> list[dict]:
+    """The reference library's passages that best answer ``question`` (REQ-2185), from the kept
+    documents ``role`` may read: those whose domains it reads, and every ``*`` document, with
+    their neighbours (retrieve.retrieve_with_neighbours). Each carries what citing it takes -- the
+    document, its section or page, the quoted text -- and how it was reached."""
+    from provisa.api.mcp.tools import require_role
     from provisa.reference_library.retrieve import search_for_role
 
-    return await search_for_role(state, role, str(args["question"]), k=int(args["k"]))
+    role = require_role(role, state)
+    return await search_for_role(state, role, question, k=k)
+
+
+async def search_reference_library_command(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.search_reference_library(question, k)``: one row per passage."""
+    return await search_reference_library(state, role, str(args["question"]), k=int(args["k"]))
 
 
 # -- generate_explore_queries -----------------------------------------------------------------

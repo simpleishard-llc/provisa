@@ -20,6 +20,8 @@ the tools the two handles a server has, each guarded, rather than one database a
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -56,7 +58,9 @@ async def test_the_glossary_is_listed_through_the_model_store(control_plane):
 
 
 async def test_the_glossary_is_searched_through_the_model_store(control_plane):
-    assert isinstance(await tools.search_terms(_state(control_plane), "analyst", "revenue"), list)
+    assert isinstance(
+        await search_commands.search_terms(_state(control_plane), "analyst", "revenue"), list
+    )
 
 
 async def test_a_proposal_is_queued_through_the_model_store(control_plane):

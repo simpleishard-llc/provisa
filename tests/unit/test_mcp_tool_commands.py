@@ -259,3 +259,194 @@ class TestNamespace:
         from provisa.core.command_bindings import check_names
 
         check_names(declared())
+
+
+# -- the search commands on SQL and MCP ---------------------------------------------------------
+
+_HIT = {
+    "schema": "sales",
+    "table": "orders",
+    "breadcrumb": "sales > orders",
+    "matched_on": {"level": "column", "column": "amount"},
+    "score": 0.9,
+    "branch": {"columns": [{"name": "amount"}], "foreign_keys": []},
+}
+_TERM = {
+    "id": 7,
+    "name": "revenue",
+    "definition": "Money earned.",
+    "status": "approved",
+    "grounding": "grounded",
+    "refs": [{"table_id": 1, "column_name": "amount"}],
+    "bindings": ["provisa://acme/sales/tables/orders/amount"],
+    "experts": [],
+    "domains": ["sales"],
+    "paths": [[{"term_id": 7, "name": "revenue", "status": "approved"}]],
+}
+_PASSAGE = {
+    "document_id": 1,
+    "document_title": "Policy",
+    "source": "policy.md",
+    "section": "Revenue",
+    "page": None,
+    "quote": "Revenue is recognised on delivery.",
+    "score": 0.8,
+    "ordinal": 2,
+    "reached": "nearest the question",
+    "term": None,
+    "term_definition": None,
+}
+_EXPLORE = {
+    "sql": {"query": "SELECT 1", "error": None},
+    "cypher": {"query": None, "error": "no graph for it"},
+    "nl": {"query": "revenue?", "error": None},
+    "notebook": {"cells": ["%%sql\nSELECT 1"], "error": None},
+}
+
+
+@pytest.fixture
+def searched(monkeypatch):
+    """The search implementations, each answering one fixed result and noting who called."""
+    from provisa.api import search_commands
+
+    calls: list[tuple] = []
+
+    async def search_catalog(state, role, query, k=5):
+        calls.append(("search_catalog", role, query, k))
+        return [_HIT]
+
+    async def search_terms(state, role, query, *, limit=25):
+        calls.append(("search_terms", role, query, limit))
+        return [_TERM]
+
+    async def search_reference_library(state, role, question, k=5):
+        calls.append(("search_reference_library", role, question, k))
+        return [_PASSAGE]
+
+    async def generate_explore_queries(state, role, question, domains=None):
+        calls.append(("generate_explore_queries", role, question, domains))
+        return _EXPLORE
+
+    for fn in (search_catalog, search_terms, search_reference_library, generate_explore_queries):
+        monkeypatch.setattr(search_commands, fn.__name__, fn)
+    return calls
+
+
+_SEARCHES = [
+    # tool, SQL call, MCP arguments, the call the implementation sees
+    (
+        "search_catalog",
+        "SELECT * FROM provisa.search_catalog('order amount', 3)",
+        {"query": "order amount", "k": 3},
+        ("search_catalog", "analyst", "order amount", 3),
+    ),
+    (
+        "search_terms",
+        "SELECT * FROM provisa.search_terms('revenue', 10)",
+        {"query": "revenue", "limit": 10},
+        ("search_terms", "analyst", "revenue", 10),
+    ),
+    (
+        "search_reference_library",
+        "SELECT * FROM provisa.search_reference_library('when is revenue recognised?', 2)",
+        {"question": "when is revenue recognised?", "k": 2},
+        ("search_reference_library", "analyst", "when is revenue recognised?", 2),
+    ),
+    (
+        "generate_explore_queries",
+        "SELECT * FROM provisa.generate_explore_queries('revenue?', 'sales,crm')",
+        {"question": "revenue?", "domains": "sales,crm"},
+        ("generate_explore_queries", "analyst", "revenue?", ["crm", "sales"]),
+    ),
+]
+
+
+class TestSearchCommands:
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "seen"), _SEARCHES)
+    async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
+        self, state, searched, tool, sql, arguments, seen
+    ):
+        in_sql = await _sql(sql, "analyst", state)
+        in_mcp = await tool_commands.call(state, "analyst", tool, arguments)
+        assert in_sql == in_mcp and in_sql
+        assert searched == [seen, seen]
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "seen"), _SEARCHES)
+    @pytest.mark.parametrize("role", ["outsider", "no_meta"])
+    async def test_a_role_without_the_command_is_refused_on_both(
+        self, state, searched, tool, sql, arguments, seen, role
+    ):
+        from provisa.api.errors import ApiError
+
+        assert await _sql(sql, role, state) is None
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(state, role, tool, arguments)
+        assert searched == []
+
+    async def test_left_out_the_trailing_arguments_take_their_defaults(self, state, searched):
+        await _sql("SELECT * FROM provisa.search_catalog('q')", "analyst", state)
+        await _sql("SELECT * FROM provisa.search_terms('q')", "analyst", state)
+        await _sql("SELECT * FROM provisa.search_reference_library('q')", "analyst", state)
+        await _sql("SELECT * FROM provisa.generate_explore_queries('q')", "analyst", state)
+        assert searched == [
+            ("search_catalog", "analyst", "q", 5),
+            ("search_terms", "analyst", "q", 25),
+            ("search_reference_library", "analyst", "q", 5),
+            ("generate_explore_queries", "analyst", "q", None),
+        ]
+
+    @pytest.mark.parametrize(
+        "bare",
+        [
+            "SELECT * FROM search_catalog('q')",
+            "SELECT * FROM search_terms('q')",
+            "SELECT * FROM search_reference_library('q')",
+            "SELECT * FROM generate_explore_queries('q')",
+            "SELECT * FROM search_text('q')",
+        ],
+    )
+    async def test_the_bare_name_is_no_command(self, state, searched, bare):
+        assert await _sql(bare, "analyst", state) is None
+
+    async def test_the_mcp_tools_read_their_rows_back_as_they_answer(self, state, searched):
+        from provisa.api import search_commands
+
+        call = tool_commands.call
+        assert search_commands.catalog_from_rows(
+            await call(state, "analyst", "search_catalog", {"query": "q"})
+        ) == [_HIT]
+        assert search_commands.terms_from_rows(
+            await call(state, "analyst", "search_terms", {"query": "q"})
+        ) == [_TERM]
+        assert await call(state, "analyst", "search_reference_library", {"question": "q"}) == [
+            _PASSAGE
+        ]
+        assert (
+            search_commands.explore_from_rows(
+                await call(state, "analyst", "generate_explore_queries", {"question": "q"})
+            )
+            == _EXPLORE
+        )
+
+    async def test_sql_reads_a_listed_value_as_json_text(self, state, searched):
+        import json
+
+        [row] = await _sql("SELECT * FROM provisa.search_catalog('q')", "analyst", state)
+        assert list(row) == [
+            "schema",
+            "table",
+            "breadcrumb",
+            "matched_level",
+            "matched_column",
+            "score",
+            "branch",
+        ]
+        assert json.loads(row["branch"]) == _HIT["branch"]
+        notebook = next(
+            r
+            for r in await _sql(
+                "SELECT * FROM provisa.generate_explore_queries('q')", "analyst", state
+            )
+            if r["target"] == "notebook"
+        )
+        assert notebook["query"] is None and json.loads(notebook["cells"]) == ["%%sql\nSELECT 1"]
