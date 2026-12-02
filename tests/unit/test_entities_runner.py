@@ -23,8 +23,8 @@ import pytest
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn
-from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
-from provisa.entities.served import LINK_TABLE, hub_table, link_table
+from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, ViewTarget, refresh_plan
+from provisa.entities.served import hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
 
 PARTY = Entity(name="party")
@@ -104,8 +104,12 @@ def con():
     c.close()
 
 
+#: Where the tests' materialized views are stored.
+VIEWS = ViewTarget("store", "views_store", catalog_qualified=False)
+
+
 def _engine_store(runtime):
-    return EngineStore(runtime, catalog=None, reason="test")
+    return EngineStore(runtime, VIEWS, catalog=None, reason="test")
 
 
 class Signals:
@@ -134,7 +138,7 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     book = ScanBook()
     result = _run(_plan(), store, book, Signals())
     assert result.newly_built is True
-    hub = _hub_rows(con, store.ref(hub_table("party", 3)))
+    hub = _hub_rows(con, store.ref(hub_table("party")))
     assert len(hub) == 1 and hub[0][2] is False
     for domain in ("crm", "billing"):
         links = con.execute(
@@ -154,7 +158,7 @@ def test_a_plans_found_values_are_resolved_into_the_hub(con):
     plan = EntityPlan(3, PARTY, [CRM, BILLING], [], found=(("widget pro", "Widget Pro"),))
     _run(plan, store, ScanBook(), Signals())
     hub = con.execute(
-        f"SELECT display_name FROM {store.ref(hub_table('party', 3))} ORDER BY display_name"
+        f"SELECT display_name FROM {store.ref(hub_table('party'))} ORDER BY display_name"
     ).fetchall()
     assert hub == [("Widget Pro",), (None,)]
     for domain in ("crm", "billing"):
@@ -215,7 +219,7 @@ def test_an_exclusion_applies_at_the_next_refresh_though_no_signal_moved(con):
     signals = Signals()
     signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
     _run(_plan(), store, book, signals)
-    key = _hub_rows(con, store.ref(hub_table("party", 3)))[0][0]
+    key = _hub_rows(con, store.ref(hub_table("party")))[0][0]
     excluded = Exclusion(key, "crm", "customers", "email", "Bob@X.com")
     _run(_plan([excluded]), store, book, signals, at="2026-11-30 11:00:00")
     assert con.execute(f"SELECT * FROM {store.ref(link_table('crm'))}").fetchall() == []
@@ -252,17 +256,19 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
 
     runtime = FakeRuntime(con)
     broker = get_broker(str(tmp_path / "store.duckdb"))
-    store = BrokerStore(runtime, broker, reason="test")
+    store = BrokerStore(runtime, VIEWS, broker, reason="test")
     book = ScanBook()
     assert _run(_plan(), store, book, Signals()).newly_built is True
-    hub = broker.execute(f"SELECT hub_key, retired FROM {store.ref(hub_table('party', 3))}")
+    hub = broker.execute(f"SELECT hub_key, retired FROM {store.ref(hub_table('party'))}")
     assert [r[1] for r in hub] == [False]
     links = broker.execute(f"SELECT raw_value, hub_key FROM {store.ref(link_table('crm'))}")
     assert links == [("Bob@X.com", hub[0][0])]
     # The engine computed the observations from the sources; only the SELECT reached it.
     assert all(s.lstrip().upper().startswith("SELECT") for s in runtime.executed)
-    assert store.ref(link_table("crm")).startswith('mat_store."store"."')
-    assert LINK_TABLE in store.ref(link_table("crm"))
+    # A link view is stored as its registered view is: mv_<its stored name>, in the view schema.
+    assert store.ref(link_table("crm")) == (
+        f'mat_store."views_store"."{link_table("crm").target_table}"'
+    )
 
 
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
@@ -272,7 +278,7 @@ def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
     runtime = FakeRuntime(con)
     for store in (
         _engine_store(runtime),
-        BrokerStore(runtime, get_broker(str(tmp_path / "s.duckdb")), reason="test"),
+        BrokerStore(runtime, VIEWS, get_broker(str(tmp_path / "s.duckdb")), reason="test"),
     ):
         _run(_plan(), store, ScanBook(), Signals())
         links = asyncio.run(read_links(store, "party", ["billing", "crm"]))

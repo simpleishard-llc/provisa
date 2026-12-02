@@ -289,6 +289,7 @@ def _state_with_mv(*, column_types, probed: list | None = None):
         debounce_max_delay=None,
         product_ids=[],  # REQ-2133
         hold_on_failing_checks=False,  # REQ-2133
+        entity_view=None,  # REQ-2281: no entity view
         table_id=None,  # REQ-2133
         region=None,  # REQ-1921: names no region — built by every region
     )
@@ -518,6 +519,7 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
             debounce_max_delay=None,
             product_ids=[],  # REQ-2133
             hold_on_failing_checks=False,  # REQ-2133
+            entity_view=None,  # REQ-2281: no entity view
             table_id=None,  # REQ-2133
             region=None,
             last_refresh_at=None,

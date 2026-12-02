@@ -30,13 +30,13 @@ from provisa.compiler.rls import build_rls_context
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext, apply_governance, build_governance_context
 from provisa.entities.governance import LinkInput, with_link_masks, with_link_rules
-from provisa.entities.served import link_table_id
 from provisa.security.masking import reader_masks
 from provisa.security.meta_role import ensure_meta_role
 from tests.role_state import RoleState
 
 _CUSTOMERS = 1
-_LINK = link_table_id("crm")
+#: The registered id of domain crm\'s link view.
+_LINK = 9001
 _MEMBERS = ("ruled", "masked", "masked_too", "open")
 _MASK = "*masked*"
 _INPUTS = [LinkInput(_LINK, _CUSTOMERS, "crm", "customers", "email")]

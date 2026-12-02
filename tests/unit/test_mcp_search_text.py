@@ -271,7 +271,15 @@ def _target(table_id, table_name, column="body"):
 
 
 def _meta(table_id, name):
-    return SimpleNamespace(table_id=table_id, domain_id="sales", display_name=name, field_name=name)
+    return SimpleNamespace(
+        table_id=table_id,
+        domain_id="sales",
+        display_name=name,
+        field_name=name,
+        schema_name="public",
+        table_name=name,
+        original_table_name="",
+    )
 
 
 class _Pool:

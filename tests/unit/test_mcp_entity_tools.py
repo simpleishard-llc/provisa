@@ -27,6 +27,7 @@ import pytest
 from provisa.api.mcp import entity_tools
 from provisa.entities.graph import EdgeType
 from provisa.entities.model import Entity
+from provisa.entities.served import edge_table, link_table
 from provisa.entities.weights import NameWeight, explain
 from tests.role_state import RoleState
 
@@ -75,6 +76,11 @@ class _Governed:
             if marker in sql:
                 return rows
         return []
+
+
+def _stored(table) -> str:
+    """``table`` (an entity view) as :class:`_SystemStore` names it."""
+    return f'"{table.schema_name}"."{table.table_name}"'
 
 
 class _SystemStore:
@@ -355,8 +361,8 @@ async def _references(allowed, disclosure: str = "count"):
     )
     system = _LinkStore(
         {
-            '"crm"."entity_links"': _CRM_LINKS,
-            '"gleif"."entity_links"': [_link_row("lei", _A1, "level1", "A1")],
+            _stored(link_table("crm")): _CRM_LINKS,
+            _stored(link_table("gleif")): [_link_row("lei", _A1, "level1", "A1")],
         }
     )
     reader, allowed_patch = _readers(allowed)
@@ -450,8 +456,8 @@ async def _neighbors(allowed, disclosure: str = "count", **kw):
 
     system = _SystemStore(
         {
-            '"crm"."entity_edges"': [(_X9, "parent_of", _A1)],
-            '"gleif"."entity_edges"': [(_B2, "parent_of", _A1), (_C3, "parent_of", _B2)],
+            _stored(edge_table("crm")): [(_X9, "parent_of", _A1)],
+            _stored(edge_table("gleif")): [(_B2, "parent_of", _A1), (_C3, "parent_of", _B2)],
         }
     )
     reader, allowed_patch = _readers(allowed)

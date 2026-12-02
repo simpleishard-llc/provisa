@@ -44,10 +44,10 @@ from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.runner import ScanBook, refresh_edges, refresh_plan
 from provisa.entities.served import (
-    EDGE_TABLE,
-    edge_build_rows,
+    EDGES,
+    HUB,
+    edge_relationships,
     edge_table,
-    edge_table_id,
     hub_table,
 )
 from provisa.security.masking import MaskingRule, MaskType
@@ -270,9 +270,10 @@ def _gleif(decl_id: int = 4, domain: str = "gleif") -> EdgeSource:
 
 
 def _store(con):
-    from provisa.entities.runner import EngineStore
+    from provisa.entities.runner import EngineStore, ViewTarget
 
-    return EngineStore(FakeRuntime(con), catalog=None, reason="test")
+    views = ViewTarget("store", "views_store", catalog_qualified=False)
+    return EngineStore(FakeRuntime(con), views, catalog=None, reason="test")
 
 
 def _build(store, entity=LEI, sources=LEI_SOURCES, exclusions=()):
@@ -430,7 +431,7 @@ def test_a_surrogate_foreign_key_resolves_through_the_row_it_locates(con):
     _refresh(plan, store)
     hub = dict(
         con.execute(
-            f"SELECT display_name, hub_key FROM {store.ref(hub_table('company', 5))}"
+            f"SELECT display_name, hub_key FROM {store.ref(hub_table('company'))}"
         ).fetchall()
     )
     rows = con.execute(
@@ -515,7 +516,9 @@ _DECL = {
     "source_column": "parent",
     "kind_column": "kind",
 }
-_INPUT = edge_inputs([_DECL], ["gleif"])[0]
+#: The registered id of domain gleif's edge view.
+_EDGE_ID = 9101
+_INPUT = edge_inputs([_DECL], {"gleif": _EDGE_ID})[0]
 
 
 def _tables(readers: list[str], hidden: str | None = None) -> list[dict]:
@@ -533,9 +536,7 @@ def _tables(readers: list[str], hidden: str | None = None) -> list[dict]:
 
 
 def test_an_edge_input_names_its_declaration_and_columns():
-    assert _INPUT == EdgeInput(
-        edge_table_id("gleif"), 21, "gleif", "level2", "level2#4", ("parent", "kind")
-    )
+    assert _INPUT == EdgeInput(_EDGE_ID, 21, "gleif", "level2", "level2#4", ("parent", "kind"))
 
 
 def _rule_sql(resolved: list[dict], role: str) -> str | None:
@@ -579,39 +580,33 @@ def _decl_row(domain: str, **typing) -> dict:
     }
 
 
-def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edge_table():
-    entities = [{"name": "lei", "term_id": 5}]
+#: The registered views' ids, as a schema build's tables hold them.
+_IDS = {(HUB, "lei"): 301, (EDGES, "gleif"): 401, (EDGES, "treasury"): 402}
+
+
+def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edge_view():
     decls = [
         _decl_row("gleif", kind_map={"IS_DIRECTLY_CONSOLIDATED_BY": "child_of"}),
         _decl_row("treasury", edge_type="parent_of"),
     ]
-    tables, rels = edge_build_rows(
-        entities, [PARENT], decls, naming_rules=[], role_ids=["r"], built=lambda t: True
-    )
-    assert sorted(t["table_name"] for t in tables) == [EDGE_TABLE, EDGE_TABLE]
+    rels = edge_relationships([PARENT], decls, naming_rules=[], ids=_IDS)
     assert [(r["id"], r["via_table_id"], r["cypher_type"]) for r in rels] == [
-        ("entity-edge:parent_of:gleif", edge_table_id("gleif"), "PARENT_OF"),
-        ("entity-edge:parent_of:treasury", edge_table_id("treasury"), "PARENT_OF"),
+        ("entity-edge:parent_of:gleif", 401, "PARENT_OF"),
+        ("entity-edge:parent_of:treasury", 402, "PARENT_OF"),
     ]
     rel = rels[0]
-    assert rel["source_table_id"] == rel["target_table_id"]
+    assert rel["source_table_id"] == rel["target_table_id"] == 301
     assert (rel["via_source_column"], rel["via_target_column"]) == ("from_key", "to_key")
     assert (rel["via_type_column"], rel["via_type_value"]) == ("type", "parent_of")
     assert rel["generated"] is True
 
 
-def test_no_relationship_is_generated_until_its_hubs_and_edge_table_are_built():
-    entities = [{"name": "lei", "term_id": 5}]
+def test_no_relationship_is_generated_until_its_hubs_and_edge_view_are_registered():
     decls = [_decl_row("gleif", edge_type="parent_of")]
-    tables, rels = edge_build_rows(
-        entities,
-        [PARENT],
-        decls,
-        naming_rules=[],
-        role_ids=["r"],
-        built=lambda t: t.table_name == EDGE_TABLE,
-    )
-    assert len(tables) == 1 and rels == []
+    no_hub = {k: v for k, v in _IDS.items() if k[0] != HUB}
+    assert edge_relationships([PARENT], decls, naming_rules=[], ids=no_hub) == []
+    no_edge = {k: v for k, v in _IDS.items() if k != (EDGES, "gleif")}
+    assert edge_relationships([PARENT], decls, naming_rules=[], ids=no_edge) == []
 
 
 def test_a_decision_without_options_stores_them_as_sql_null():

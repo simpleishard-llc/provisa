@@ -20,10 +20,10 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.entities.governance import LinkInput, link_inputs, with_link_masks, with_link_rules
-from provisa.entities.served import link_table_id
 from provisa.security.masking import MaskingRule, MaskType, mask_expression
 
-_LINK = link_table_id("crm")
+#: The registered id of domain crm\'s link view.
+_LINK = 9001
 _CUSTOMERS = 7
 _LEADS = 8
 _INPUTS = (
@@ -61,7 +61,9 @@ def test_the_inputs_are_each_served_link_tables_tagged_columns():
         {"entity": "party", "table_id": 9, "domain_id": "billing", "table_name": "accounts",
          "column_name": "email"},
     ]  # fmt: skip
-    assert link_inputs(declared, {"crm"}) == [LinkInput(_LINK, 7, "crm", "customers", "email")]
+    assert link_inputs(declared, {"crm": _LINK}) == [
+        LinkInput(_LINK, 7, "crm", "customers", "email")
+    ]
     assert LinkInput(_LINK, 7, "crm", "customers", "email").source_ref == "customers.email"
 
 

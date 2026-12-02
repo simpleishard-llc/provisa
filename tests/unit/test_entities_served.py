@@ -4,26 +4,29 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""REQ-2281 HUB AND LINKS, served: each entity's hub is a table of the Entities domain and each
-source domain's link table a table of that domain, read from the materialize store; the
-relationships the tags generate join each tagged table to the hub through its domain's links."""
+"""REQ-2281 HUB AND LINKS, served (amended 2026-12-01): each entity's hub and values table is a
+registered view of the Entities domain and each source domain's link and edge table a registered
+view of that domain, served under its model name; the relationships the groundings generate join
+each grounded table to the hub through its domain's link view, by the ids the registered views
+hold."""
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
-from provisa.compiler.ontology_classes import class_table_id, is_class_table_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import (
-    EDGE_TABLE,
-    ENTITY_SCHEMA,
-    LINK_TABLE,
-    build_rows,
+    HUB,
+    LINKS,
+    VALUES,
+    VIEW_SCHEMA,
     edge_table,
     hub_table,
-    is_entity_table_id,
     link_table,
+    relationships,
+    served_ids,
     values_table,
+    view_of,
 )
 
 DECLARED = [
@@ -55,89 +58,96 @@ DECLARED = [
 ENTITIES = [{"name": "party", "term_id": 3}]
 
 
-def _all_built(_table) -> bool:
-    return True
+#: The registered views' ids, as a schema build's tables hold them.
+IDS = {
+    (HUB, "party"): 101,
+    (VALUES, "party"): 102,
+    (LINKS, "crm"): 201,
+    (LINKS, "billing"): 202,
+}
 
 
-def test_the_hub_is_a_table_of_the_entities_domain_keyed_by_hub_key():
-    hub = hub_table("party", 3)
-    assert (hub.domain_id, hub.schema_name, hub.table_name) == ("entities", ENTITY_SCHEMA, "party")
-    row = hub.row(["analyst", "steward"])
-    assert row["source_id"] == DERIVED_SOURCE_ID
-    assert row["view_sql"] is None
-    cols = {c["column_name"]: c for c in row["columns"]}
-    assert cols["hub_key"]["is_primary_key"] is True
-    assert cols["hub_key"]["data_type"] == "varchar"
-    assert cols["first_seen"]["data_type"] == "timestamp"
+def _row(view, table_id: int) -> dict:
+    """``view`` as a registered table's row."""
+    return {
+        "id": table_id,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": view.schema_name,
+        "table_name": view.table_name,
+        "alias": view.alias,
+        "domain_id": view.domain_id,
+    }
+
+
+def test_the_hub_is_a_view_of_the_entities_domain_keyed_by_hub_key_served_as_its_entity():
+    hub = hub_table("party")
+    assert (hub.domain_id, hub.schema_name, hub.alias) == ("entities", VIEW_SCHEMA, "party")
+    assert hub.primary == "hub_key"
+    cols = dict(hub.columns)
     assert set(cols) >= {
+        "hub_key",
         "display_name",
         "display_source",
         "display_reason",
         "norm_name",
+        "first_seen",
         "last_seen",
         "retired",
         "excluded",
     }
-    # Granted to every role: who reads it is who reaches its domain (rights.column_served).
-    assert all(c["visible_to"] == ["analyst", "steward"] for c in row["columns"])
-    assert all(c["scope"] == "domain" for c in row["columns"])
+    # Stored as a materialized view is: mv_<its registered name>, its build registered as
+    # view-<its registered name>.
+    assert hub.target_table == f"mv_{hub.table_name}"
+    assert hub.mv_id == f"view-{hub.table_name}"
 
 
-def test_each_domains_link_table_is_its_own_domains_table():
+def test_each_domains_link_table_is_its_own_domains_view():
     crm = link_table("crm")
-    assert (crm.domain_id, crm.schema_name, crm.table_name) == ("crm", "crm", LINK_TABLE)
-    cols = {c["column_name"]: c["data_type"] for c in crm.row([])["columns"]}
-    assert cols["score"] == "double"
-    assert cols["match"] == "varchar"
-    assert cols["role"] == "varchar"
-    assert link_table("billing").id != crm.id
+    assert (crm.domain_id, crm.schema_name) == ("crm", VIEW_SCHEMA)
+    assert dict(crm.columns)["score"] == "DOUBLE PRECISION"
+    assert link_table("billing").table_name != crm.table_name
 
 
 def test_each_domains_link_and_edge_tables_are_served_under_its_domains_name():
     # Two domains' link and edge tables never share a GraphQL name (REQ-2281).
-    assert link_table("crm").row([])["alias"] == "crm_entity_links"
-    assert link_table("catalog").row([])["alias"] == "catalog_entity_links"
-    assert edge_table("crm").row([])["alias"] == "crm_entity_edges"
-    assert edge_table("gleif").row([])["alias"] == "gleif_entity_edges"
-    # The stored name stays the one the refresh writes.
-    assert link_table("crm").table_name == LINK_TABLE
-    assert edge_table("crm").table_name == EDGE_TABLE
-    # A hub is served under its entity's name.
-    assert hub_table("party", 3).row([])["alias"] is None
+    assert link_table("crm").alias == "crm_entity_links"
+    assert link_table("catalog").alias == "catalog_entity_links"
+    assert edge_table("crm").alias == "crm_entity_edges"
+    assert edge_table("gleif").alias == "gleif_entity_edges"
+    assert values_table("party").alias == "party__values"
 
 
-def test_entity_table_ids_are_negative_stable_and_never_a_class_tables():
-    hub = hub_table("party", 3)
-    values = values_table("party", 3)
-    assert hub.id == hub_table("party", 3).id < 0
-    assert values.id == values_table("party", 3).id < 0
-    assert len({hub.id, values.id, link_table("crm").id}) == 3
-    assert link_table("crm").id == link_table("crm").id < 0
-    for t in (hub, values, link_table("crm")):
-        assert is_entity_table_id(t.id)
-        assert not is_class_table_id(t.id)
-    assert is_class_table_id(class_table_id(3))
-    assert not is_entity_table_id(class_table_id(3))
-    assert not is_entity_table_id(7)
+def test_stored_names_are_unique_per_entity_and_domain_even_when_their_slugs_meet():
+    # "a-b" and "a_b" fold to the same letters; the digest keeps their views apart.
+    assert link_table("a-b").table_name != link_table("a_b").table_name
+    assert hub_table("Party").table_name != hub_table("party").table_name
 
 
-def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
-    tables, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
-    )
-    by_name = {(t["domain_id"], t["table_name"]): t for t in tables}
-    assert set(by_name) == {
-        ("entities", "party"),
-        ("entities", "party__values"),
-        ("crm", LINK_TABLE),
-        ("billing", LINK_TABLE),
-    }
-    hub_id = by_name[("entities", "party")]["id"]
-    values_id = by_name[("entities", "party__values")]["id"]
+def test_a_registered_row_is_read_back_as_its_view_and_no_other_table_is():
+    for view in (hub_table("party"), values_table("party"), link_table("crm"), edge_table("crm")):
+        assert view_of(_row(view, 1)) == view
+    # A person's view under ``views`` of the same stored name is not an entity view.
+    persons = {**_row(link_table("crm"), 1), "schema_name": "views"}
+    assert view_of(persons) is None
+    assert view_of({**_row(link_table("crm"), 1), "source_id": "pg"}) is None
+
+
+def test_served_ids_are_the_registered_views_ids_by_kind_and_key():
+    rows = [
+        _row(hub_table("party"), 101),
+        _row(values_table("party"), 102),
+        _row(link_table("crm"), 201),
+        {"id": 7, "source_id": "pg", "schema_name": "public", "table_name": "customers"},
+    ]
+    assert served_ids(rows) == {(HUB, "party"): 101, (VALUES, "party"): 102, (LINKS, "crm"): 201}
+
+
+def test_a_build_relates_each_grounded_table_to_the_hub_through_its_domains_link_view():
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS)
     assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
-        (values_id, hub_id, None),
-        (7, hub_id, by_name[("crm", LINK_TABLE)]["id"]),
-        (9, hub_id, by_name[("billing", LINK_TABLE)]["id"]),
+        (102, 101, None),
+        (7, 101, 201),
+        (9, 101, 202),
     }
     assert all(r["generated"] for r in rels)
 
@@ -145,14 +155,11 @@ def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
 def test_the_values_table_relates_to_its_hub_on_hub_key():
     # A reader of both joins party__values.hub_key = party.hub_key as an approved relationship
     # (resolve_entity's governed read joins them as the caller).
-    _, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
-    )
-    hub, values = hub_table("party", 3), values_table("party", 3)
-    (rel,) = [r for r in rels if r["source_table_id"] == values.id]
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=IDS)
+    (rel,) = [r for r in rels if r["source_table_id"] == 102]
     assert (rel["source_column"], rel["target_table_id"], rel["target_column"]) == (
         "hub_key",
-        hub.id,
+        101,
         "hub_key",
     )
     assert rel["cardinality"] == "many-to-one"
@@ -163,46 +170,21 @@ def test_the_values_table_relates_to_its_hub_on_hub_key():
     assert rel["generated"] is True
 
 
-def test_a_values_table_not_built_yet_relates_nothing():
-    def values_unbuilt(table) -> bool:
-        return table.table_name != "party__values"
-
-    _, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=values_unbuilt
-    )
-    assert values_table("party", 3).id not in {r["source_table_id"] for r in rels}
+def test_a_values_view_not_registered_relates_nothing():
+    ids = {k: v for k, v in IDS.items() if k != (VALUES, "party")}
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids)
+    assert 102 not in {r["source_table_id"] for r in rels}
 
 
-def test_an_entity_not_built_yet_serves_nothing():
-    def hub_only_unbuilt(table) -> bool:
-        return table.table_name != "party"
-
-    tables, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=hub_only_unbuilt
-    )
-    assert "party" not in [t["table_name"] for t in tables if t["domain_id"] == "entities"]
-    assert rels == []
+def test_an_entity_whose_hub_is_not_registered_relates_nothing():
+    ids = {k: v for k, v in IDS.items() if k != (HUB, "party")}
+    assert relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids) == []
 
 
-def test_a_domain_whose_links_are_not_built_generates_no_relationship():
-    def billing_unbuilt(table) -> bool:
-        return table.domain_id != "billing"
-
-    tables, rels = build_rows(
-        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=billing_unbuilt
-    )
-    assert ("billing", LINK_TABLE) not in {(t["domain_id"], t["table_name"]) for t in tables}
-    assert {r["source_table_id"] for r in rels} == {values_table("party", 3).id, 7}
-
-
-def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
-    declared = [*DECLARED, {**DECLARED[0], "entity": "contact", "table_id": 8}]
-    entities = [*ENTITIES, {"name": "contact", "term_id": 4}]
-    tables, _ = build_rows(
-        entities, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
-    )
-    links = [t for t in tables if t["table_name"] == LINK_TABLE]
-    assert sorted(t["domain_id"] for t in links) == ["billing", "crm"]
+def test_a_domain_whose_link_view_is_not_registered_generates_no_relationship():
+    ids = {k: v for k, v in IDS.items() if k != (LINKS, "billing")}
+    rels = relationships(ENTITIES, DECLARED, registered=[], naming_rules=[], ids=ids)
+    assert {r["source_table_id"] for r in rels} == {102, 7}
 
 
 def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to_the_hub():
@@ -227,41 +209,24 @@ def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to
         only(12, "id", "surrogate", data_type="integer"),
         only(13, "code", "surrogate", data_type="varchar"),
     ]
-    _, rels = build_rows(
-        ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
-    )
+    rels = relationships(ENTITIES, declared, registered=[], naming_rules=[], ids=IDS)
     assert sorted((r["source_table_id"], r["source_column"]) for r in rels) == [
-        (values_table("party", 3).id, "hub_key"),
         (7, "email"),
         (9, "email"),
         (13, "code"),
+        (102, "hub_key"),
     ]
 
 
-def test_the_values_table_is_a_table_of_the_entities_domain():
-    values = values_table("party", 3)
-    assert (values.domain_id, values.table_name) == ("entities", "party__values")
-    cols = {c["column_name"]: c["data_type"] for c in values.row([])["columns"]}
-    assert cols == {
-        "hub_key": "varchar",
-        "role": "varchar",
-        "key_space": "varchar",
-        "value": "varchar",
-        "source_ref": "varchar",
-        "reference": "boolean",
-        "reason": "varchar",
-    }
-
-
-def test_stored_names_table_holds_every_served_table_id():
-    """A served hub's, link table's and edge table's id is below -(2^40); the stored names table
-    (model_names) keeps each table row's id, so its column is 64-bit, as a 32-bit one refused the
-    build's write of a built link table and ended the build's after-answer pass."""
-    from sqlalchemy import BigInteger
-
-    from provisa.core.schema_org import model_names
-    from provisa.entities.served import edge_table_id, hub_table_id, link_table_id
-
-    assert isinstance(model_names.c.table_id.type, BigInteger)
-    ids = [hub_table_id(1), link_table_id("catalog"), edge_table_id("catalog")]
-    assert all(-(2**63) <= i < -(2**31) for i in ids), ids
+def test_the_values_table_is_a_view_of_the_entities_domain():
+    values = values_table("party")
+    assert values.domain_id == "entities"
+    assert [name for name, _ in values.columns] == [
+        "hub_key",
+        "role",
+        "key_space",
+        "value",
+        "source_ref",
+        "reference",
+        "reason",
+    ]
