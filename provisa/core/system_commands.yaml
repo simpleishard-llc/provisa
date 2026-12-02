@@ -67,3 +67,146 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: provisa.search_catalog
+  description: 'The k catalog tables best matching a natural-language query, by meaning, among
+    those the caller reads: schema, table, breadcrumb, the level and column matched, score, and
+    branch (its columns and foreign keys, as JSON).'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_catalog
+  returns: ''
+  binding:
+    callable: provisa.search_catalog
+  arguments:
+  - name: query
+    type: text
+  - name: k
+    type: integer
+    default: 5
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_catalog
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_terms
+  description: 'Business-glossary terms the caller may see whose name or definition matches query,
+    at most limit: id, name, definition, status, grounding, and refs, bindings, experts, domains
+    and paths down to data, each as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_terms
+  returns: ''
+  binding:
+    callable: provisa.search_terms
+  arguments:
+  - name: query
+    type: text
+  - name: limit
+    type: integer
+    default: 25
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_terms
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_reference_library
+  description: 'Passages of the reference documents the caller may read that answer question: the
+    k nearest, their neighbours, and passages cited by glossary terms the question reaches. Each:
+    document, source, section or page, quote, score, ordinal, and how it was reached.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_reference_library
+  returns: ''
+  binding:
+    callable: provisa.search_reference_library
+  arguments:
+  - name: question
+    type: text
+  - name: k
+    type: integer
+    default: 5
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_reference_library
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.generate_explore_queries
+  description: 'Ready-to-run queries for one natural-language question on every Explore surface,
+    built by the Natural Language pipeline as the caller, within domains (comma-separated ids, empty
+    for every domain the caller reaches). One row per surface: target, query, cells (the notebook''s,
+    as JSON) and error.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: generate_explore_queries
+  returns: ''
+  binding:
+    callable: provisa.generate_explore_queries
+  arguments:
+  - name: question
+    type: text
+  - name: domains
+    type: text
+    default: ''
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_generate_explore_queries
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_text
+  description: 'Prose searched by meaning and by keyword: every natural_language column the caller
+    reads (each domain''s library sections included), narrowed to domains and tables (comma-separated
+    names, empty for all). One row per hit (domain, table, column, row_key, snippet, score, ranked_by,
+    mentions as JSON), then one per column not searched with its reason in not_searched.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_text
+  returns: ''
+  binding:
+    callable: provisa.search_text
+  arguments:
+  - name: question
+    type: text
+  - name: k
+    type: integer
+    default: 10
+  - name: domains
+    type: text
+    default: ''
+  - name: tables
+    type: text
+    default: ''
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_text
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true

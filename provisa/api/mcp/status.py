@@ -201,15 +201,19 @@ async def mcp_search_catalog(request: Request):  # REQ-1008
     are filtered to that role's accessible domains exactly as the MCP tool does.
     """
     require_capability_request(request, "query_development")
+    from provisa.api import search_commands
     from provisa.api.app import state
-    from provisa.api.mcp import tools
+    from provisa.api.mcp import tool_commands
 
     body = await request.json()
     role = getattr(request.state, "role", None) or body.get("role") or ""
     query = body.get("query", "")
     k = int(body.get("k", 5))
     try:
-        results = await tools.search_catalog(state, role, query, k=k)
+        # REQ-1008: the system command provisa.search_catalog, as the caller.
+        results = search_commands.catalog_from_rows(
+            await tool_commands.call(state, role, "search_catalog", {"query": query, "k": k})
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:

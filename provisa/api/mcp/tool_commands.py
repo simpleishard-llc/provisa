@@ -32,6 +32,11 @@ from typing import Any
 COMMAND_OF: dict[str, str] = {
     "list_metrics": "provisa.list_metrics",
     "query_metric": "provisa.query_metric",
+    "search_catalog": "provisa.search_catalog",
+    "search_terms": "provisa.search_terms",
+    "search_reference_library": "provisa.search_reference_library",
+    "generate_explore_queries": "provisa.generate_explore_queries",
+    "search_text": "provisa.search_text",
 }
 
 # The tools whose capability is the query language itself: SQL and Cypher.
@@ -67,15 +72,6 @@ OUT_OF_SCOPE: dict[str, str] = {
 # (docs/arch/mcp-tool-commands.md, Proposed jobs). A job removes its tools here as it lands.
 _JOBS: dict[str, tuple[str, ...]] = {
     "MCP-CMD-STATS": ("describe", "correlate", "regress", "compare", "forecast"),
-    "MCP-CMD-SEARCH": (
-        "search_catalog",
-        "search_terms",
-        "search_reference_library",
-        "generate_explore_queries",
-        # backed by the built-in search_text; renamed provisa.search_text and called through
-        # this module by this job
-        "search_text",
-    ),
     "MCP-CMD-ENTITY": (
         "list_entities",
         "describe_entity",

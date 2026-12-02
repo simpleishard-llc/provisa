@@ -143,8 +143,8 @@ def test_the_shipped_apoc_declarations_load_and_collide_with_nothing():
     cypher = bound(shipped, "cypher")
     assert {"apoc.meta.data", "apoc.meta.schema", "apoc.text.join", "apoc.coll.sum"} <= set(cypher)
     # REQ-1008 (amended 2026-12-02): the system commands provisa.<name> are offered on every
-    # protocol but MCP, whose tool is their MCP face; the APOC set and search_text on SQL and
-    # Cypher only.
+    # protocol but MCP, whose tool is their MCP face (provisa.search_text among them); the APOC
+    # set on SQL and Cypher only.
     system = [c for c in shipped if c["name"].startswith("provisa.")]
     assert system
     for language in ("mcp", "sparql"):

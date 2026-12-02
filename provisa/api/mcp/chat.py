@@ -52,8 +52,11 @@ from provisa.api.mcp import (
     polly_pages,
     polly_usage,
     tag_edit,
+    tool_commands,
 )
+from provisa.api import search_commands
 from provisa.api.mcp import tools as mcp_tools
+from provisa.vector.text_runtime import from_rows as text_from_rows
 from provisa.api.mcp import code_upload
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
@@ -2130,24 +2133,47 @@ async def _dispatch_tool(
         return await mcp_tools.graphql_field_names(state, role, args["schema"], args["table"])
     if name == "cypher_field_names":
         return await mcp_tools.cypher_field_names(state, role, args["schema"], args["table"])
+    # REQ-1008: the search tools call their system commands, as the caller.
     if name == "generate_explore_queries":
-        return await mcp_tools.generate_explore_queries(
-            state, role, args["question"], domains=None if scope is None else sorted(scope)
+        return search_commands.explore_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "generate_explore_queries",
+                {
+                    "question": args["question"],
+                    "domains": search_commands.domain_list(
+                        None if scope is None else sorted(scope)
+                    ),
+                },
+            )
         )
     if name == "search_catalog":
-        return await mcp_tools.search_catalog(state, role, args["query"], k=int(args.get("k", 5)))
+        return search_commands.catalog_from_rows(
+            await tool_commands.call(
+                state, role, "search_catalog", {"query": args["query"], "k": int(args.get("k", 5))}
+            )
+        )
     if name == "search_text":  # REQ-2282
-        return await mcp_tools.search_text(
-            state,
-            role,
-            args["question"],
-            args.get("domains"),
-            args.get("tables"),
-            k=int(args.get("k", 5)),
+        return text_from_rows(
+            await tool_commands.call(
+                state,
+                role,
+                "search_text",
+                {
+                    "question": args["question"],
+                    "k": int(args.get("k", 5)),
+                    "domains": ",".join(args.get("domains") or []),
+                    "tables": ",".join(args.get("tables") or []),
+                },
+            )
         )
     if name == "search_reference_library":  # REQ-2185
-        return await mcp_tools.search_reference_library(
-            state, role, args["question"], k=int(args.get("k", 5))
+        return await tool_commands.call(
+            state,
+            role,
+            "search_reference_library",
+            {"question": args["question"], "k": int(args.get("k", 5))},
         )
     if name == "search_docs":  # REQ-2114
         return docs_tools.search_docs(args["query"], args["language"])

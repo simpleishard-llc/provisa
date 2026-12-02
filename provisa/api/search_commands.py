@@ -1,0 +1,344 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 1c2f72c4-f0b2-4b39-8560-873437b6780a
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""The search reads as system commands (REQ-1008, amended 2026-12-02).
+
+``provisa.search_catalog(query, k)``, ``provisa.search_terms(query, limit)``,
+``provisa.search_reference_library(question, k)`` and
+``provisa.generate_explore_queries(question, domains)`` are built-ins (core/system_commands.yaml),
+called on every protocol through the one command invocation (``invoke_tracked_function``), which
+admits the caller first. Each reads as the caller. The MCP and Polly tools of the same names only
+call them (api/mcp/tool_commands.py) and read the rows back into the tool's answer with the
+``*_from_rows`` readers here. A value that is itself a list or a mapping is one JSON text column,
+as SQL clients read it.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from provisa.api.engine_error_names import client_value
+
+# -- search_catalog ---------------------------------------------------------------------------
+
+
+async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> list[dict]:
+    """Semantic bottom-up catalog search, resolved up to authoritative table branches.
+
+    Embeds ``nl_text``, finds the nearest chunks (schema/table/column), keeps only hits
+    in domains ``role`` may access, then resolves each up to its parent table via
+    describe_table — returning the full column list + FKs + a schema breadcrumb, plus
+    which leaf matched. Deduplicated by table, best (closest) match wins.
+    """
+    from provisa.api.mcp import tools
+
+    tools.require_role(role, state)
+    if not nl_text or not nl_text.strip():
+        raise ValueError("search text is required")
+    if k <= 0:
+        raise ValueError("k must be a positive integer")
+
+    from provisa.compiler.naming import domain_to_sql_name
+
+    index = await tools._get_index(state)
+    # Over-fetch so role/domain filtering + table dedup still yields k branches.
+    hits = await index.search(nl_text.strip(), max(k * 6, k))
+
+    # Hits carry semantic schema names (the index is built over the semantic catalog), so
+    # normalize the role's allowed domains to the same semantic form before comparing.
+    allowed = {d if d == "*" else domain_to_sql_name(d) for d in tools._role_domains(state, role)}
+    results: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for h in hits:
+        if h.table is None:  # schema-tier hit has no table branch to resolve to
+            continue
+        if "*" not in allowed and h.schema not in allowed:
+            continue
+        key = (h.schema, h.table)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            branch = await tools.describe_table(state, role, h.schema, h.table)
+        except (ValueError, PermissionError):
+            continue  # table vanished or not visible to this role — skip, don't fail the search
+        # The index covers every column; a hit on a column this role is not served would name
+        # it in ``matched_on``.
+        if h.column is not None and h.column not in {c["name"] for c in branch["columns"]}:
+            continue
+        results.append(
+            {
+                "schema": h.schema,
+                "table": h.table,
+                "breadcrumb": f"{h.schema} > {h.table}",
+                "matched_on": {"level": h.level, "column": h.column},
+                "score": round(1.0 - float(h.distance), 4),  # cosine similarity
+                "branch": branch,
+            }
+        )
+        if len(results) >= k:
+            break
+    return results
+
+
+async def search_catalog_command(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.search_catalog(query, k)``: one row per table found, its branch
+    (columns, foreign keys) as JSON."""
+    return [
+        {
+            "schema": r["schema"],
+            "table": r["table"],
+            "breadcrumb": r["breadcrumb"],
+            "matched_level": r["matched_on"]["level"],
+            "matched_column": r["matched_on"]["column"],
+            "score": r["score"],
+            "branch": json.dumps(r["branch"], default=str),
+        }
+        for r in await search_catalog(state, role, str(args["query"]), k=int(args["k"]))
+    ]
+
+
+def catalog_from_rows(rows: list[dict]) -> list[dict]:
+    """``provisa.search_catalog``'s rows back as the MCP tool answers them."""
+    return [
+        {
+            "schema": r["schema"],
+            "table": r["table"],
+            "breadcrumb": r["breadcrumb"],
+            "matched_on": {"level": r["matched_level"], "column": r["matched_column"]},
+            "score": r["score"],
+            "branch": json.loads(r["branch"]),
+        }
+        for r in rows
+    ]
+
+
+# -- search_terms -----------------------------------------------------------------------------
+
+#: The columns of a term hit that hold a list, each one JSON text in a row.
+_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths")
+
+
+async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
+    """Business-ontology term lookup (REQ-1387): the vocabulary an agent may see.
+
+    Matches term names and definitions among approved terms on a path to data and defined drafts
+    on a path holding an approved term; each hit carries its status, grounding, physical refs,
+    experts and its paths down to data, an undefined term on them an anonymous hop.
+    """
+    from provisa.api.mcp.tools import require_role
+
+    role = require_role(role, state)
+    if not query or not query.strip():
+        raise ValueError("search text is required")
+    from provisa.core.env_authority import domains_within
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.security.rights import domain_access_for_claims
+    from provisa.security.selected_domains import narrowed
+
+    # REQ-1591: an agent reaches the vocabulary of the domains its ROLE reaches, by the same ANY
+    # rule the admin list uses. The role name is the whole identity on this surface, so its
+    # domain_access is read directly rather than through a request's claims. ``None`` back from
+    # domains_within is an unlimited role — the one place that decides what ``*`` means.
+    allowed = domains_within(sorted(domain_access_for_claims([role], state.roles)))
+    pool = state.model_db
+    assert pool is not None
+    async with pool.acquire() as conn:
+        return await glossary_repo.search_terms(
+            conn,
+            query.strip(),
+            limit=limit,
+            # REQ-2253: an AI-assisted call searches only the selected domains' vocabulary.
+            domains=narrowed(None if allowed is None else frozenset(allowed)),
+        )
+
+
+async def search_terms_command(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.search_terms(query, limit)``: one row per term, its refs,
+    bindings, experts, domains and paths as JSON."""
+    found = await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
+    return [
+        {k: json.dumps(v, default=str) if k in _TERM_LISTS else v for k, v in t.items()}
+        for t in found
+    ]
+
+
+def terms_from_rows(rows: list[dict]) -> list[dict]:
+    """``provisa.search_terms``'s rows back as the MCP tool answers them."""
+    return [{k: json.loads(v) if k in _TERM_LISTS else v for k, v in r.items()} for r in rows]
+
+
+# -- search_reference_library -----------------------------------------------------------------
+
+
+async def search_reference_library(state: Any, role: str, question: str, k: int = 5) -> list[dict]:
+    """The reference library's passages that best answer ``question`` (REQ-2185), from the kept
+    documents ``role`` may read: those whose domains it reads, and every ``*`` document, with
+    their neighbours (retrieve.retrieve_with_neighbours). Each carries what citing it takes -- the
+    document, its section or page, the quoted text -- and how it was reached."""
+    from provisa.api.mcp.tools import require_role
+    from provisa.reference_library.retrieve import search_for_role
+
+    role = require_role(role, state)
+    return await search_for_role(state, role, question, k=k)
+
+
+async def search_reference_library_command(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.search_reference_library(question, k)``: one row per passage."""
+    return await search_reference_library(state, role, str(args["question"]), k=int(args["k"]))
+
+
+# -- generate_explore_queries -----------------------------------------------------------------
+
+#: The surface whose answer is notebook cells, not one query.
+NOTEBOOK = "notebook"
+
+
+async def generate_explore_queries(  # REQ-1852
+    state: Any, role: str, question: str, domains: list[str] | None = None
+) -> dict:
+    """Generate ready-to-run queries for EVERY Explore query surface from one natural-language
+    question, using the SAME pipeline the NL Explore page runs (REQ-355..359) — an LLM call of
+    its own that resolves table selection, joins, and aggregation shape, not a guess. Use this
+    (never graphql_field_names/cypher_field_names plus hand-built SQL/filters) for anything beyond
+    browsing one table's plain columns: aggregation, GROUP BY, a business-term filter, or a
+    question spanning more than one table. graphql_field_names/cypher_field_names remain the
+    right, cheaper choice only for a flat single-table query with no aggregation.
+
+    Returns {target: {"query": ..., "error": ...}} for sql/graphql/cypher/grpc/jsonapi/openapi,
+    and for the three surfaces built on those (REQ-2114): nl (the question itself, for the
+    Natural Language tab), python (a Python-tab script reading the SQL through provisa_client)
+    and notebook (``"cells"`` in place of ``"query"``: the Notebook tab's cells running the SQL).
+    The python and notebook entries carry the sql entry's error when it has one.
+    A target with `error` set could not answer this question on that surface — say so plainly to
+    the user rather than guessing a query for it. For every OTHER target, its `query` string is
+    already the exact, complete value to navigate with: for jsonapi/openapi it IS the full
+    deep-link path/method (do not reassemble it from schema/table names — see REQ-1851), for grpc
+    it IS the exact rpc call signature, for sql/graphql/cypher it IS the query text. Use it
+    verbatim; never rewrite, simplify, or re-derive it yourself.
+
+    ``domains`` (REQ-2253): the domains to work within, intersected with the role's; ``None`` is
+    every domain the role reaches."""
+    from provisa.api.mcp.tools import require_role
+
+    require_role(role, state)
+    from provisa.core.org_secrets import read_org_api_keys
+    from provisa.core.org_settings import resolve_org_config
+    from provisa.llm.client import ProvisaLLMClient
+    from provisa.nl.job import NlJob, make_job_store, new_job_id
+    from provisa.nl.runner import run_nl_job
+
+    # Same per-role NL rate limit /query/nl enforces (REQ-370) — this tool drives the identical
+    # LLM pipeline, so it must not become an unlimited-cost bypass of that limit.
+    limiter = getattr(state, "rate_limiter", None)
+    nl_limit = state.config.nl.rate_limit if getattr(state, "config", None) else None
+    if limiter and nl_limit and role:
+        allowed, retry_after = await limiter.allow(f"rl:nl:{role}", nl_limit, 60.0)
+        if not allowed:
+            raise ValueError(f"NL query rate limit exceeded — retry in {int(retry_after + 0.999)}s")
+
+    job_store = make_job_store()
+    job_id = new_job_id()
+    from provisa.nl.runner import effective_strict
+
+    # REQ-603: non-strict, as this tool asks, only for a role that may bypass the relationship
+    # guard; any other runs strict.
+    strict = effective_strict(False, role, state)
+    await job_store.put(NlJob(job_id=job_id, nl_query=question, role=role, strict=strict))
+
+    cfg = await resolve_org_config(state.model_db)
+    api_keys = await read_org_api_keys(state.model_db)
+    # ProvisaLLMClient duck-types LLMClient's complete() (same pattern nl_router.py's own
+    # untyped `llm` param relies on) rather than subclassing it.
+    llm: Any = ProvisaLLMClient("sql_generation", config=cfg, api_keys=api_keys)
+
+    from provisa.nl.scope import selected_scope
+    from provisa.security.rights import require_role as _role_of
+
+    scope = selected_scope(_role_of(state.roles, role), domains)
+    await run_nl_job(
+        job_id, question, role, state, job_store, llm, strict=strict, deliver=None, scope=scope
+    )
+
+    job = await job_store.get(job_id)
+    if job is None:
+        raise ValueError("NL job vanished from its own job store")
+    queries: dict[str, dict] = {
+        target: {"query": branch.query, "error": client_value(branch.error)}
+        for target, branch in job.branches.items()
+    }
+    return {**queries, **science_surfaces(question, queries.get("sql"))}
+
+
+def science_surfaces(question: str, sql: dict | None) -> dict[str, dict]:
+    """The Natural Language, Python and Notebook surfaces of one question (REQ-2114): the question
+    as asked, and the SQL the NL pipeline built for it, read through provisa_client."""
+    surfaces: dict[str, dict] = {"nl": {"query": question, "error": None}}
+    statement = (sql or {}).get("query")
+    error = (sql or {}).get("error") or (None if statement else "no SQL was built for it")
+    if error:
+        surfaces["python"] = {"query": None, "error": client_value(error)}
+        surfaces[NOTEBOOK] = {"cells": None, "error": client_value(error)}
+        return surfaces
+    surfaces["python"] = {
+        "query": (
+            "import provisa_client\n"
+            "provisa_client.sign_in()\n"
+            f"df = provisa_client.query({statement!r})\n"
+            "df"
+        ),
+        "error": None,
+    }
+    # REQ-2071 (amended 2026-12-01): every notebook kernel is handed provisa_client's cell
+    # magics and the signed-in user before its first cell, so the cell carries no setup.
+    surfaces[NOTEBOOK] = {"cells": [f"%%sql\n{statement}"], "error": None}
+    return surfaces
+
+
+def domain_list(domains: list[str] | None) -> str:
+    """``domains`` as the command's argument writes them: comma-separated, empty for every one."""
+    return ",".join(domains or [])
+
+
+async def generate_explore_queries_command(args: dict, state: Any, role: str) -> list[dict]:
+    """The built-in ``provisa.generate_explore_queries(question, domains)``: ``domains`` is
+    comma-separated domain ids, empty for every domain the caller reaches. One row per surface:
+    target, query, cells (the notebook's, as JSON) and error."""
+    from provisa.vector.text_runtime import names_list
+
+    within = names_list(args["domains"])
+    found = await generate_explore_queries(
+        state, role, str(args["question"]), None if within is None else sorted(within)
+    )
+    return [
+        {
+            "target": target,
+            "query": entry.get("query"),
+            "cells": None if entry.get("cells") is None else json.dumps(entry["cells"]),
+            "error": entry["error"],
+        }
+        for target, entry in found.items()
+    ]
+
+
+def explore_from_rows(rows: list[dict]) -> dict:
+    """``provisa.generate_explore_queries``'s rows back as the MCP tool answers them."""
+    return {
+        r["target"]: (
+            {
+                "cells": None if r["cells"] is None else json.loads(r["cells"]),
+                "error": r["error"],
+            }
+            if r["target"] == NOTEBOOK
+            else {"query": r["query"], "error": r["error"]}
+        )
+        for r in rows
+    }
