@@ -1902,8 +1902,8 @@
         "description": "Las palabras de la norma están definidas en 31 CFR 1010.100: persona, día hábil, institución financiera, fraccionamiento. Cada definición es un pasaje propio, así que cada término se ofrece con el párrafo que lo define."
       },
       "banksecrecyLibrary": {
-        "title": "Guardado en la biblioteca de referencia",
-        "description": "La construcción de la demo guardó cada documento escaneado en la biblioteca de referencia, así que la normativa permanece con el modelo como referencia gobernada: Polly y los agentes de la organización citan sus pasajes cuando responden."
+        "title": "Conservado con el modelo",
+        "description": "La compilación de la demo conservó cada documento analizado, de modo que la normativa permanece con el modelo como referencia gobernada: Polly y los agentes de la organización citan sus pasajes al responder."
       },
       "banksecrecyGrounded": {
         "title": "Las palabras de la ley, ancladas",

@@ -166,4 +166,6 @@ def test_a_columns_name_suggests_its_grounding_role():
     assert name_role("nickname") == "attribute"
     assert name_role("nick_name") == "attribute"
     assert name_role("first_name") is None
-    assert name_role("description") is None
+    # REQ-1387 amended 2026-12-02, "description-like columns fold onto the class term as
+    # attributes".
+    assert name_role("description") == "attribute"

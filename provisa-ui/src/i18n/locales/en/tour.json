@@ -1902,8 +1902,8 @@
         "description": "The rule's words are defined in 31 CFR 1010.100: person, business day, financial institution, structuring. Each definition is its own passage, so each term is offered with the paragraph that defines it."
       },
       "banksecrecyLibrary": {
-        "title": "Kept in the reference library",
-        "description": "The demo's build kept each scanned document in the reference library, so the regulation stays with the model as a governed reference: Polly and the org's agents cite its passages when they answer."
+        "title": "Kept with the model",
+        "description": "The demo's build kept each scanned document, so the regulation stays with the model as a governed reference: Polly and the org's agents cite its passages when they answer."
       },
       "banksecrecyGrounded": {
         "title": "The law's words, grounded",

@@ -267,7 +267,7 @@ describe("FindTermsDialog", () => {
     expect(row).toHaveTextContent("2 to review, 0 decided");
     fireEvent.click(screen.getByRole("radio", { name: "A URL" }));
     expect(screen.getByTestId("find-terms-new-note")).toHaveTextContent(
-      "joins the reference library as proposed",
+      "is added as proposed",
     );
     fireEvent.click(screen.getByTestId("find-terms-start"));
     expect(await screen.findByText("Choose a document to scan.")).toBeInTheDocument();
@@ -538,7 +538,7 @@ describe("FindTermsDialog", () => {
     const row = await screen.findByTestId("find-terms-scan-9");
     expect(row).toHaveTextContent("sales.policy_sections");
     expect(within(row).getByTestId("find-terms-table-scan-9")).toHaveTextContent("Table");
-    expect(row).not.toHaveTextContent("Removed from the library");
+    expect(row).not.toHaveTextContent("Removed from documents");
     fireEvent.click(screen.getByTestId("find-terms-rescan-9"));
     await waitFor(() =>
       expect(api.startScan).toHaveBeenCalledWith({ table: TABLE_SOURCE }, ["sales"], null),

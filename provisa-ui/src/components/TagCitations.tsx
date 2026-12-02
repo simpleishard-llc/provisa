@@ -156,7 +156,7 @@ function AddCitation({
       <Select
         size="xs"
         searchable
-        label={t("tagCitations.document")}
+        aria-label={t("tagCitations.document")}
         placeholder={t("tagCitations.documentPlaceholder")}
         comboboxProps={{ withinPortal: true, transitionProps: { duration: 0 } }}
         data={documents.map((d) => ({ value: String(d.id), label: d.title }))}

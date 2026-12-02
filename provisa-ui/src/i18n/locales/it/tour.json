@@ -1902,8 +1902,8 @@
         "description": "Le parole della norma sono definite in 31 CFR 1010.100: persona, giorno lavorativo, istituto finanziario, frazionamento. Ogni definizione è un passaggio a sé, quindi ogni termine è proposto con il paragrafo che lo definisce."
       },
       "banksecrecyLibrary": {
-        "title": "Conservato nella libreria di riferimento",
-        "description": "La costruzione della demo ha conservato ogni documento scansionato nella biblioteca di riferimento, così la normativa resta con il modello come riferimento governato: Polly e gli agenti dell'organizzazione ne citano i passaggi quando rispondono."
+        "title": "Conservato con il modello",
+        "description": "La build della demo ha conservato ogni documento scansionato, così la normativa resta con il modello come riferimento governato: Polly e gli agenti dell'organizzazione ne citano i passaggi quando rispondono."
       },
       "banksecrecyGrounded": {
         "title": "Le parole della legge, ancorate",

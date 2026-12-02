@@ -58,6 +58,7 @@ TARGETS = BuildTargets(
     obs_ref=lambda domain: f'"obs_{domain}"',
     values_ref=lambda entity: f'"values_{entity}"',
     veto_ref=lambda domain: f'"vetoes_{domain}"',
+    weights_ref=lambda domain: f'"weights_{domain}"',
 )
 
 
