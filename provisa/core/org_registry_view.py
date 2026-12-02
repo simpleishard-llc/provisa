@@ -138,6 +138,21 @@ def _quote_literal(value: str) -> str:
     return sql_literal(value, "postgres")
 
 
+async def reconcile_grant_columns(conn: "Connection", schemas: list[str]) -> None:
+    """REQ-2077: give each org schema's ``user_role_assignments`` the columns the view reads."""
+    from provisa.core import schema_org
+    from provisa.core.db import add_missing_columns
+
+    def reconcile(sa_conn) -> None:
+        for schema in schemas:
+            add_missing_columns(sa_conn, [schema_org.user_role_assignments], schema)
+
+    # On the connection the rebuild already holds, in a transaction of its own (REQ-1900): a
+    # second checkout here waited on the pool this holder is part of.
+    async with conn.transaction():
+        await conn.run_sync(reconcile)
+
+
 async def refresh_org_registry_view(
     *,
     model_db: "Database",
@@ -194,12 +209,7 @@ async def refresh_org_registry_view(
         # REQ-2077: the view reads each org's grant expiry. An org schema made before those columns
         # existed gets them when its own runtime is built, which may come after this boot builds the
         # view (only the root org is built first), so the table the view reads is reconciled here.
-        from provisa.core import schema_org
-        from provisa.core.db import add_missing_columns
-
-        with model_db.engine.begin() as sa_conn:
-            for schema in org_schemas.values():
-                add_missing_columns(sa_conn, [schema_org.user_role_assignments], schema)
+        await reconcile_grant_columns(conn, list(org_schemas.values()))
         sql = build_view_sql(
             root_schema=root_schema, admin_schema=admin_schema, org_schemas=org_schemas
         )

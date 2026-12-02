@@ -73,7 +73,9 @@ def _audit() -> dict[str, tuple[str | None, Any]]:
     from provisa.api.app import state
 
     assert state.admin_db is not None, "the settings catalog needs the platform control plane"
-    with state.admin_db.engine.connect() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(state.admin_db.engine) as conn:
         rows = conn.execute(select(_table.c.key, _table.c.updated_by, _table.c.updated_at))
         return {key: (by, at) for key, by, at in rows}
 

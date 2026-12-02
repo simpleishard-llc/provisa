@@ -45,7 +45,9 @@ class CatalogRecord:
 
     def created_from(self, coordinator: str, name: str) -> str | None:
         """The hash of the spec ``coordinator``'s catalog ``name`` was last created from."""
-        with self._engine.connect() as conn:
+        from provisa.core.database import bounded_connection
+
+        with bounded_connection(self._engine) as conn:
             row = conn.execute(
                 select(_t.spec_hash).where(_t.coordinator == coordinator, _t.name == name)
             ).fetchone()
@@ -53,7 +55,9 @@ class CatalogRecord:
 
     def record(self, coordinator: str, name: str, spec_hash: str) -> None:
         """``coordinator``'s catalog ``name`` was just created from the spec with this hash."""
-        with self._engine.begin() as conn:
+        from provisa.core.database import bounded_connection
+
+        with bounded_connection(self._engine, begin=True) as conn:
             conn.execute(
                 delete(engine_system_catalogs).where(_t.coordinator == coordinator, _t.name == name)
             )

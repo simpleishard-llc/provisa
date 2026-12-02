@@ -329,7 +329,9 @@ async def read(db: "Database") -> dict[str, int]:
 
 def read_sync(db: "Database") -> dict[str, int]:
     """:func:`read` for a caller that cannot await (the settings snapshot)."""
-    with db.engine.connect() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine) as conn:  # REQ-1900: through the pool gate
         enter = db.capabilities.enter_org_sql(db.search_path) if db.search_path else None
         if enter:
             conn.execute(text(enter))

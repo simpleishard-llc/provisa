@@ -404,10 +404,11 @@ async def init_schema(
     # column added to schema_org reaches an org schema created before it (see add_missing_columns).
     if engine is not None:
         from provisa.core import schema_org
+        from provisa.core.database import bounded_connection
 
         with (
             step_clock.step(f"{stepped}: its columns, roles and stamps"),
-            engine.begin() as sa_conn,
+            bounded_connection(engine, begin=True) as sa_conn,
         ):
             add_missing_columns(sa_conn, schema_org.metadata.sorted_tables, schema_name)
             from provisa.core.repositories import standard_roles
