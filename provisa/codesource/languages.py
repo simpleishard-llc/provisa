@@ -110,6 +110,13 @@ BUILTIN_TYPES: dict[str, str] = {
     "odata": "provisa.odata_source.code_source",
 }
 
+#: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach
+#: live through a CodeHost connector (provisa/federation/codehost_connectors.py) -- each language,
+#: and every built-in (OpenAPI, remote GraphQL, OData). A built-in source is always in dev mode,
+#: so it is attached through its pgwire sidecar; its tables land by the same rules as any code
+#: table's (codesource.attach.answered_live).
+ATTACHED_CODE_TYPES: frozenset[str] = CODE_SOURCE_TYPES | frozenset(BUILTIN_TYPES)
+
 
 def language_of(source_type: str) -> CodeLanguage | None:
     return LANGUAGES.get(source_type)

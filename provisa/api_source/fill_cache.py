@@ -156,7 +156,7 @@ def source_cache_location(state: Any, source_id: str, api_source: Any) -> CacheL
         catalog,
         schema,
         engine=state.federation_engine,
-        source_catalog=getattr(state, "source_catalogs", {}).get(source_id),
+        source_catalog=engine_cache.source_read_catalog(state, source_id),
     )
 
 

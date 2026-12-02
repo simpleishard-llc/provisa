@@ -245,16 +245,25 @@ class _TrinoFederationEngine:
 
 
 def test_trino_routes_fetch_mechanism_sources_to_the_materialize_store(state, monkeypatch):
-    """openapi/graphql_remote/sqlite (Trino Mechanism.FETCH — TrinoPgBackedConnector and
-    subclasses) have no live Trino connector reach; their replica is landed into the materialize
-    store, and that IS the catalog the compiler must name (TrinoBackend.landing_target)."""
+    """sqlite (Trino Mechanism.FETCH — TrinoPgBackedConnector) has no live Trino connector reach;
+    its replica is landed into the materialize store, and that IS the catalog the compiler must
+    name (TrinoBackend.landing_target)."""
     from provisa.api.app_loaders import catalog_name_for_source
 
     monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
 
-    assert catalog_name_for_source(state, "openapi", "petstore-api") == "provisa_admin"
-    assert catalog_name_for_source(state, "graphql_remote", "e2e-gql") == "provisa_admin"
     assert catalog_name_for_source(state, "sqlite", "inquiries-sqlite") == "provisa_admin"
+
+
+def test_trino_names_a_builtin_code_sources_own_catalog(state, monkeypatch):
+    """REQ-2267: an OpenAPI or remote GraphQL source is a built-in code source, read live through
+    the code host attach of its sidecar: its catalog is its own, as a code source's is."""
+    from provisa.api.app_loaders import catalog_name_for_source
+
+    monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
+
+    assert catalog_name_for_source(state, "openapi", "petstore-api") == "petstore_api"
+    assert catalog_name_for_source(state, "graphql_remote", "e2e-gql") == "e2e_gql"
 
 
 def test_trino_routes_live_connector_sources_to_their_own_catalog(state, monkeypatch):

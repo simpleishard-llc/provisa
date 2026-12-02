@@ -1,0 +1,240 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""OpenAPI and remote GraphQL built-in code sources are read live, as OData is (REQ-2267 part 3,
+maintainer 2026-12-02): every engine with a CodeHost attach attaches them through their pgwire
+sidecar (a built-in source is always in dev mode), and a table of them lands by the same rules as
+any code table's -- floored or replicated, kept for good, or a landing TTL above 0. ClickHouse
+attaches dev-mode sidecars, so it attaches them too; an engine with no CodeHost attach lands them.
+"""
+
+# Requirements: REQ-2267, REQ-2100
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from provisa.codesource import attach, pgwire_sidecar
+from provisa.codesource.languages import ATTACHED_CODE_TYPES, BUILTIN_TYPES
+from provisa.federation import codehost_connectors
+from provisa.federation.clickhouse_connectors import ClickHouseCodeHostConnector
+from provisa.federation.codehost_connectors import (
+    CodeHost,
+    DuckDBCodeHostConnector,
+    PgCodeHostConnector,
+)
+from provisa.federation.engine import (
+    _ENGINE_BUILDERS,
+    dev_live_source_types,
+    live_source_types,
+    reachable_source_types,
+)
+from provisa.federation.replica_address import ReplicaRoutes
+from provisa.federation.trino_connectors import TRINO_CONNECTORS, TrinoCodeHostConnector
+
+pytestmark = pytest.mark.unit
+
+BUILTINS = ("openapi", "graphql_remote")
+
+#: A built-in source's mapping as its save writes it: built-in code, no mode (dev).
+_BUILTIN_MAPPING = {"code": {"kind": "builtin"}, "content_hash": "h1"}
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    monkeypatch.setattr(codehost_connectors, "_PREPARED", {})
+    monkeypatch.setattr(codehost_connectors, "_DEV", {})
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
+    monkeypatch.setattr(pgwire_sidecar, "_listeners", {})
+    monkeypatch.setattr(pgwire_sidecar, "_sidecars", {})
+
+
+def test_every_builtin_is_an_attached_code_type():
+    assert set(BUILTIN_TYPES) <= ATTACHED_CODE_TYPES
+    assert set(BUILTINS) <= ATTACHED_CODE_TYPES
+
+
+# -- each engine's CodeHost attach -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("engine_key", ["duckdb", "trino", "pg"])
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtin_is_live_where_the_engine_has_a_code_host_attach(engine_key, source_type):
+    connector = _ENGINE_BUILDERS[engine_key]().scan_connectors[source_type]
+    assert isinstance(connector, CodeHost)
+    assert source_type in live_source_types(engine_key)
+    assert source_type not in dev_live_source_types(engine_key)
+    assert source_type in reachable_source_types(engine_key)
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_clickhouse_reads_a_builtin_live_in_dev_mode(source_type):
+    connector = _ENGINE_BUILDERS["clickhouse"]().scan_connectors[source_type]
+    assert isinstance(connector, ClickHouseCodeHostConnector)
+    assert not connector.attaches_built
+    assert source_type in dev_live_source_types("clickhouse")
+    assert source_type in reachable_source_types("clickhouse")
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_an_engine_with_no_code_host_attach_lands_a_builtin(source_type):
+    assert source_type not in _ENGINE_BUILDERS["snowflake"]().scan_connectors
+    assert source_type not in live_source_types("snowflake")
+    assert source_type in reachable_source_types("snowflake")
+
+
+@pytest.mark.parametrize("engine_key", ["duckdb", "trino", "pg", "clickhouse"])
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtin_source_asks_for_the_code_host_attach(engine_key, source_type):
+    from provisa.federation.strategy import Strategy, federate
+
+    engine = _ENGINE_BUILDERS[engine_key]()
+    source = SimpleNamespace(
+        id="api-src",
+        type=SimpleNamespace(value=source_type),
+        mapping=dict(_BUILTIN_MAPPING),
+        federation_hints={},
+    )
+    assert engine.asks_in_place(source)
+    # The type's own reach still lands it; the attach is the opt-in a code source asks for.
+    assert not isinstance(engine.connectors.get(source_type), CodeHost)
+    assert isinstance(engine.connector_for_source(source), CodeHost)
+    assert federate(source, engine) == Strategy.VIRTUAL
+    assert federate(source, engine, replicated=True) == Strategy.MATERIALIZED
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_trinos_catalog_of_a_builtin_is_its_code_host_attach(source_type):
+    assert isinstance(TRINO_CONNECTORS[source_type], TrinoCodeHostConnector)
+
+
+# -- which tables are attached ---------------------------------------------------------------------
+
+
+def _table(source_type: str, **changed) -> dict:
+    return {
+        "id": 7,
+        "source_id": "api-src",
+        "schema_name": source_type,
+        "table_name": "list_pets",
+        "cache_ttl": None,
+        "columns": [
+            {"column_name": "id", "native_filter_type": None},
+            {"column_name": "_nf_limit", "native_filter_type": "query_arg"},
+        ],
+        **changed,
+    }
+
+
+def _state(source_type, connector, *, floored=False, kept=False):
+    key = ("api-src", source_type, "list_pets")
+    return SimpleNamespace(
+        source_types={"api-src": source_type},
+        runtime_sources={"api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING)}},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(
+                scan_connectors={} if connector is None else {source_type: connector}
+            )
+        ),
+        replica_routes=ReplicaRoutes(
+            floored={7: ("api-src", "replicate")} if floored else {},
+            kept_for_good=frozenset({key}) if kept else frozenset(),
+        ),
+        source_cache={},
+        tables=[_table(source_type)],
+    )
+
+
+_CONNECTORS = (
+    DuckDBCodeHostConnector,
+    TrinoCodeHostConnector,
+    PgCodeHostConnector,
+    ClickHouseCodeHostConnector,
+)
+
+
+@pytest.mark.parametrize("connector_class", _CONNECTORS)
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_is_attached_not_landed(connector_class, source_type):
+    state = _state(source_type, connector_class(source_type))
+    assert attach.attached(state, _table(source_type))
+    # Its parameters' conditions stay in the statement, which hands them to the sidecar.
+    assert attach.parameters(state, [7]) == {"_nf_limit"}
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+@pytest.mark.parametrize(
+    "landed",
+    [
+        {"floored": True},  # the operator's settings put it on its replica
+        {"kept": True},  # it never expires and has landed
+        {"ttl": 300},  # it declares a landing TTL above 0
+        {"no_attach": True},  # an engine with no CodeHost attach
+    ],
+)
+def test_a_builtins_table_is_landed_by_the_code_table_rules(source_type, landed):
+    connector = None if landed.get("no_attach") else DuckDBCodeHostConnector(source_type)
+    state = _state(
+        source_type, connector, floored=landed.get("floored", False), kept=landed.get("kept", False)
+    )
+    assert not attach.attached(state, _table(source_type, cache_ttl=landed.get("ttl")))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_ttl_zero_is_attached(source_type):
+    state = _state(source_type, DuckDBCodeHostConnector(source_type))
+    assert attach.attached(state, _table(source_type, cache_ttl=0))
+
+
+# -- the schema build names each built-in source to the attach -------------------------------------
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type, monkeypatch):
+    asked: list = []
+
+    async def _context_for(_state):
+        return "ctx"
+
+    async def _prepare(source_id, kind, mapping, ctx):
+        asked.append((source_id, kind, ctx))
+        return SimpleNamespace(org_id="acme", source_id=source_id, content_hash="h1", remote=None)
+
+    async def _no_identity(*_a):
+        raise AssertionError("a built-in source is never built: no identity is written for it")
+
+    monkeypatch.setattr("provisa.codesource.source.context_for", _context_for)
+    monkeypatch.setattr("provisa.codesource.source.prepare", _prepare)
+    monkeypatch.setattr(pgwire_sidecar, "retire_changed", lambda prepared: False)
+    monkeypatch.setattr("provisa.codesource.remote_sources.identity", _no_identity)
+    connector = DuckDBCodeHostConnector(source_type)
+    await attach.prepare(_state(source_type, connector))
+    assert asked == [("api-src", source_type, "ctx")]
+    assert connector.dev_source("api-src").schemas == source_type
+
+
+# -- the API cache of an attached built-in -------------------------------------------------------
+
+
+def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(monkeypatch):
+    """Trino caches an API answer in the catalog it reads the source through; an attached
+    built-in's catalog is its read-only code host attach, so its cache goes to the store."""
+    from provisa.api_source.engine_cache import source_read_catalog
+
+    state = SimpleNamespace(
+        source_catalogs={"api-src": "org_acme__api_src", "pg-src": "org_acme__pg_src"},
+        source_types={"api-src": "openapi", "pg-src": "postgresql"},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(code_host_types=frozenset({"openapi"})),
+            materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
+        ),
+    )
+    assert source_read_catalog(state, "api-src") == "postgresql"
+    assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
