@@ -8,8 +8,7 @@
 
 Run once at install or first launch, through ``python -m provisa.runtime_deps.stage_assets``. The
 runtime never does this: it locates a staged bundle, and refuses by name one that is missing. A bundle
-already staged is not fetched again. ``--only <connector>`` fetches just that one. ``--github-release``
-reads the pinned GitHub release instead, for a CI lane on a connector not yet promoted to Maven Central.
+already staged is not fetched again. ``--only <connector>`` fetches just that one.
 Exit code is non-zero if a bundle could not be staged.
 """
 
@@ -29,7 +28,6 @@ from provisa.runtime_deps.pgwire_bundles import (
     bundle_spec_for,
     checked_connectors,
     default_cache_root,
-    download_release_asset,
     verify_staged,
 )
 
@@ -89,7 +87,6 @@ def _excepted(only: Sequence[str]) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stage the pgwire connector bundles.")
     parser.add_argument("--only", action="append", default=[], metavar="CONNECTOR")
-    parser.add_argument("--github-release", action="store_true")
     parser.add_argument(
         "--moved",
         action="store_true",
@@ -98,7 +95,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = default_cache_root()
     print(f"Staging pgwire bundles into: {root}")
-    downloader = download_release_asset if args.github_release else download_maven_bundle
     try:
         only = list(args.only)
         if args.moved:
@@ -106,7 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not only:
                 return 0
         excepted = _excepted(only)
-        stage(root, downloader=downloader, excepted=excepted)
+        stage(root, excepted=excepted)
         verify_staged(root, excepted=excepted)
     except BundleUnavailable as refused:
         print(f"FAIL: {refused}", file=sys.stderr)

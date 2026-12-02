@@ -383,8 +383,7 @@ def test_every_connector_is_fetched_from_the_pin():
     for source_type, connector in rd.BUNDLE_CONNECTOR.items():
         spec = rd.bundle_spec_for(source_type)
         assert spec.version == rd.RELEASE_TAG
-        assert rd.BundleSpec(connector, spec.version, variant="linux-x86_64").download_url == (
-            f"https://github.com/simpleishard-llc/calcite/releases/download/{rd.RELEASE_TAG}/"
+        assert rd.BundleSpec(connector, spec.version, variant="linux-x86_64").asset_filename == (
             f"pgwire-{connector}-{pinned}-linux-x86_64.tar.gz"
         )
     # An explicit version still wins for any connector.
@@ -396,16 +395,12 @@ def test_bundle_spec_version_pin():
     assert spec.version == rd.RELEASE_TAG
     assert spec.connector == "splunk"
     assert spec.artifact_name == "pgwire-splunk"
-    assert rd.RELEASE_TAG in spec.download_url
-    assert spec.download_url.startswith(
-        "https://github.com/simpleishard-llc/calcite/releases/download/"
-    )
 
 
 def test_bundle_asset_is_platform_stamped():  # REQ-1690
     spec = rd.BundleSpec("file", "engine-v0.82.1", variant="linux-x86_64")
     assert spec.asset_stem == "pgwire-file-0.82.1-linux-x86_64"
-    assert spec.download_url.endswith("/engine-v0.82.1/pgwire-file-0.82.1-linux-x86_64.tar.gz")
+    assert spec.asset_filename == "pgwire-file-0.82.1-linux-x86_64.tar.gz"
 
 
 def test_bundle_variant_unbuilt_platform_is_loud(monkeypatch):  # REQ-1690
@@ -420,39 +415,6 @@ def test_bundle_variant_linux_arm64_is_published(monkeypatch):  # REQ-294
     monkeypatch.setattr(rd.platform, "system", lambda: "Linux")
     monkeypatch.setattr(rd.platform, "machine", lambda: "aarch64")
     assert rd.bundle_variant() == "linux-aarch64"
-
-
-def test_download_unnests_the_tarball(tmp_path, monkeypatch):  # REQ-1690
-    """The release tarball nests the bundle under ``<asset_stem>/``; the resolver's bundle root
-    is ``dest`` itself, so the download moves that directory into place."""
-    import io
-    import tarfile
-
-    spec = rd.BundleSpec("file", "engine-v0.82.1", variant="macos-arm64")
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        launcher = tarfile.TarInfo(f"{spec.asset_stem}/bin/pgwire-file")
-        payload = b"#!/bin/sh\n"
-        launcher.size = len(payload)
-        tar.addfile(launcher, io.BytesIO(payload))
-    body = buf.getvalue()
-
-    import hashlib
-
-    from tests.unit.github_release_double import GitHubDouble
-
-    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-    github = GitHubDouble()
-    github.publish(spec.repo, spec.version, spec.asset_filename, body)
-    github.publish(
-        spec.repo, spec.version, spec.checksum_filename, hashlib.sha256(body).hexdigest().encode()
-    )
-    github.install(monkeypatch)
-    dest = tmp_path / "engine-v0.82.1" / "pgwire-file"
-    rd.download_release_asset(spec, dest)
-    assert (dest / "bin" / "pgwire-file").read_bytes() == payload
-    assert not (dest / spec.asset_stem).exists()
-    assert github.downloaded == [spec.checksum_filename, spec.asset_filename]
 
 
 def test_bundle_spec_maps_each_type():
@@ -1193,7 +1155,7 @@ def test_pgwire_connector_probe_reports_cached_bundle(tmp_path, monkeypatch):
     monkeypatch.setenv("PROVISA_RUNTIME_DEPS_CACHE", str(tmp_path))
     result = asyncio.run(DuckDBSplunkConnector().probe(_fetch_ok))
     assert result.available is True
-    assert "fetched on first use" in result.reason
+    assert "staged from the Maven repository" in result.reason
     pinned_version = rd.RELEASE_TAG.removeprefix("engine-v")
     assert f"pgwire-splunk-{pinned_version}-linux-x86_64.tar.gz" in result.reason
     _lay_down_bundle(

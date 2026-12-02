@@ -161,11 +161,3 @@ def test_a_runtime_archive_on_a_github_release_is_fetched_through_the_api(monkey
         code_runtimes.fetch_https(url)
     with pytest.raises(RuntimeUnavailable, match="has no asset"):
         code_runtimes.fetch_https(url.replace("unknown-linux-gnu.zip", "pc-windows.zip"))
-
-
-def test_the_pgwire_bundles_name_their_release_assets():
-    from provisa.runtime_deps.pgwire_bundles import BundleSpec
-
-    spec = BundleSpec(connector="file", version="engine-v0.131.1", variant="linux-x86_64")
-    assert spec.tarball_asset.web_url == spec.download_url
-    assert spec.checksum_asset.web_url == spec.checksum_url

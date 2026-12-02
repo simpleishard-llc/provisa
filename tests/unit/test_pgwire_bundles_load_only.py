@@ -27,8 +27,6 @@ def _no_network(monkeypatch) -> None:
         raise AssertionError("a runtime resolution reached for the network")
 
     monkeypatch.setattr(httpx, "stream", _refuse)
-    # Release assets are fetched through github_release's own client, not httpx.stream.
-    monkeypatch.setattr(pb.github_release, "client", _refuse)
 
 
 def _lay_down(spec: pb.BundleSpec, dest: Path) -> None:
@@ -70,20 +68,22 @@ def test_a_staged_bundle_resolves_with_no_network(tmp_path, monkeypatch):
 
 
 def test_no_runtime_code_fetches_a_bundle():
-    # download_release_asset is a build step: the resolver's own default, and every runtime caller of
-    # it, would fetch from github.com at the first query that needs a bundle.
+    # download_maven_bundle is a build step: the resolver's own default, and every runtime caller of
+    # it, would fetch at the first query that needs a bundle.
     offenders: list[str] = []
     runtime = _REPO / "provisa"
     for path in sorted(runtime.rglob("*.py")):
         if path == runtime / "runtime_deps" / "pgwire_bundles.py" or "_ui" in path.parts:
             continue
+        if path == runtime / "runtime_deps" / "maven_bundles.py":
+            continue  # defines it
         if path == runtime / "runtime_deps" / "__init__.py":
             continue
         if path == runtime / "runtime_deps" / "stage_pgwire_bundles.py":
             continue  # the staging step, packaged so an install can run it; the server never imports it
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (isinstance(node, ast.Name) and node.id == "download_release_asset") or (
-                isinstance(node, ast.Attribute) and node.attr == "download_release_asset"
+            if (isinstance(node, ast.Name) and node.id == "download_maven_bundle") or (
+                isinstance(node, ast.Attribute) and node.attr == "download_maven_bundle"
             ):
                 offenders.append(f"{path.relative_to(_REPO)}:{node.lineno}")
     assert offenders == []
@@ -92,7 +92,7 @@ def test_no_runtime_code_fetches_a_bundle():
         n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "BundleResolver"
     )
     init = next(n for n in resolver.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
-    assert "download_release_asset" not in ast.unparse(init)
+    assert "download_maven_bundle" not in ast.unparse(init)
 
 
 def test_the_check_names_each_unstaged_bundle(tmp_path):

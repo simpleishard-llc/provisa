@@ -226,8 +226,8 @@ def test_the_cloud_deploy_stages_every_bundle_before_recreating_the_stack():
 
 def test_the_ci_lanes_stage_what_they_read():
     text = (_REPO / ".github/workflows/integration-suite-lanes.yml").read_text()
-    assert "stage_pgwire_bundles --only salesforce --github-release" in text
-    assert "stage_pgwire_bundles --only servicenow --github-release" in text
+    assert "stage_pgwire_bundles --only salesforce" in text
+    assert "stage_pgwire_bundles --only servicenow" in text
 
 
 def test_the_embedded_extra_holds_no_extension_wheels_and_pip():

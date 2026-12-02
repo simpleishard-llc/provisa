@@ -13,8 +13,8 @@
 The pgwire bundles are NOT bundled with Provisa and a running Provisa never fetches one: AIR-GAPPED
 IS LOCAL FIRST. A bundle is located locally (the folder its connector's setting names, else the
 runtime-deps cache root) and was staged there at build or packaging time, by
-``python -m provisa.runtime_deps.stage_pgwire_bundles``, from the PINNED github.com/simpleishard-llc/calcite
-release (``RELEASE_TAG``), so Provisa release cycles stay decoupled from the connector releases.
+``python -m provisa.runtime_deps.stage_pgwire_bundles``, from the PINNED calcite engine release (``RELEASE_TAG``), read
+from the machine's Maven repository, so Provisa release cycles stay decoupled from the connector releases.
 
 Resolution FAILS LOUD (project rule): an unknown source type, or a bundle that is not staged,
 raises ``BundleUnavailable`` (``BundleNotStaged`` for the latter, naming the bundle and the fix) --
@@ -30,16 +30,12 @@ import os
 import platform
 import shutil
 import sys
-import tarfile
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from provisa.runtime_deps import github_release
-
-# The pinned upstream release the whole bundle set is fetched from (REQ-956). One version knob — a
+# The pinned upstream release the whole bundle set is staged from (REQ-956). One version knob — a
 # bundle path is always namespaced by this tag, so a version bump caches side by side, never in place.
 RELEASE_TAG = "engine-v0.131.1"
 # Connectors whose bundle comes from a release other than RELEASE_TAG. The one table of such
@@ -48,7 +44,6 @@ RELEASE_TAG = "engine-v0.131.1"
 # rows of every table on the first pg_catalog query (pg_class.reltuples is 0), which held a first
 # Salesforce connection for minutes over its 1,110 sObjects, so every bundle is at RELEASE_TAG.
 CONNECTOR_RELEASE: dict[str, str] = {}
-GITHUB_REPO = "simpleishard-llc/calcite"
 
 # The release ships one tarball per OS/arch (REQ-1690): ``pgwire-<connector>-<ver>-<variant>.tar.gz``
 # where ``<ver>`` is the tag without its ``engine-v`` prefix. The variant names are the release
@@ -144,7 +139,6 @@ _downloads_lock = threading.Lock()
 class BundleSpec:  # REQ-956 — a pinned (connector, version) coordinate in the upstream release
     connector: str  # "file" | "sharepoint" | "splunk" | "salesforce"
     version: str = RELEASE_TAG
-    repo: str = GITHUB_REPO
     variant: str = ""  # the OS/arch tarball variant; "" ⇒ this host's (see bundle_variant)
 
     @property
@@ -161,39 +155,8 @@ class BundleSpec:  # REQ-956 — a pinned (connector, version) coordinate in the
 
     @property
     def asset_filename(self) -> str:
-        """The release asset filename fetched from GitHub (version- and platform-stamped tarball)."""
+        """The bundle tarball's filename (version- and platform-stamped)."""
         return f"{self.asset_stem}.tar.gz"
-
-    @property
-    def download_url(self) -> str:
-        """The pinned GitHub release-asset URL of this bundle (REQ-956), for messages: the bundle is
-        fetched through github_release, never from this address."""
-        return (
-            f"https://github.com/{self.repo}/releases/download/{self.version}/{self.asset_filename}"
-        )
-
-    @property
-    def tarball_asset(self) -> github_release.ReleaseAsset:
-        """The tarball as the release asset it is downloaded as (github_release)."""
-        return github_release.ReleaseAsset(self.repo, self.version, self.asset_filename)
-
-    @property
-    def checksum_asset(self) -> github_release.ReleaseAsset:
-        """The tarball's ``.sha256`` as the release asset it is downloaded as."""
-        return github_release.ReleaseAsset(self.repo, self.version, self.checksum_filename)
-
-    @property
-    def checksum_filename(self) -> str:
-        """The release asset holding the tarball's SHA-256 (``<asset_filename>.sha256``)."""
-        return f"{self.asset_filename}.sha256"
-
-    @property
-    def checksum_url(self) -> str:
-        """The URL of :attr:`checksum_filename` in the same pinned release."""
-        return (
-            f"https://github.com/{self.repo}/releases/download/{self.version}/"
-            f"{self.checksum_filename}"
-        )
 
 
 def bundle_variant() -> str:
@@ -251,82 +214,9 @@ def prune_releases(cache_root: Path | None = None) -> list[str]:
     return [release.name for release in gone]
 
 
-# Fetch a bundle's release asset and lay it out under ``dest``. Injected at the resolver so tests
-# never touch the network; the default is the real GitHub download.
+# Fetch a bundle and lay it out under ``dest``. Injected at the resolver so tests never touch the
+# network; the staging step injects ``maven_bundles.download_maven_bundle``.
 Downloader = Callable[[BundleSpec, Path], None]
-
-
-def download_release_asset(spec: BundleSpec, dest: Path) -> None:
-    """Download ``spec``'s release-asset tarball, verify it against the release's ``.sha256``
-    asset, and extract it into ``dest`` (REQ-956). Fails loud on any network / archive error, a
-    missing ``.sha256`` asset, or a checksum mismatch — no partial or silent success, and no path
-    that skips verification. The tree is laid down beside ``dest`` and renamed into place whole,
-    only once it is fully extracted and holds the ``bin/pgwire-<connector>`` launcher."""
-    import httpx
-
-    if not spec.download_url.startswith("https://"):
-        raise BundleUnavailable(f"refusing non-https bundle URL: {spec.download_url}")
-    # Everything happens in a staging directory of this download's own beside ``dest``: the
-    # tarball, its extraction, and the launcher check. A cut-off download, a tampered tarball or an
-    # interrupted extraction leaves nothing at ``dest`` and no staging behind.
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", suffix=".download", dir=dest.parent))
-    try:
-        expected = _expected_sha256(spec)
-        tarball = staging / spec.asset_filename
-        found = _download_to(tarball, spec)
-        if found != expected:
-            raise BundleUnavailable(
-                f"pgwire bundle {spec.asset_filename} from {spec.download_url} has SHA-256 "
-                f"{found}, not the {expected} its release publishes in {spec.checksum_url}"
-            )
-        extracted = staging / "extract"
-        with tarfile.open(tarball, mode="r:gz") as tar:
-            # filter="data" rejects absolute paths, ".." traversal and unsafe links/specials,
-            # so a malicious archive cannot escape staging (Python 3.12 safe-extraction filter).
-            tar.extractall(extracted, filter="data")
-        root = extracted / spec.asset_stem
-        if not root.is_dir():
-            raise BundleUnavailable(
-                f"pgwire bundle {spec.asset_filename} does not contain a {spec.asset_stem}/ directory"
-            )
-        if not (root / "bin" / spec.artifact_name).is_file():
-            raise BundleUnavailable(
-                f"pgwire bundle {spec.asset_filename} does not contain launcher "
-                f"{spec.asset_stem}/bin/{spec.artifact_name}"
-            )
-        if dest.exists():
-            # Left by an earlier install with no launcher: the resolver holds the bundle's lock,
-            # so nothing reads it.
-            shutil.rmtree(dest)
-        os.rename(root, dest)
-    except (OSError, httpx.HTTPError, tarfile.TarError, EOFError) as exc:
-        raise BundleUnavailable(
-            f"failed to download pgwire bundle {spec.artifact_name} from {spec.download_url}: {exc}"
-        ) from exc
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-
-
-def _expected_sha256(spec: BundleSpec) -> str:
-    """The SHA-256 the release publishes for ``spec``'s tarball, from its ``.sha256`` asset (the
-    hex digest, optionally followed by the filename). A missing or malformed asset is refused by
-    name: a bundle is never installed unverified. Any other failure is reported as itself."""
-    try:
-        data = github_release.fetch_bytes(spec.checksum_asset)
-    except github_release.ReleaseAssetMissing as exc:
-        raise BundleUnavailable(
-            f"pgwire bundle {spec.asset_filename} has no checksum asset "
-            f"{spec.checksum_filename} in release {spec.version} ({exc}); refusing to install "
-            "it unverified"
-        ) from exc
-    except github_release.ReleaseAssetError as exc:
-        raise BundleUnavailable(
-            f"the checksum asset {spec.checksum_filename} of pgwire bundle {spec.asset_filename} "
-            f"in release {spec.version} could not be downloaded: {exc}"
-        ) from exc
-    text = data.decode("ascii", errors="replace")
-    return sha256_digest(text, f"checksum asset {spec.checksum_filename} in release {spec.version}")
 
 
 def sha256_digest(text: str, where: str) -> str:
@@ -337,16 +227,6 @@ def sha256_digest(text: str, where: str) -> str:
     if len(digest) != _SHA256_HEX_LEN or any(c not in "0123456789abcdef" for c in digest):
         raise BundleUnavailable(f"{where} does not hold a SHA-256 digest: {text[:100]!r}")
     return digest
-
-
-def _download_to(path: Path, spec: BundleSpec) -> str:
-    """Download ``spec``'s tarball into ``path`` and return the SHA-256 hex digest of what arrived."""
-    try:
-        return github_release.download(spec.tarball_asset, path)
-    except github_release.ReleaseAssetError as exc:
-        raise BundleUnavailable(
-            f"failed to download pgwire bundle {spec.artifact_name} from {spec.download_url}: {exc}"
-        ) from exc
 
 
 _SHA256_HEX_LEN = 64
