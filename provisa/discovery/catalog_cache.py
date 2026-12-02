@@ -38,9 +38,10 @@ async def ensure_table(pool) -> None:
     """Create the source catalog cache table in the org's own schema: the one ``read_cache``/
     ``write_cache`` reach through ``pool.acquire()``. A raw engine connection carries no org scope,
     so the reconciliation names the schema (``core.db.add_missing_columns``)."""
+    from provisa.core.database import bounded_connection
     from provisa.core.db import add_missing_columns
 
-    with pool.engine.begin() as conn:
+    with bounded_connection(pool.engine, begin=True) as conn:
         add_missing_columns(conn, [source_catalog_cache], pool.search_path)
 
 

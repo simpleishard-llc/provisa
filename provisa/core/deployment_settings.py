@@ -66,7 +66,9 @@ def _load(db: "Database") -> tuple[int, dict[str, Any]]:
     snapshot holding the older stamp, so the watcher reloads it once more — never the reverse,
     newer stamp over older rows, which nothing would correct."""
     stamp = config_stamp.read_sync(db)[config_stamp.SETTINGS]
-    with db.engine.connect() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine) as conn:
         rows = conn.execute(select(_table.c.key, _table.c.value)).fetchall()
     return stamp, {key: json.loads(value) for key, value in rows}
 
@@ -123,7 +125,9 @@ def write(db: "Database", values: dict[str, Any], *, updated_by: str) -> None:
     place (REQ-1913) — ``get`` reads "no row" as "no stored value", so a JSON null is never stored.
     """
     global _held
-    with db.engine.begin() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine, begin=True) as conn:
         for key, value in values.items():
             conn.execute(delete(_table).where(_table.c.key == key))
             if value is None:
@@ -140,7 +144,9 @@ def create(db: "Database", key: str, value: Any, *, updated_by: str) -> bool:
     nothing (REQ-1494: the platform fake key, created at platform start when absent)."""
     global _held
     try:
-        with db.engine.begin() as conn:
+        from provisa.core.database import bounded_connection
+
+        with bounded_connection(db.engine, begin=True) as conn:
             conn.execute(
                 _table.insert().values(key=key, value=json.dumps(value), updated_by=updated_by)
             )
