@@ -353,6 +353,7 @@
   "tests/integration/test_materialization_engine_e2e.py": 0.5,
   "tests/integration/test_materialization_store_lifecycle_e2e.py": 1.4,
   "tests/integration/test_materialization_write_face_e2e.py": 3.8,
+  "tests/integration/test_mcp_entity_tools_e2e.py": 150.0,
   "tests/integration/test_mcp_model_tools_e2e.py": 33.9,
   "tests/integration/test_mcp_stats_governed.py": 24.9,
   "tests/integration/test_merge_reads_source_first_e2e.py": 60.0,

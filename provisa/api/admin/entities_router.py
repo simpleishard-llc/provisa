@@ -765,6 +765,47 @@ async def exclude(request: Request, name: str) -> dict:
     return {"id": exclusion_id}
 
 
+async def carry_out_exclusion_request(info: Any, payload: dict) -> Any:
+    """Record the exclusion an approved ``entity_exclusion`` request asks for (raised by the MCP
+    tool ``request_entity_exclusion``). The decider is a steward of the entity, or nothing is
+    excluded."""
+    from provisa.api.admin.capabilities import _identity_from_info, holds_right_in_domains
+    from provisa.api.admin.types import MutationResult
+
+    if not holds_right_in_domains(info, ENTITY_RIGHT, {ENTITIES_DOMAIN_ID}):
+        return MutationResult(
+            success=False,
+            message=f"Excluding an entity link needs {ENTITY_RIGHT!r} in the Entities domain",
+            code="auth.domain_denied",
+            params={"domain": ENTITIES_DOMAIN_ID, "right": ENTITY_RIGHT},
+        )
+    by = getattr(_identity_from_info(info), "user_id", None)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        try:
+            exclusion_id = await store.exclude(
+                cast("Connection", conn),
+                str(payload["entity"]),
+                str(payload["hub_key"]),
+                domain_id=payload["domain_id"],
+                table_name=payload["table_name"],
+                column_name=payload["column_name"],
+                raw_value=payload["raw_value"],
+                reason=str(payload["reason"]),
+                by=by,
+            )
+        except EntityRefused as exc:
+            return MutationResult(
+                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+            )
+    return MutationResult(
+        success=True,
+        message=f"Excluded {payload['hub_key']} of entity {payload['entity']!r}",
+        code="entity.excluded",
+        params={"id": exclusion_id},
+    )
+
+
 @router.post("/{name}/refresh")
 async def refresh_entity(request: Request, name: str) -> dict:
     """Refresh the entity's hub and links now; the schema is rebuilt when the refresh first built

@@ -37,7 +37,7 @@ import weakref
 from contextvars import ContextVar
 from typing import Any, Literal
 
-from provisa.api.mcp import tools
+from provisa.api.mcp import entity_tools, tools
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.org_resolve import OrgResolutionError
 from provisa.auth import bearer
@@ -1090,6 +1090,127 @@ def build_mcp_server(state: Any):
         resolved = _role(role)
         return await tools.untag_glossary_term(
             state, resolved, _capability_request(resolved), term_id, tag_id
+        )
+
+    # --- entities (REQ-2281, amended 2026-12-01): governed as the same reads elsewhere ---------
+
+    @_tool
+    async def list_entities(role: str | None = None) -> dict:
+        """Entities (shared keys across sources): term, definition, rules, sources, relationship
+        types."""
+        resolved = _role(role)
+        return await entity_tools.list_entities(state, resolved, _capability_request(resolved))
+
+    @_tool
+    async def describe_entity(entity: str, role: str | None = None) -> dict:
+        """One entity: definition, rules, aliases, exclusions, groundings and roles, relationship
+        types."""
+        resolved = _role(role)
+        return await entity_tools.describe_entity(
+            state, resolved, _capability_request(resolved), entity
+        )
+
+    @_tool
+    async def resolve_entity(
+        entity: str,
+        value: str,
+        min_score: float | None = None,
+        kind: str | None = None,
+        role: str | None = None,
+    ) -> dict:
+        """Hub keys a name (or, with kind, an identifier) resolves to, normalized by the entity's
+        rules, with scores. min_score below 1 also matches names by similarity."""
+        resolved = _role(role)
+        return await entity_tools.resolve_entity(
+            state, resolved, _capability_request(resolved), entity, value, min_score, kind
+        )
+
+    @_tool
+    async def entity_references(entity: str, hub_key: str, role: str | None = None) -> dict:
+        """A hub key's references and text mentions by domain, table and column; unreadable
+        domains counted."""
+        resolved = _role(role)
+        return await entity_tools.entity_references(
+            state, resolved, _capability_request(resolved), entity, hub_key
+        )
+
+    @_tool
+    async def entity_neighbors(
+        entity: str,
+        hub_key: str,
+        type: str | None = None,  # noqa: A002  # the relationship type, as the tool names it
+        depth: int = 1,
+        min_score: float | None = None,
+        role: str | None = None,
+    ) -> dict:
+        """Walk the entity graph from a hub key: type (or its inverse name) narrows it. Each
+        neighbor's confidence is the product of its path's scores; hidden edges are counted."""
+        resolved = _role(role)
+        return await entity_tools.entity_neighbors(
+            state,
+            resolved,
+            _capability_request(resolved),
+            entity,
+            hub_key,
+            rel_type=type,
+            depth=depth,
+            min_score=min_score,
+        )
+
+    @_tool
+    async def request_entity_exclusion(
+        entity: str,
+        hub_key: str,
+        reason: str,
+        domain_id: str | None = None,
+        table_name: str | None = None,
+        column_name: str | None = None,
+        raw_value: str | None = None,
+        role: str | None = None,
+    ) -> dict:
+        """Ask the entity's stewards to exclude a link (domain_id, table_name, column_name,
+        raw_value) or, naming none, the whole hub row. Never excludes it."""
+        resolved = _role(role)
+        return await entity_tools.request_entity_exclusion(
+            state,
+            resolved,
+            _capability_request(resolved),
+            entity,
+            hub_key,
+            reason,
+            domain_id=domain_id,
+            table_name=table_name,
+            column_name=column_name,
+            raw_value=raw_value,
+            requested_by=_proposer(resolved),
+        )
+
+    @_tool
+    async def request_entity_grounding(
+        entity: str,
+        table_id: int,
+        column: str,
+        reason: str,
+        grounding_role: str | None = None,
+        key_space: str | None = None,
+        survivorship: str | None = None,
+        role: str | None = None,
+    ) -> dict:
+        """Ask the column's stewards to ground it to an entity and confirm its grounding_role
+        (name, identifier, surrogate, attribute)."""
+        resolved = _role(role)
+        return await entity_tools.request_entity_grounding(
+            state,
+            resolved,
+            _capability_request(resolved),
+            entity,
+            table_id,
+            column,
+            reason,
+            grounding_role=grounding_role,
+            key_space=key_space,
+            survivorship=survivorship,
+            requested_by=_proposer(resolved),
         )
 
     @_tool
