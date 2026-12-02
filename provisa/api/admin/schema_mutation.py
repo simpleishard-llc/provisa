@@ -1619,8 +1619,10 @@ async def save_relationship(
                     update_columns=["status", "confidence", "reasoning"],
                 )
         kind_after = await _relationship_kind(_conn, input.id)
+        # Without a relationship type on the list no relationship yields an entity edge.
+        rederive = kind_after != kind_before and await _entity_edge_types_listed(_conn)
     await _build_saved_relationship()
-    if kind_after != kind_before:
+    if rederive:
         from provisa.api import _entity_tables
 
         await _entity_tables.relationship_kind_changed()
@@ -1630,6 +1632,13 @@ async def save_relationship(
         code="schema.relationship_saved",
         params={"relationship": input.id},
     )
+
+
+async def _entity_edge_types_listed(conn: "Connection") -> bool:
+    """Whether the org lists an entity relationship type (REQ-2281)."""
+    from provisa.entities import graph_store
+
+    return bool(await graph_store.list_types(conn))
 
 
 async def _relationship_kind(conn: "Connection", rel_id: str) -> str | None:

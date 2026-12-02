@@ -1565,7 +1565,7 @@ CREATE TABLE IF NOT EXISTS entity_relationship_edges (
         state IN ('proposed', 'auto', 'accepted', 'rejected')
     ),
     CONSTRAINT entity_relationship_edges_typed CHECK (
-        (state IN ('auto', 'accepted')) = (edge_type IS NOT NULL)
+        (state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)
     )
 );
 

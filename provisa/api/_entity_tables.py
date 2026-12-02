@@ -337,17 +337,10 @@ def _as_fed(declarations: list[dict]) -> list[dict]:
 
 
 async def relationship_kind_changed() -> None:
-    """REQ-2281 (amended 2026-12-01): a relationship's kind changed, so the entity edges that
-    follow from the kinds are derived again: the edge tables are refreshed where the org lists a
-    relationship type, since without one no relationship yields an edge."""
-    from provisa.api.app import state
-    from provisa.entities import graph_store
-
-    assert state.model_db is not None, "an org's entities are its model"
-    async with state.model_db.acquire() as conn:
-        typed = bool(await graph_store.list_types(conn))
-    if typed:
-        await refresh_entities(set(), edges=True)
+    """REQ-2281 (amended 2026-12-01): a relationship's kind changed (or a relationship was made)
+    in an org that lists a relationship type, so the entity edges that follow from the kinds are
+    derived again and the edge tables refreshed."""
+    await refresh_entities(set(), edges=True)
 
 
 async def refresh_all() -> None:

@@ -523,6 +523,11 @@ relationships = Table(
         "cardinality IN ('many-to-one', 'one-to-many', 'one-to-one')",
         name="relationships_cardinality_check",
     ),
+    # REQ-2371: as schema.sql's column check.
+    CheckConstraint(
+        "relation_kind IN ('identity', 'association')",
+        name="relationships_relation_kind_check",
+    ),
 )
 
 # REQ-1317: governed metric definitions — named aggregates with query-time grain.
@@ -1287,7 +1292,7 @@ entity_relationship_edges = Table(
         name="entity_relationship_edges_state_check",
     ),
     CheckConstraint(
-        "(state IN ('auto', 'accepted')) = (edge_type IS NOT NULL)",
+        "(state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)",
         name="entity_relationship_edges_typed",
     ),
 )

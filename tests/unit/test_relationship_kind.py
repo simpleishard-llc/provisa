@@ -317,6 +317,31 @@ async def test_the_api_saves_a_stated_kind_confirmed_and_none_stated_as_suggeste
     assert await _kind(db, "billing-customer") == ("identity", True)
 
 
+async def test_a_changed_kind_rederives_the_entity_edges_where_a_type_is_listed(plane, monkeypatch):
+    # REQ-2281 (amended 2026-12-01): entity edges follow from the kind, so a save that changes it
+    # (or makes the relationship) refreshes them, where the org lists a relationship type.
+    from provisa.api import _entity_tables
+    from provisa.api.admin import schema_mutation
+
+    rederived: list[str] = []
+
+    async def changed() -> None:
+        rederived.append("edges")
+
+    monkeypatch.setattr(_entity_tables, "relationship_kind_changed", changed)
+    assert (await _save(_input(), creating=True)).success
+    assert rederived == []  # no type listed: nothing yields an edge
+
+    async def listed(conn) -> bool:
+        return True
+
+    monkeypatch.setattr(schema_mutation, "_entity_edge_types_listed", listed)
+    assert (await _save(_input(alias="BILLED_TO"), creating=False)).success
+    assert rederived == []  # the kind did not change
+    assert (await _save(_input(relation_kind="identity"), creating=False)).success
+    assert rederived == ["edges"]
+
+
 async def test_the_api_refuses_an_unknown_kind_by_name(plane):
     db, _ = plane
     refused = await _save(_input(relation_kind="sibling"), creating=True)

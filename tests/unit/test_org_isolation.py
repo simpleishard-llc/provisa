@@ -34,6 +34,9 @@ def _conn_with_advisory_lock() -> AsyncMock:
     def _answer(statement, *_args, **_kwargs):
         if "pg_extension" in str(statement):
             return MagicMock(fetchone=MagicMock(return_value=("public",)))
+        # REQ-2371: the layout's kind suggestion reads the relationships without one: none here.
+        if "relation_kind IS NULL" in str(statement):
+            return MagicMock(fetchall=MagicMock(return_value=[]))
         return DEFAULT
 
     conn.execute_core.side_effect = _answer
