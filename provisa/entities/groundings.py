@@ -432,7 +432,7 @@ def _key_named(column: str) -> bool:
     from provisa.core.glossary import key_word
 
     found = key_word(column)
-    if found is not None and key_role(found.rank, integer=True) is None:
+    if found is not None and key_role(found.rank, integer=False) is None:
         return True
     return column.lower().rsplit("_", 1)[-1] in ("identifier", "index", "reference")
 

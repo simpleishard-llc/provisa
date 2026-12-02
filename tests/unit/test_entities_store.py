@@ -80,13 +80,24 @@ async def _ground(conn, term_id: int, table_id: int, column: str) -> None:
     )
 
 
-async def _entity_term(conn, name: str = "party", role: str = "name", key_space=None) -> int:
-    """A term grounded to customers.email in ``role``: what an entity is created from."""
+async def _entity_term(
+    conn, name: str = "party", role: str = "name", key_space=None, survivorship=None
+) -> int:
+    """A term grounded to customers.email in ``role``: what an entity is created from. The table
+    declares its key, which locates its rows (REQ-2281 amended 2026-12-02)."""
     term_id = await _term(conn, name)
-    table_id = await _table(conn, f"{name}_customers")
+    table_id = await _table(
+        conn, f"{name}_customers", (("id", "integer"), ("email", "varchar")), id="primary"
+    )
     await _ground(conn, term_id, table_id, "email")
     await groundings.confirm_role(
-        conn, table_id, "email", role=role, key_space=key_space, by="steward"
+        conn,
+        table_id,
+        "email",
+        role=role,
+        key_space=key_space,
+        survivorship=survivorship,
+        by="steward",
     )
     return term_id
 
@@ -148,10 +159,16 @@ async def test_a_term_with_no_name_or_identifier_grounding_is_refused_by_name(co
             await store.create_entity(conn, bare, by="steward")
         assert refused.value.code == "entity.term_without_name_or_identifier"
         assert refused.value.params["term"] == "vessel"
-        # A surrogate or an attribute is no entity value.
-        keyed = await _entity_term(conn, "cargo", role="surrogate")
+        # An attribute is no entity value, and there is no surrogate role (REQ-2281 amended
+        # 2026-12-02): confirming one is refused by name.
         with pytest.raises(EntityRefused) as refused:
-            await store.create_entity(conn, keyed, by="steward")
+            await _entity_term(conn, "cargo", role="surrogate")
+        assert refused.value.code == "entity.no_surrogate"
+        carried = await _entity_term(
+            conn, "freight", role="attribute", key_space="email", survivorship="most_complete"
+        )
+        with pytest.raises(EntityRefused) as refused:
+            await store.create_entity(conn, carried, by="steward")
         assert refused.value.code == "entity.term_without_name_or_identifier"
         # An unconfirmed grounding is no source either.
         unconfirmed = await _term(conn, "port")
@@ -314,6 +331,7 @@ async def test_a_build_reads_each_entity_with_its_groundings_rules_and_active_ex
             "identifier",
             "email_address",
             ("trim",),
+            key_columns=("id",),
         )
     ]
     assert [(g.source_id, g.schema_name) for g in plan.grounded] == [("pg", "public")]
@@ -423,21 +441,40 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
 
 
 @pytest.mark.asyncio
-async def test_a_role_is_checked_and_a_surrogate_has_no_key_space(control_plane):
-    # REQ-2281 (amended 2026-12-02): a surrogate grounding has no key space; an identifier names
-    # its kind, normalized, and one with no kind is refused.
+async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
+    # REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the roles are name,
+    # identifier and attribute. The surrogate role is refused by name, and an integer key column
+    # is never a grounding, whatever the role; an identifier names its kind, normalized.
     async with _conn(control_plane) as conn:
         term_id = await _term(conn, "party")
-        table_id = await _table(conn, "customers", (("id", "integer"), ("tier", "varchar")))
+        table_id = await _table(
+            conn, "customers", (("id", "integer"), ("tier", "varchar")), id="primary"
+        )
         await _ground(conn, term_id, table_id, "id")
         await _ground(conn, term_id, table_id, "tier")
-        await groundings.confirm_role(
-            conn, table_id, "id", role="surrogate", key_space=None, by="s"
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "id", role="surrogate", key_space=None, by="s"
+            )
+        assert refused.value.code == "entity.no_surrogate"
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn,
+                table_id,
+                "id",
+                role="attribute",
+                key_space="id",
+                survivorship="most_complete",
+                by="s",
+            )
+        assert (refused.value.code, refused.value.params) == (
+            "entity.integer_key",
+            {"column": "id"},
         )
         for bad, code in (
             ({"role": "label", "key_space": None}, "entity.bad_role"),
+            ({"role": "surrogate", "key_space": None}, "entity.no_surrogate"),
             ({"role": "name", "key_space": "x"}, "entity.bad_key_space"),
-            ({"role": "surrogate", "key_space": "customers.id"}, "entity.bad_key_space"),
             ({"role": "identifier", "key_space": None}, "entity.identifier_without_kind"),
             ({"role": "identifier", "key_space": "Tax ID"}, "entity.bad_identifier_kind"),
             ({"role": "attribute", "key_space": "tier"}, "entity.bad_attribute_rule"),
@@ -451,17 +488,50 @@ async def test_a_role_is_checked_and_a_surrogate_has_no_key_space(control_plane)
             )
         assert refused.value.code == "entity.not_grounded"
         rows = {g["column_name"]: g for g in await groundings.term_groundings(conn, [term_id])}
-    assert (rows["id"]["role"], rows["id"]["key_space"]) == ("surrogate", None)
+    assert rows["id"]["role"] is None
     assert rows["tier"]["role"] is None
 
 
 @pytest.mark.asyncio
-async def test_an_integer_column_is_a_surrogate_or_attribute_or_numeric_kind_identifier(
+async def test_a_stored_surrogate_grounding_is_read_as_unconfirmed_and_feeds_no_build(
     control_plane,
 ):
-    # REQ-2281 (amended 2026-12-02): an integer column grounds as a surrogate or an attribute, and
-    # as an identifier only of a declared numeric code kind (us_ssn: families text and numeric);
-    # never as a name.
+    # REQ-2281 (amended 2026-12-02): V1 adds no migration, so a grounding stored with the retired
+    # surrogate role before the amendment stays in the store; it is read as unconfirmed, so it is
+    # no source and no build reads it.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import entity_groundings
+
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        table_id = await _table(
+            conn, "ledger", (("id", "integer"), ("party_ref", "varchar")), id="primary"
+        )
+        await _ground(conn, term_id, table_id, "party_ref")
+        await conn.execute_core(
+            insert(entity_groundings).values(
+                table_id=table_id,
+                column_name="party_ref",
+                term_id=term_id,
+                role="surrogate",
+                key_space=None,
+            )
+        )
+        rows = {g["column_name"]: g for g in await groundings.term_groundings(conn, [term_id])}
+        sources = {
+            (s["table_name"], s["column_name"]) for s in await groundings.entity_sources(conn)
+        }
+    assert (rows["party_ref"]["role"], rows["party_ref"]["key_space"]) == (None, None)
+    assert sources == {("party_customers", "email")}
+
+
+@pytest.mark.asyncio
+async def test_an_integer_column_is_an_attribute_or_numeric_kind_identifier(control_plane):
+    # REQ-2281 (amended 2026-12-02): an integer column that is not its table's key grounds as an
+    # attribute, and as an identifier only of a declared numeric code kind (us_ssn: families text
+    # and numeric); never as a name.
     async with _conn(control_plane) as conn:
         term_id = await _term(conn, "party")
         table_id = await _table(conn, "people", (("ssn", "integer"), ("mail", "varchar")))
@@ -514,58 +584,90 @@ async def _relationship(conn, rid, source, target, kind) -> None:
 
 
 @pytest.mark.asyncio
-async def test_surrogate_spaces_come_from_identity_relationships(control_plane):
-    # REQ-2281 (amended 2026-12-02): surrogates joined by an identity relationship share a space
-    # and merge; a surrogate with no relationship identifies rows of its own table only.
+async def test_rows_are_located_by_their_tables_key_and_joined_by_identity_relationships(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-02): each source row is located by its table's key, declared or
+    # inferred; an identity relationship joins two source tables' rows (a row locator, in the
+    # space of the least column it joins), and a table no identity relationship joins to another
+    # source has none.
     async with _conn(control_plane) as conn:
         term_id = await _term(conn, "party")
-        crm = await _table(conn, "crm_customers", (("id", "integer"), ("name", "varchar")))
-        erp = await _table(conn, "erp_customers", (("cust_id", "integer"), ("name", "varchar")))
-        web = await _table(conn, "web_users", (("uid", "integer"), ("name", "varchar")))
-        for table_id, key in ((crm, "id"), (erp, "cust_id"), (web, "uid")):
-            await _ground(conn, term_id, table_id, key)
+        crm = await _table(
+            conn, "crm_customers", (("id", "integer"), ("name", "varchar")), id="primary"
+        )
+        erp = await _table(
+            conn, "erp_customers", (("cust_id", "integer"), ("name", "varchar")), cust_id="primary"
+        )
+        web = await _table(
+            conn, "web_users", (("uid", "integer"), ("name", "varchar")), uid="primary"
+        )
+        for table_id in (crm, erp, web):
             await _ground(conn, term_id, table_id, "name")
-            await groundings.confirm_role(
-                conn, table_id, key, role="surrogate", key_space=None, by="s"
-            )
             await groundings.confirm_role(
                 conn, table_id, "name", role="name", key_space=None, by="s"
             )
         await _relationship(conn, "erp-crm", (erp, "cust_id"), (crm, "id"), "identity")
         await store.create_entity(conn, term_id, by="steward")
-        spaces = {
-            s["column_name"]: s["key_space"]
+        located = {
+            s["table_name"]: (s["key_columns"], s["locators"])
             for s in await groundings.entity_sources(conn, "party")
-            if s["role"] == "surrogate"
         }
-    assert spaces == {
-        "id": "crm_customers.id",
-        "cust_id": "crm_customers.id",
-        "uid": "web_users.uid",
+    assert located == {
+        "crm_customers": (("id",), (("id", "crm_customers.id"),)),
+        "erp_customers": (("cust_id",), (("cust_id", "crm_customers.id"),)),
+        "web_users": (("uid",), ()),
     }
 
 
 @pytest.mark.asyncio
-async def test_a_foreign_key_references_the_entity_and_takes_no_role(control_plane):
-    # REQ-2281 (amended 2026-12-02): through an association the referencing row references the
-    # entity's hub row and never merges; the foreign-key column is no source and takes no role.
+async def test_a_table_with_no_key_is_unresolvable_and_no_source(control_plane):
+    # REQ-2281 (amended 2026-12-02): a table with no key, declared or inferred, is reported as
+    # unresolvable (Context Health) and feeds no build.
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        loose = await _table(conn, "contacts", (("full_name", "varchar"),))
+        await _ground(conn, term_id, loose, "full_name")
+        await groundings.confirm_role(conn, loose, "full_name", role="name", key_space=None, by="s")
+        sources = {
+            (s["table_name"], s["column_name"]) for s in await groundings.entity_sources(conn)
+        }
+        unresolvable = await groundings.unresolvable_tables(conn)
+    assert sources == {("party_customers", "email")}
+    assert unresolvable == [
+        {
+            "entity": "party",
+            "table_id": loose,
+            "table_name": "contacts",
+            "domain_id": "crm",
+            "columns": ["full_name"],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_association(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the party, only
+    # customer_id; the association orders.customer_id -> customers.id (customers' key, no
+    # grounding) makes it reference the party's hub row, never merge. The foreign-key column is
+    # no source and takes no role.
     async with _conn(control_plane) as conn:
         term_id = await _term(conn, "party")
         customers = await _table(
             conn, "customers", (("id", "integer"), ("name", "varchar")), id="primary"
         )
-        orders = await _table(conn, "orders", (("customer_id", "integer"),))
-        await _ground(conn, term_id, customers, "id")
+        orders = await _table(
+            conn,
+            "orders",
+            (("order_id", "integer"), ("customer_id", "integer")),
+            order_id="primary",
+        )
         await _ground(conn, term_id, customers, "name")
         await _ground(conn, term_id, orders, "customer_id")
-        await groundings.confirm_role(
-            conn, customers, "id", role="surrogate", key_space=None, by="s"
-        )
         await groundings.confirm_role(conn, customers, "name", role="name", key_space=None, by="s")
-        # Confirmed before the relationship was registered: a source until then.
-        await groundings.confirm_role(
-            conn, orders, "customer_id", role="surrogate", key_space=None, by="s"
-        )
         await _relationship(
             conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "association"
         )
@@ -575,11 +677,17 @@ async def test_a_foreign_key_references_the_entity_and_takes_no_role(control_pla
         }
         with pytest.raises(EntityRefused) as refused:
             await groundings.confirm_role(
-                conn, orders, "customer_id", role="surrogate", key_space=None, by="s"
+                conn,
+                orders,
+                "customer_id",
+                role="attribute",
+                key_space="customer_id",
+                survivorship="most_complete",
+                by="s",
             )
         rows = await groundings.term_groundings(conn, [term_id])
         fks = await groundings.foreign_keys(conn, rows)
-    assert sources == {("customers", "id"), ("customers", "name")}
+    assert sources == {("customers", "name")}
     assert refused.value.code == "entity.foreign_key"
     assert refused.value.params["relationship"] == "orders-customers"
     assert fks == {
@@ -613,11 +721,21 @@ async def test_an_identifier_kind_an_entity_has_no_rules_for_is_refused(control_
 
 def test_a_role_is_suggested_from_the_column():
     row = {"table_name": "customers", "column_name": "id", "data_type": "integer"}
-    assert groundings.suggest({**row, "is_primary_key": True}, None) == {
-        "role": "surrogate",
-        "key_space": None,
-    }
-    # REQ-2281 (amended 2026-12-02): an integer code is no identifier of an unnamed kind.
+    # REQ-2281 (amended 2026-12-02): an integer key column -- declared, inferred, unique or named
+    # an id -- is suggested nothing: it only locates its table's rows.
+    assert groundings.suggest({**row, "is_primary_key": True}, None) is None
+    assert groundings.suggest(row, None, key=True) is None
+    assert groundings.suggest(row, None, key_rank=1) is None
+    assert groundings.suggest({**row, "column_name": "customer_id"}, None) is None
+    # A unique text name is a name: uniqueness makes no surrogate.
+    assert groundings.suggest(
+        {**row, "column_name": "legal_name", "data_type": "varchar", "is_alternate_key": True},
+        None,
+    ) == {"role": "name", "key_space": None}
+    assert groundings.suggest(
+        {**row, "column_name": "name", "data_type": "varchar"}, None, key_rank=7, key=True
+    ) == {"role": "name", "key_space": None}
+    # An integer code is no identifier of an unnamed kind.
     assert groundings.suggest({**row, "column_name": "customer_code"}, None)["role"] == (
         "attribute"
     )

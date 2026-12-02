@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
   fetchEntityVetoes: vi.fn(),
+  fetchUnresolvableTables: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -46,6 +47,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   fetchEntityVetoes: api.fetchEntityVetoes,
+  fetchUnresolvableTables: api.fetchUnresolvableTables,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/referenceLibrary")>()),
@@ -192,6 +194,18 @@ beforeEach(() => {
       },
     ],
     hidden_count: 2,
+  });
+  api.fetchUnresolvableTables.mockResolvedValue({
+    tables: [
+      {
+        entity: "party",
+        domain_id: "crm",
+        table_id: 4,
+        table_name: "contacts",
+        columns: ["full_name"],
+      },
+    ],
+    hidden_count: 1,
   });
   api.fetchReview.mockImplementation(async (id: string) => {
     if (id === "purview") throw new Error("reading 'purview' failed: timed out");
@@ -513,5 +527,27 @@ describe("Context Health's identifier conflicts (REQ-2373)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-vetoes")).not.toBeInTheDocument();
     expect(api.fetchEntityVetoes).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's entity tables without a key (REQ-2281)", () => {
+  it("lists each table whose rows cannot be located to an entity steward", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-unresolvable-total")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-unresolvable-table-0")).toHaveTextContent(
+      "party in crm: contacts (full_name) has no key",
+    );
+    expect(screen.getByTestId("health-unresolvable-hidden")).toHaveTextContent(
+      "1 more you cannot read",
+    );
+  });
+
+  it("is not drawn for a viewer who is no entity steward", async () => {
+    api.fetchUnresolvableTables.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-unresolvable")).not.toBeInTheDocument();
+    expect(api.fetchUnresolvableTables).not.toHaveBeenCalled();
   });
 });

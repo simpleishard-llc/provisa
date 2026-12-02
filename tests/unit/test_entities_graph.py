@@ -29,6 +29,7 @@ import sqlglot
 
 from provisa.entities.build import Exclusion, Grounding, hub_key_sql
 from provisa.entities.graph import (
+    KEY_END,
     ROW_SEPARATOR,
     EdgeCycle,
     EdgeEnd,
@@ -244,9 +245,24 @@ def con():
     c.close()
 
 
+#: Each source table's key: what locates its rows (REQ-2281 amended 2026-12-02).
+KEYS = {"level1": ("lei",), "level2": ("child",), "customers": ("id",)}
+
+
 def _grounded(table: str, column: str, role: str, key_space: str | None, domain="gleif"):
     return GroundedColumn(
-        3, "pg", "src", Grounding(domain, table, f'"src"."{table}"', column, role, key_space)
+        3,
+        "pg",
+        "src",
+        Grounding(
+            domain,
+            table,
+            f'"src"."{table}"',
+            column,
+            role,
+            key_space,
+            key_columns=KEYS[table],
+        ),
     )
 
 
@@ -411,16 +427,14 @@ def test_a_negative_alias_never_matches_an_edge_end(con):
     assert all(b2 not in (f, t) for f, _, t in _table_edges(con, store))
 
 
-def test_a_surrogate_foreign_key_resolves_through_the_row_it_locates(con):
-    # REQ-2281 (amended 2026-12-01): customers.sub references customers.id, a surrogate of any
-    # type: the end is the hub row of the customer row it locates, and sub needs no grounding.
+def test_a_foreign_key_to_a_tables_key_resolves_through_the_row_it_locates(con):
+    # REQ-2281 (amended 2026-12-02): customers.sub references customers.id, the table's key,
+    # which is no grounding: the end is the hub row of the customer row the key locates, and sub
+    # needs no grounding.
     con.execute("CREATE TABLE src.customers (id INTEGER, name VARCHAR, sub INTEGER)")
     con.execute("INSERT INTO src.customers VALUES (1, 'Alphabet Inc.', NULL), (2, 'Google LLC', 1)")
     store = _store(con)
-    customers = [
-        _grounded("customers", "id", "surrogate", "customers.id", domain="crm"),
-        _grounded("customers", "name", "name", None, domain="crm"),
-    ]
+    customers = [_grounded("customers", "name", "name", None, domain="crm")]
     _build(store, COMPANY, customers)
     source = EdgeSource(
         id=7,
@@ -428,8 +442,8 @@ def test_a_surrogate_foreign_key_resolves_through_the_row_it_locates(con):
         table_name="customers",
         table_ref='"src"."customers"',
         fk_column="sub",
-        end=EdgeEnd("customers", "id", "surrogate", "customers.id"),
-        row_columns=("id", "name"),
+        end=EdgeEnd("customers", "id", KEY_END),
+        row_columns=("id",),
         typings=tuple(
             typings(edge_type="SUBSIDIARY_OF", kind_column=None, kind_map=None, types=[SUBSIDIARY])
         ),

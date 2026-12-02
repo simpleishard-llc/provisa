@@ -85,6 +85,10 @@ def _request(role_id: str, body: dict | None = None) -> Any:
     )
 
 
+#: The declared key columns of the test tables.
+KEYS = {("level1", "lei"), ("level2", "child"), ("level2", "parent")}
+
+
 @pytest.fixture
 async def plane(monkeypatch, control_plane):
     db = control_plane.org()
@@ -123,6 +127,8 @@ async def plane(monkeypatch, control_plane):
                         domain_id="gleif",
                         column_name=column,
                         data_type=data_type,
+                        # Each table's key locates its rows (REQ-2281 amended 2026-12-02).
+                        is_primary_key=(table, column) in KEYS,
                     )
                 )
         for rel_id, column, target in (

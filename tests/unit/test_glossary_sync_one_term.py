@@ -118,8 +118,8 @@ async def test_a_things_names_and_ids_sync_to_one_term_with_roles(control_plane)
     assert {c: terms[c] for c in one} == dict.fromkeys(one, "breed")
     assert "breed name" not in names
     assert terms["nickname"] == "nickname"
-    # REQ-2281 (amended 2026-12-02): a surrogate has no key space.
-    assert suggested["breed_id"] == {"role": "surrogate", "key_space": None}
+    # REQ-2281 (amended 2026-12-02): an integer id locates its table's rows and suggests no role.
+    assert suggested["breed_id"] is None
     assert suggested["breed_code"] == {"role": "identifier", "key_space": None}
     for column in ("breed_name", "label", "full_name", "shortname"):
         assert suggested[column] == {"role": "name", "key_space": None}, column
