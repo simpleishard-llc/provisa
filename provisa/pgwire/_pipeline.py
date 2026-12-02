@@ -779,38 +779,33 @@ def _kept_span_attrs(
     return dict(attrs) if attrs is not None else None
 
 
-def _kept_refs_view(memo: dict[str, Any], governed_sql: str, view_map: dict, gov: Any) -> bool:
-    """Whether the governed statement names a ``__derived__`` view of this view map, under any
-    name the reader's governance ``gov`` reads the view by."""
+def _kept_refs_view(memo: dict[str, Any], governed: Any, view_map: dict, gov: Any) -> bool:
+    """Whether the governed statement (its tree, read and never changed: REQ-913) names a
+    ``__derived__`` view of this view map, under any name the reader's governance ``gov`` reads
+    the view by."""
     kept = memo.get("refs_view")
     if kept is not None and kept[0] is view_map:
         return kept[1]
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.compiler.view_expand import view_of
     from provisa.mv.view_read import view_names
 
     names = view_names(view_map, gov.table_map)
-    refs = any(
-        view_of(t, view_map, names) is not None
-        for t in sqlglot.parse_one(governed_sql, read="postgres").find_all(exp.Table)
-    )
+    refs = any(view_of(t, view_map, names) is not None for t in governed.find_all(exp.Table))
     memo["refs_view"] = (view_map, refs)
     return refs
 
 
-def _kept_probe_bounds(memo: dict[str, Any], governed_sql: str) -> bool:
-    """Whether a buffered DIRECT read of this statement can be bounded at threshold+1 rows
-    (REQ-1224): a query. Anything else keeps the engine route the threshold has always used."""
+def _kept_probe_bounds(memo: dict[str, Any], governed: Any) -> bool:
+    """Whether a buffered DIRECT read of this statement (its tree: REQ-913) can be bounded at
+    threshold+1 rows (REQ-1224): a query. Anything else keeps the engine route the threshold has
+    always used."""
     bounds = memo.get("probe_bounds")
     if bounds is None:
-        import sqlglot
         import sqlglot.expressions as exp
 
-        bounds = isinstance(
-            sqlglot.parse_one(governed_sql, read="postgres"), (exp.Select, exp.Union)
-        )
+        bounds = isinstance(governed, (exp.Select, exp.Union))
         memo["probe_bounds"] = bounds
     return bounds
 
@@ -3388,7 +3383,7 @@ async def route_governed(
     # goes to the engine, where its rows are put in (see _govern_and_route_compiled).
     _view_map = getattr(state, "view_sql_map", None)
     if _view_map and decision.route != Route.ENGINE:
-        if _kept_refs_view(governed.memo, governed_semantic, _view_map, gov_ctx):
+        if _kept_refs_view(governed.memo, governed.tree, _view_map, gov_ctx):
             from provisa.transpiler.router import RouteDecision
 
             decision = RouteDecision(
@@ -3434,7 +3429,7 @@ async def route_governed(
         auto_deliver is not None
         and not _is_mutation
         and _direct_terminal_serves(decision, state)
-        and _kept_probe_bounds(governed.memo, governed_semantic)
+        and _kept_probe_bounds(governed.memo, governed.tree)
     )
     if auto_deliver is not None and decision.route != Route.ENGINE and not _probe_direct:
         from provisa.transpiler.router import RouteDecision
@@ -6783,7 +6778,7 @@ async def _route_compiled(
     # here; no source's driver knows it, and its rows are put in at optimization. It goes to the
     # engine, as on _govern_and_route (the raw-SQL/pgwire path).
     if _view_map and decision.route != Route.ENGINE:
-        if _kept_refs_view(memo, governed_sql, _view_map, gov_ctx):
+        if _kept_refs_view(memo, governed_tree, _view_map, gov_ctx):
             from provisa.transpiler.router import RouteDecision
 
             decision = RouteDecision(
@@ -6810,7 +6805,7 @@ async def _route_compiled(
     _probe_direct = (
         auto_deliver is not None
         and _direct_terminal_serves(decision, state)
-        and _kept_probe_bounds(memo, governed_sql)
+        and _kept_probe_bounds(memo, governed_tree)
     )
     if auto_deliver is not None and decision.route != Route.ENGINE and not _probe_direct:
         from provisa.transpiler.router import RouteDecision
