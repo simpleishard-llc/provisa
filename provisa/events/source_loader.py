@@ -1887,11 +1887,12 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
 def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865
     """The ``load_keys`` counterpart to :func:`make_graphql_remote_loader`: the rows of a list of
     keys in one request, through the field the table's spec names for its key
-    (``graphql_remote.by_keys``) -- ``where: {<key>: {_in: [...]}}`` on the table's own field, or
-    a field taking the list of IDs. A table is row-materialized only where it has such a field
+    (``graphql_remote.by_keys``) -- a filter on the table's own field (``where: {<key>: {_in:
+    [...]}}``, ``filter: {<key>: {in: [...]}}``), a field taking the list of keys, or
+    federation's ``_entities``. A table is row-materialized only where it has such a field
     (refused at registration otherwise), so a table without one is a defect here, raised by
     name. The registration is looked up in state at each read."""
-    from provisa.graphql_remote.by_keys import BY_KEYS, WHERE_IN
+    from provisa.graphql_remote.by_keys import BY_KEYS, key_request, keyed_rows, reads_own_field
 
     async def _load(
         source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
@@ -1911,22 +1912,16 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                 f"schema has no field returning its rows for a list of {key!r}"
             )
         values = [k[0] for k in keys]
-        columns = request["columns"]
-        if fetch["style"] == WHERE_IN:
+        given, columns = key_request(fetch, values, request["columns"])
+        if reads_own_field(fetch):
             # The table's own field, with its fixed arguments and the filter on the key.
-            variables = {
-                **(request["variables"] or {}),
-                fetch["arg"]: {fetch["key"]: {"_in": values}},
-            }
+            variables = {**(request["variables"] or {}), **given}
             fixed = [a for a in request["required_args"] or [] if a["name"] in variables]
             rows_path = request["rows_path"]
         else:
-            variables = {fetch["arg"]: values}
+            variables = given
             fixed = []
             rows_path = None
-            if fetch["on"] is not None:
-                # The field returns an interface or union: the table's fields are its type's.
-                columns = [f"... on {fetch['on']} {{ {' '.join(columns)} }}"]
         answer = await call_field(
             source.id,
             table.table_name,
@@ -1946,8 +1941,8 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
             },
             variables,
         )
-        # A list of IDs answers null for an ID it does not know.
-        return [row for row in answer.rows if row is not None]
+        # A list of keys answers null for a key it does not know.
+        return keyed_rows(answer.rows, key)
 
     return _load
 
