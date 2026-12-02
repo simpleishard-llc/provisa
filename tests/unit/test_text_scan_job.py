@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: cc506a7d-47b2-4a03-b152-282471e12f00
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """REQ-2282: the rotating text scanner's cycle is a per-org scheduled job that never overlaps itself."""
 
 from __future__ import annotations
