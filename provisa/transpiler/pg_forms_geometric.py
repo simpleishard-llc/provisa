@@ -2485,6 +2485,9 @@ def _pipelined(tree: exp.Expr) -> exp.Expr:
             ]
         )
 
+    # Its own walker, not Expression.transform: a run is read across a chain of nodes (a name
+    # whose body is the next name), each rewritten after the ones it holds, which a pre-order
+    # transform of one node at a time does not give.
     def rewritten(node: exp.Expr) -> exp.Expr:
         named = _named(node)
         if named is None:

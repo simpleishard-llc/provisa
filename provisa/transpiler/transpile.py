@@ -165,7 +165,14 @@ def transpile_to_trino(
 
 
 def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
-    """``tree`` with what Trino has no function of written in its own (REQ-913: tree steps)."""
+    """``tree`` with what Trino has no function of written in its own (REQ-913: tree steps).
+
+    Each is an ``Expression.transform`` or ``find_all`` walk. A Trino Generator TRANSFORMS entry
+    (the writer-form mechanism, as semantic_dialect and pg_syntax use for one node's spelling) was
+    considered and does not fit: these read a node's context (a COALESCE's default beside a list
+    aggregate, a FILTER around one, a JSON object's value) and the routines head and the engine's
+    own reads (rewrite_instants_for_trino) read what they wrote, so they run on the tree before
+    it is written."""
     tree = _rewrite_epoch_of_timestamp_for_trino(tree)
     tree = _rewrite_json_build_object_for_trino(tree)
     tree = _rewrite_json_arrayagg_for_trino(tree)
@@ -872,7 +879,9 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
         engine_kind=None,
         json_build_object=False,
     )
-    # From here every step is of the tree the statement is written from, as DuckDB's.
+    # From here every step is of the tree the statement is written from, as DuckDB's. Each is a
+    # tree walk, not a DuckDB Generator TRANSFORMS entry: they read a node's context (a FILTER
+    # around an aggregate, a list function's arguments) and each reads what the one before wrote.
     tree = _rewrite_json_agg_for_duckdb(tree)
     tree = _null_order_as_key(_rewrite_list_functions_for_duckdb(tree))
     tree = _row_delimited_string_agg(tree)
