@@ -59,13 +59,25 @@ _ANCESTORS = (
 )
 
 
+#: Each table's key, which locates an entity source's rows (REQ-2281 amended 2026-12-02).
+_KEYS = {("level1", "lei"), ("level2", "child"), ("level2", "parent")}
+
+
 def _table(table: str, columns: list[str]) -> dict:
     return {
         "source_id": "sales-pg",
         "domain_id": "gleif",
         "schema": "public",
         "table": table,
-        "columns": [{"name": c, "data_type": "varchar", "visible_to": _ROLES} for c in columns],
+        "columns": [
+            {
+                "name": c,
+                "data_type": "varchar",
+                "visible_to": _ROLES,
+                "is_primary_key": (table, c) in _KEYS,
+            }
+            for c in columns
+        ],
     }
 
 
@@ -142,7 +154,12 @@ def server():
                 "('Z9', 'Zeta Branch')"
             )
         )
-        conn.execute(sa.text("CREATE TABLE public.level2 (child text, parent text, kind text)"))
+        conn.execute(
+            sa.text(
+                "CREATE TABLE public.level2 (child text, parent text, kind text, "
+                "PRIMARY KEY (child, parent))"
+            )
+        )
         conn.execute(
             sa.text(
                 "INSERT INTO public.level2 VALUES "
