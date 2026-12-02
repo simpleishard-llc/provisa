@@ -94,6 +94,9 @@ async def _reconcile_mv_store_schemas(
         cols = mv_cols.get(key)
         if not cols:
             continue
+        if getattr(mv, "entity_view", None) is not None:
+            # REQ-2281: an entity view's build writes its own store table's shape.
+            continue
         if getattr(mv, "bitemporal", None) is not None:
             # REQ-1162: bitemporal MVs manage their own store schema (sys cols included) via
             # _refresh_bitemporal — reconcile_mv_table only knows business columns and would
@@ -744,11 +747,19 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         _mv_cols: dict[str, list[tuple[str, str]]] = {}
         _unbuilt = {view_node(m) for m in mvs if getattr(m, "last_refresh_at", None) is None}
+        from provisa.entities.views import columns as _entity_columns
+
         for _m in mvs:
             _sql = getattr(_m, "sql", None)
             if not _sql:
                 continue
             _key = view_node(_m)
+            _entity_cols = _entity_columns(_m)
+            if _entity_cols is not None:
+                # REQ-2281: an entity view's columns are its build's; its definition names only
+                # its inputs, and it is wired whether or not they are built.
+                _mv_cols[_key] = _entity_cols
+                continue
             _waits_on = sorted(graph.get(_key, set()) & _unbuilt)
             if _waits_on:
                 # A view over a view not built yet has nothing to read: no probe, it is wired when
@@ -791,6 +802,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         def mv_columns(mv: Any) -> list[tuple[str, str]] | None:
             return _mv_cols.get(view_node(mv))
 
+        from provisa.entities.views import generate as entity_generate
         from provisa.mv.change_refresh import change_generate
 
         def mv_admit_deltas(mv: Any) -> Any:
@@ -922,6 +934,7 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             mv_admit_deltas=mv_admit_deltas,  # REQ-1921/1922
             mv_refreshed=mv_refreshed,
             mv_change=lambda mv: change_generate(state, engine, mv),  # REQ-2249
+            mv_entity=lambda mv: entity_generate(state, mv),  # REQ-2281
         )
         processors = build_processors(
             specs, db=db, dependents_of=dependents_of, on_event=node_event_triggers(state)
@@ -949,18 +962,8 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
             seed=seed,
             org_id=require_current_org(),
         )
-        # REQ-2281: the entity hubs and links are refreshed like a view, on the views' default
-        # cadence (and at once on a tagged table's change, scheduler.table_triggers).
-        from provisa.api._entity_tables import refresh_all
         from provisa.core import settings_registry
-        from provisa.entities.schedule import register_refresh_job
 
-        register_refresh_job(
-            scheduler,
-            wiring=wired_for(),
-            seconds=settings_registry.value("materialized_views.default_ttl"),
-            refresh=refresh_all,
-        )
         # REQ-2282: the text scanner's cycle, on the same cadence.
         from provisa.api._entity_text import register_scan_job
 

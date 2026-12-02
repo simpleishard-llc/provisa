@@ -95,7 +95,7 @@ async def load_settings(conn: "Connection") -> TextScanSettings:
 
 
 async def _hub_rows(
-    state: Any, name: str, term_id: int
+    state: Any, name: str
 ) -> tuple[tuple[tuple[str, str, str], ...], tuple[tuple[str, str], ...]]:
     """An entity's in-service hub rows (hub key, normalized name, display name) and every name
     they hold (hub key, normalized name: each name observation of its values table)."""
@@ -103,7 +103,7 @@ async def _hub_rows(
     from provisa.entities.served import hub_table, values_table
 
     writer = entity_store(state, f"text patterns of {name}")
-    hub = hub_table(name, term_id)
+    hub = hub_table(name)
     if not await writer.exists(hub):
         return (), ()
     # A hub row's normalized name and display name (REQ-2281, amended 2026-12-01); a row with no
@@ -116,7 +116,7 @@ async def _hub_rows(
     # REQ-2282 (amended 2026-12-01): every name a hub row holds is a pattern, not only its
     # norm_name and display_name. The values table holds them normalized by the name rules; the
     # build writes it in the same step as the hub (build.Resolution: _hub, then _values).
-    values = values_table(name, term_id)
+    values = values_table(name)
     names = await writer.read(
         f"SELECT v.hub_key, v.value FROM {writer.ref(values)} v "
         f"JOIN {writer.ref(hub)} h ON h.hub_key = v.hub_key "
@@ -144,7 +144,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
     entities = []
     for e in await store.list_entities(conn):
         built = await store.entity_for_build(conn, e["name"])
-        rows, names = await _hub_rows(state, e["name"], e["term_id"])
+        rows, names = await _hub_rows(state, e["name"])
         entities.append(
             pl.EntityValues(
                 name=e["name"],
@@ -159,7 +159,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
     from provisa.entities.text.builtin import TYPES
 
     for t in TYPES:
-        hub_rows, hub_names = await _hub_rows(state, t.entity, t.term_id)
+        hub_rows, hub_names = await _hub_rows(state, t.entity)
         entities.append(pl.EntityValues(name=t.entity, rows=hub_rows, names=hub_names))
     names = {
         r.id: r.name
@@ -370,27 +370,13 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
 
 async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     """REQ-2282 (amended 2026-12-02): the hubs of the text entities that gained an approved name
-    are refreshed, so the name is a hub row (and a pattern of the next cycle); then the schema
-    serves any hub or link table that now stands."""
+    are refreshed, so the name is a hub row (and a pattern of the next cycle): a text entity's
+    first name registers its views, and the schema is rebuilt to serve them."""
+    del state
     if source.added:
         from provisa.api._entity_tables import refresh_entities
 
         await refresh_entities(set(source.added), edges=False)
-    await _serve_new_link_tables(state)
-
-
-async def _serve_new_link_tables(state: Any) -> bool:
-    """Rebuild the schema when a link table now stands that the build does not serve."""
-    from provisa.api import _entity_tables
-    from provisa.api.app import _rebuild_schemas
-    from provisa.entities import served
-
-    async with state.model_db.acquire() as conn:
-        built = await _entity_tables._built_ids(state, conn)
-    if built == {t.id for t in served.served(*_bound())}:
-        return False
-    await _rebuild_schemas(cause="entity text scan built a link table")
-    return True
 
 
 async def scan_cycle() -> str:

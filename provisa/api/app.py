@@ -3707,6 +3707,11 @@ async def _rebuild_schemas_impl(
         from provisa.reference_library.domain_tables import sync as _sync_library_tables
 
         await _sync_library_tables(_pg)
+        # REQ-2281 (amended 2026-12-01): each entity's hub and values view, and each domain's link
+        # and edge view, registered as the model now declares them, before the tables are read.
+        from provisa.entities.views import sync as _sync_entity_views
+
+        await _sync_entity_views(_pg)
         tables = await _fetch_tables(_pg)
         # REQ-1942: a table generated into a synthetic store is read as an ordinary table.
         from provisa.synthetic.datasets import as_generated, synthetic_sources
@@ -4000,13 +4005,11 @@ async def _rebuild_schemas_impl(
         from provisa.api._ontology_classes import register_class_tables
 
         await register_class_tables(conn, tables)
-        # REQ-2281: each built entity hub and link table, and the relationships the entity tags
-        # generate, before the routes that read them from the store are published below.
+        # REQ-2281: the relationships the entities' groundings and edge declarations generate
+        # between the build's tables and the registered entity views.
         from provisa.api._entity_tables import register_entity_tables
 
-        await register_entity_tables(
-            conn, tables, relationships, naming_rules, [r["id"] for r in roles]
-        )
+        await register_entity_tables(conn, tables, relationships, naming_rules)
 
         # Schema-currency reconcile (REQ-846/932): converge this environment's own landing tables
         # to the registered shape before introspection reads them. Boot and post-mutation registration
@@ -4130,16 +4133,20 @@ async def _rebuild_schemas_impl(
         )
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
-        from provisa.entities.served import link_table_id
+        from provisa.entities.served import LINKS, served_ids
         from provisa.entities.text.found import schema_targets
         from provisa.entities.text.governance import with_schema_mention_rules
         from provisa.entities.text.scope import load_targets
 
-        _served_links = {i.link_table_id for i in state.entity_link_inputs}
+        _link_ids = served_ids(tables)
         rls_rules = with_schema_mention_rules(
             rls_rules,
             tables,
-            {link_table_id(t.domain_id) for t in await load_targets(conn)} & _served_links,
+            {
+                _link_ids[(LINKS, t.domain_id)]
+                for t in await load_targets(conn)
+                if (LINKS, t.domain_id) in _link_ids
+            },
             await schema_targets(conn),
             [r["id"] for r in roles],
         )
@@ -4519,6 +4526,10 @@ def _after_answer_steps(
         from provisa.reference_library.domain_tables import first_builds
 
         await first_builds(state)
+        # REQ-2281: an entity view just registered gets its first build.
+        from provisa.entities.views import first_builds as entity_first_builds
+
+        await entity_first_builds(state)
 
     warm_inputs = runtime.role_build_inputs
 

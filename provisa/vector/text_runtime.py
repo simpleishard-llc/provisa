@@ -53,14 +53,6 @@ def _quote(*parts: str) -> str:
     return ".".join('"' + p.replace('"', '""') + '"' for p in parts)
 
 
-class _Named:
-    """A table address as the entity store takes one."""
-
-    def __init__(self, schema_name: str, table_name: str) -> None:
-        self.schema_name = schema_name
-        self.table_name = table_name
-
-
 class MaterializationStore:
     """The org's materialization store, as the entity hubs and link tables are written to it
     (``provisa.api._entity_tables.entity_store``)."""
@@ -69,7 +61,9 @@ class MaterializationStore:
         self._inner = inner
 
     def ref(self, schema_name: str, table_name: str) -> str:
-        return self._inner.ref(_Named(schema_name, table_name))
+        from provisa.entities.runner import StoreTable
+
+        return self._inner.ref(StoreTable(schema_name, table_name))
 
     def schema_ref(self, schema_name: str) -> str:
         # A table reference is the schema's reference and the quoted table name; with a table
@@ -288,10 +282,20 @@ def _quoted(name: str) -> str:
 def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
     """The domain's link table as the caller reads it, or None when the caller reads none of it."""
     from provisa.compiler.sql_rewrite import semantic_ref
-    from provisa.entities.served import link_table_id
+    from provisa.entities.served import VIEW_SCHEMA, link_table
     from provisa.vector.text_search import LinkRef
 
-    meta = metas.get(link_table_id(domain_id))
+    stored = link_table(domain_id).table_name
+    meta = next(
+        (
+            m
+            for m in metas.values()
+            if m.schema_name == VIEW_SCHEMA
+            and stored in (m.table_name, m.original_table_name)
+            and m.domain_id == domain_id
+        ),
+        None,
+    )
     if meta is None:
         return None
     names = {}

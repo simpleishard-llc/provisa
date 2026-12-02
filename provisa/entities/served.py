@@ -8,23 +8,27 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 HUB AND LINKS, served: the hubs and link tables as ordinary governed tables.
+"""REQ-2281 HUB AND LINKS, served: the hubs, link, edge and values tables as registered
+materialized views.
 
-Each entity's hub is a table of the Entities domain; each source domain's link table is a table of
-that domain. Both are tables of the derived source (defined by Provisa, scanned from no system),
-added to every schema build once built, and read from the materialize store, where the refresh
-writes them (:mod:`provisa.entities.runner`): each is a replica-store table of the derived source,
-under the one replica name (``replica_address.replica_table_name``), and the engine's read of its
-registered name is routed there (``replica_routing.replica_routes``).
+Each entity's hub and values table is a view of the Entities domain; each source domain's link
+table and entity edge table is a view of that domain. Each is a registered table of the derived
+source (``registered_tables``) under the schema :data:`VIEW_SCHEMA`, registered and removed as a
+set by :mod:`provisa.entities.views`, listed on the Tables page and in the SQL explorer like any
+table, governed by ordinary domain and table rights, and built, refreshed, scheduled, signalled and
+reported by the materialized view machinery, whose build of it is the entity build
+(:mod:`provisa.entities.views`). Each is stored as a materialized view is: ``mv_<table name>`` in
+the materialize store's view schema, where the entity build writes it (:mod:`provisa.entities.runner`).
 
-A table's id is negative, as a Class table's is (it is no registered table's), and below every
-Class table id (``ontology_classes.CLASS_TABLE_ID_FLOOR``), so neither is read as the other.
+Each is registered under a stored name unique in the environment (``entity_<kind>__<slug>``) and
+served under its model name, its alias: the entity's name for a hub, ``<entity>__values`` for a
+values table, ``<domain>_entity_links`` and ``<domain>_entity_edges`` for a domain's link and
+edge tables.
 
-The relationships an entity's groundings generate are added to the same build, between the
+The relationships an entity's groundings generate are added to each schema build, between the
 grounded tables and the hubs, through each domain's link table as the junction
 (:mod:`provisa.entities.relationships`), and each entity's values table relates to its hub on
-``hub_key``. A table whose store table is not built yet is not served,
-and generates no relationship; the refresh that first builds it rebuilds the schema.
+``hub_key``, by the ids the registered views hold in that build.
 """
 
 # Requirements: REQ-2281
@@ -32,23 +36,34 @@ and generates no relationship; the refresh that first builds it rebuilds the sch
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterable
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from provisa.compiler.naming import library_table_alias
-from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
 from provisa.entities.model import ENTITIES_DOMAIN_ID
 
-#: The schema every hub is registered under; a link table is registered under its domain's id.
+#: The schema every entity view is registered under: no person's view is (``config_loader``
+#: registers those under ``views``), so a registered row of the derived source under it is one
+#: of the entity views and nothing else.
+VIEW_SCHEMA = "entity_views"
+#: The schema a generated relationship's hub end names its target under (its field names).
 ENTITY_SCHEMA = ENTITIES_DOMAIN_ID
-#: The name of each domain's link table.
+#: The kinds of entity view, each the prefix of its stored name.
+HUB = "hub"
+VALUES = "values"
+LINKS = "links"
+EDGES = "edges"
+KINDS = (HUB, VALUES, LINKS, EDGES)
+#: The model name of each domain's link table (``<domain>_entity_links``), and what a generated
+#: relationship's junction is named by.
 LINK_TABLE = "entity_links"
-#: The name of each domain's entity edge table (REQ-2281, amended 2026-11-30).
+#: The model name of each domain's entity edge table (REQ-2281, amended 2026-11-30).
 EDGE_TABLE = "entity_edges"
-#: The suffix of each entity's values table (``<entity>__values``), in the Entities domain.
+#: The suffix of each entity's values table's model name (``<entity>__values``).
 VALUES_SUFFIX = "__values"
 #: The names of each domain's observation tables: what its links and edges are resolved from in
 #: the store, never served.
@@ -61,15 +76,6 @@ VETO_TABLE = "entity_vetoes"
 #: entity hold, in the store, never served; a pair's explanation reads it.
 WEIGHTS_TABLE = "entity_name_weights"
 
-_HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
-# A values table's id is above every hub id a term id reaches, and below every link id.
-_VALUES_ID_BASE = _HUB_ID_BASE + (_HUB_ID_BASE >> 1)
-_LINK_ID_BASE = _HUB_ID_BASE << 10
-_EDGE_ID_BASE = _HUB_ID_BASE << 11
-# 40 bits: a link id stays below every hub id, an edge table id below every link id, and both
-# within a 64-bit integer.
-_DIGEST_HEX = 10
-
 #: A build column's registered type, by the type the build writes it as.
 _REGISTERED_TYPE = {
     "TEXT": "varchar",
@@ -79,177 +85,93 @@ _REGISTERED_TYPE = {
 }
 
 
-def hub_table_id(term_id: int) -> int:
-    return -(_HUB_ID_BASE + term_id)
+def registered_type(kind: str) -> str:
+    """The registered type of a build column written as ``kind``."""
+    return _REGISTERED_TYPE[kind]
 
 
-def values_table_id(term_id: int) -> int:
-    return -(_VALUES_ID_BASE + term_id)
+def _slug(key: str) -> str:
+    """``key`` as part of a stored name: its letters, digits and underscores, with a digest of
+    the whole key, so two entities or domains never share a view."""
+    plain = re.sub(r"[^a-z0-9_]", "_", key.lower())  # naming-ok: stored name; the alias is served
+    return f"{plain}_{hashlib.sha256(key.encode()).hexdigest()[:8]}"
 
 
-def link_table_id(domain_id: str) -> int:
-    digest = int(hashlib.sha256(domain_id.encode()).hexdigest()[:_DIGEST_HEX], 16)
-    return -(_LINK_ID_BASE + digest)
-
-
-def edge_table_id(domain_id: str) -> int:
-    digest = int(hashlib.sha256(domain_id.encode()).hexdigest()[:_DIGEST_HEX], 16)
-    return -(_EDGE_ID_BASE + digest)
-
-
-def is_entity_table_id(table_id: int) -> bool:
-    """Whether ``table_id`` is a hub's, a link table's or an edge table's."""
-    return table_id <= -_HUB_ID_BASE
-
-
-def _column(name: str, kind: str, *, key: bool, visible_to: list[str]) -> dict[str, Any]:
-    """A served column, in the shape a registered table's column takes (``fetch_tables``)."""
-    return {
-        "column_name": name,
-        "data_type": _REGISTERED_TYPE[kind],
-        "visible_to": list(visible_to),
-        "masks": [],
-        "alias": None,
-        "description": None,
-        "path": None,
-        "is_primary_key": key,
-        "object_fields": [],
-        "native_filter_type": None,
-        "native_filter_required": None,
-        "required_by_steward": False,
-        "scope": "domain",
-        "gql_selection": None,
-        "epoch_unit": None,
-        "array_depth": 0,
-        "element_type": None,
-        "native_type": None,
-        "native_platform": None,
-        "subtype": None,
-        "fake": None,
-        "fake_stable": False,
-        "fake_stable_version": None,
-        "synthetic_rule": None,
-        "fake_why": None,
-        "embedding": False,
-        "embedding_model": None,
-    }
+def stored_name(kind: str, key: str) -> str:
+    """The registered table name of the ``kind`` view of ``key`` (an entity or a domain)."""
+    return f"entity_{kind}__{_slug(key)}"  # naming-ok: stored name; the alias is served
 
 
 @dataclass(frozen=True)
 class ServedTable:
-    """A hub or a link table, as the build serves it."""
+    """An entity view: its kind, its key (the entity's name for a hub or values table, the
+    domain's id for a link or edge table), its domain, stored name, columns, key column,
+    description and the model name it is served under (its alias)."""
 
-    id: int
+    kind: str
+    key: str
     domain_id: str
-    schema_name: str
     table_name: str
+    alias: str
     columns: tuple[tuple[str, str], ...]
-    key: str | None
+    primary: str | None
     description: str
-    #: The model name it is served under: none for a hub, served as its entity's name, which no
-    #: other table of the Entities domain shares; a values table is served as ``<name>__values``,
-    #: given as its alias since a derived name reads the part before ``__`` as a domain prefix
-    #: (``naming.bare_field_name``) and would name every values table ``values``; a link or edge
-    #: table is named for its domain
-    #: (REQ-2281: each domain's link and edge tables are served under its domain's name).
-    alias: str | None
 
-    def row(self, role_ids: list[str]) -> dict[str, Any]:
-        """The table in the shape a registered table's row takes (``fetch_tables``). Each column
-        is granted to every role of ``role_ids``: who reads it is who reaches its domain, as for
-        any domain-scoped column (``rights.column_served``)."""
-        return {
-            "id": self.id,
-            "source_id": DERIVED_SOURCE_ID,
-            "domain_id": self.domain_id,
-            "schema_name": self.schema_name,
-            "table_name": self.table_name,
-            "alias": self.alias,
-            "description": self.description,
-            "unique_constraints": [],
-            "l1_cluster": None,
-            "l2_cluster": None,
-            "l3_cluster": None,
-            "enable_aggregates": True,
-            "enable_group_by": True,
-            "view_sql": None,
-            "dq_contract": None,
-            "profiler_source_id": None,
-            "live": {},
-            "push_debounce_quiet": 0.0,
-            "push_debounce_max_delay": 5.0,
-            "cache_ttl": None,
-            "row_materialize": False,
-            "role_ttl": {},
-            "replicate": None,
-            "load_protected": None,
-            "region": None,
-            "root_fields": {},
-            "withdrawn": False,
-            "source_withdrawn": False,
-            "off_peak_window": None,
-            "off_peak_tz": None,
-            "file_glob": None,
-            "source_file_column": None,
-            "delta": None,
-            "table_format": None,
-            "change_signal": None,
-            "watermark_column": None,
-            "probe_type": None,
-            "pagination": None,
-            "landing_filter": None,
-            "read_wait": None,
-            "query_template": None,
-            "business_key": None,
-            "valid_time": None,
-            "recorded_time": None,
-            "mv_refresh_interval": None,
-            "mv_allowed_lateness": None,
-            "write_grants": [],
-            "columns": [
-                _column(n, k, key=n == self.key, visible_to=role_ids) for n, k in self.columns
-            ],
-        }
+    @property
+    def schema_name(self) -> str:
+        return VIEW_SCHEMA
+
+    @property
+    def mv_id(self) -> str:
+        """The id its build is registered under in the view registry (``app_rebuild``)."""
+        return f"view-{self.table_name}"
+
+    @property
+    def target_table(self) -> str:
+        """The table it is stored in, in the materialize store's view schema."""
+        return f"mv_{self.table_name}"
 
 
-def hub_table(entity_name: str, term_id: int) -> ServedTable:
+def hub_table(entity_name: str) -> ServedTable:
     return ServedTable(
-        id=hub_table_id(term_id),
+        kind=HUB,
+        key=entity_name,
         domain_id=ENTITIES_DOMAIN_ID,
-        schema_name=ENTITY_SCHEMA,
-        table_name=entity_name,
+        table_name=stored_name(HUB, entity_name),
+        alias=entity_name,
         columns=HUB_COLUMNS,
-        key="hub_key",
+        primary="hub_key",
         description=f"The {entity_name} hub: one row per resolved {entity_name} (REQ-2281)",
-        alias=None,
     )
 
 
-def values_table(entity_name: str, term_id: int) -> ServedTable:
+def values_table(entity_name: str) -> ServedTable:
     return ServedTable(
-        id=values_table_id(term_id),
+        kind=VALUES,
+        key=entity_name,
         domain_id=ENTITIES_DOMAIN_ID,
-        schema_name=ENTITY_SCHEMA,
-        table_name=f"{entity_name}{VALUES_SUFFIX}",
+        table_name=stored_name(VALUES, entity_name),
+        # A derived name reads the part before ``__`` as a domain prefix
+        # (``naming.bare_field_name``), so the model name is given whole as the alias.
+        alias=f"{entity_name}{VALUES_SUFFIX}",
         columns=VALUE_COLUMNS,
-        key=None,
+        primary=None,
         description=(
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
             "each attribute's survivor and the broader entities' hub rows (REQ-2281)"
         ),
-        alias=f"{entity_name}{VALUES_SUFFIX}",
     )
 
 
 def link_table(domain_id: str) -> ServedTable:
     return ServedTable(
-        id=link_table_id(domain_id),
+        kind=LINKS,
+        key=domain_id,
         domain_id=domain_id,
-        schema_name=domain_id,
-        table_name=LINK_TABLE,
+        table_name=stored_name(LINKS, domain_id),
         alias=library_table_alias(LINK_TABLE, domain_id),
         columns=LINK_COLUMNS,
-        key=None,
+        primary=None,
         description=(
             f"Domain {domain_id}'s entity links: each grounded value of its source rows and the "
             "hub key its row resolves to, with a score and how it matched (REQ-2281)"
@@ -261,13 +183,13 @@ def edge_table(domain_id: str) -> ServedTable:
     from provisa.entities.graph import EDGE_COLUMNS
 
     return ServedTable(
-        id=edge_table_id(domain_id),
+        kind=EDGES,
+        key=domain_id,
         domain_id=domain_id,
-        schema_name=domain_id,
-        table_name=EDGE_TABLE,
+        table_name=stored_name(EDGES, domain_id),
         alias=library_table_alias(EDGE_TABLE, domain_id),
         columns=EDGE_COLUMNS,
-        key=None,
+        primary=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
             "hub rows, typed from the closed list, with a score and its source row (REQ-2281)"
@@ -275,35 +197,68 @@ def edge_table(domain_id: str) -> ServedTable:
     )
 
 
-def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
-    """The edge table of every domain one of ``declarations`` (``edge_derivation.stating_relationships``
-    rows) is in, built or not."""
-    return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
+_MAKERS = {HUB: hub_table, VALUES: values_table, LINKS: link_table, EDGES: edge_table}
+
+
+def entity_view(kind: str, key: str) -> ServedTable:
+    """The ``kind`` view of ``key``."""
+    return _MAKERS[kind](key)
+
+
+def is_entity_view(row: Mapping[str, Any]) -> bool:
+    """Whether the registered table ``row`` is an entity view."""
+    return row.get("source_id") == DERIVED_SOURCE_ID and row.get("schema_name") == VIEW_SCHEMA
+
+
+def view_of(row: Mapping[str, Any]) -> ServedTable | None:
+    """The entity view the registered table ``row`` is, None for any other table. Its kind is its
+    stored name's prefix; its key its domain (a link or edge table) or its alias (a hub or values
+    table)."""
+    if not is_entity_view(row):
+        return None
+    name: str = row["table_name"]
+    for kind in KINDS:
+        if not name.startswith(f"entity_{kind}__"):
+            continue
+        if kind in (LINKS, EDGES):
+            key = row["domain_id"]
+        else:
+            alias = row.get("alias") or ""
+            key = alias[: -len(VALUES_SUFFIX)] if kind == VALUES else alias
+        view = entity_view(kind, key)
+        return view if view.table_name == name else None
+    return None
+
+
+def served_ids(tables: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], int]:
+    """The id of each entity view among the build's ``tables``, by (kind, key)."""
+    out: dict[tuple[str, str], int] = {}
+    for row in tables:
+        view = view_of(row)
+        if view is not None:
+            out[(view.kind, view.key)] = int(row["id"])
+    return out
 
 
 def edge_relationship_id(type_name: str, domain_id: str) -> str:
     return f"entity-edge:{type_name}:{domain_id}"
 
 
-def edge_build_rows(
-    entities: Iterable[dict],
+def edge_relationships(
     types: Iterable[Any],
     declarations: Iterable[dict],
     *,
     naming_rules: list[dict],
-    role_ids: list[str],
-    built: Callable[[ServedTable], bool],
-) -> tuple[list[dict], list[dict]]:
-    """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
-    built edge table, and per domain and type it states, a relationship from the type's from hub
-    to its to hub through the domain's edge table, discriminated by ``type``. A reader walks an
-    edge only by reading that domain's edge table."""
+    ids: Mapping[tuple[str, str], int],
+) -> list[dict]:
+    """The relationships each domain's edge table yields (REQ-2281, amended 2026-11-30): per
+    domain and type it states, a relationship from the type's from hub to its to hub through the
+    domain's edge table, discriminated by ``type``. ``ids`` are the registered views' ids
+    (:func:`served_ids`); a view not registered yields nothing."""
     from provisa.entities.relationships import GeneratedRelationship
 
     listed = {t.name: t for t in types}
     by_inverse = {t.inverse_name: t.name for t in listed.values()}
-    hubs = {e["name"]: hub_table(e["name"], e["term_id"]) for e in entities}
-    served_edges = {t.domain_id: t for t in served_edge_candidates(declarations) if built(t)}
     stated: dict[str, set[str]] = {}
     for d in declarations:
         named = [d["edge_type"]] if d["edge_type"] is not None else (d["kind_map"] or {}).values()
@@ -312,19 +267,22 @@ def edge_build_rows(
             if name is not None:
                 stated.setdefault(d["domain_id"], set()).add(name)
     rels: list[dict] = []
-    for domain_id, table in sorted(served_edges.items()):
-        for name in sorted(stated.get(domain_id, ())):
+    for domain_id in sorted(stated):
+        edge_id = ids.get((EDGES, domain_id))
+        if edge_id is None:
+            continue
+        for name in sorted(stated[domain_id]):
             t = listed[name]
-            source, target = hubs.get(t.from_entity), hubs.get(t.to_entity)
-            if source is None or target is None or not (built(source) and built(target)):
+            source, target = ids.get((HUB, t.from_entity)), ids.get((HUB, t.to_entity))
+            if source is None or target is None:
                 continue
             rel = GeneratedRelationship(
                 id=edge_relationship_id(name, domain_id),
-                source_table_id=source.id,
+                source_table_id=source,
                 source_column="hub_key",
-                target_table_id=target.id,
+                target_table_id=target,
                 target_column="hub_key",
-                via_table_id=table.id,
+                via_table_id=edge_id,
                 via_source_column="from_key",
                 via_target_column="to_key",
                 via_type_column="type",
@@ -335,29 +293,12 @@ def edge_build_rows(
             )
             rels.append(
                 rel.as_row(
-                    target_table_name=target.table_name,
+                    target_table_name=t.to_entity,
                     via_table_name=EDGE_TABLE,
                     naming_rules=naming_rules,
                 )
             )
-    return [t.row(role_ids) for t in served_edges.values()], rels
-
-
-def served_candidates(
-    entities: Iterable[dict], sources: Iterable[dict]
-) -> tuple[list[ServedTable], list[ServedTable]]:
-    """Every hub and values table of ``entities`` (rows with ``name`` and ``term_id``) and every
-    link table of a domain one of their ``sources`` (``groundings.entity_sources`` rows) is in,
-    built or not."""
-    listed = list(entities)
-    named = {e["name"] for e in listed}
-    hubs = [
-        t
-        for e in listed
-        for t in (hub_table(e["name"], e["term_id"]), values_table(e["name"], e["term_id"]))
-    ]
-    domains = sorted({c["domain_id"] for c in sources if c["entity"] in named})
-    return hubs, [link_table(d) for d in domains]
+    return rels
 
 
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
@@ -390,7 +331,7 @@ def values_relationship_id(entity_name: str) -> str:
 
 
 def values_relationship_row(
-    entity_name: str, values: ServedTable, hub: ServedTable, naming_rules: list[dict]
+    entity_name: str, values_id: int, hub_id: int, naming_rules: list[dict]
 ) -> dict[str, Any]:
     """The relationship from an entity's values table to its hub on ``hub_key``: each values row
     belongs to one hub row. Generated as a link table's is, so a reader of both tables joins them
@@ -399,113 +340,64 @@ def values_relationship_row(
 
     return GeneratedRelationship(
         id=values_relationship_id(entity_name),
-        source_table_id=values.id,
+        source_table_id=values_id,
         source_column="hub_key",
-        target_table_id=hub.id,
+        target_table_id=hub_id,
         target_column="hub_key",
         alias=None,
         via_label_source=None,
-    ).as_row(target_table_name=hub.table_name, via_table_name=None, naming_rules=naming_rules)
+    ).as_row(target_table_name=entity_name, via_table_name=None, naming_rules=naming_rules)
 
 
-def build_rows(
+def relationships(
     entities: Iterable[dict],
     sources: Iterable[dict],
     *,
     registered: Iterable[dict],
     naming_rules: list[dict],
-    role_ids: list[str],
-    built: Callable[[ServedTable], bool],
-) -> tuple[list[dict], list[dict]]:
-    """The table rows and relationship rows a schema build adds: each built hub and values table,
-    each built link table, one relationship from each built values table to its hub on
-    ``hub_key``, and one relationship from each table with a name, identifier or
-    surrogate grounding to its built hub through its domain's built link table. ``sources`` are the
+    ids: Mapping[tuple[str, str], int],
+) -> list[dict]:
+    """The relationship rows a schema build adds: one from each registered values table to its
+    hub on ``hub_key``, and one from each table with a name, identifier or surrogate grounding to
+    its registered hub through its domain's registered link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
-    suppress a generated one on the same columns."""
+    suppress a generated one on the same columns; ``ids`` the registered views' ids
+    (:func:`served_ids`)."""
     from provisa.entities.relationships import generated_relationships
 
-    listed = list(entities)
     columns = list(sources)
-    hubs, links = served_candidates(listed, columns)
-    served_hubs = {h.table_name: h for h in hubs if built(h)}
-    served_links = {t.domain_id: t for t in links if built(t)}
     held = list(registered)
     rels: list[dict] = []
-    for entity in listed:
-        hub = served_hubs.get(entity["name"])
-        if hub is None:
+    for entity in entities:
+        name = entity["name"]
+        hub_id = ids.get((HUB, name))
+        if hub_id is None:
             continue
-        values = served_hubs.get(f"{entity['name']}{VALUES_SUFFIX}")
-        if values is not None:
-            rels.append(values_relationship_row(entity["name"], values, hub, naming_rules))
+        values_id = ids.get((VALUES, name))
+        if values_id is not None:
+            rels.append(values_relationship_row(name, values_id, hub_id, naming_rules))
         grounded = {
             (c["table_id"], c["column_name"]): _Declared(
                 c["table_id"], c["domain_id"], c["table_name"], c["column_name"], c["role"]
             )
             for c in columns
-            if c["entity"] == entity["name"]
+            if c["entity"] == name
             and c["role"] in RELATED_ROLES
             and _joinable(c)
-            and c["domain_id"] in served_links
+            and (LINKS, c["domain_id"]) in ids
         }
         for rel in generated_relationships(
-            entity["name"],
+            name,
             [grounded[k] for k in sorted(grounded)],
-            hub_table_id=hub.id,
-            link_table_id=lambda d: served_links[d].id,
+            hub_table_id=hub_id,
+            link_table_id=lambda d: ids[(LINKS, d)],
             registered=held,
         ):
             rels.append(
                 rel.as_row(
-                    target_table_name=hub.table_name,
+                    target_table_name=name,
                     via_table_name=LINK_TABLE,
                     naming_rules=naming_rules,
                 )
             )
-    tables = [*served_hubs.values(), *served_links.values()]
-    return [t.row(role_ids) for t in tables], rels
-
-
-# -- the tables each org environment serves, as the last schema build published them -------------
-
-_SERVED: dict[tuple[str, str], tuple[ServedTable, ...]] = {}
-
-
-def publish(org_id: str, env: str, tables: Iterable[ServedTable]) -> None:
-    """Record the hubs and link tables ``org_id``'s environment ``env`` serves: what the replica
-    routes address to the store (``replica_routing.replica_routes``)."""
-    _SERVED[(org_id, env)] = tuple(tables)
-
-
-def served(org_id: str, env: str) -> tuple[ServedTable, ...]:
-    """The hubs and link tables ``org_id``'s environment ``env`` serves (none before its first
-    build)."""
-    return _SERVED.get((org_id, env), ())
-
-
-def entity_routes(
-    engine: Any, backend: Any, state: Any, *, read_catalog: str | None
-) -> dict[Any, Any]:
-    """The replica routes of the hubs and link tables the bound org environment serves: each read
-    of a served table's registered name is addressed to the store table the refresh writes."""
-    from provisa.core.request_context import active_env, require_current_org
-    from provisa.federation.replica_address import ReplicaRoute, engine_table_keys
-
-    catalog = state.source_catalogs[DERIVED_SOURCE_ID]
-    routes: dict[Any, Any] = {}
-    for table in served(require_current_org(), active_env()):
-        address = backend.replica_address(
-            state,
-            source_id=DERIVED_SOURCE_ID,
-            schema_name=table.schema_name,
-            table_name=table.table_name,
-        )
-        route = ReplicaRoute(
-            source_id=DERIVED_SOURCE_ID,
-            table_name=table.table_name,
-            target=(read_catalog, address.schema, address.table),
-        )
-        for key in engine_table_keys(engine, catalog, table.schema_name, table.table_name):
-            routes[key] = route
-    return routes
+    return rels

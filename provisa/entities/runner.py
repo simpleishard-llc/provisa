@@ -77,24 +77,37 @@ from provisa.entities.served import (
 Signals = Callable[[str, "list[GroundedColumn] | list[DeclaredEdges]"], Awaitable["str | None"]]
 
 
-def obs_table(domain_id: str) -> ServedTable:
+@dataclass(frozen=True)
+class StoreTable:
+    """A table the build keeps in the store and never serves: an observation, veto or weights
+    table, at its replica address of the derived source (``replica_address``)."""
+
+    schema_name: str
+    table_name: str
+
+
+#: A table a refresh reads or writes: an entity view (stored as its view is) or a store table.
+Table = ServedTable | StoreTable
+
+
+def obs_table(domain_id: str) -> StoreTable:
     """Domain ``domain_id``'s observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, OBS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, OBS_TABLE)
 
 
-def veto_table(domain_id: str) -> ServedTable:
+def veto_table(domain_id: str) -> StoreTable:
     """REQ-2373: domain ``domain_id``'s veto table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, VETO_TABLE, (), None, "", None)
+    return StoreTable(domain_id, VETO_TABLE)
 
 
-def weights_table(domain_id: str) -> ServedTable:
+def weights_table(domain_id: str) -> StoreTable:
     """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, WEIGHTS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, WEIGHTS_TABLE)
 
 
-def edge_obs_table(domain_id: str) -> ServedTable:
+def edge_obs_table(domain_id: str) -> StoreTable:
     """Domain ``domain_id``'s edge observation table: a store table, never served."""
-    return ServedTable(0, domain_id, domain_id, EDGE_OBS_TABLE, (), None, "", None)
+    return StoreTable(domain_id, EDGE_OBS_TABLE)
 
 
 def _quote(*parts: str) -> str:
@@ -114,42 +127,77 @@ class FuzzyMatchUnavailable(RuntimeError):
 
 
 class EntityStore(Protocol):
-    """Where a refresh writes the hub and the link tables."""
+    """Where a refresh writes the hub, values, link and edge tables (each stored as its registered
+    view is) and the store tables it resolves them from."""
 
     @property
     def matches_fuzzy(self) -> bool: ...
-    def ref(self, table: ServedTable) -> str: ...
+    def ref(self, table: Table) -> str: ...
     def stage_ref(self, entity_name: str) -> str: ...
     async def prepare(self) -> None: ...
     async def run(self, pg_sql: str) -> None: ...
     async def read(self, pg_sql: str) -> list[tuple]: ...
     async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
+        self, table: StoreTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None: ...
-    async def exists(self, table: ServedTable) -> bool: ...
+    async def exists(self, table: Table) -> bool: ...
+
+
+@dataclass(frozen=True)
+class ViewTarget:
+    """Where the materialized views are stored (``materialize_store_target``): the catalog the
+    engine names the store by, its view schema, and whether the engine's SQL names a catalog."""
+
+    catalog: str
+    schema: str
+    catalog_qualified: bool
+
+
+@dataclass(frozen=True)
+class _Address:
+    schema: str
+    table: str
 
 
 class _Addressed:
-    def __init__(self, runtime: Any) -> None:
+    def __init__(self, runtime: Any, views: ViewTarget) -> None:
         self._runtime = runtime
+        self._views = views
 
-    def _address(self, schema_name: str, table_name: str) -> Any:
-        return self._runtime.replica_address(
-            source_id=DERIVED_SOURCE_ID, schema_name=schema_name, table_name=table_name
+    def _address(self, table: Table) -> _Address:
+        """An entity view at its stored table, as the materialized view machinery stores it; a
+        store table at its replica address of the derived source."""
+        if isinstance(table, ServedTable):
+            return _Address(self._views.schema, table.target_table)
+        found = self._runtime.replica_address(
+            source_id=DERIVED_SOURCE_ID, schema_name=table.schema_name, table_name=table.table_name
+        )
+        return _Address(found.schema, found.table)
+
+    def _view_ref(self, table: ServedTable) -> str:
+        from provisa.mv.models import stored_table_ref
+
+        return stored_table_ref(
+            self._views.catalog,
+            self._views.schema,
+            table.target_table,
+            catalog_qualified=self._views.catalog_qualified,
         )
 
-    def _stage(self, entity_name: str) -> Any:
+    def _stage(self, entity_name: str) -> _Address:
         from provisa.entities.served import ENTITY_SCHEMA
 
-        return self._address(ENTITY_SCHEMA, f"{entity_name}__stage")
+        return self._address(StoreTable(ENTITY_SCHEMA, f"{entity_name}__stage"))
 
 
 class EngineStore(_Addressed):
     """The engine writes its store as SQL. ``catalog`` is the catalog the engine names its store
     by (``backend.replica_read_catalog``), None on an engine whose SQL names no catalog."""
 
-    def __init__(self, runtime: Any, *, catalog: str | None, reason: str) -> None:
-        super().__init__(runtime)
+    def __init__(
+        self, runtime: Any, views: ViewTarget, *, catalog: str | None, reason: str
+    ) -> None:
+        super().__init__(runtime, views)
         from provisa.federation.execution_auth import system_auth
 
         self._catalog = catalog
@@ -160,13 +208,15 @@ class EngineStore(_Addressed):
         """Whether the engine scores fuzzy candidates (``EngineBackend.matches_fuzzy``)."""
         return self._runtime.engine.backend.matches_fuzzy
 
-    def _ref(self, address: Any) -> str:
+    def _ref(self, address: _Address) -> str:
         if self._catalog is None:
             return _quote(address.schema, address.table)
         return _quote(self._catalog, address.schema, address.table)
 
-    def ref(self, table: ServedTable) -> str:
-        return self._ref(self._address(table.schema_name, table.table_name))
+    def ref(self, table: Table) -> str:
+        if isinstance(table, ServedTable):
+            return self._view_ref(table)
+        return self._ref(self._address(table))
 
     def stage_ref(self, entity_name: str) -> str:
         return self._ref(self._stage(entity_name))
@@ -176,6 +226,14 @@ class EngineStore(_Addressed):
         target = _quote(schema) if self._catalog is None else _quote(self._catalog, schema)
         await self._runtime.execute_engine(
             f"CREATE SCHEMA IF NOT EXISTS {target}", authorization=self._auth
+        )
+        views = (
+            _quote(self._views.catalog, self._views.schema)
+            if self._views.catalog_qualified
+            else _quote(self._views.schema)
+        )
+        await self._runtime.execute_engine(
+            f"CREATE SCHEMA IF NOT EXISTS {views}", authorization=self._auth
         )
 
     async def run(self, pg_sql: str) -> None:
@@ -190,21 +248,30 @@ class EngineStore(_Addressed):
         return [tuple(r) for r in result.rows]
 
     async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
+        self, table: StoreTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None:
         for sql in statements(select):
             await self.run(sql)
 
-    async def exists(self, table: ServedTable) -> bool:
-        address = self._address(table.schema_name, table.table_name)
+    async def exists(self, table: Table) -> bool:
+        if isinstance(table, ServedTable):
+            # As the materialized view machinery probes a view's stored table (``_target_columns``).
+            try:
+                await self._runtime.execute_engine(
+                    f"SELECT * FROM {self._view_ref(table)} LIMIT 0", authorization=self._auth
+                )
+            except Exception:
+                return False
+            return True
+        address = self._address(table)
         return await self._runtime.landed_table_exists(schema=address.schema, table=address.table)
 
 
 class BrokerStore(_Addressed):
     """An embedded DuckDB-file store, written through its broker (REQ-1901)."""
 
-    def __init__(self, runtime: Any, broker: Any, *, reason: str) -> None:
-        super().__init__(runtime)
+    def __init__(self, runtime: Any, views: ViewTarget, broker: Any, *, reason: str) -> None:
+        super().__init__(runtime, views)
         from provisa.federation.execution_auth import system_auth
 
         self._broker = broker
@@ -214,13 +281,13 @@ class BrokerStore(_Addressed):
     matches_fuzzy = True
 
     @staticmethod
-    def _ref(address: Any) -> str:
+    def _ref(address: _Address) -> str:
         from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
 
         return f"{_MAT_STORE_ALIAS}.{_quote(address.schema, address.table)}"
 
-    def ref(self, table: ServedTable) -> str:
-        return self._ref(self._address(table.schema_name, table.table_name))
+    def ref(self, table: Table) -> str:
+        return self._ref(self._address(table))
 
     def stage_ref(self, entity_name: str) -> str:
         return self._ref(self._stage(entity_name))
@@ -234,10 +301,11 @@ class BrokerStore(_Addressed):
     async def prepare(self) -> None:
         from provisa.federation.materialize_broker import _MAT_STORE_ALIAS
 
-        schema = self._stage("_").schema
-        await asyncio.to_thread(
-            self._broker.execute, f"CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}.{_quote(schema)}"
-        )
+        for schema in (self._stage("_").schema, self._views.schema):
+            await asyncio.to_thread(
+                self._broker.execute,
+                f"CREATE SCHEMA IF NOT EXISTS {_MAT_STORE_ALIAS}.{_quote(schema)}",
+            )
 
     async def run(self, pg_sql: str) -> None:
         await asyncio.to_thread(self._broker.execute, self._duckdb(pg_sql))
@@ -248,17 +316,17 @@ class BrokerStore(_Addressed):
         ]
 
     async def write_links(
-        self, table: ServedTable, statements: Callable[[str | None], list[str]], select: str | None
+        self, table: StoreTable, statements: Callable[[str | None], list[str]], select: str | None
     ) -> None:
         if select is None:
             for sql in statements(None):
                 await self.run(sql)
             return
-        address = self._address(table.schema_name, table.table_name)
+        address = self._address(table)
         fresh = [self._duckdb(sql) for sql in statements("SELECT * FROM _mv_fresh")]
         await asyncio.to_thread(self._stream, address, self._runtime.engine_physical(select), fresh)
 
-    def _stream(self, address: Any, select: str, fresh: list[str]) -> None:
+    def _stream(self, address: _Address, select: str, fresh: list[str]) -> None:
         """The engine's SELECT, as Arrow batches, into the broker's write under one lock hold."""
         import pyarrow as pa
 
@@ -271,8 +339,8 @@ class BrokerStore(_Addressed):
             if close is not None:
                 close()
 
-    async def exists(self, table: ServedTable) -> bool:
-        address = self._address(table.schema_name, table.table_name)
+    async def exists(self, table: Table) -> bool:
+        address = self._address(table)
         columns = await asyncio.to_thread(self._broker.table_columns, address.schema, address.table)
         return columns is not None
 
@@ -307,6 +375,8 @@ class ScanBook:
     edges: ScanStatus = NEVER
     edge_tokens: dict[str, str] = field(default_factory=dict)
     edge_fed: set[str] = field(default_factory=set)
+    #: The cycle the last edge view build was refused for, read by a steward's refresh.
+    cycle: Exception | None = None
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)
@@ -334,15 +404,14 @@ def _fingerprint(plan: EntityPlan, domain_id: str) -> str:
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
-def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
-    """Where ``store`` keeps each table a refresh reads and writes; ``plan_terms`` names each
-    entity's term (which numbers its hub and values tables)."""
+def targets_of(store: EntityStore) -> BuildTargets:
+    """Where ``store`` keeps each table a refresh reads and writes."""
     return BuildTargets(
-        hub_ref=lambda n: store.ref(hub_table(n, plan_terms[n])),
+        hub_ref=lambda n: store.ref(hub_table(n)),
         link_ref=lambda d: store.ref(link_table(d)),
         stage_ref=store.stage_ref,
         obs_ref=lambda d: store.ref(obs_table(d)),
-        values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
+        values_ref=lambda n: store.ref(values_table(n)),
         veto_ref=lambda d: store.ref(veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
     )
@@ -368,6 +437,32 @@ async def _resolve(resolution: Resolution, store: EntityStore) -> None:
         await store.run(sql)
 
 
+async def refresh_observations(
+    plan: EntityPlan, store: EntityStore, domain_id: str, *, book: ScanBook, signals: Signals
+) -> bool:
+    """Domain ``domain_id``'s observations of ``plan``'s entity, rebuilt when its signal moved or
+    what they are built from changed (and on every call when a grounded table has no signal):
+    the part of a refresh that reads the domain's sources. True when they were rebuilt."""
+    entity = plan.entity
+    grounded = [g for g in plan.grounded if g.domain_id == domain_id]
+    signal = await signals(domain_id, grounded)
+    token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
+    key = (entity.name, domain_id)
+    if token is not None and book.tokens.get(key) == token:
+        return False
+    obs = obs_table(domain_id)
+    await store.write_links(
+        obs,
+        lambda fresh, ref=store.ref(obs): observation_store_statements(entity, ref, fresh),
+        observation_select(entity, plan.groundings, domain_id),
+    )
+    if token is None:
+        book.tokens.pop(key, None)
+    else:
+        book.tokens[key] = token
+    return True
+
+
 async def refresh_plan(
     plan: EntityPlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
 ) -> RefreshResult:
@@ -375,7 +470,7 @@ async def refresh_plan(
     resolution of every feeding domain's observations into links, the hub and its values."""
     entity = plan.entity
     name = entity.name
-    hub = hub_table(name, plan.term_id)
+    hub = hub_table(name)
     book.statuses[name] = ScanStatus("running", book.status(name).refreshed_at)
     try:
         newly_built = not await store.exists(hub)
@@ -384,25 +479,11 @@ async def refresh_plan(
             raise FuzzyMatchUnavailable(name)
         feeding = plan.domains
         stale = sorted(book.fed.get(name, set()) - feeding)
-        rebuilt: list[str] = []
-        for domain_id in sorted(feeding):
-            grounded = [g for g in plan.grounded if g.domain_id == domain_id]
-            signal = await signals(domain_id, grounded)
-            token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
-            key = (name, domain_id)
-            if token is not None and book.tokens.get(key) == token:
-                continue
-            obs = obs_table(domain_id)
-            await store.write_links(
-                obs,
-                lambda fresh, ref=store.ref(obs): observation_store_statements(entity, ref, fresh),
-                observation_select(entity, plan.groundings, domain_id),
-            )
-            if token is None:
-                book.tokens.pop(key, None)
-            else:
-                book.tokens[key] = token
-            rebuilt.append(domain_id)
+        rebuilt = [
+            d
+            for d in sorted(feeding)
+            if await refresh_observations(plan, store, d, book=book, signals=signals)
+        ]
         for domain_id in stale:
             # The domain grounds the entity no more: its observations and links of it go.
             obs = obs_table(domain_id)
@@ -418,7 +499,7 @@ async def refresh_plan(
             entity,
             plan.groundings,
             plan.exclusions,
-            targets_of(store, {name: plan.term_id}),
+            targets_of(store),
             feeding,
             now=now,
             found=plan.found,
@@ -431,13 +512,17 @@ async def refresh_plan(
     return RefreshResult(newly_built=newly_built)
 
 
-async def map_broader(plans: list[EntityPlan], store: EntityStore) -> None:
+async def map_broader(
+    plans: list[EntityPlan], store: EntityStore, *, only: str | None = None
+) -> None:
     """REQ-2281 (amended 2026-12-01): each narrower entity's hub rows mapped to the hub rows of
-    every broader entity they resolve to, once every entity is refreshed."""
+    every broader entity they resolve to, once every entity is refreshed; ``only``: that
+    narrower entity's alone."""
     by_name = {p.entity.name: p for p in plans}
-    terms = {p.entity.name: p.term_id for p in plans}
-    targets = targets_of(store, terms)
+    targets = targets_of(store)
     for plan in plans:
+        if only is not None and plan.entity.name != only:
+            continue
         for broader in plan.broader:
             other = by_name.get(broader)
             if other is None:
@@ -460,18 +545,26 @@ def _edge_fingerprint(plan: EdgePlan, domain_id: str) -> str:
 
 
 async def refresh_edges(
-    plan: EdgePlan, store: EntityStore, *, book: ScanBook, now: str, signals: Signals
+    plan: EdgePlan,
+    store: EntityStore,
+    *,
+    book: ScanBook,
+    now: str,
+    signals: Signals,
+    only: str | None = None,
 ) -> RefreshResult:
     """REQ-2281 (amended 2026-11-30): refresh each source domain's entity edge table from its
     declarations: its edge observations where its signal moved, then its edges from them and the
     link tables; a domain that declares none any more has its declared edges removed. A
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
-    :class:`EdgeCycle`."""
+    :class:`EdgeCycle`. ``only``: domain ``only``'s edge table alone (its registered view's build,
+    :mod:`provisa.entities.views`); the cycle is still judged across every domain's edges."""
     book.edges = ScanStatus("running", book.edges.refreshed_at)
     rebuilt: list[str] = []
+    building = plan.domains if only is None else plan.domains & {only}
     try:
-        tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
+        tables = [edge_table(d) for d in sorted(building | book.edge_fed)]
         newly_built = False
         for table in tables:
             newly_built = newly_built or not await store.exists(table)
@@ -483,7 +576,7 @@ async def refresh_edges(
                 for d in sorted(domains)
                 if await store.exists(link_table(d))
             ]
-        for domain_id in sorted(plan.domains):
+        for domain_id in sorted(building):
             mine = [d for d in plan.declared if d.domain_id == domain_id]
             signal = await signals(domain_id, mine)
             token = None if signal is None else f"{_edge_fingerprint(plan, domain_id)}|{signal}"
@@ -509,12 +602,13 @@ async def refresh_edges(
                 hub_exclusions=plan.hub_exclusions,
             ):
                 await store.run(sql)
-        for domain_id in sorted(book.edge_fed - plan.domains):
+        gone = book.edge_fed - plan.domains if only is None else set()
+        for domain_id in sorted(gone):
             table = edge_table(domain_id)
             if await store.exists(table):
                 await store.run(f"DELETE FROM {store.ref(table)} WHERE origin = 'declared'")
             book.edge_tokens.pop(domain_id, None)
-        book.edge_fed = set(plan.domains)
+        book.edge_fed = set(plan.domains) if only is None else (book.edge_fed | building)
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
         book.edges = ScanStatus("failed", now, tuple(sorted(rebuilt)), str(exc))

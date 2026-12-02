@@ -131,14 +131,16 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             )
         ).fetchall()
     ]
-    # REQ-2281: every hub, link and edge table the entities declare, and the relationships their
-    # groundings generate, as the build serves them once their refresh has built them: a change
-    # that only a refresh would bring into the schema is judged now, not after it is stored.
-    from provisa.api._entity_tables import entity_rows
+    # REQ-2281: the relationships the entities' groundings and edge declarations generate between
+    # the tables and the registered entity views (each a registered table among ``tables``), as
+    # the build serves them.
+    from provisa.api._entity_tables import entity_relationships
+    from provisa.entities.served import served_ids
 
-    found = await entity_rows(conn, relationships, naming_rules, [], lambda _t: True)
-    tables.extend(found.tables)
-    relationships.extend(found.relationships)
+    found, _declared, _declarations = await entity_relationships(
+        conn, relationships, naming_rules, served_ids(tables)
+    )
+    relationships.extend(found)
     domains = await _load_build_domains(conn)
     sources = await registered_source_rows(conn)
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}

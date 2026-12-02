@@ -141,6 +141,11 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # build is registered; None for a materialized view declared on its own. A rebuild unregisters
     # a build whose view is deleted or no longer materialized, by this and never by the id.
     view_table: str | None = None
+    # REQ-2281 (amended 2026-12-01): the entity view this is the build of, as (kind, key) -- an
+    # entity's hub or values view, a domain's link or edge view (``entities.served``); None for
+    # every other view. Its build is the entity build (``entities.views.build``), never its SQL:
+    # its definition names only its inputs.
+    entity_view: tuple[str, str] | None = None
     # The registered tables (bare names) a SQL-defined view reads, from its SEMANTIC SQL — taken
     # before ``sql`` is lowered to physical. A write to any of them marks the view stale
     # (registry.mark_stale); ``source_tables`` stays what the event graph is built from.

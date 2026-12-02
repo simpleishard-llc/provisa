@@ -38,7 +38,6 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import link_table_id
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
 
 #: The link table's columns the derived rules read.
@@ -108,22 +107,19 @@ class EdgeInput:
         return _FAKED_IN_LINKS
 
 
-def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
+def edge_inputs(declarations: Iterable[dict], edge_ids: Mapping[str, int]) -> list[EdgeInput]:
     """The inputs of each served edge table: every stating relationship (``edge_derivation.stating_relationships``
-    rows) of a domain in ``served_domains``."""
-    from provisa.entities.served import edge_table_id
-
-    domains = set(served_domains)
+    rows) of a domain whose edge view ``edge_ids`` names (its registered id, by domain)."""
     out: list[EdgeInput] = []
     for d in declarations:
-        if d["domain_id"] not in domains:
+        if d["domain_id"] not in edge_ids:
             continue
         columns = (d["source_column"],)
         if d["kind_column"] is not None:
             columns = (*columns, d["kind_column"])
         out.append(
             EdgeInput(
-                edge_table_id(d["domain_id"]),
+                edge_ids[d["domain_id"]],
                 d["table_id"],
                 d["domain_id"],
                 d["table_name"],
@@ -134,18 +130,18 @@ def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> 
     return out
 
 
-def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list[LinkInput]:
+def link_inputs(declared: Iterable[dict], link_ids: Mapping[str, int]) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` grounding
-    (``groundings.entity_sources`` rows) of a domain in ``served_domains``, once."""
-    domains = set(served_domains)
+    (``groundings.entity_sources`` rows) of a domain whose link view ``link_ids`` names (its
+    registered id, by domain), once."""
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
-        if c["domain_id"] not in domains:
+        if c["domain_id"] not in link_ids:
             continue
         seen.setdefault(
             (c["table_id"], c["column_name"]),
             LinkInput(
-                link_table_id(c["domain_id"]),
+                link_ids[c["domain_id"]],
                 c["table_id"],
                 c["domain_id"],
                 c["table_name"],

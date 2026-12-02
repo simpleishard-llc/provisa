@@ -348,6 +348,7 @@ def specs_from_config(
     mv_refreshed: Callable[[Any], Callable[[tuple[str, dict] | None], Awaitable[None]]]
     | None = None,
     mv_change: Callable[[Any], Any] | None = None,
+    mv_entity: Callable[[Any], Any] | None = None,
 ) -> list[NodeSpec]:
     """Bind the config to :class:`NodeSpec`s (REQ-941). A MATERIALIZED source table (``federate`` ==
     MATERIALIZED) becomes a source spec — its landing args resolved from config, its ``fetch`` the
@@ -399,7 +400,10 @@ def specs_from_config(
         # REQ-969 (MAY): a declared incremental MV applies upstream deltas (feasibility checked in
         # make_mv_incremental — PK + incrementalizable SQL, else an explicit error). Otherwise the
         # REQ-966 recompute-to-current baseline (make_mv_generate).
-        if getattr(mv, "bitemporal", None) is not None and mv_bitemporal_append is not None:
+        if mv_entity is not None and (entity_build := mv_entity(mv)) is not None:
+            # REQ-2281 (amended 2026-12-01): an entity view is built by the entity build.
+            handle = entity_build
+        elif getattr(mv, "bitemporal", None) is not None and mv_bitemporal_append is not None:
             # REQ-1162/1166/1167: an append-only bitemporal MV keeps history — each fire APPENDS a
             # version (stamped by the calendar window.end when periodic). Supersedes the persist axis.
             from provisa.events.handlers import make_mv_bitemporal_generate

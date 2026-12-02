@@ -52,14 +52,6 @@ def table_changed(state: Any, key: ReplicaKey, *, changes: list[dict] | None = N
         _fire(state, table, "change", {"table": table, "changes": changes}),
         name=f"triggers:change:{table}",
     )
-    # REQ-2281: and the entities its columns feed are refreshed, as a view over it is.
-    spawn_background(_refresh_entities(key), name=f"entities:changed:{table}")
-
-
-async def _refresh_entities(key: ReplicaKey) -> None:
-    from provisa.api._entity_tables import refresh_fed_by
-
-    await refresh_fed_by(key)
 
 
 def table_event(state: Any, key: ReplicaKey, event: str, payload: dict) -> None:

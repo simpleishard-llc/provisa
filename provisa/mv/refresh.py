@@ -836,6 +836,32 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 log.warning("MV %s: %s", mv.id, quota_exc.detail)
                 return
 
+        # REQ-2281 (amended 2026-12-01): an entity view is built by the entity build, its
+        # definition naming only its inputs -- refreshed, claimed and recorded here as any view.
+        if mv.entity_view is not None:
+            from provisa.entities.views import build as entity_build  # noqa: PLC0415
+
+            await entity_build(state, *mv.entity_view)
+            row_count = await _landed_count(engine, mv, target, authorization)
+            if coordinated:
+                assert ledger is not None and writer is not None
+                from provisa.mv.coordination import commit_refresh  # noqa: PLC0415
+
+                if not await commit_refresh(
+                    ledger,
+                    mv.id,
+                    writer,
+                    row_count=row_count,
+                    input_version=target_token,
+                    definition_version=_mv_definition_version(mv),
+                    snapshot_id=None,
+                ):
+                    log.warning("MV %s: lease lost during refresh — result discarded", mv.id)
+                    return
+            registry.mark_refreshed(mv.id, row_count)
+            mv.last_input_token = target_token  # REQ-881
+            return
+
         # REQ-2249: a view kept by its code resolver's @change function is refreshed through it --
         # whole, or by the cursor stored after its last successful run -- never recomputed here.
         from provisa.mv.change_refresh import kept_by_change, refresh_by_change  # noqa: PLC0415
