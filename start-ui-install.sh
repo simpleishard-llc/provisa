@@ -674,8 +674,8 @@ docker exec provisa-postgres-1 psql -U provisa -d provisa -c "
 " 2>/dev/null || echo "pet_store schema setup skipped (will retry on next start)"
 fi  # end NATIVE=false Docker block
 
-if [ "$DEMO" = true ]; then
-  "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+# The pet store's users and orders, seeded into the mock each time it starts (it keeps them in memory).
+_seed_petstore() {
   _petstore_ready=true
   if [ "$_petstore_ready" = true ]; then
     _users_seeded=false
@@ -726,6 +726,11 @@ if [ "$DEMO" = true ]; then
   else
     echo "Petstore order seed skipped."
   fi
+}
+
+if [ "$DEMO" = true ]; then
+  "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+  _seed_petstore
 fi
 
 # Kill any existing UI and backend processes.
@@ -886,6 +891,15 @@ start_headless_nodes() {
 
 start_backend() {
   cd "$SCRIPT_DIR"
+  # REQ-1100: Provisa starts only once the demo servers answer -- at the launch (above) and at every
+  # restart of the backend (Ctrl-R, ~/.provisa-server-version). Its boot registers graphql-demo and
+  # reads the pet store's API document once, and replica builds of both read them, so a server that
+  # died since the launch is started again here, before the backend, never found missing by the boot.
+  if [ "$DEMO" = true ] && ! "$SCRIPT_DIR/demo/run-demo-servers.sh" check; then
+    echo "Starting the demo servers again before the backend..."
+    "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+    _seed_petstore
+  fi
   # REQ-294: the runtime never fetches a connector bundle, so when the calcite pin moves (a pull, a
   # merge) the bundles this machine staged at the older release are staged at the new one before
   # the backend starts. Without it the File Crawler's server could not start and its tables were

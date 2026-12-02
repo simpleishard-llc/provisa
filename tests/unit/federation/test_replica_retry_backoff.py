@@ -180,6 +180,68 @@ def test_a_failure_whose_error_changed_is_logged_with_its_traceback_again(caplog
     assert "permission denied; next attempt at 2026-10-09T12:08:00+00:00" in record.getMessage()
 
 
+def _refused(asynchronous: bool) -> BaseException:
+    """What an HTTP source's client raises when nothing listens at its address: the sync client
+    chains the OS error; the async one tries each address the name resolves to and groups them."""
+    import asyncio
+
+    import httpx
+
+    from provisa.core.port_lease import lease_ports
+
+    (port,) = lease_ports(1)  # leased and closed: nothing listens on it
+    url = f"http://localhost:{port}/pets"
+
+    async def _get() -> None:
+        async with httpx.AsyncClient() as client:
+            await client.get(url)
+
+    try:
+        if asynchronous:
+            asyncio.run(_get())
+        else:
+            httpx.get(url)
+    except httpx.ConnectError as exc:
+        return exc
+    raise AssertionError(f"{url} answered")
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("failure", [Failure(1, False), Failure(3, True)])
+def test_a_refused_source_is_one_warning_line_every_time_first_included(
+    caplog, asynchronous, failure
+):
+    """A source that is down is the outage the retry is for: no traceback, ever -- the line names
+    the source, the table and when it is tried next."""
+    exc = _refused(asynchronous)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=replica_runner.log.name):
+        replica_runner._log_failure(KEY, exc, failure, DEFAULT, T0)  # noqa: SLF001
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING and not record.exc_info
+    message = record.getMessage()
+    assert message.startswith(
+        "replica build of src.public.orders failed: source src refused the connection (ConnectError: "
+    ), message
+    again = DEFAULT.next_attempt_at(T0, failure.attempts).isoformat(timespec="seconds")
+    assert message.endswith(f"; {failure.attempts} failure(s) in a row; next attempt at {again}")
+
+
+def test_a_refused_connection_wrapped_by_the_reader_is_still_one_line(caplog):
+    """The reader's own error, raised from the refused connect, is the same outage."""
+    try:
+        try:
+            raise _refused(False)
+        except Exception as exc:
+            raise RuntimeError("could not read src.public.orders") from exc
+    except RuntimeError as wrapped:
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger=replica_runner.log.name):
+            replica_runner._log_failure(KEY, wrapped, Failure(1, False), DEFAULT, T0)  # noqa: SLF001
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING and not record.exc_info
+
+
 def _settings(monkeypatch, **in_force):
     from provisa.core import settings_registry
 

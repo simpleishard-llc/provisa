@@ -355,3 +355,43 @@ async def test_run_on_own_thread_returns_result_on_a_separate_thread_in_parallel
     assert ta != tb and caller not in (ta, tb)
     with pytest.raises(ValueError, match="unit failed"):
         await asyncio.wrap_future(run_on_own_thread(_boom, name="unit-boom"))
+
+
+_STUCK_AT_EXIT = r"""
+import asyncio, logging, threading, time
+from provisa.core import connection_loop as cl
+logging.basicConfig(level=logging.WARNING, format="%(message)s")
+started = threading.Event()
+def _block():
+    started.set()
+    time.sleep(120)  # a driver call that never returns in time: no await, nothing to cancel
+async def _stuck():
+    await asyncio.to_thread(_block)  # runs inline on the worker's own thread
+cl.spawn_background(_stuck(), name="stuck-build")
+assert started.wait(10)
+cl.shutdown_background(timeout=0.5)
+print("shutdown returned", flush=True)
+"""
+
+
+async def test_a_task_still_running_past_the_shutdown_bound_does_not_keep_the_process_alive():
+    """Shutdown gives running background work ``timeout`` seconds and logs what did not end; the
+    process must then exit. A worker stuck in a blocking call (a source connect, a server it waits
+    for) is not joined at interpreter exit: joined, it held the process for as long as the call
+    took -- a Ctrl+C that never completed."""
+    import subprocess
+    import sys
+
+    began = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-c", _STUCK_AT_EXIT],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    took = time.monotonic() - began
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "shutdown returned" in done.stdout
+    assert "shutdown: 1 background task(s) still running: ['stuck-build']" in done.stderr
+    assert took < 30, f"the process took {took:.0f}s to exit after its shutdown returned"

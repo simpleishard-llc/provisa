@@ -1203,10 +1203,19 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                 len(functions),
             )
             await _rebuild_schemas()
-        except Exception:
+        except Exception as exc:  # allow-ble: only a refused connection is handled; anything else is re-raised for spawn_background to log with its traceback
+            import httpx
+
+            from provisa.core.http_failure import connection_refused, describe_http_failure
+
+            if not (isinstance(exc, httpx.HTTPError) and connection_refused(exc)):
+                raise
+            # The demo service is down: an outage its launcher (REQ-1100) should have prevented,
+            # named in one line. A traceback is for a failure nobody expects.
             _log.warning(
-                "graphql-demo auto-registration failed (service may not be up yet)",
-                exc_info=True,
+                "graphql-demo auto-registration skipped: %s; the source is registered by the "
+                "next start with the service up",
+                describe_http_failure(exc),
             )
 
     async def _register_graphql_demo_as_one_change() -> None:
