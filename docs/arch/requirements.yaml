@@ -100737,7 +100737,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     as the relationship. Discovered key matches default to identity. Consumers read the kind, entity resolution
     (REQ-2281) using identity relationships to resolve and offering association relationships as entity edges, the
     ontology and SPARQL serving identity as equivalence and association as an object property, and query planning
-    and NL treating an identity join as one subject.'
+    and NL treating an identity join as one subject. (Amended 2026-12-01, maintainer) Relationship discovery always proposes identity, on every path (key matches, junction and shared-dimension proposals, SQL-modeling candidates). Every shipped demo states each relationship''s kind in its config, confirmed. An existing control plane gives each relationship with no kind its suggested kind, unconfirmed, at startup.'
   scenario: 'Given billing.customer_id referencing crm.customers.id, where billing rows are invoices, and
     customers.sub referencing customers.id, where both rows are customers
 
