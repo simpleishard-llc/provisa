@@ -98,7 +98,7 @@ export interface Domain {
   // REQ-1363: the people it answers to -- a row naming it or a domain above it. Empty: PENDING,
   // unless it is a system domain.
   effectiveStewards: string[];
-  isSystem: boolean; // domain_policy.system_domain_ids() (meta/ops/"") -- never end-user-picked
+  isSystem: boolean; // domain_policy.system_like_domain_ids() (meta/ops/ontology/entities/"") -- never end-user-picked
 }
 
 // REQ-2153: a listed table in a domain the caller does not reach: its name and its listed
