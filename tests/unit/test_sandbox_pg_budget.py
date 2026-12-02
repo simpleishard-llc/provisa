@@ -111,6 +111,7 @@ def test_the_supervisor_refuses_a_budget_its_children_would_exceed(tmp_path):
             max_children=40,
             telemetry_root=tmp_path / "telemetry",
             pg_connections=budget,
+            starts_at_once=40,
             env={},
         )
 
@@ -284,6 +285,7 @@ async def test_a_process_failing_at_startup_is_started_again_only_after_a_growin
         max_children=2,
         telemetry_root=tmp_path / "telemetry",
         pg_connections=least_budget(2),
+        starts_at_once=2,
         ready_timeout_s=60.0,
         restart_backoff_s=base,
         env=dict(os.environ),

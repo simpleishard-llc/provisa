@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
 from provisa.api.errors import ApiError
 
@@ -33,6 +33,9 @@ log = logging.getLogger(__name__)
 _LEFT_WAIT_S = 0.25
 
 router = APIRouter(prefix="/public/demos", tags=["demo sandboxes"])
+#: The ticket a page sends with its open and with its status asks while it waits: a random id the
+#: page mints for each open, by which the status says where its sandbox is in line.
+_TICKET = Query(default=None, pattern=r"^[A-Za-z0-9-]{8,64}$")
 #: A named ("Try it Out") sandbox, opened by a signed-in person (REQ-2006).
 named_router = APIRouter(prefix="/sandboxes", tags=["demo sandboxes"])
 
@@ -63,11 +66,11 @@ async def _visitor_left(request: Request) -> bool:
 
 
 @router.post("/{name}")
-async def open_demo(name: str, request: Request) -> dict:
+async def open_demo(name: str, request: Request, ticket: str | None = _TICKET) -> dict:
     from provisa.api.demo_sandbox import VISITOR, mark_closing, open_sandbox, warm
 
     _require_tier()
-    opened = await open_sandbox(name, kind=VISITOR)
+    opened = await open_sandbox(name, kind=VISITOR, ticket=ticket)
     assert opened.token is not None  # a visitor's sandbox is always opened with its token
     if await _visitor_left(request):
         # The visitor is gone before the sandbox could be handed over, and its token with them:
@@ -85,13 +88,14 @@ async def open_demo(name: str, request: Request) -> dict:
 
 
 @router.get("/{name}/status")
-async def demo_status(name: str) -> dict:
+async def demo_status(name: str, ticket: str | None = _TICKET) -> dict:
     """Whether the published demo ``name`` can be opened now, and how many places are free: a
-    probe for the live demos page and for monitoring, which opens nothing (REQ-2006)."""
+    probe for the live demos page and for monitoring, which opens nothing (REQ-2006). With the
+    ticket of an open under way, where its sandbox waits in line for a start (``queued``)."""
     from provisa.api.demo_sandbox import demo_status as _status
 
     _require_tier()
-    return await _status(name)
+    return await _status(name, ticket)
 
 
 @named_router.post("/closing", status_code=204)

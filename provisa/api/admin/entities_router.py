@@ -214,6 +214,28 @@ async def grounded_columns(request: Request) -> dict:
     return out
 
 
+@router.get("/vetoes")
+async def vetoed_pairs(request: Request) -> dict:
+    """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
+    different values of one identifier kind, which no refresh merges -- each with both rows and
+    both identifiers, in the domains the caller reaches; the others are counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        sources = await groundings.entity_sources(cast("Connection", conn))
+    domains: dict[str, set[str]] = {}
+    for s in sources:
+        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+    rows: list[dict] = []
+    for name, fed in sorted(domains.items()):
+        rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
+
+
 def _grounding_row(g: dict, entity: str | None) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
     confirmed, its suggestion, and why it is not a source when it is not one."""
@@ -741,6 +763,47 @@ async def exclude(request: Request, name: str) -> dict:
         except EntityRefused as exc:
             raise _refused(exc) from exc
     return {"id": exclusion_id}
+
+
+async def carry_out_exclusion_request(info: Any, payload: dict) -> Any:
+    """Record the exclusion an approved ``entity_exclusion`` request asks for (raised by the MCP
+    tool ``request_entity_exclusion``). The decider is a steward of the entity, or nothing is
+    excluded."""
+    from provisa.api.admin.capabilities import _identity_from_info, holds_right_in_domains
+    from provisa.api.admin.types import MutationResult
+
+    if not holds_right_in_domains(info, ENTITY_RIGHT, {ENTITIES_DOMAIN_ID}):
+        return MutationResult(
+            success=False,
+            message=f"Excluding an entity link needs {ENTITY_RIGHT!r} in the Entities domain",
+            code="auth.domain_denied",
+            params={"domain": ENTITIES_DOMAIN_ID, "right": ENTITY_RIGHT},
+        )
+    by = getattr(_identity_from_info(info), "user_id", None)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        try:
+            exclusion_id = await store.exclude(
+                cast("Connection", conn),
+                str(payload["entity"]),
+                str(payload["hub_key"]),
+                domain_id=payload["domain_id"],
+                table_name=payload["table_name"],
+                column_name=payload["column_name"],
+                raw_value=payload["raw_value"],
+                reason=str(payload["reason"]),
+                by=by,
+            )
+        except EntityRefused as exc:
+            return MutationResult(
+                success=False, message=str(exc), code=exc.code, params=dict(exc.params)
+            )
+    return MutationResult(
+        success=True,
+        message=f"Excluded {payload['hub_key']} of entity {payload['entity']!r}",
+        code="entity.excluded",
+        params={"id": exclusion_id},
+    )
 
 
 @router.post("/{name}/refresh")

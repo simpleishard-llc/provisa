@@ -471,11 +471,14 @@ class _DuckDBPgwireConnector(_DuckDBExtensionConnector):  # REQ-1690
                 False,
                 str(e),
                 "run Provisa on macOS arm64, Linux x86_64 or Windows x86_64, or publish a bundle "
-                "for this platform in the simpleishard-llc/calcite release",
+                "for this platform in the calcite engine release",
             )
         if BundleResolver().is_cached(spec):
             return ProbeResult(True, f"{spec.artifact_name} bundle cached ({spec.version})")
-        return ProbeResult(True, f"{asset} is fetched on first use from {spec.download_url}")
+        return ProbeResult(
+            True,
+            f"{asset} is staged from the Maven repository by `python -m provisa.runtime_deps.stage_assets`",
+        )
 
     def details(self, source: Source) -> dict:
         from provisa.federation.pgwire_replica import (
@@ -1200,11 +1203,14 @@ class _PgPgwireConnector(Connector):  # REQ-1730
                 False,
                 str(e),
                 "run Provisa on macOS arm64, Linux x86_64 or Windows x86_64, or publish a bundle "
-                "for this platform in the simpleishard-llc/calcite release",
+                "for this platform in the calcite engine release",
             )
         if BundleResolver().is_cached(spec):
             return ProbeResult(True, f"{spec.artifact_name} bundle cached ({spec.version})")
-        return ProbeResult(True, f"{asset} is fetched on first use from {spec.download_url}")
+        return ProbeResult(
+            True,
+            f"{asset} is staged from the Maven repository by `python -m provisa.runtime_deps.stage_assets`",
+        )
 
     def capability(self) -> Capability:
         return Capability(predicate_pushdown=True)

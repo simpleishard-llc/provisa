@@ -12,8 +12,10 @@
 // the demo -- no sign-in -- and goes to it. From cold both of the deployment's machines are off, so
 // the page waits through each stage of a start (the server waking or being updated, the demo server
 // starting, the demo's stores and template), saying which, for as long as a start takes: it asks the
-// demo's status at a steady interval and opens it the moment it is ready. A failure is named as the
-// server words it, with a way to try again where it passes with time.
+// demo's status at a steady interval and opens it the moment it is ready. While an open waits for a
+// demo server to start it, the page says the visitor's place in line, asked of the same status with
+// the open's ticket. A failure is named as the server words it, with a way to try again where it
+// passes with time.
 
 import { Alert, Button, Center, Progress, Stack, Text, Title } from "@mantine/core";
 import { useEffect, useState } from "react";
@@ -21,9 +23,11 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import {
   fetchDemoStatus,
+  newOpenTicket,
   openDemoSandbox,
   SandboxRefused,
   type OpenedSandbox,
+  type QueuePlace,
 } from "../../api/demoSandbox";
 import { SandboxLoader } from "../../components/SandboxLoader";
 import { loaderTitleKey, pickLoader } from "../../components/sandboxLoaderKind";
@@ -36,7 +40,10 @@ const STAGES: Record<string, string> = {
   "front_door.coordinator_updating": "demoOpenPage.coordinatorUpdating",
   "sandbox.starting": "demoOpenPage.serverStarting",
   "sandbox.demo_not_ready": "demoOpenPage.starting",
+  // Its demo's own server waits in line to start: the place is said apart (queuePlaceOf).
+  "sandbox.demo_queued": "demoOpenPage.starting",
 };
+const QUEUED = "sandbox.demo_queued";
 const NOT_READY = "demoOpenPage.starting";
 /** The connection lost, or a gateway's answer: a server restarting, so waited through. */
 const CONNECTING = "demoOpenPage.connecting";
@@ -80,6 +87,16 @@ function stageOf(e: unknown): string | null {
   return status !== null && status >= 502 ? CONNECTING : null;
 }
 
+/** The place in line a failed call says: a refusal naming the demo's own server waiting in line to
+ * start; null for any other. */
+function queuePlaceOf(e: unknown): QueuePlace | null {
+  if (!(e instanceof SandboxRefused) || e.code !== QUEUED) return null;
+  return {
+    position: e.params.position as number,
+    estimated_seconds: e.params.estimated_seconds as number | null,
+  };
+}
+
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
@@ -92,6 +109,8 @@ export function DemoOpenPage() {
   const [refusal, setRefusal] = useState<SandboxRefused | null>(null);
   // What the page is waiting on, once a refusal or a slow open has said; null while it opens.
   const [stage, setStage] = useState<string | null>(null);
+  // Where the visitor's demo waits for a demo server to start it; null once its start has begun.
+  const [queued, setQueued] = useState<QueuePlace | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [attempt, setAttempt] = useState(0);
   // Chosen here, once: the title says what the animation under it shows.
@@ -106,16 +125,20 @@ export function DemoOpenPage() {
     );
     const fail = (refused: SandboxRefused) => {
       window.clearInterval(tick);
+      setQueued(null);
       setRefusal(refused);
     };
+    // One ticket for this attempt: each status ask names the open it waits on.
+    const ticket = newOpenTicket();
     (async () => {
       for (;;) {
         try {
-          const opened = await openDemoSandbox(name);
+          const opened = await openWatchingItsPlace(ticket);
           if (current) go(opened);
           return;
         } catch (e: unknown) {
           if (!current) return;
+          setQueued(queuePlaceOf(e));
           const waitingOn = stageOf(e);
           if (waitingOn === null) {
             fail(asRefusal(e));
@@ -131,12 +154,14 @@ export function DemoOpenPage() {
             return;
           }
           try {
-            const status = await fetchDemoStatus(name);
+            const status = await fetchDemoStatus(name, ticket);
             if (!current) return;
+            setQueued(status.queued);
             if (status.ready) break;
             setStage(NOT_READY);
           } catch (e: unknown) {
             if (!current) return;
+            setQueued(queuePlaceOf(e));
             const waitingOn = stageOf(e);
             if (waitingOn === null) {
               fail(asRefusal(e));
@@ -147,6 +172,38 @@ export function DemoOpenPage() {
         }
       }
     })();
+
+    /** The open, and while it is under way the demo's status asked at the steady interval with
+     * its ticket: the place in line it says is shown until the open's start begins. */
+    async function openWatchingItsPlace(ticket: string): Promise<OpenedSandbox> {
+      let settled = false;
+      const opening = openDemoSandbox(name, ticket).finally(() => {
+        settled = true;
+      });
+      const asked = (async () => {
+        for (;;) {
+          await Promise.race([opening.catch(() => undefined), pause(STARTING_POLL_MS)]);
+          if (settled || !current) return;
+          try {
+            const status = await fetchDemoStatus(name, ticket);
+            if (settled || !current) return;
+            setQueued(status.queued);
+          } catch (e: unknown) {
+            if (settled || !current) return;
+            // The open under way decides whether the page fails: a refused status ask while it
+            // waits says only where it waits, if it says that.
+            setQueued(queuePlaceOf(e));
+            const waitingOn = stageOf(e);
+            if (waitingOn !== null) setStage(waitingOn);
+          }
+        }
+      })();
+      try {
+        return await opening;
+      } finally {
+        await asked;
+      }
+    }
     return () => {
       current = false;
       window.clearInterval(tick);
@@ -161,6 +218,7 @@ export function DemoOpenPage() {
   const retry = () => {
     setRefusal(null);
     setStage(null);
+    setQueued(null);
     setSeconds(0);
     setAttempt((n) => n + 1);
   };
@@ -178,10 +236,18 @@ export function DemoOpenPage() {
               kind={loader}
               progress={progress}
             />
-            <Text c="dimmed" ta="center" data-testid={`demo-open-${slow ? "starting" : "opening"}`}>
-              {waiting}
-            </Text>
-            {slow && (
+            {queued !== null ? (
+              <QueueNotice place={queued} />
+            ) : (
+              <Text
+                c="dimmed"
+                ta="center"
+                data-testid={`demo-open-${slow ? "starting" : "opening"}`}
+              >
+                {waiting}
+              </Text>
+            )}
+            {slow && queued === null && (
               <>
                 <Progress
                   w="100%"
@@ -215,6 +281,32 @@ export function DemoOpenPage() {
         )}
       </Stack>
     </Center>
+  );
+}
+
+/** The visitor's place in line while their demo waits for a demo server to start it: a wait that
+ * passes by itself, worded as one, never as a fault. */
+function QueueNotice({ place }: { place: QueuePlace }) {
+  const { t } = useTranslation();
+  const line =
+    place.estimated_seconds === null
+      ? t("demoOpenPage.queuedPlace", { position: place.position })
+      : t("demoOpenPage.queuedPlaceEta", {
+          position: place.position,
+          count: Math.max(1, Math.ceil(place.estimated_seconds / 60)),
+        });
+  return (
+    <Stack align="center" gap={4} data-testid="demo-open-queued">
+      <Text fw={500} ta="center" data-testid="demo-open-queued-headline">
+        {t("demoOpenPage.queuedHeadline")}
+      </Text>
+      <Text ta="center" data-testid="demo-open-queued-place">
+        {line}
+      </Text>
+      <Text c="dimmed" size="sm" ta="center" data-testid="demo-open-queued-keep-open">
+        {t("demoOpenPage.queuedKeepOpen")}
+      </Text>
+    </Stack>
   );
 }
 

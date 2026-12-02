@@ -36,7 +36,7 @@ def _parse(*args: str) -> dict[str, str] | tuple[int, str]:
         "set -euo pipefail\n"
         + TEXT[start:end]
         + '\necho "KEEP_DATA=$KEEP_DATA"; echo "DEMO=$DEMO"; echo "DEMO_NAME=$DEMO_NAME";'
-        + ' echo "SOURCES=${SOURCES[*]-}"\n'
+        + ' echo "SOURCES=${SOURCES[*]-}"; echo "FAULTHANDLER=$FAULTHANDLER"\n'
     )
     done = subprocess.run(
         ["bash", "-c", program, "start-ui-install.sh", *args], capture_output=True, text=True
@@ -339,3 +339,10 @@ def test_the_regions_of_a_demo_are_read_from_its_demo_yaml(tmp_path: Path) -> No
     )
     done = subprocess.run(["bash", "-c", program], capture_output=True, text=True)
     assert done.stdout.strip() == "us eu", done.stderr
+
+
+def test_faulthandler_flag_sets_the_env_only_when_given() -> None:
+    assert _parse("--demo")["FAULTHANDLER"] == "false"
+    assert _parse("--demo", "--faulthandler")["FAULTHANDLER"] == "true"
+    assert "PYTHONFAULTHANDLER=1 PROVISA_FAULTHANDLER=1" in TEXT
+    assert '[ "$FAULTHANDLER" = true ]' in TEXT

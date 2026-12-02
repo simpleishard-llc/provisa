@@ -171,7 +171,10 @@ async def plan(conn: "Connection", first_id: str, second_id: str) -> Plan | None
 
 
 async def create(
-    info: Any, conn: "Connection", through: Through, rel_id: str | None
+    info: Any,
+    conn: "Connection",
+    through: Through,
+    rel_id: str | None,
 ) -> tuple["MutationResult", str]:
     """Create the junction-backed relationship ``through`` describes, under ``rel_id`` as typed or
     a generated id (REQ-415), through createRelationship's body. The result and the id it is
@@ -229,6 +232,7 @@ async def accept_proposal(
     through = await proposals_repo.junction_of(conn, run_id, proposal_id)
     assert through is not None  # the caller asked junction_of first
     info = types.SimpleNamespace(context={"request": request})
+    # REQ-2371: a junction-backed relationship is suggested association.
     result, made = await create(info, conn, through, name or None)
     if not result.success:
         raise JoinRefused(f"The relationship {made}: {result.message}")

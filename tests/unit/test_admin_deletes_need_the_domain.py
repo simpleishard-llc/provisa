@@ -89,6 +89,7 @@ async def plane(monkeypatch, control_plane) -> Database:
         ):
             await conn.execute_core(
                 insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=rel_id,
                     source_table_id=ids[source],
                     target_table_id=ids[target],
@@ -100,6 +101,7 @@ async def plane(monkeypatch, control_plane) -> Database:
         # sales to sales, through a finance table.
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="through_finance",
                 source_table_id=ids["orders"],
                 target_table_id=ids["customers"],

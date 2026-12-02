@@ -53,6 +53,8 @@ PURPOSES: dict[str, str] = {
     "tags": "Propose tag edits for a person to confirm: assign and unassign a tag on an object, "
     "and cite or uncite a place for an assignment or a tag's definition.",
     "proposals": "Propose a new source or table for a person to review and register.",
+    "entities": "Resolve a value to an entity, list a hub key's references, walk the entity "
+    "graph, and ask the stewards to exclude a link or ground a column.",
     "test_data": "Test data and environments: profiling and constraints, classification kinds, "
     "fake and synthetic data, environment data modes and bindings, and exporting the model's "
     "config.",
@@ -133,6 +135,14 @@ GROUP_OF: dict[str, str] = {
     # metric_management
     "upsert_metric": "metric_management",
     "delete_metric": "metric_management",
+    # entities (REQ-2281)
+    "list_entities": "entities",
+    "describe_entity": "entities",
+    "resolve_entity": "entities",
+    "entity_references": "entities",
+    "entity_neighbors": "entities",
+    "request_entity_exclusion": "entities",
+    "request_entity_grounding": "entities",
     # proposals
     "propose_source": "proposals",
     "propose_table": "proposals",
@@ -253,6 +263,16 @@ RIGHTS_OF: dict[str, frozenset[str]] = {
     # REQ-1327 (amended 2026-11-14, item 2): authoring a metric asks create_view.
     "upsert_metric": frozenset({"create_view"}),
     "delete_metric": frozenset({"create_view"}),
+    # entities: what they read is governed by the role and its reach of the Entities domain; an
+    # exclusion is anyone's to ask for, and a grounding anyone's who reaches the column's domain
+    # (an entity_grounding request, as the Entities page raises one), which the call checks.
+    "list_entities": _NONE,
+    "describe_entity": _NONE,
+    "resolve_entity": _NONE,
+    "entity_references": _NONE,
+    "entity_neighbors": _NONE,
+    "request_entity_exclusion": _NONE,
+    "request_entity_grounding": _NONE,
     # proposals: anyone may propose; a person with the right reviews it
     "propose_source": _NONE,
     "propose_table": _NONE,

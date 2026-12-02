@@ -12,6 +12,7 @@
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
 import { anonymousFetch } from "../lib/authFetch";
+import { uuid } from "../lib/uuid";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -26,26 +27,54 @@ export class SandboxRefused extends Error {
   readonly code: string | null;
   /** The response's status: a 502 with no code is a gateway's, not the server's refusal. */
   readonly status: number | null;
+  /** The refusal's own values (``params``): a waiting demo's place in line among them. */
+  readonly params: Record<string, unknown>;
 
-  constructor(message: string, code: string | null, status: number | null = null) {
+  constructor(
+    message: string,
+    code: string | null,
+    status: number | null = null,
+    params: Record<string, unknown> = {},
+  ) {
     super(message);
     this.code = code;
     this.status = status;
+    this.params = params;
   }
+}
+
+/** Where a visitor's demo waits for a demo server to start it: 1 is next. ``estimated_seconds``
+ * until its start begins, from the recent starts' average; null until there are enough of them. */
+export interface QueuePlace {
+  position: number;
+  estimated_seconds: number | null;
+}
+
+/** The ticket a page sends with its open and with each status ask while it waits for it: the
+ * status then says where that open's demo waits in line. */
+export function newOpenTicket(): string {
+  return uuid();
 }
 
 /** Open a visitor's sandbox of the published demo ``name``: no sign-in, and a login held in this
  * browser is not sent. */
-export async function openDemoSandbox(name: string): Promise<OpenedSandbox> {
-  const res = await anonymousFetch(`${API_BASE}/public/demos/${encodeURIComponent(name)}`, {
-    method: "POST",
-  });
+export async function openDemoSandbox(name: string, ticket: string): Promise<OpenedSandbox> {
+  const res = await anonymousFetch(
+    `${API_BASE}/public/demos/${encodeURIComponent(name)}?ticket=${encodeURIComponent(ticket)}`,
+    { method: "POST" },
+  );
   if (res.ok) return res.json();
+  throw await refusedBy(res, "openDemoSandbox");
+}
+
+async function refusedBy(res: Response, op: string): Promise<SandboxRefused> {
+  // A body that is not JSON (a gateway's page) is worded by its status alone.
   const body = await res.json().catch(() => null);
-  throw new SandboxRefused(
-    serverMessage(body, requestFailed("openDemoSandbox", res.status)),
+  return new SandboxRefused(
+    serverMessage(body, requestFailed(op, res.status)),
     body?.code ?? null,
     res.status,
+    body?.params ?? {},
   );
 }
 
@@ -54,18 +83,19 @@ export interface DemoStatus {
   ready: boolean;
   state: string;
   places_free: number;
+  /** Where the open sent with the same ticket waits for a demo server to start it; null when it
+   * is not waiting (none under way, or its start has begun). */
+  queued: QueuePlace | null;
 }
 
-/** Whether the published demo ``name`` can be opened now: a probe that opens nothing. */
-export async function fetchDemoStatus(name: string): Promise<DemoStatus> {
-  const res = await anonymousFetch(`${API_BASE}/public/demos/${encodeURIComponent(name)}/status`);
-  if (res.ok) return res.json();
-  const body = await res.json().catch(() => null);
-  throw new SandboxRefused(
-    serverMessage(body, requestFailed("fetchDemoStatus", res.status)),
-    body?.code ?? null,
-    res.status,
+/** Whether the published demo ``name`` can be opened now: a probe that opens nothing. With the
+ * ``ticket`` of an open under way, where that open waits in line. */
+export async function fetchDemoStatus(name: string, ticket: string): Promise<DemoStatus> {
+  const res = await anonymousFetch(
+    `${API_BASE}/public/demos/${encodeURIComponent(name)}/status?ticket=${encodeURIComponent(ticket)}`,
   );
+  if (res.ok) return res.json();
+  throw await refusedBy(res, "fetchDemoStatus");
 }
 
 export interface SandboxLimits {

@@ -302,6 +302,8 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
         refresh_interval=row.get("refresh_interval", 300),
         target_function_name=row.get("target_function_name"),
         function_arg=row.get("function_arg"),
+        relation_kind=row["relation_kind"],  # REQ-2371
+        relation_kind_confirmed=row["relation_kind_confirmed"],
         alias=alias,
         graphql_alias=graphql_alias,
         computed_cypher_alias=computed_cypher_alias,

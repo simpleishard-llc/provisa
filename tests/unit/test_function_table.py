@@ -373,6 +373,7 @@ async def test_turning_it_off_is_refused_while_a_relationship_refers_to_the_tabl
     async with plane.acquire() as conn:
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="pets-to-pet",
                 source_table_id=plain,
                 target_table_id=derived,
@@ -469,6 +470,7 @@ async def test_a_relationship_on_a_parameter_is_named_to_a_reader_of_its_tables(
         )
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="pets-to-pet",
                 source_table_id=plain,
                 target_table_id=derived,

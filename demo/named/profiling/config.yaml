@@ -370,7 +370,7 @@ views:
   - {name: shape, data_type: varchar, description: 'The shape: A an upper-case letter, a a lower-case one, 9 a digit, other characters as they are', visible_to: [data_steward, harbor_analyst]}
   - {name: row_count, data_type: bigint, description: The rows whose value takes it, visible_to: [data_steward, harbor_analyst]}
 relationships:
-- {id: order-of-customer, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: order-of-customer, relation_kind: association, alias: PLACED_BY, graphql_alias: customer, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: customer_id}
 # The vocabulary of data profiling: abstract terms, grounded through their edges in the terms the
 # profile's columns derive.
 glossary_terms:

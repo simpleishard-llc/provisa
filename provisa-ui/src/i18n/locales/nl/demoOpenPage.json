@@ -14,6 +14,11 @@
     "connecting": "Verbinding maken met de server…",
     "elapsed": "{{time}} tot nu toe",
     "coldStart": "Een inactieve demo heeft ongeveer een minuut nodig om te starten.",
-    "gaveUp": "De demo is niet binnen {{minutes}} minuten geopend. Probeer het later opnieuw."
+    "gaveUp": "De demo is niet binnen {{minutes}} minuten geopend. Probeer het later opnieuw.",
+    "queuedHeadline": "Onze demo's zijn op dit moment erg populair.",
+    "queuedPlaceEta_one": "U bent nr. {{position}} in de wachtrij — uw demo start vanzelf over ongeveer {{count}} minuut.",
+    "queuedPlaceEta_other": "U bent nr. {{position}} in de wachtrij — uw demo start vanzelf over ongeveer {{count}} minuten.",
+    "queuedPlace": "U bent nr. {{position}} in de wachtrij — uw demo start vanzelf.",
+    "queuedKeepOpen": "Houd deze pagina open; u hoeft niets te doen."
   }
 }

@@ -141,6 +141,7 @@ async def test_a_reseed_over_renamed_built_in_relationships_completes(control_pl
         for rid, src, tgt, src_col, tgt_col, card, alias in _OLD_ROWS:
             await conn.execute_core(
                 insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=rid,
                     source_table_id=await _table_id(conn, src),
                     target_table_id=await _table_id(conn, tgt),
@@ -153,6 +154,7 @@ async def test_a_reseed_over_renamed_built_in_relationships_completes(control_pl
         # A relationship a person made on the same source table.
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=_PERSON_REL,
                 source_table_id=await _table_id(conn, "data_products"),
                 target_table_id=await _table_id(conn, "roles"),

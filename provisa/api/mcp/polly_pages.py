@@ -71,7 +71,9 @@ PAGES: dict[str, PollyPage] = {
         tags=True,
     ),
     "/relationships": PollyPage(
-        "relationships, as a list or the same ERD",
+        "relationships, as a list or the same ERD. A relationship's edit form sets its Kind "
+        "(relationship-kind: identity or association); until a steward picks one the Select "
+        "shows the suggested kind, and the detail reads it as suggested",
         "query parameters: view=erd, relationship=<id>, domains, objects, collapsed, layout, "
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
         "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "

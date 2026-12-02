@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.api.admin.types import AvailableColumnType
     from provisa.core.database import Connection
+    from provisa.core.models import RelationKind
 
 from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
@@ -287,12 +288,16 @@ async def _create_relationships_as_caller(
 
 
 async def _save_relationship_as_caller(
-    info: StrawberryInfo, input: RelationshipInput, *, creating: bool
+    info: StrawberryInfo,
+    input: RelationshipInput,
+    *,
+    creating: bool,
+    proposed_kind: "RelationKind | None" = None,
 ) -> MutationResult:  # REQ-019, REQ-020, REQ-366, REQ-434
     """Shared body of the createRelationship and updateRelationship mutations. Module-level so
     register_fact can create its dimension links directly — strawberry invokes root mutations
     with self=None, so a self.create_relationship call never works from inside another
-    resolver."""
+    resolver. ``proposed_kind``: see :func:`save_relationship`."""
     from provisa.api.admin.capabilities import has_capability, require_capability
 
     # REQ-434/366: a user lacking create_relationship queues a request instead of erroring. A
@@ -348,6 +353,7 @@ async def _save_relationship_as_caller(
         changer=_changer(info),
         needs_review=_cross_domain,
         creating=creating,
+        proposed_kind=proposed_kind,
     )
 
 
@@ -1359,6 +1365,23 @@ def _cardinality_problem(input: RelationshipInput) -> "MutationResult | None":
     return None
 
 
+def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":  # REQ-2371
+    from provisa.core.models import RelationKind
+
+    if input.relation_kind is None:
+        return None
+    try:
+        RelationKind(input.relation_kind)
+    except ValueError:
+        return MutationResult(
+            success=False,
+            message=f"Invalid relationship kind: {input.relation_kind!r}",
+            code="schema.invalid_relation_kind",
+            params={"kind": input.relation_kind},
+        )
+    return None
+
+
 @dataclass
 class _HeldBuild:  # REQ-1914
     """The relationship saves of one batch: how many were stored, the batch's end building once
@@ -1413,15 +1436,18 @@ async def save_relationship(
     changer: Any,
     needs_review: bool,
     creating: bool,
-) -> MutationResult:  # REQ-019, REQ-020, REQ-1948
+    proposed_kind: "RelationKind | None" = None,
+) -> MutationResult:  # REQ-019, REQ-020, REQ-1948, REQ-2371
     """Store a relationship whose author has already been authorized: by holding the right in
     the source table's domain (the mutation above), or by the approvals of the domains the
     relationship touches (REQ-1948). ``needs_review`` flags an edge the target's domain has not
     seen (REQ-1531). ``creating``: a new relationship, whose id must be free; else one that
     exists, changed. ``set_by``: who the owner rows its Owner field writes are recorded as set
     by (REQ-2219); ``changer`` who changes it (``entitlements.owners.Changer``): only an org admin
-    or a current owner changes it (REQ-2219, amended 2026-11-23)."""
-    from provisa.core.models import Relationship as RelModel, Cardinality
+    or a current owner changes it (REQ-2219, amended 2026-11-23). ``proposed_kind``
+    (REQ-2371): a kind proposed for a relationship the caller makes, given to it unconfirmed
+    when it is new in place of the suggested kind."""
+    from provisa.core.models import Relationship as RelModel, Cardinality, RelationKind
     from provisa.core.repositories import relationship as rel_repo
     from provisa.entitlements.owners import (
         OwnerChangeRefused,
@@ -1436,7 +1462,7 @@ async def save_relationship(
         tag_changes_of_moves,
     )
 
-    _invalid = _cardinality_problem(input)
+    _invalid = _cardinality_problem(input) or _relation_kind_problem(input)
     if _invalid is not None:
         return _invalid
     pool = await _get_pool()
@@ -1474,6 +1500,9 @@ async def save_relationship(
         graphql_alias=getattr(input, "graphql_alias", None) or None,
         disable_cypher=getattr(input, "disable_cypher", False),
         same_entity=input.same_entity,  # REQ-2141
+        # REQ-2371: a kind the steward states confirms it; none stated keeps the stored one.
+        relation_kind=None if input.relation_kind is None else RelationKind(input.relation_kind),
+        relation_kind_confirmed=input.relation_kind is not None,
         # REQ-1586: the junction declaration travels with the edge on save.
         via_table=input.via_table,
         via_source_column=input.via_source_column,
@@ -1502,7 +1531,7 @@ async def save_relationship(
         try:
             async with _conn.transaction():
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
-                await rel_repo.upsert(_conn, model)
+                await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
                 await relationship_fake_refusal(_conn, input.id)
@@ -1714,6 +1743,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         from provisa.api.admin import entity_graph_router
 
         return await entity_graph_router.carry_out_request(info, req["payload"])
+    if kind == "entity_exclusion":  # REQ-2281: an entity steward approved the exclusion
+        from provisa.api.admin import entities_router
+
+        return await entities_router.carry_out_exclusion_request(info, req["payload"])
     if kind == "relationship":
         return await save_relationship(
             _rebuild_relationship_input(req["payload"]),

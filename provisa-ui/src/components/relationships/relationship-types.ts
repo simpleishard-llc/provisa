@@ -12,6 +12,7 @@ import type { TFunction } from "i18next";
 import { domainToSqlName } from "../../naming";
 import type {
   RegisteredTable,
+  RelationKind,
   Relationship,
   RelationshipParameter,
   RelationshipShape,
@@ -66,6 +67,9 @@ export const EMPTY_FORM = {
   graphqlAlias: "",
   disableCypher: false,
   sameEntity: false,
+  // REQ-2371: the kind a steward picked, which confirms it; "" while none is picked, so the save
+  // states none and the suggested (or stored) kind stands.
+  relationKind: "" as "" | RelationKind,
   // REQ-1586: junction declaration; blank viaTable means an ordinary FK/PK-backed edge.
   // junctionDeclared is the checkbox state only — it holds the mapping panel open between checking
   // the box and picking a table, after which viaTable is what is stored and what is read back.
@@ -89,6 +93,20 @@ export const EMPTY_FORM = {
 };
 
 export type RelForm = typeof EMPTY_FORM;
+
+/** REQ-2371: a relationship kind as the page names it. */
+export function kindLabel(t: TFunction, kind: RelationKind): string {
+  return kind === "identity"
+    ? t("relationshipRow.relationKindIdentity")
+    : t("relationshipRow.relationKindAssociation");
+}
+
+/** REQ-2371: a relationship's kind as its detail reads it, marked suggested until confirmed. */
+export function kindReading(t: TFunction, r: Relationship): string {
+  return r.relationKindConfirmed
+    ? kindLabel(t, r.relationKind)
+    : t("relationshipRow.relationKindSuggested", { kind: kindLabel(t, r.relationKind) });
+}
 
 /** What a relationship points at, as the list and the detail both show it. */
 export function relationshipTargetLabel(

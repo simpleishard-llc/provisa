@@ -88,6 +88,7 @@ def _supervisor(tmp_path: Path, ports: range, *, slow_stop_s: float = 0.0) -> Su
         max_children=len(ports),
         telemetry_root=tmp_path / "telemetry",
         pg_connections=len(ports) * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=len(ports),
         ready_timeout_s=20.0,
         env={**os.environ, "SLOW_STOP": str(slow_stop_s)},
     )

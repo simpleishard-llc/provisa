@@ -134,6 +134,7 @@ async def _model(conn) -> tuple[int, int]:
     for rid, target in (("r_sales", 1), ("r_cross", 2)):
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=rid,
                 source_table_id=1,
                 target_table_id=target,

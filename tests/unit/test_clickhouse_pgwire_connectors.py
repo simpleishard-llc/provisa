@@ -120,7 +120,7 @@ def test_clickhouse_pgwire_connector_probe_reports_cached_bundle(tmp_path, monke
     monkeypatch.setenv("PROVISA_RUNTIME_DEPS_CACHE", str(tmp_path))
     result = asyncio.run(ClickHouseSplunkConnector().probe(_fetch_unused))
     assert result.available is True
-    assert "fetched on first use" in result.reason
+    assert "staged from the Maven repository" in result.reason
 
 
 def test_clickhouse_pgwire_connector_probe_unavailable_on_an_unbuilt_platform(monkeypatch):

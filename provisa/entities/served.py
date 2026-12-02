@@ -22,7 +22,8 @@ Class table id (``ontology_classes.CLASS_TABLE_ID_FLOOR``), so neither is read a
 
 The relationships an entity's groundings generate are added to the same build, between the
 grounded tables and the hubs, through each domain's link table as the junction
-(:mod:`provisa.entities.relationships`). A table whose store table is not built yet is not served,
+(:mod:`provisa.entities.relationships`), and each entity's values table relates to its hub on
+``hub_key``. A table whose store table is not built yet is not served,
 and generates no relationship; the refresh that first builds it rebuilds the schema.
 """
 
@@ -53,6 +54,9 @@ VALUES_SUFFIX = "__values"
 #: the store, never served.
 OBS_TABLE = "entity_observations"
 EDGE_OBS_TABLE = "entity_edge_observations"
+#: The name of each domain's veto table: its rows' vetoed pairs (REQ-2373), in the store, never
+#: served; Context Health reads it.
+VETO_TABLE = "entity_vetoes"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.
@@ -376,6 +380,29 @@ class _Declared:
     role: str
 
 
+def values_relationship_id(entity_name: str) -> str:
+    return f"entity-values:{entity_name}"
+
+
+def values_relationship_row(
+    entity_name: str, values: ServedTable, hub: ServedTable, naming_rules: list[dict]
+) -> dict[str, Any]:
+    """The relationship from an entity's values table to its hub on ``hub_key``: each values row
+    belongs to one hub row. Generated as a link table's is, so a reader of both tables joins them
+    as an approved relationship (REQ-2281)."""
+    from provisa.entities.relationships import GeneratedRelationship
+
+    return GeneratedRelationship(
+        id=values_relationship_id(entity_name),
+        source_table_id=values.id,
+        source_column="hub_key",
+        target_table_id=hub.id,
+        target_column="hub_key",
+        alias=None,
+        via_label_source=None,
+    ).as_row(target_table_name=hub.table_name, via_table_name=None, naming_rules=naming_rules)
+
+
 def build_rows(
     entities: Iterable[dict],
     sources: Iterable[dict],
@@ -386,7 +413,8 @@ def build_rows(
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub and values table,
-    each built link table, and one relationship from each table with a name, identifier or
+    each built link table, one relationship from each built values table to its hub on
+    ``hub_key``, and one relationship from each table with a name, identifier or
     surrogate grounding to its built hub through its domain's built link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns."""
@@ -403,6 +431,9 @@ def build_rows(
         hub = served_hubs.get(entity["name"])
         if hub is None:
             continue
+        values = served_hubs.get(f"{entity['name']}{VALUES_SUFFIX}")
+        if values is not None:
+            rels.append(values_relationship_row(entity["name"], values, hub, naming_rules))
         grounded = {
             (c["table_id"], c["column_name"]): _Declared(
                 c["table_id"], c["domain_id"], c["table_name"], c["column_name"], c["role"]

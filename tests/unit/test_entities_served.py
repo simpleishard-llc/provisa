@@ -133,11 +133,44 @@ def test_a_build_serves_each_built_hub_and_link_table_and_their_relationships():
         ("billing", LINK_TABLE),
     }
     hub_id = by_name[("entities", "party")]["id"]
+    values_id = by_name[("entities", "party__values")]["id"]
     assert {(r["source_table_id"], r["target_table_id"], r["via_table_id"]) for r in rels} == {
+        (values_id, hub_id, None),
         (7, hub_id, by_name[("crm", LINK_TABLE)]["id"]),
         (9, hub_id, by_name[("billing", LINK_TABLE)]["id"]),
     }
     assert all(r["generated"] for r in rels)
+
+
+def test_the_values_table_relates_to_its_hub_on_hub_key():
+    # A reader of both joins party__values.hub_key = party.hub_key as an approved relationship
+    # (resolve_entity's governed read joins them as the caller).
+    _, rels = build_rows(
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=_all_built
+    )
+    hub, values = hub_table("party", 3), values_table("party", 3)
+    (rel,) = [r for r in rels if r["source_table_id"] == values.id]
+    assert (rel["source_column"], rel["target_table_id"], rel["target_column"]) == (
+        "hub_key",
+        hub.id,
+        "hub_key",
+    )
+    assert rel["cardinality"] == "many-to-one"
+    assert rel["via_table_id"] is None and rel["via_table_name"] is None
+    assert rel["target_table_name"] == "party"
+    assert rel["cypher_type"] and rel["graphql_field"]
+    assert rel["computed_cypher_alias"] == rel["cypher_type"]
+    assert rel["generated"] is True
+
+
+def test_a_values_table_not_built_yet_relates_nothing():
+    def values_unbuilt(table) -> bool:
+        return table.table_name != "party__values"
+
+    _, rels = build_rows(
+        ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=values_unbuilt
+    )
+    assert values_table("party", 3).id not in {r["source_table_id"] for r in rels}
 
 
 def test_an_entity_not_built_yet_serves_nothing():
@@ -159,7 +192,7 @@ def test_a_domain_whose_links_are_not_built_generates_no_relationship():
         ENTITIES, DECLARED, registered=[], naming_rules=[], role_ids=[], built=billing_unbuilt
     )
     assert ("billing", LINK_TABLE) not in {(t["domain_id"], t["table_name"]) for t in tables}
-    assert {r["source_table_id"] for r in rels} == {7}
+    assert {r["source_table_id"] for r in rels} == {values_table("party", 3).id, 7}
 
 
 def test_a_link_table_is_served_once_for_every_entity_its_domain_feeds():
@@ -198,6 +231,7 @@ def test_only_a_text_name_identifier_or_surrogate_grounding_relates_its_table_to
         ENTITIES, declared, registered=[], naming_rules=[], role_ids=[], built=_all_built
     )
     assert sorted((r["source_table_id"], r["source_column"]) for r in rels) == [
+        (values_table("party", 3).id, "hub_key"),
         (7, "email"),
         (9, "email"),
         (13, "code"),

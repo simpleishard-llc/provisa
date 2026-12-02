@@ -25,8 +25,11 @@ find a backend to stop.
 
 from __future__ import annotations
 
+import faulthandler
 import importlib
 import logging
+import os
+import signal
 import sys
 from pathlib import Path
 
@@ -34,6 +37,24 @@ from uvicorn.config import STARTUP_FAILURE
 from uvicorn.supervisors import ChangeReload
 
 logger = logging.getLogger("uvicorn.error")
+
+
+def register_faulthandler() -> bool:
+    """With PROVISA_FAULTHANDLER=1 (start-ui-install.sh --faulthandler), ``kill -USR1 <pid>`` writes
+    every thread's stack to stderr, the backend log, without stopping the process. Off otherwise."""
+    if os.environ.get("PROVISA_FAULTHANDLER") != "1":
+        return False
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    print(
+        f"faulthandler: kill -USR1 {os.getpid()} dumps all thread stacks here",
+        file=sys.stderr,
+        flush=True,
+    )
+    return True
+
+
+# Module level: uvicorn's reload child re-imports this file, so it registers too.
+register_faulthandler()
 
 
 class EndOnFailedFirstStart(ChangeReload):

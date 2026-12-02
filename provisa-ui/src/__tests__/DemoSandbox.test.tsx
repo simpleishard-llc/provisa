@@ -97,7 +97,7 @@ describe("the live demo link", () => {
         "https://sbx0123456789ab.provisa.dev/#provisa_sandbox=provisa_pat_abc",
       ),
     );
-    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs");
+    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs", expect.any(String));
   });
 
   it("shows a full house as the server words it, and tries again on request", async () => {
@@ -126,7 +126,7 @@ describe("the live demo link", () => {
         demo: "weblogs",
         token: "t",
       });
-      const status = { demo: "weblogs", state: "building", places_free: 3 };
+      const status = { demo: "weblogs", state: "building", places_free: 3, queued: null };
       vi.mocked(fetchDemoStatus)
         .mockResolvedValueOnce({ ...status, ready: false })
         .mockResolvedValueOnce({ ...status, state: "ready", ready: true });
@@ -140,7 +140,7 @@ describe("the live demo link", () => {
       expect(openDemoSandbox).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
-      expect(fetchDemoStatus).toHaveBeenCalledWith("weblogs");
+      expect(fetchDemoStatus).toHaveBeenCalledWith("weblogs", expect.any(String));
       expect(openDemoSandbox).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
@@ -215,7 +215,7 @@ describe("the live demo link", () => {
         demo: "weblogs",
         token: "t",
       });
-      const status = { demo: "weblogs", state: "ready", places_free: 3 };
+      const status = { demo: "weblogs", state: "ready", places_free: 3, queued: null };
       vi.mocked(fetchDemoStatus)
         .mockRejectedValueOnce(new SandboxRefused("Wait.", code))
         .mockResolvedValueOnce({ ...status, ready: true });
@@ -224,7 +224,7 @@ describe("the live demo link", () => {
       await vi.advanceTimersByTimeAsync(5000);
       expect(screen.getByText(new RegExp(said))).toBeInTheDocument();
       expect(screen.queryByTestId("demo-open-refused")).toBeNull();
-      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent("about five minutes");
+      expect(screen.getByTestId("demo-open-cold-start")).toHaveTextContent("about a minute");
       expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
       await vi.advanceTimersByTimeAsync(5000);
       await waitFor(() => expect(assign).toHaveBeenCalled());
@@ -241,7 +241,13 @@ describe("the live demo link", () => {
       );
       vi.mocked(fetchDemoStatus)
         .mockRejectedValueOnce(new SandboxRefused("Wait.", "sandbox.starting"))
-        .mockResolvedValue({ demo: "w", state: "building", places_free: 3, ready: false });
+        .mockResolvedValue({
+          demo: "w",
+          state: "building",
+          places_free: 3,
+          queued: null,
+          ready: false,
+        });
       openAt("weblogs");
       await screen.findByText(/The server is waking up/);
       await vi.advanceTimersByTimeAsync(5000);
@@ -265,6 +271,7 @@ describe("the live demo link", () => {
         demo: "w",
         state: "ready",
         places_free: 3,
+        queued: null,
         ready: true,
       });
       vi.mocked(openDemoSandbox).mockResolvedValueOnce({
@@ -292,6 +299,7 @@ describe("the live demo link", () => {
         demo: "w",
         state: "unknown",
         places_free: 3,
+        queued: null,
         ready: false,
       });
       openAt("weblogs");
@@ -339,6 +347,120 @@ describe("the live demo link", () => {
       vi.useRealTimers();
     }
   }, 30000);
+
+  it("says the visitor's place in line while the open waits for a demo server, then gives way to the start", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let open: (opened: { org_id: string; demo: string; token: string }) => void = () => {};
+      vi.mocked(openDemoSandbox).mockReturnValueOnce(
+        new Promise((resolve) => {
+          open = resolve;
+        }),
+      );
+      const status = { demo: "weblogs", state: "ready", places_free: 3, ready: true };
+      vi.mocked(fetchDemoStatus)
+        .mockResolvedValueOnce({ ...status, queued: { position: 3, estimated_seconds: 150 } })
+        .mockResolvedValueOnce({ ...status, queued: { position: 1, estimated_seconds: 50 } })
+        .mockResolvedValue({ ...status, queued: null });
+      openAt("weblogs");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await screen.findByTestId("demo-open-queued-headline")).toHaveTextContent(
+        "Our demos are popular right now.",
+      );
+      expect(screen.getByTestId("demo-open-queued-place")).toHaveTextContent(
+        "You're #3 in line — your demo starts by itself in about 3 minutes.",
+      );
+      expect(screen.getByTestId("demo-open-queued-keep-open")).toHaveTextContent(
+        "Keep this page open; there's nothing you need to do.",
+      );
+      // A normal wait, not a fault: no alert, no error colour, no progress bar.
+      expect(screen.queryByTestId("demo-open-refused")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByTestId("demo-open-progress")).toBeNull();
+      // Each status ask names this open by the ticket it was sent with.
+      const [[, ticket]] = vi.mocked(openDemoSandbox).mock.calls;
+      expect(fetchDemoStatus).toHaveBeenCalledWith("weblogs", ticket);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByTestId("demo-open-queued-place")).toHaveTextContent(
+        "You're #1 in line — your demo starts by itself in about 1 minute.",
+      );
+      // Its start has begun: the preparing progress again.
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(screen.queryByTestId("demo-open-queued")).toBeNull());
+      expect(screen.getByTestId("demo-open-starting")).toBeInTheDocument();
+      expect(screen.getByTestId("demo-open-progress")).toBeInTheDocument();
+      open({ org_id: "sbx0123456789ab", demo: "weblogs", token: "t" });
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+      expect(openDemoSandbox).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the place alone while there are too few recent starts to estimate from", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(openDemoSandbox).mockReturnValueOnce(new Promise(() => {}));
+      vi.mocked(fetchDemoStatus).mockResolvedValue({
+        demo: "weblogs",
+        state: "ready",
+        places_free: 3,
+        ready: true,
+        queued: { position: 2, estimated_seconds: null },
+      });
+      openAt("weblogs");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
+        "You're #2 in line — your demo starts by itself.",
+      );
+      expect(screen.getByTestId("demo-open-queued-place")).not.toHaveTextContent("minute");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the place when the demo's own server waits in line, and opens once it is ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const queuedRefusal = () =>
+        new SandboxRefused("Our demos are popular right now.", "sandbox.demo_queued", 503, {
+          demo: "weblogs",
+          position: 4,
+          estimated_seconds: null,
+        });
+      vi.mocked(openDemoSandbox).mockRejectedValueOnce(queuedRefusal());
+      vi.mocked(openDemoSandbox).mockResolvedValueOnce({
+        org_id: "sbx0123456789ab",
+        demo: "weblogs",
+        token: "t",
+      });
+      vi.mocked(fetchDemoStatus)
+        .mockRejectedValueOnce(queuedRefusal())
+        .mockRejectedValueOnce(
+          new SandboxRefused("Still being prepared.", "sandbox.demo_not_ready"),
+        )
+        .mockResolvedValueOnce({
+          demo: "weblogs",
+          state: "ready",
+          places_free: 3,
+          ready: true,
+          queued: null,
+        });
+      openAt("weblogs");
+      expect(await screen.findByTestId("demo-open-queued-place")).toHaveTextContent(
+        "You're #4 in line — your demo starts by itself.",
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByTestId("demo-open-queued-place")).toHaveTextContent("#4");
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(screen.queryByTestId("demo-open-queued")).toBeNull());
+      expect(screen.getByTestId("demo-open-starting")).toHaveTextContent("Starting this demo");
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(assign).toHaveBeenCalled());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("offers no retry for a demo that does not exist", async () => {
     vi.mocked(openDemoSandbox).mockRejectedValue(
