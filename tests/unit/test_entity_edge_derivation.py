@@ -30,11 +30,14 @@ from provisa.entities.edge_derivation import (
     Decision,
     Derived,
     GuessAsk,
+    Measured,
+    Referencing,
     Thresholds,
     connecting,
     derive,
     guess_prompt,
     hybrid_score,
+    measure,
     parse_guess,
     parse_thresholds,
     review,
@@ -47,10 +50,13 @@ from provisa.entities.model import EntityRefused
 from provisa.entities.runner import ScanBook
 
 from tests.unit.test_entities_graph import (  # noqa: F401 -- the DuckDB fixtures
+    LEI,
     PARENT,
+    _build,
     _key,
     _plan,
     _refresh,
+    _store,
     _table_edges,
     built,
     con,
@@ -195,6 +201,32 @@ def test_the_shape_fits_a_hierarchical_type_as_a_many_to_one_self_reference():
     assert shape_fit(EMPLOYS, self_reference=False, cardinality="many-to-many") == 0.5
 
 
+def test_a_cycle_fits_no_hierarchical_type_and_any_other():
+    # A hierarchical type's edges never form a cycle (the edge build refuses one by name).
+    assert shape_fit(PARENT, self_reference=True, cardinality="many-to-one", cyclic=True) == 0.0
+    assert shape_fit(PARENT, self_reference=True, cardinality="many-to-one", cyclic=False) == 1.0
+    peer = EdgeType("knows", "lei", "lei", "known_by")
+    assert shape_fit(peer, self_reference=True, cardinality="many-to-one", cyclic=True) == 1.0
+
+
+def test_the_measured_resolution_and_cycle_are_signals_of_the_score():
+    d = _one([PARENT_REL], [PARENT])
+    plain = signals_of(d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured())
+    assert plain["resolution"] is None
+    resolved = signals_of(
+        d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured(resolution=0.4)
+    )
+    assert resolved["resolution"] == 0.4
+    # The resolution is one more factor of the geometric mean.
+    assert hybrid_score(resolved) == pytest.approx(
+        (0.9 * 1.0 * plain["shape_fit"] * 0.4) ** (1 / 4), abs=1e-4
+    )
+    cyclic = signals_of(
+        d, "child_of", 0.9, types=[PARENT], typed=[], measured=Measured(0.4, cyclic=True)
+    )
+    assert cyclic["shape_fit"] == 0.0 and hybrid_score(cyclic) == 0.0
+
+
 def test_the_score_is_the_geometric_mean_of_the_signals_present():
     assert hybrid_score({"a": 1.0, "b": 0.25, "c": None}) == 0.5
     assert hybrid_score({"a": None}) is None
@@ -202,7 +234,9 @@ def test_the_score_is_the_geometric_mean_of_the_signals_present():
 
 def test_a_guess_outside_the_options_scores_zero():
     d = _one([EMPLOYER], [EMPLOYS, ADVISES])
-    signals = signals_of(d, "located_in", 0.99, types=[EMPLOYS, ADVISES, LOCATED], typed=[])
+    signals = signals_of(
+        d, "located_in", 0.99, types=[EMPLOYS, ADVISES, LOCATED], typed=[], measured=Measured()
+    )
     assert signals["domain_fit"] == 0.0 and hybrid_score(signals) == 0.0
 
 
@@ -215,10 +249,15 @@ def test_agreement_is_the_share_of_typed_relationships_between_the_same_entities
         [EMPLOYS, ADVISES],
         {"contractor": Decision("contractor", ACCEPTED, "employed_by")},
     )
-    signals = signals_of(d, "employed_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed)
+    signals = signals_of(
+        d, "employed_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
+    )
     assert (signals["agreement"], signals["domain_fit"], signals["shape_fit"]) == (1.0, 1.0, 1.0)
     assert (
-        signals_of(d, "advised_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed)["agreement"] == 0.0
+        signals_of(
+            d, "advised_by", 0.8, types=[EMPLOYS, ADVISES], typed=typed, measured=Measured()
+        )["agreement"]
+        == 0.0
     )
 
 
@@ -353,3 +392,74 @@ def _edge_table():
     from provisa.entities.served import edge_table
 
     return edge_table("gleif")
+
+
+# -- the measured signals, on DuckDB --------------------------------------------------------------
+
+
+def _referencing(store) -> Referencing:
+    """Level 2's parent column referencing level 1's LEI, read through the gleif link table."""
+    from provisa.entities.served import link_table
+
+    links = (store.ref(link_table("gleif")),)
+    return Referencing(
+        table_name="level2",
+        table_ref='"src"."level2"',
+        fk_column="parent",
+        row_entity="lei",
+        row_columns=("child",),
+        end_entity=LEI,
+        end=EdgeEnd("level1", "lei", "identifier", "lei"),
+        row_links=links,
+        end_links=links,
+    )
+
+
+def _measure(store, *, cycle: bool) -> Measured:
+    import asyncio
+
+    return asyncio.run(measure(_referencing(store), store.read, cycle=cycle))
+
+
+def test_the_resolution_is_the_share_of_referencing_rows_resolving_weighted_by_link_score(
+    con,  # noqa: F811
+    built,  # noqa: F811
+):
+    # Every level 2 row's child and parent resolve to a hub row, exactly.
+    assert _measure(built, cycle=False) == Measured(resolution=1.0, cyclic=None)
+    # A row whose ends resolve to no hub row counts, at 0; a row without a key does not count.
+    con.execute("INSERT INTO src.level2 VALUES ('Q1', 'Q7', NULL), ('B2', NULL, NULL)")
+    assert _measure(built, cycle=False).resolution == 0.8
+    # A referenced end resolving at a link score of 0.5 weighs its row by it.
+    from provisa.entities.served import link_table
+
+    con.execute(
+        f"UPDATE {built.ref(link_table('gleif'))} SET score = 0.5 "
+        "WHERE source_table = 'level1' AND raw_value = 'Z9'"
+    )
+    assert _measure(built, cycle=False).resolution == 0.7
+
+
+def test_no_referencing_row_measures_no_resolution(con, built):  # noqa: F811
+    con.execute("DELETE FROM src.level2")
+    assert _measure(built, cycle=True) == Measured(resolution=None, cyclic=False)
+
+
+def test_the_cycle_check_walks_the_relationships_own_edges_on_the_engine(con, built):  # noqa: F811
+    # A1 -> B2 -> C3 and A1 -> C3, A1 -> Z9: no row reaches itself.
+    assert _measure(built, cycle=True).cyclic is False
+
+
+def test_a_relationship_whose_edges_close_a_cycle_is_measured_cyclic(con):  # noqa: F811
+    # C3's parent is A1, whose parent is C3 (and B2, whose parent is C3): a cycle.
+    con.execute("INSERT INTO src.level2 VALUES ('C3', 'A1', 'IS_DIRECTLY_CONSOLIDATED_BY')")
+    store = _store(con)
+    _build(store)
+    assert _measure(store, cycle=True).cyclic is True
+
+
+def test_a_self_loop_is_a_cycle(con):  # noqa: F811
+    con.execute("INSERT INTO src.level2 VALUES ('Z9', 'Z9', NULL)")
+    store = _store(con)
+    _build(store)
+    assert _measure(store, cycle=True).cyclic is True

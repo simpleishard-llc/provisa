@@ -8,11 +8,16 @@ This page lists every feature that has a polyfill or a limitation on PostgreSQL.
 
 When PostgreSQL is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 0, of which 0 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 1, of which 0 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
-649 of the grid's 649 features are native on PostgreSQL and left out.
+The rows below are made on the Conformance (functions) legs of PostgreSQL: `pg` on postgres:17.11 (the workflow&#x27;s PostgreSQL service); `sqlalchemy` on postgres:17.11 (the workflow&#x27;s PostgreSQL service); `cockroachdb` on cockroachdb/cockroach@sha256:cc4e3ee67104d6f6434c81b555d69d4eb319f8aa0c5495931ffbe9273adfc4b5; `yugabytedb` on yugabytedb/yugabyte@sha256:3926eedf0ff4b99426fbff533128ff16635ed5697a5cf086dde4fafec28e6f75; `greenplum` on datagrip/greenplum@sha256:2e3cd903a69d41514e86ba2ce8929fa386e07b09e19aadfc61da3fa4550af10f; `opengauss` on opengauss/opengauss@sha256:67f83a8136117cf624a78ec76736d7189db8a536b70dc3d974f168ca2af75843. They were last verified by run 46338523532 at 315dabb20f, on pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
+
+649 of the grid's 650 features are native on PostgreSQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss. Verified on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 ## Hints

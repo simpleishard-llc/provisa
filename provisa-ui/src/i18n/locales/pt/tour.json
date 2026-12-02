@@ -1902,8 +1902,8 @@
         "description": "As palavras da regra estão definidas em 31 CFR 1010.100: pessoa, dia útil, instituição financeira, fracionamento. Cada definição é uma passagem própria, por isso cada termo é oferecido com o parágrafo que o define."
       },
       "banksecrecyLibrary": {
-        "title": "Guardado na biblioteca de referência",
-        "description": "A construção da demo guardou cada documento digitalizado na biblioteca de referência, então a regulamentação fica com o modelo como referência governada: a Polly e os agentes da organização citam seus trechos quando respondem."
+        "title": "Mantido com o modelo",
+        "description": "O build da demo manteve cada documento digitalizado, de modo que a regulamentação permanece com o modelo como referência governada: Polly e os agentes da organização citam suas passagens ao responder."
       },
       "banksecrecyGrounded": {
         "title": "As palavras da lei, ancoradas",

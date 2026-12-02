@@ -419,11 +419,16 @@ def _guesser(choice: str | None, confidence: float, calls: list | None = None):
     return guess
 
 
-async def _score(guesser) -> Any:
-    from provisa.entities.edge_derivation import score_pending
+async def _score(guesser, measured: Any = None) -> Any:
+    """Score the waiting relationships; the engine's measurements are ``measured`` (none taken:
+    the serving engine's own are tested on DuckDB in test_entity_edge_derivation)."""
+    from provisa.entities.edge_derivation import Measured, score_pending
+
+    async def measure(_derived):
+        return measured or Measured()
 
     async with appmod.state.model_db.acquire() as conn:
-        return await score_pending(conn, guesser)
+        return await score_pending(conn, guesser, measure=measure)
 
 
 async def _thresholds(auto: float, floor: float) -> None:
@@ -486,6 +491,32 @@ async def test_a_guess_the_model_could_not_give_is_listed_with_its_error_and_ret
     [item] = await _waiting("level2_parent")
     assert (item["guess_error"], item["score"]) == ("anthropic:claude cannot run: no key", None)
     assert "level2_parent" in (await _score(_guesser("child_of", 0.95))).proposed
+
+
+async def test_the_measured_resolution_weighs_into_the_stored_score(plane):
+    from provisa.entities.edge_derivation import Measured
+
+    await _add_type()
+    # (0.95 x 1.0 x 0.25 x 0.5)^(1/4): the resolution is the fourth signal.
+    await _score(_guesser("child_of", 0.95), Measured(resolution=0.5))
+    [item] = await _waiting("level2_parent")
+    assert item["signals"]["resolution"] == 0.5
+    assert item["score"] == pytest.approx((0.95 * 0.25 * 0.5) ** 0.25, abs=1e-4)
+
+
+async def test_a_measurement_the_engine_could_not_take_is_listed_with_its_error(plane):
+    from provisa.entities.edge_derivation import score_pending
+
+    await _add_type()
+
+    async def failing(_derived):
+        raise RuntimeError("engine unreachable")
+
+    async with appmod.state.model_db.acquire() as conn:
+        done = await score_pending(conn, _guesser("child_of", 0.95), measure=failing)
+    assert "level2_parent" in done.failed
+    [item] = await _waiting("level2_parent")
+    assert (item["guess_error"], item["score"]) == ("engine unreachable", None)
 
 
 # -- REQ-2281: an acceptance the schema build would refuse is refused before it is stored ---------

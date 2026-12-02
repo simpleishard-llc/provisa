@@ -3,7 +3,7 @@
     "page": "Pagina {{page}}",
     "wholeDocument": "Intero documento",
     "none": "Ancora nulla citato",
-    "document": "Documento della libreria",
+    "document": "Documento",
     "documentPlaceholder": "Scegli un documento",
     "section": "Sezione",
     "add": "Aggiungi citazione",
@@ -16,7 +16,7 @@
     "drifted": "Testo modificato",
     "driftedHelp": "Il testo della sezione citata è cambiato dopo la citazione. Rileggilo, poi conferma la citazione.",
     "broken": "Scomparsa",
-    "brokenHelp": "La sezione citata o il suo documento non è più nella libreria.",
+    "brokenHelp": "La sezione citata o il suo documento non esiste più.",
     "needsReview": "Da rivedere",
     "reviewHelp": "Una citazione di questo tag va rivista: la sua sezione è cambiata o è scomparsa.",
     "definitionReviewHelp": "Una sezione che definisce questo tag è cambiata o è scomparsa. Rivedi la sua citazione.",
@@ -25,7 +25,7 @@
     "definedBy": "Definito da {{title}}",
     "definedByLabel": "Definito da",
     "requiresCitationLabel": "Le assegnazioni richiedono una citazione",
-    "requiresCitationDesc": "Un’assegnazione di questo tag senza una sezione della libreria citata è segnalata come lacuna.",
+    "requiresCitationDesc": "Un'assegnazione di questo tag senza una sezione di documento citata è segnalata come lacuna.",
     "requiresCitationBadge": "Citazione richiesta",
     "citedByTag": "Tag",
     "citedByOn": "Su",
@@ -35,6 +35,6 @@
     "citationsLabel": "Citazione",
     "neededForCoverage": "Richiesta",
     "definitionLabel": "Fonte della definizione",
-    "definitionDesc": "Il documento della libreria e la sezione che definiscono questo tag. La citazione di un'assegnazione va su quell'assegnazione."
+    "definitionDesc": "Il documento e la sezione che definiscono questo tag. Una citazione per una singola assegnazione va su quell'assegnazione."
   }
 }
