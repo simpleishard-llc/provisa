@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from sqlglot import exp
 
 from provisa.transpiler import pg_money, transpile
 from provisa.transpiler.transpile import transpile_to_duckdb
@@ -31,13 +32,13 @@ def nothing_kept() -> Iterator[None]:
 
 def _counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
-    lowered = pg_money.lowered
+    lowered = pg_money.lowered_tree
 
-    def counted(sql: str, dialect: str) -> str:
-        seen.append(sql)
-        return lowered(sql, dialect)
+    def counted(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+        seen.append(said)
+        return lowered(said, tree, dialect)
 
-    monkeypatch.setattr(transpile.pg_money, "lowered", counted)
+    monkeypatch.setattr(transpile.pg_money, "lowered_tree", counted)
     return seen
 
 
@@ -59,15 +60,15 @@ def test_another_statement_is_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_a_refusal_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
-    lowered = pg_money.lowered
+    lowered = pg_money.lowered_tree
 
-    def refused_once(sql: str, dialect: str) -> str:
-        calls.append(sql)
+    def refused_once(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+        calls.append(said)
         if len(calls) == 1:
             raise ValueError("refused")
-        return lowered(sql, dialect)
+        return lowered(said, tree, dialect)
 
-    monkeypatch.setattr(transpile.pg_money, "lowered", refused_once)
+    monkeypatch.setattr(transpile.pg_money, "lowered_tree", refused_once)
     with pytest.raises(ValueError, match="refused"):
         transpile_to_duckdb("SELECT 3 AS a", generated=False)
     assert "3" in transpile_to_duckdb("SELECT 3 AS a", generated=False)

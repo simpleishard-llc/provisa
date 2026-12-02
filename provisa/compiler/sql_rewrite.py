@@ -1128,14 +1128,22 @@ def unalias_write_target(sql: str) -> str:  # REQ-910
     with it. Dropping an alias equal to the table name leaves every reference valid, since a
     column qualified by the table name still names the target. A read is returned unchanged."""
     import sqlglot
-    import sqlglot.expressions as exp
 
     tree = sqlglot.parse_one(sql, read="postgres")
-    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):
+    target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
+    written = isinstance(tree, (exp.Insert, exp.Update, exp.Delete))
+    if not written or not isinstance(target, exp.Table) or target.alias != target.name:
         return sql
+    return write_target_unaliased(tree).sql(dialect="postgres")
+
+
+def write_target_unaliased(tree: exp.Expr) -> exp.Expr:  # REQ-910, REQ-913
+    """``tree`` with its write target's self-alias dropped, in place (:func:`unalias_write_target`)."""
+    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):
+        return tree
     target = tree.this.this if isinstance(tree.this, exp.Schema) else tree.this
     if not isinstance(target, exp.Table) or target.alias != target.name:
-        return sql
+        return tree
     alias = target.args["alias"]
     # PostgreSQL's ``t AS t (a, b)`` parses as an alias that carries the column list; the list is
     # the INSERT's own, so it stays on the target.
@@ -1149,7 +1157,7 @@ def unalias_write_target(sql: str) -> str:  # REQ-910
                 col.set("table", None)
     if columns and isinstance(tree, exp.Insert) and not isinstance(tree.this, exp.Schema):
         tree.set("this", exp.Schema(this=target, expressions=columns))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 def fold_catalog_into_schema(sql: str) -> str:  # REQ-1730

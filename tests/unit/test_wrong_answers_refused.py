@@ -54,12 +54,15 @@ def _on_duckdb(sql: str):
     ],
 )
 def test_a_literal_is_read_as_its_types_input(sql, kept):
-    assert kept in exact_inputs(sql)
+    assert kept in exact_inputs(sql, sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
 
 
 def test_a_statement_with_nothing_to_read_is_left_as_written():
     sql = "SELECT  x::numeric  FROM t"
-    assert exact_inputs(sql) == sql
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert exact_inputs(sql, tree).sql(dialect="postgres") == tree.copy().sql(dialect="postgres")
 
 
 @pytest.mark.parametrize(

@@ -49,11 +49,11 @@ from provisa.transpiler.pg_literals import (
     array_inputs,
     duckdb_eras,
     exact_inputs,
-    postgres_literals,
+    postgres_literals_tree,
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
-from provisa.transpiler.to_char import to_char_for_duckdb
+from provisa.transpiler.to_char import to_char_tree
 from provisa.transpiler.typed_columns import TYPED_DIALECTS, ColumnTypes, typed
 from provisa.transpiler.transpile_correlated import (
     rewrite_correlated_subqueries_for_trino,
@@ -79,14 +79,14 @@ SUPPORTED_DIALECTS: set[str] = {
 _WITHIN_GROUP = re.compile(r"\bWITHIN\s+GROUP\b", re.IGNORECASE)
 
 
-def _within_group_unqualified(pg_sql: str) -> str:
-    """``pg_sql`` with each pg_catalog.f(...) WITHIN GROUP (...) the unqualified call (REQ-2167):
+def _within_group_unqualified(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text) with each pg_catalog.f(...) WITHIN GROUP (...) the unqualified call (REQ-2167):
     sqlglot reads the qualified one as a column of table pg_catalog and writes its name quoted and
     upper-cased, pg_catalog."RANK", which names no function. PostgreSQL resolves an unqualified
     built-in in pg_catalog first, so the call is the same."""
-    if _WITHIN_GROUP.search(pg_sql) is None or "pg_catalog" not in pg_sql.lower():
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    # REQ-913: walk-test, decides only the walk
+    if _WITHIN_GROUP.search(said) is None or "pg_catalog" not in said.lower():
+        return tree
     misread = [
         c
         for c in tree.find_all(exp.Column)
@@ -98,26 +98,50 @@ def _within_group_unqualified(pg_sql: str) -> str:
             named = call.this
             call.set("this", exp.Anonymous(this=named.name.lower(), expressions=named.expressions))
         column.replace(call)
-    return tree.sql(dialect="postgres") if misread else pg_sql
+    return tree
 
 
-def transpile_to_trino(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ-068
-    """Transpile PostgreSQL-dialect SQL to Trino SQL. ``generated``: see :func:`transpile`."""
-    pg_sql = rewrite_correlated_subqueries_for_trino(pg_sql)
-    # REQ-2171: the rewrites read the statement; a geometric form's routines are kept as written.
-    return pg_forms_geometric.around(
-        transpile(pg_sql, "trino", generated=generated), _trino_rewrites
+def transpile_to_trino(
+    pg_sql: str | exp.Expr,
+    *,
+    generated: bool,
+    utc_wall: dict[tuple[str, str, str], set[str]] | None = None,
+    label_columns: dict[tuple[str, str], set[str]] | None = None,
+) -> str:  # REQ-066, REQ-068
+    """Transpile PostgreSQL-dialect SQL to Trino SQL. ``generated``: see :func:`transpile`.
+    ``utc_wall`` (:func:`rewrite_instants_for_trino`) and ``label_columns``
+    (:func:`rewrite_prometheus_labels_for_trino`): the engine's catalogs' own reads, where the
+    statement runs on the engine."""
+    tree, said = _statement(pg_sql)
+    tree = rewrite_correlated_subqueries_for_trino(tree)
+    tree, identify = _lowered(
+        tree,
+        said,
+        "trino",
+        pgvector=False,
+        quote_identifiers=False,
+        column_types=None,
+        generated=generated,
+        engine_kind=None,
+        json_build_object=False,
     )
+    tree = _trino_rewrites(tree)
+    if utc_wall:
+        tree = rewrite_instants_for_trino(tree, utc_wall)
+    if label_columns:
+        tree = rewrite_prometheus_labels_for_trino(tree, label_columns)
+    return _written(tree, "trino", identify)
 
 
-def _trino_rewrites(result: str) -> str:
-    result = _rewrite_epoch_of_timestamp_for_trino(result)
-    result = _rewrite_json_build_object_for_trino(result)
-    result = _rewrite_json_arrayagg_for_trino(result)
-    result = _rewrite_empty_json_list_for_trino(result)
-    result = _rewrite_regex_backreferences_for_trino(result)
-    result = _rewrite_json_size_for_trino(result)
-    return _rewrite_to_json_for_trino(result)
+def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with what Trino has no function of written in its own (REQ-913: tree steps)."""
+    tree = _rewrite_epoch_of_timestamp_for_trino(tree)
+    tree = _rewrite_json_build_object_for_trino(tree)
+    tree = _rewrite_json_arrayagg_for_trino(tree)
+    tree = _rewrite_empty_json_list_for_trino(tree)
+    tree = _rewrite_regex_backreferences_for_trino(tree)
+    tree = _rewrite_json_size_for_trino(tree)
+    return _rewrite_to_json_for_trino(tree)
 
 
 #: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step, as the engine raises it.
@@ -255,6 +279,91 @@ _LIST_COMPARE_DEPTH = 4
 LIST_COMPARE_TOO_DEEP = "list comparison: lists nested deeper than %d levels" % _LIST_COMPARE_DEPTH
 
 
+#: The holes of the json_list_compare and json_items templates, which the call's values take.
+_LEFT, _RIGHT, _VALUE = "provisa_left_", "provisa_right_", "provisa_value_"
+
+
+def _grafted(template: exp.Expr, **values: exp.Expr) -> exp.Expr:
+    """A copy of ``template`` with each hole (a column named in ``values``) that value."""
+    return template.copy().transform(
+        lambda n: values[n.name].copy() if isinstance(n, exp.Column) and n.name in values else n,
+        copy=False,
+    )
+
+
+@functools.cache
+def _json_list_compare_template(dialect: str) -> exp.Expr:
+    """json_list_compare(provisa_left_, provisa_right_) as ``dialect`` computes it, parsed once
+    (:func:`_json_list_compare`)."""
+    duck = dialect == "duckdb"
+    text = "CAST({} AS VARCHAR)" if duck else "json_format({})"
+    scalar = "json_extract_string({}, '$')" if duck else "json_extract_scalar({}, '$')"
+    items = "CAST({} AS JSON[])" if duck else "CAST({} AS ARRAY(JSON))"
+    refuse = "error" if duck else "fail"
+
+    def kind(value: str) -> str:
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        parsed = sqlglot.parse_one(text.format(value), read=dialect)
+        return _json_kind(parsed).sql(dialect=dialect)  # pyright: ignore[reportArgumentType]
+
+    def sign(a: str, b: str) -> str:
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        return f"CASE WHEN {a} < {b} THEN -1 WHEN {a} > {b} THEN 1 ELSE 0 END"
+
+    def pair(a: str, b: str, depth: int) -> str:
+        """-1, 0, 1, or 2 for a pair that cannot be compared."""
+        ka, kb = kind(a), kind(b)
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        num = [f"CAST({scalar.format(v)} AS DOUBLE)" for v in (a, b)]
+        txt = [scalar.format(v) for v in (a, b)]
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        boo = [f"CAST({scalar.format(v)} AS BOOLEAN)" for v in (a, b)]
+        if depth == 0:
+            # Written over the pair, so the engine does not fold the refusal away before the
+            # branch is reached (DuckDB evaluates a constant error() at plan time).
+            # REQ-913: template -- authored once per dialect, never of a request's values.
+            nested = f"{refuse}('{LIST_COMPARE_TOO_DEEP}' || substr({text.format(a)}, 1, 0))"
+        else:
+            nested = lists(a, b, depth)
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        return (
+            f"CASE WHEN {ka} = 'number' AND {kb} = 'number' THEN {sign(*num)} "
+            f"WHEN {ka} = 'string' AND {kb} = 'string' THEN {sign(*txt)} "
+            f"WHEN {ka} = 'boolean' AND {kb} = 'boolean' THEN {sign(*boo)} "
+            f"WHEN {ka} = 'list' AND {kb} = 'list' THEN {nested} ELSE 2 END"
+        )
+
+    def lists(a: str, b: str, depth: int) -> str:
+        arr_a, arr_b = items.format(a), items.format(b)
+        p, c = f"_p{depth}", f"_c{depth}"
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        shorter = (
+            f"CASE WHEN len({arr_a}) < len({arr_b}) THEN -1 "
+            f"WHEN len({arr_a}) > len({arr_b}) THEN 1 ELSE 0 END"
+            if duck
+            else f"CASE WHEN cardinality({arr_a}) < cardinality({arr_b}) THEN -1 "
+            f"WHEN cardinality({arr_a}) > cardinality({arr_b}) THEN 1 ELSE 0 END"
+        )
+        body = pair(f"{p}[1]", f"{p}[2]", depth - 1)
+        if duck:
+            zipped = f"list_zip({arr_a}, {arr_b}, true)"
+            # REQ-913: template -- authored once per dialect, never of a request's values.
+            decided = (
+                f"list_filter(list_transform({zipped}, LAMBDA {p} : {body}), LAMBDA {c} : {c} <> 0)"
+            )
+            return f"list_extract(list_append({decided}, {shorter}), 1)"
+        zipped = (
+            f"slice(zip({arr_a}, {arr_b}), 1, least(cardinality({arr_a}), cardinality({arr_b})))"
+        )
+        decided = f"filter(transform({zipped}, {p} -> {body}), {c} -> {c} <> 0)"
+        # REQ-913: template -- authored once per dialect, never of a request's values.
+        return f"element_at(concat({decided}, ARRAY[{shorter}]), 1)"
+
+    result = lists(_LEFT, _RIGHT, _LIST_COMPARE_DEPTH)
+    # REQ-913: template -- parsed once per dialect; its holes take the compared lists.
+    return sqlglot.parse_one(f"NULLIF({result}, 2)", read=dialect)
+
+
 def _json_list_compare(
     left: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
     right: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
@@ -267,63 +376,8 @@ def _json_list_compare(
     numbers, both strings or both booleans, and recurses where both are lists; any other pair
     (two kinds, a null, a map) is incomparable. Each item is read by its own kind, never by one
     cast of the whole array. ``dialect`` is "duckdb" or "trino"."""
-    duck = dialect == "duckdb"
-    text = "CAST({} AS VARCHAR)" if duck else "json_format({})"
-    scalar = "json_extract_string({}, '$')" if duck else "json_extract_scalar({}, '$')"
-    items = "CAST({} AS JSON[])" if duck else "CAST({} AS ARRAY(JSON))"
-    refuse = "error" if duck else "fail"
-
-    def kind(value: str) -> str:
-        parsed = sqlglot.parse_one(text.format(value), read=dialect)
-        return _json_kind(parsed).sql(dialect=dialect)  # pyright: ignore[reportArgumentType]
-
-    def sign(a: str, b: str) -> str:
-        return f"CASE WHEN {a} < {b} THEN -1 WHEN {a} > {b} THEN 1 ELSE 0 END"
-
-    def pair(a: str, b: str, depth: int) -> str:
-        """-1, 0, 1, or 2 for a pair that cannot be compared."""
-        ka, kb = kind(a), kind(b)
-        num = [f"CAST({scalar.format(v)} AS DOUBLE)" for v in (a, b)]
-        txt = [scalar.format(v) for v in (a, b)]
-        boo = [f"CAST({scalar.format(v)} AS BOOLEAN)" for v in (a, b)]
-        if depth == 0:
-            # Written over the pair, so the engine does not fold the refusal away before the
-            # branch is reached (DuckDB evaluates a constant error() at plan time).
-            nested = f"{refuse}('{LIST_COMPARE_TOO_DEEP}' || substr({text.format(a)}, 1, 0))"
-        else:
-            nested = lists(a, b, depth)
-        return (
-            f"CASE WHEN {ka} = 'number' AND {kb} = 'number' THEN {sign(*num)} "
-            f"WHEN {ka} = 'string' AND {kb} = 'string' THEN {sign(*txt)} "
-            f"WHEN {ka} = 'boolean' AND {kb} = 'boolean' THEN {sign(*boo)} "
-            f"WHEN {ka} = 'list' AND {kb} = 'list' THEN {nested} ELSE 2 END"
-        )
-
-    def lists(a: str, b: str, depth: int) -> str:
-        arr_a, arr_b = items.format(a), items.format(b)
-        p, c = f"_p{depth}", f"_c{depth}"
-        shorter = (
-            f"CASE WHEN len({arr_a}) < len({arr_b}) THEN -1 "
-            f"WHEN len({arr_a}) > len({arr_b}) THEN 1 ELSE 0 END"
-            if duck
-            else f"CASE WHEN cardinality({arr_a}) < cardinality({arr_b}) THEN -1 "
-            f"WHEN cardinality({arr_a}) > cardinality({arr_b}) THEN 1 ELSE 0 END"
-        )
-        body = pair(f"{p}[1]", f"{p}[2]", depth - 1)
-        if duck:
-            zipped = f"list_zip({arr_a}, {arr_b}, true)"
-            decided = (
-                f"list_filter(list_transform({zipped}, LAMBDA {p} : {body}), LAMBDA {c} : {c} <> 0)"
-            )
-            return f"list_extract(list_append({decided}, {shorter}), 1)"
-        zipped = (
-            f"slice(zip({arr_a}, {arr_b}), 1, least(cardinality({arr_a}), cardinality({arr_b})))"
-        )
-        decided = f"filter(transform({zipped}, {p} -> {body}), {c} -> {c} <> 0)"
-        return f"element_at(concat({decided}, ARRAY[{shorter}]), 1)"
-
-    result = lists(left.sql(dialect=dialect), right.sql(dialect=dialect), _LIST_COMPARE_DEPTH)
-    return sqlglot.parse_one(f"NULLIF({result}, 2)", read=dialect)  # pyright: ignore[reportReturnType]
+    template = _json_list_compare_template(dialect)
+    return _grafted(template, **{_LEFT: left, _RIGHT: right})  # pyright: ignore[reportReturnType]
 
 
 #: json_items(v) on each engine (translator, an UNWIND of a property held as JSON): the items of a
@@ -346,33 +400,24 @@ _JSON_ITEMS = {
 }
 
 
+@functools.cache
+def _json_items_template(dialect: str) -> exp.Expr:
+    """json_items(provisa_value_) as ``dialect`` computes it, parsed once (:data:`_JSON_ITEMS`)."""
+    # REQ-913: template -- parsed once per dialect; its hole takes the call's value.
+    return sqlglot.parse_one(_JSON_ITEMS[dialect].format(v=f"({_VALUE})"), read=dialect)
+
+
 def _json_items(
     value: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
     dialect: str,
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """json_items(value) as ``dialect`` computes it (:data:`_JSON_ITEMS`)."""
-    v = f"({value.sql(dialect=dialect)})"
-    return sqlglot.parse_one(_JSON_ITEMS[dialect].format(v=v), read=dialect)  # pyright: ignore[reportReturnType]
+    return _grafted(_json_items_template(dialect), **{_VALUE: value})  # pyright: ignore[reportReturnType]
 
 
-def _rewrite_json_size_for_trino(sql: str) -> str:
+def _rewrite_json_size_for_trino(tree: exp.Expr) -> exp.Expr:
     """json_size(x), a JSON value's size (expr_visitor): a list's items, else a string's
-    characters, as Trino reads them."""
-    if not any(
-        name in sql.upper()
-        for name in (
-            "JSON_SIZE",
-            "JSON_ORDER_KEY",
-            "JSON_KIND",
-            "JSON_LIST_COMPARE",
-            "JSON_ITEMS",
-            "RANGE_STEP",
-            "TYPE_REFUSED",
-            "JSON_KEYS",
-        )
-    ):
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
+    characters, as Trino reads them; and the IR's other JSON functions, in Trino's form."""
 
     def _sized(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.JSONKeys) or (
@@ -415,18 +460,15 @@ def _rewrite_json_size_for_trino(sql: str) -> str:
             this=items, expressions=[exp.Anonymous(this="length", expressions=[text])]
         )
 
-    return tree.transform(_sized).sql(dialect="trino")
+    return tree.transform(_sized, copy=False)
 
 
 _BACKREFERENCE = re.compile(r"\\(\\|\d)")
 
 
-def _rewrite_regex_backreferences_for_trino(sql: str) -> str:
+def _rewrite_regex_backreferences_for_trino(tree: exp.Expr) -> exp.Expr:
     """A regexp_replace's replacement names a captured group as PostgreSQL writes it, \\1;
     Trino's writes it $1."""
-    if "REGEXP_REPLACE" not in sql.upper() or "\\" not in sql:
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
     for node in tree.find_all(exp.RegexpReplace):
         replacement = node.args.get("replacement")
         if isinstance(replacement, exp.Literal) and replacement.is_string:
@@ -435,7 +477,7 @@ def _rewrite_regex_backreferences_for_trino(sql: str) -> str:
                 replacement.this,
             )
             node.set("replacement", exp.Literal.string(written))
-    return tree.sql(dialect="trino")
+    return tree
 
 
 def _is_json_list_literal(node: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -469,16 +511,13 @@ def _is_json_text_aggregate(node: exp.Expression) -> bool:  # pyright: ignore[re
     return hoisted or (value.name == READ_VALUE and value.table.endswith("_read"))
 
 
-def _rewrite_empty_json_list_for_trino(sql: str) -> str:
+def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
     """A list field's empty default (sql_selection.EMPTY_JSON_LIST, CAST('[]' AS JSON)) is
     '[]' for Trino: there the aggregate it defaults is json_format(...) text
     (_rewrite_json_arrayagg_for_trino), and Trino's CAST of text to JSON is a JSON string, not an
     array (#286). Only that default is rewritten: a statement's own json cast of '[]' stays json.
     The json forms have already written the cast as JSON_PARSE('[]') by the time this runs, so
     both forms are read."""
-    if "'[]'" not in sql:
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         if isinstance(node, exp.Coalesce) and _is_json_text_aggregate(node.this):
@@ -487,28 +526,36 @@ def _rewrite_empty_json_list_for_trino(sql: str) -> str:
                     default.replace(exp.Literal.string("[]"))
         return node
 
-    return tree.transform(_transform, copy=False).sql(dialect="trino", copy=False)
+    return tree.transform(_transform, copy=False)
 
 
-def _rewrite_epoch_of_timestamp_for_trino(sql: str) -> str:
+def _rewrite_epoch_of_timestamp_for_trino(tree: exp.Expr) -> exp.Expr:
     """PostgreSQL reads the epoch of a timestamp without a time zone as UTC; Trino's TO_UNIXTIME
     reads it in the session's zone, so the same statement gave a different number by the
     coordinator's zone. Read at UTC, as PostgreSQL does: TO_UNIXTIME(WITH_TIMEZONE(ts, 'UTC'))
-    (REQ-1494: a faked date or time is the same on every engine and in every zone)."""
-    if "TO_UNIXTIME(CAST(" not in sql:
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
-    changed = False
+    (REQ-1494: a faked date or time is the same on every engine and in every zone). An EXTRACT
+    of an epoch is the TO_UNIXTIME of its value as a TIMESTAMP, as Trino's generator writes it."""
+    scales = {"EPOCH_MILLISECOND": 10**3, "EPOCH_MICROSECOND": 10**6, "EPOCH_NANOSECOND": 10**9}
+
+    def _at_utc(stamp: exp.Expr) -> exp.Expr:
+        return exp.Anonymous(this="WITH_TIMEZONE", expressions=[stamp, exp.Literal.string("UTC")])
+
+    for node in list(tree.find_all(exp.Extract)):
+        part = node.name
+        if not part.startswith("EPOCH"):
+            continue
+        stamp = exp.cast(node.expression.copy(), to=exp.DataType.Type.TIMESTAMP.into_expr())
+        epoch: exp.Expr = exp.TimeToUnix(this=_at_utc(stamp))
+        if part in scales:
+            epoch = exp.Mul(this=epoch, expression=exp.Literal.number(scales[part]))
+        if node is tree:
+            return epoch
+        node.replace(epoch)
     for node in list(tree.find_all(exp.TimeToUnix)):
         arg = node.this
         if isinstance(arg, exp.Cast) and arg.to.this == exp.DataType.Type.TIMESTAMP:
-            arg.replace(
-                exp.Anonymous(
-                    this="WITH_TIMEZONE", expressions=[arg.copy(), exp.Literal.string("UTC")]
-                )
-            )
-            changed = True
-    return tree.sql(dialect="trino") if changed else sql
+            arg.replace(_at_utc(arg.copy()))
+    return tree
 
 
 def _utc_wall_outputs(
@@ -546,9 +593,9 @@ def _utc_wall_outputs(
 
 
 def rewrite_instants_for_trino(
-    sql: str, utc_wall: dict[tuple[str, str, str], set[str]]
-) -> str:  # REQ-2050
-    """Each output column of ``sql`` that is an instant Trino reads as a plain TIMESTAMP written as
+    tree: exp.Expr, utc_wall: dict[tuple[str, str, str], set[str]]
+) -> exp.Expr:  # REQ-2050
+    """``tree`` with each output column that is an instant Trino reads as a plain TIMESTAMP written as
     ``with_timezone(col, 'UTC')``: the UTC wall time a MySQL-family TIMESTAMP or an Elasticsearch
     date arrives as, carried as the instant it is (trino_connectors.TRINO_INSTANT_AS_TIMESTAMP).
 
@@ -556,14 +603,10 @@ def rewrite_instants_for_trino(
     (trino_connectors.trino_utc_wall_columns). Only the statement's outputs -- the outermost
     SELECT's items, each UNION branch's -- that are a bare column of such a table, directly or
     through a derived table that passes it on: a predicate, a join or an inner query reads the
-    column as the connector gives it, so its pushdown stands."""
-    if not utc_wall:
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
+    column as the connector gives it, so its pushdown stands. In place."""
     selects = [tree] if isinstance(tree, exp.Select) else []
     if isinstance(tree, exp.Union):
         selects = [s for s in tree.find_all(exp.Select) if s.find_ancestor(exp.Select) is None]
-    changed = False
     for select in selects:
         sources = [select.args.get("from_")] + list(select.args.get("joins") or [])
         tables = _utc_wall_outputs(select, utc_wall)
@@ -581,13 +624,12 @@ def rewrite_instants_for_trino(
                 this="with_timezone", expressions=[column.copy(), exp.Literal.string("UTC")]
             )
             item.replace(exp.alias_(zoned, item.alias_or_name))
-            changed = True
-    return tree.sql(dialect="trino") if changed else sql
+    return tree
 
 
 def rewrite_prometheus_labels_for_trino(
-    sql: str, label_columns: dict[tuple[str, str], set[str]]
-) -> str:  # REQ-1730
+    tree: exp.Expr, label_columns: dict[tuple[str, str], set[str]]
+) -> exp.Expr:  # REQ-1730
     """Rewrite a registered prometheus label column to ``labels['<name>']``.
 
     Trino's prometheus connector has no table-description mechanism (verified directly against a
@@ -603,9 +645,6 @@ def rewrite_prometheus_labels_for_trino(
     populated at registration time — to that table's label column names; every other table's
     columns pass through untouched. A single-table query need not alias its label references; a
     multi-table query needs the label qualified by that table's alias to disambiguate."""
-    if not label_columns:
-        return sql
-    tree = sqlglot.parse_one(sql, read="trino")
     alias_labels: dict[str | None, set[str]] = {}
     for tbl in tree.find_all(exp.Table):
         catalog = tbl.args.get("catalog")
@@ -615,7 +654,7 @@ def rewrite_prometheus_labels_for_trino(
         if labels:
             alias_labels[tbl.alias_or_name] = labels
     if not alias_labels:
-        return sql
+        return tree
     single_alias = next(iter(alias_labels)) if len(alias_labels) == 1 else None
 
     def _rewrite(node: exp.Expression) -> exp.Expression:
@@ -629,10 +668,10 @@ def rewrite_prometheus_labels_for_trino(
                 )
         return node
 
-    return tree.transform(_rewrite).sql(dialect="trino")
+    return tree.transform(_rewrite, copy=False)
 
 
-def _rewrite_to_json_for_trino(sql: str) -> str:
+def _rewrite_to_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """Replace to_json(x) with CAST(x AS JSON) for Trino.
 
     Trino has no to_json; its CAST(x AS JSON) already ENCODES a scalar/struct as a JSON value (the
@@ -643,8 +682,6 @@ def _rewrite_to_json_for_trino(sql: str) -> str:
     A to_json that is a JSON object's value is its JSON text marked FORMAT JSON: Trino's
     JSON_OBJECT casts a value of type JSON to varchar, which no array or object survives, and reads
     text marked FORMAT JSON as the JSON it holds (REQ-2176: a session node's labels)."""
-    # Parse failure must fail loud: returning input skips the required Trino rewrite.
-    tree = sqlglot.parse_one(sql, read="trino")
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         value = node.expression if isinstance(node, exp.JSONKeyValue) else None
@@ -658,7 +695,8 @@ def _rewrite_to_json_for_trino(sql: str) -> str:
                 to=exp.DataType(this=exp.DataType.Type.JSON),
             )
             return exp.JSONKeyValue(
-                this=node.this, expression=exp.FormatJson(this=exp.JSONFormat(this=encoded))
+                this=node.this,
+                expression=exp.FormatJson(this=exp.JSONFormat(this=encoded, is_json=True)),
             )
         if isinstance(node, exp.Anonymous) and node.name.upper() == "TO_JSON":
             if len(node.expressions) == 1:
@@ -671,17 +709,15 @@ def _rewrite_to_json_for_trino(sql: str) -> str:
                 )
         return node
 
-    return tree.transform(_transform, copy=False).sql(dialect="trino", copy=False)
+    return tree.transform(_transform, copy=False)
 
 
-def _rewrite_json_build_object_for_trino(sql: str) -> str:
+def _rewrite_json_build_object_for_trino(tree: exp.Expr) -> exp.Expr:
     """Replace JSON_BUILD_OBJECT(k, v, ...) with JSON_OBJECT('k': v, ...) for Trino.
 
     JSONB_BUILD_OBJECT is the same constructor over Postgres' binary JSON type — Trino registers
     neither, and its JSON type is the single one — so both spellings rewrite identically.
     """
-    # Parse failure must fail loud: returning input skips the required Trino rewrite.
-    tree = sqlglot.parse_one(sql, read="trino")
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         if isinstance(node, exp.Anonymous) and node.name.upper() in (
@@ -701,10 +737,10 @@ def _rewrite_json_build_object_for_trino(sql: str) -> str:
             return exp.JSONObject(expressions=pairs)
         return node
 
-    return tree.transform(_transform, copy=False).sql(dialect="trino", copy=False)
+    return tree.transform(_transform, copy=False)
 
 
-def _rewrite_json_arrayagg_for_trino(sql: str) -> str:
+def _rewrite_json_arrayagg_for_trino(tree: exp.Expr) -> exp.Expr:
     """Replace JSON_ARRAYAGG(x) with json_format(CAST(ARRAY_AGG(JSON_PARSE(x)) AS JSON)).
 
     JSONB_AGG is the same aggregate over Postgres' binary JSON type — sqlglot leaves it anonymous
@@ -717,8 +753,6 @@ def _rewrite_json_arrayagg_for_trino(sql: str) -> str:
     the aggregate result is used inside an outer json_object(...) call).
     The Python _convert_value layer parses the VARCHAR back to a Python list/dict.
     """
-    # Parse failure must fail loud: returning input skips the required Trino rewrite.
-    tree = sqlglot.parse_one(sql, read="trino")
 
     json_type = exp.DataType(this=exp.DataType.Type.JSON)
 
@@ -737,9 +771,7 @@ def _rewrite_json_arrayagg_for_trino(sql: str) -> str:
         if where is not None:
             # REQ-005's list cap: the filter is the aggregate's, inside the conversion.
             collected = exp.Filter(this=collected, expression=where.transform(_transform))
-        return exp.Anonymous(
-            this="json_format", expressions=[exp.Cast(this=collected, to=json_type.copy())]
-        )
+        return exp.JSONFormat(this=exp.Cast(this=collected, to=json_type.copy()), is_json=True)
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         listed = _list_arg(node.this) if isinstance(node, exp.Filter) else None
@@ -750,7 +782,7 @@ def _rewrite_json_arrayagg_for_trino(sql: str) -> str:
             return _list(inner, None)
         return node
 
-    return tree.transform(_transform, copy=False).sql(dialect="trino", copy=False)
+    return tree.transform(_transform, copy=False)
 
 
 def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ-068
@@ -762,28 +794,51 @@ def transpile_to_duckdb(pg_sql: str, *, generated: bool) -> str:  # REQ-066, REQ
     return duckdb_sql
 
 
+class _DuckDBInput(Postgres):
+    """PostgreSQL as a statement for DuckDB is read: to_char and to_hex as the calls they are
+    (to_char.CallsKept, pg_functions' _HexKept), which DuckDB's forms of them read."""
+
+    class Parser(Postgres.Parser):
+        FUNCTIONS = {
+            **Postgres.Parser.FUNCTIONS,
+            "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
+            "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
+        }
+
+
+#: What a statement may cast or hold that pg_literals.postgres_literals_tree writes.
+_LITERALS_SAID = re.compile(r"::|cast|null", re.IGNORECASE)
+
+
 @functools.lru_cache(maxsize=2048)
 def _duckdb_form(pg_sql: str, generated: bool) -> str:
     """``pg_sql`` in DuckDB's SQL, derived once: every step is a function of the text and its
     origin (``generated``, see :func:`transpile`) alone. A statement a client repeats reaches here
     on each run, its plan kept or not. A refusal raises and is not kept."""
+    # REQ-913: client-statement -- the statement as the engine is given it, read once; every step
+    # after this reads and writes the tree.
+    tree = sqlglot.parse_one(pg_sql, read=_DuckDBInput)
+    said = pg_sql
     # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
-    refuse_past_inputs(pg_sql)
-    refuse_past_stamps(pg_sql)  # REQ-2236: a timestamp past DuckDB's, as its grid row states
-    pg_sql = pg_money.lowered(pg_forms_type_io.readable(pg_sql), "duckdb")  # REQ-2171
-    pg_sql = pg_forms_enum.lowered(pg_sql, "duckdb")  # REQ-2171
-    written = transpile(
-        pg_functions.before(
-            _catalog_functions_unqualified(
-                to_char_for_duckdb(postgres_literals(pg_functions.typed_calls(pg_sql)))
-            )
-        ),
+    refuse_past_inputs(said, tree)
+    refuse_past_stamps(said, tree)  # REQ-2236: a timestamp past DuckDB's, as its grid row states
+    for step in _duckdb_input_steps():
+        before = hash(tree)
+        tree = step(said, tree)
+        said = _said_again(tree, said, before)
+    tree, identify = _lowered(
+        tree,
+        said,
         "duckdb",
+        pgvector=False,
+        quote_identifiers=False,
+        column_types=None,
         generated=generated,
+        engine_kind=None,
+        json_build_object=False,
     )
-    # From here every step is of DuckDB's tree, read once: the JSON forms are several times the
-    # statement's text, and each step that read it again paid for all of them.
-    tree = _rewrite_json_agg_for_duckdb(sqlglot.parse_one(written, read="duckdb"))
+    # From here every step is of the tree the statement is written from, as DuckDB's.
+    tree = _rewrite_json_agg_for_duckdb(tree)
     tree = _null_order_as_key(_rewrite_list_functions_for_duckdb(tree))
     tree = _row_delimited_string_agg(tree)
     tree = pg_functions.after_in(_postgres_semantics_for_duckdb(_lengths_for_duckdb(tree)))
@@ -791,8 +846,39 @@ def _duckdb_form(pg_sql: str, generated: bool) -> str:
     tree = tree.transform(duckdb_eras, copy=False)  # REQ-2236: a literal BC
     # REQ-2006: nested JSON objects written once, within a sandbox's memory cap.
     tree = json_written_once(tree)
-    # In place, the tree being this function's; a root a step lifted out of its parent keeps its copy.
-    return tree.sql(dialect="duckdb", copy=tree.parent is not None)
+    return _written(tree, "duckdb", identify)
+
+
+def _duckdb_literals(said: str, tree: exp.Expr) -> exp.Expr:
+    """:func:`pg_literals.postgres_literals_tree`, walked where ``said`` may hold its work."""
+    if _LITERALS_SAID.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return postgres_literals_tree(tree)
+
+
+def _to_char_read(said: str, tree: exp.Expr) -> exp.Expr:
+    """:func:`to_char.to_char_tree`, walked where ``said`` calls to_char."""
+    if "to_char" not in said.lower():  # REQ-913: walk-test, decides only the walk
+        return tree
+    return to_char_tree(tree)
+
+
+def _duckdb_input_steps() -> tuple[Callable[[str, exp.Expr], exp.Expr], ...]:
+    """A statement's steps for DuckDB before transpile's own, in order: each reads the text of
+    what the one before wrote (REQ-913: walk-test). typed_calls_tree is before_tree's first."""
+    return (
+        lambda said, tree: pg_forms_type_io.readable(said, tree),  # REQ-2171
+        lambda said, tree: pg_money.lowered_tree(said, tree, "duckdb"),  # REQ-2171
+        lambda said, tree: pg_forms_enum.lowered(said, tree, "duckdb"),  # REQ-2171
+        pg_functions.readable_tree,
+        pg_functions.typed_calls_tree,
+        _duckdb_literals,
+        _to_char_read,
+        _catalog_functions_unqualified,
+        pg_functions.readable_tree,
+        pg_functions.typed_calls_tree,
+        pg_functions.before_tree,
+    )
 
 
 #: string_agg of a delimiter that is no constant, as PostgreSQL appends one: each row's delimiter
@@ -809,11 +895,16 @@ _EN_US_KEY = (
 )
 
 
+@functools.cache
+def _duckdb_template(sql: str) -> exp.Expr:
+    """``sql``, one of this module's constant forms, read as DuckDB's once."""
+    # REQ-913: template -- a constant form authored as SQL text, parsed once; its holes take nodes.
+    return sqlglot.parse_one(sql, read="duckdb")
+
+
 def _duckdb_form_of(sql: str, **nodes: exp.Expr) -> exp.Expr:
-    """``sql`` read as DuckDB's, each column named in ``nodes`` that node."""
-    return sqlglot.parse_one(sql, read="duckdb").transform(
-        lambda n: nodes[n.name].copy() if isinstance(n, exp.Column) and n.name in nodes else n
-    )
+    """``sql`` (a constant form) read as DuckDB's, each column named in ``nodes`` that node."""
+    return _grafted(_duckdb_template(sql), **nodes)
 
 
 def _row_delimited_string_agg(tree: exp.Expr) -> exp.Expr:  # REQ-2167
@@ -898,14 +989,14 @@ def _posix_zones_for_duckdb(tree: exp.Expr) -> None:  # REQ-2167
                 raise unrecognized
 
 
-def _catalog_functions_unqualified(pg_sql: str) -> str:  # REQ-2167
+def _catalog_functions_unqualified(said: str, tree: exp.Expr) -> exp.Expr:  # REQ-2167
     """A function named in pg_catalog -- ``pg_catalog."abs"(x)``, as psql, pgjdbc and the
     conformance probe name built-ins -- is that function, as PostgreSQL resolves it: written
-    unqualified and read again, so a function DuckDB spells otherwise is translated as any call of
-    it is. Left as written, it read as a column of a relation named pg_catalog."""
-    if "pg_catalog" not in pg_sql.lower():
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    unqualified and built as PostgreSQL's parser builds the call by its name (``exp.func``), so a
+    function DuckDB spells otherwise is translated as any call of it is. Left as written, it read
+    as a column of a relation named pg_catalog. ``said`` is ``tree``'s text."""
+    if "pg_catalog" not in said.lower():  # REQ-913: walk-test, decides only the walk
+        return tree
 
     def _call(node: exp.Expr) -> exp.Expr:
         if (
@@ -915,8 +1006,8 @@ def _catalog_functions_unqualified(pg_sql: str) -> str:  # REQ-2167
         ):
             # sqlglot reads the qualifier of an ordered-set aggregate as a column's table.
             ordered = node.this
-            args = ", ".join(a.sql(dialect="postgres") for a in ordered.this.expressions)
-            called = sqlglot.parse_one(f"{ordered.this.name}({args})", read="postgres")
+            args = [a.copy() for a in ordered.this.expressions]
+            called = exp.func(ordered.this.name, *args, dialect="postgres")
             return exp.WithinGroup(this=called, expression=ordered.expression)
         if not (
             isinstance(node, exp.Dot)
@@ -935,10 +1026,10 @@ def _catalog_functions_unqualified(pg_sql: str) -> str:  # REQ-2167
             # where date_part's is a text (a numeric's answer, not a float8's).
             value = function.expressions[1].transform(_call)
             return exp.Extract(this=exp.var(part.this), expression=value)
-        args = ", ".join(a.transform(_call).sql(dialect="postgres") for a in function.expressions)
-        return sqlglot.parse_one(f"{function.name}({args})", read="postgres")
+        args = [a.transform(_call) for a in function.expressions]
+        return exp.func(function.name, *args, dialect="postgres")
 
-    return tree.transform(_call).sql(dialect="postgres")
+    return tree.transform(_call)
 
 
 #: The error a zero divisor raises on DuckDB: PostgreSQL's own, its SQLSTATE 22012 and message
@@ -947,6 +1038,7 @@ DIVISION_BY_ZERO = "division by zero"
 
 
 #: What a zero divisor answers on DuckDB: PostgreSQL's 22012, raised by the engine.
+# REQ-913: template -- a constant form, parsed once at import.
 _DIVISION_REFUSED = sqlglot.parse_one(
     raising("22012", exp.Literal.string(DIVISION_BY_ZERO).sql(dialect="duckdb")), read="duckdb"
 )
@@ -1049,18 +1141,17 @@ _INSTANT_AS_UTC_WALL_TIME = frozenset({"clickhouse", "mysql", "trino", "presto",
 _INSTANT_NAMES_UTC = frozenset({"trino", "presto", "athena"})
 
 
-def _instants_as_utc(pg_sql: str, target_dialect: str) -> str:
-    """``pg_sql`` with each string literal cast to timestamptz that carries an offset written as
+def _instants_as_utc(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with each string literal cast to timestamptz that carries an offset written as
     the same instant in UTC, its offset gone. MariaDB reads ``TIMESTAMP('2024-01-01
     20:04:05-05:00')`` as 20:04:05, five hours early (REQ-2050). On Trino, Presto and Athena,
     whose session is the client's zone, the text names UTC."""
-    said = pg_sql.upper()
-    zoned = "TIMESTAMPTZ" in said or "TIMESTAMP WITH TIME ZONE" in said
+    upper = said.upper()  # REQ-913: walk-test, decides only the walk
+    zoned = "TIMESTAMPTZ" in upper or "TIMESTAMP WITH TIME ZONE" in upper
     if target_dialect not in _INSTANT_AS_UTC_WALL_TIME or not zoned:
-        return pg_sql
+        return tree
     from datetime import datetime, timezone
 
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
     for cast in tree.find_all(exp.Cast):
         literal = cast.this
         if cast.to.this != exp.DataType.Type.TIMESTAMPTZ or not (
@@ -1077,44 +1168,45 @@ def _instants_as_utc(pg_sql: str, target_dialect: str) -> str:
         if target_dialect in _INSTANT_NAMES_UTC:
             utc = f"{utc} UTC"
         literal.replace(exp.Literal.string(utc))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
-def _like_escape_written(pg_sql: str, target_dialect: str) -> str:
-    """``pg_sql`` with each LIKE and ILIKE that has no ESCAPE clause given PostgreSQL's: a
+def _like_escape_written(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with each LIKE and ILIKE that has no ESCAPE clause given PostgreSQL's: a
     backslash escapes the character after it. On a target whose LIKE has no escape character
     unless one is written, ``'a%b' LIKE 'a\\%b'`` was false there and true in the dialect the
     statement is in."""
-    if target_dialect not in _LIKE_ESCAPE_WRITTEN or "LIKE" not in pg_sql.upper():
-        return pg_sql
+    # REQ-913: walk-test, decides only the walk
+    if target_dialect not in _LIKE_ESCAPE_WRITTEN or "LIKE" not in said.upper():
+        return tree
     from provisa.codehost.duckdb_sql import escape_likes
 
-    return escape_likes(sqlglot.parse_one(pg_sql, read="postgres")).sql(
-        dialect="postgres", copy=False
-    )
+    return escape_likes(tree)
 
 
 _LIKE_SAID = re.compile(r"like\b|~~|\bescape\b", re.IGNORECASE)
 
 
-def _like_patterns_read(pg_sql: str, target_dialect: str) -> str:
-    """``pg_sql`` with each LIKE pattern in ClickHouse's form, its ESCAPE read (REQ-2167):
+def _like_patterns_read(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with each LIKE pattern in ClickHouse's form, its ESCAPE read (REQ-2167):
     ClickHouse's LIKE has no ESCAPE clause, and its backslash escapes only %, _ and itself."""
-    if target_dialect != "clickhouse" or _LIKE_SAID.search(pg_sql) is None:
-        return pg_sql
+    # REQ-913: walk-test, decides only the walk
+    if target_dialect != "clickhouse" or _LIKE_SAID.search(said) is None:
+        return tree
     from provisa.transpiler import like_patterns
 
-    return like_patterns.written(pg_sql)
+    return like_patterns.written(tree)
 
 
-def _stamp_inputs_held(pg_sql: str, target_dialect: str) -> str:
-    """``pg_sql`` with each text cast to a timestamp without its offset, as PostgreSQL's input
+def _stamp_inputs_held(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with each text cast to a timestamp without its offset, as PostgreSQL's input
     drops it (REQ-2167): ClickHouse's cast reads it."""
-    if target_dialect != "clickhouse" or "TIMESTAMP" not in pg_sql.upper():
-        return pg_sql
+    # REQ-913: walk-test, decides only the walk
+    if target_dialect != "clickhouse" or "TIMESTAMP" not in said.upper():
+        return tree
     from provisa.transpiler.polyfill import instants
 
-    return instants.wall_inputs(pg_sql)
+    return instants.wall_inputs(tree)
 
 
 def _null_order_as_key(tree: exp.Expr) -> exp.Expr:
@@ -1179,7 +1271,9 @@ def _rewrite_list_functions_for_duckdb(tree: exp.Expr) -> exp.Expr:
         return tree
 
     def _fn(name: str, *args: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
-        return exp.Anonymous(this=name, expressions=list(args))
+        # Built as DuckDB's parser builds a call by its name: a typed node (len, generate_series)
+        # to the steps after this one, as it is to DuckDB.
+        return exp.func(name, *args, dialect="duckdb")  # pyright: ignore[reportReturnType]
 
     def _predicates(args: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         return _fn("list_transform", *args)
@@ -1258,11 +1352,7 @@ def _rewrite_list_functions_for_duckdb(tree: exp.Expr) -> exp.Expr:
         found = _three_valued(_predicates(args), decided, exp.true(), exp.false())
         return found if name == "ANY_MATCH" else exp.Not(this=exp.Paren(this=found))
 
-    # Read back: what is written here by name (len, generate_series) is a typed node to the steps
-    # after this one, as it is to DuckDB's parser.
-    return sqlglot.parse_one(
-        tree.transform(_transform, copy=False).sql(dialect="duckdb"), read="duckdb"
-    )
+    return tree.transform(_transform, copy=False)
 
 
 def _list_arg(node: exp.Expression) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -1361,27 +1451,18 @@ def _rewrite_json_agg_for_duckdb(tree: exp.Expr) -> exp.Expr:
     return tree.transform(_transform, copy=False)
 
 
-def rewrite_json_object_to_build_object(pg_sql: str) -> str:  # REQ-902
-    """Collapse SQL-standard JSON_OBJECT('k': v, ...) into flat json_build_object('k', v, ...).
+def json_objects_built(tree: exp.Expr) -> exp.Expr:  # REQ-902, REQ-913
+    """``tree`` with each JSON_OBJECT('k': v, ...) the flat json_build_object('k', v, ...).
 
     pg_duckdb's transparent execution path cannot emit PostgreSQL 16 nested-JSON syntax
     (JSON_OBJECT with colon separators); its DuckDB executor rejects the colon form and requires the
     flat json_build_object(k, v) form. json_build_object is valid in BOTH plain PostgreSQL and
     pg_duckdb, so this rewrite is safe for the whole pg engine regardless of which sources a query
-    touches. Applied by PgBackend.transpile_physical after the base postgres transpile.
-    """
-    # Parse failure must fail loud: returning input skips the required pg_duckdb JSON rewrite.
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
-    if tree.find(exp.JSONObject) is None:
-        # Nothing to collapse. Written out again, the statement would lose what transpile wrote
-        # for PostgreSQL alone, such as pg_catalog."overlaps" (pg_syntax reads it as the routine).
-        return pg_sql
-    return pg_syntax.overlaps_restored(json_objects_built(tree)).sql(dialect="postgres")
-
-
-def json_objects_built(tree: exp.Expr) -> exp.Expr:  # REQ-902, REQ-913
-    """``tree`` with each JSON_OBJECT('k': v, ...) the flat json_build_object('k', v, ...) (see
-    :func:`rewrite_json_object_to_build_object`)."""
+    touches (REQ-902). PostgreSQL also types JSON_OBJECT(...) as jsonb when any of its arguments is
+    jsonb and as json otherwise, so two JSON values of one column (a Cypher node union's arms, one
+    label reading a jsonb column and another none) were of two types, and PostgreSQL refused the
+    statement: "UNION could not convert type jsonb to json"; json_build_object is json whatever it
+    holds, so a DIRECT PostgreSQL source is sent it too."""
 
     def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         if isinstance(node, exp.JSONObject):
@@ -1399,20 +1480,6 @@ def json_objects_built(tree: exp.Expr) -> exp.Expr:  # REQ-902, REQ-913
     while tree.find(exp.JSONObject) is not None:
         tree = tree.transform(_transform)
     return tree
-
-
-def direct_physical(sql: str, dialect: str) -> str:
-    """``sql``, transpiled to ``dialect``, as it is sent DIRECT to one source of that dialect.
-
-    PostgreSQL types JSON_OBJECT(...) as jsonb when any of its arguments is jsonb and as json
-    otherwise, so two JSON values of one column (a Cypher node union's arms, one label reading a
-    jsonb column and another none) were of two types, and PostgreSQL refused the statement: "UNION
-    could not convert type jsonb to json". json_build_object is json whatever it holds, as the pg
-    engine already sends it (rewrite_json_object_to_build_object, REQ-902).
-    """
-    if dialect != "postgres":
-        return sql
-    return rewrite_json_object_to_build_object(sql)
 
 
 def postgres_try_casts(tree: exp.Expr) -> exp.Expr:  # REQ-778
@@ -2087,6 +2154,24 @@ _OWN_TRY_CASTS = {
 }
 
 
+def _statement(pg_sql: str | exp.Expr) -> tuple[exp.Expr, str]:
+    """The statement's tree, and the text the steps' mention tests read (REQ-913: walk-test, each
+    such test only decides whether a step walks the tree). A tree is the pipeline's, owned by this
+    call and changed in place; its text is written once for those tests."""
+    if isinstance(pg_sql, exp.Expr):
+        return pg_sql, pg_sql.sql(dialect="postgres")
+    # REQ-913: client-statement -- the statement as a caller holds it, read once where it enters
+    # the transpile; every step after this reads and writes the tree.
+    return sqlglot.parse_one(pg_sql, read="postgres"), pg_sql
+
+
+def _said_again(tree: exp.Expr, said: str, before: int) -> str:
+    """``said``, or the text of ``tree`` where a step changed the tree since its hash was
+    ``before``: the mention tests after it read what the steps before them wrote (REQ-913:
+    walk-test)."""
+    return said if hash(tree) == before else tree.sql(dialect="postgres")
+
+
 def transpile(
     pg_sql: str | exp.Expr,
     target_dialect: str,
@@ -2103,7 +2188,7 @@ def transpile(
     Args:
         pg_sql: the statement in PostgreSQL dialect: the pipeline's expression (REQ-913: the
             request's one tree, which this call owns and changes in place, written once here), or
-            text from a caller that holds the statement as text.
+            text from a caller that holds the statement as text, read once.
         target_dialect: SQLGlot dialect name (e.g. "trino", "postgres", "mysql").
         pgvector: the statement runs on a PostgreSQL source with the pgvector extension, whose
             own operator a similarity search is then written with (REQ-423).
@@ -2122,36 +2207,74 @@ def transpile(
             bytea LIKE matched byte-wise, REQ-2236). None for a statement no engine runs.
         json_build_object: a PostgreSQL statement's JSON_OBJECT(...) written as the flat
             json_build_object(...) (:func:`json_objects_built`), as a source of that dialect is
-            sent it DIRECT (:func:`direct_physical`).
+            sent it DIRECT, and as the pg engine runs it (REQ-902).
 
     Returns:
         SQL string in target dialect.
     """
-    tree: exp.Expr | None = None
-    if isinstance(pg_sql, exp.Expr):
-        # REQ-913: the steps below still read and write text (the ast-transpile-chain job makes
-        # them tree steps); the text is rendered once for them, and the tree is the statement
-        # written at the end for as long as none of them changed the text.
-        tree = pg_sql
-        pg_sql = tree.sql(dialect="postgres")
-    given = pg_sql  # the statement as given, whose columns pgwire describes (REQ-2236)
+    tree, said = _statement(pg_sql)
+    tree, identify = _lowered(
+        tree,
+        said,
+        target_dialect,
+        pgvector=pgvector,
+        quote_identifiers=quote_identifiers,
+        column_types=column_types,
+        generated=generated,
+        engine_kind=engine_kind,
+        json_build_object=json_build_object,
+    )
+    return _written(tree, target_dialect, identify)
+
+
+def _written(tree: exp.Expr, target_dialect: str, identify: bool) -> str:
+    """``tree`` written in ``target_dialect``: the one place a statement becomes text (REQ-913)."""
+    from provisa.observability.stage_trace import trace_stage
+
+    # In place, the tree being this call's; a root a step lifted out of its parent keeps its copy,
+    # for the generator reads a root's parent.
+    result = tree.sql(dialect=target_dialect, identify=identify, copy=tree.parent is not None)
+    if target_dialect == "trino":
+        result = pg_forms_geometric.routines_head(tree) + result
+    trace_stage(f"transpile.{target_dialect}", result)
+    return result
+
+
+def _lowered(
+    tree: exp.Expr,
+    said: str,
+    target_dialect: str,
+    *,
+    pgvector: bool,
+    quote_identifiers: bool,
+    column_types: ColumnTypes | None,
+    generated: bool,
+    engine_kind: str | None,
+    json_build_object: bool,
+) -> tuple[exp.Expr, bool]:  # REQ-913
+    """``tree`` with every step of :func:`transpile` taken, each of the tree, ready to be written
+    in ``target_dialect``; and whether every identifier is written quoted. ``said`` is the text
+    the steps' mention tests read (REQ-913: walk-test)."""
+    given = said  # the statement as given, whose columns pgwire describes (REQ-2236)
+    before = hash(tree)
     if target_dialect == "clickhouse":
         # REQ-2236: a literal PostgreSQL's input refuses raises its error before any form reads it.
         from provisa.transpiler.polyfill.instants import refuse_past_range
 
-        refuse_past_range(pg_sql)
+        refuse_past_range(said, tree)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
-    pg_sql, ported = polyfill_ported.held_out(pg_sql, target_dialect, generated=generated)
-    pg_sql = pg_forms_type_io.readable(pg_sql, target_dialect)  # REQ-2171
-    pg_sql = _within_group_unqualified(pg_sql)
+    tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
+    tree = pg_forms_type_io.readable(said, tree, target_dialect)  # REQ-2171
+    tree = _within_group_unqualified(said, tree)
     if target_dialect != "duckdb":  # DuckDB's form is pg_functions.typed_calls'
-        pg_sql = pg_functions.pg_xml.for_dialect(pg_sql, target_dialect)  # REQ-2167
-        pg_sql = _regexp_replace_by_name(pg_sql)  # its flag is read below
+        tree = pg_functions.pg_xml.for_dialect(said, tree, target_dialect)  # REQ-2167
+        tree = _regexp_replace_by_name(said, tree)  # its flag is read below
     if target_dialect != "postgres":
         # REQ-2171; on Trino a literal's decimal of its digits alone (pg_literals.TIGHT)
         room = TIGHT if target_dialect in ("trino", "presto", "athena") else ROOM
-        pg_sql = exact_inputs(pg_sql, room)
-    pg_sql = pg_forms_enum.lowered(pg_money.lowered(pg_sql, target_dialect), target_dialect)
+        tree = exact_inputs(said, tree, room)
+    tree = pg_money.lowered_tree(said, tree, target_dialect)
+    tree = pg_forms_enum.lowered(said, tree, target_dialect)
     # REQ-1730: an identifier UNQUOTED in the source SQL (the common case for a raw/direct query —
     # governed GraphQL/Cypher-compiled queries already force `quoted=True`, see stage2.py's
     # `_expand_star`) stays unquoted through the transpile by default, which is harmless for every
@@ -2171,208 +2294,139 @@ def transpile(
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
     identify = quote_identifiers or target_dialect in ("snowflake", "oracle")
-    if target_dialect in ("trino", "athena") and pg_sql.lstrip().upper().startswith(
-        ("INSERT", "UPDATE")
-    ):
+    if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the
         # pipeline's self-alias on its target.
-        from provisa.compiler.sql_rewrite import unalias_write_target
+        from provisa.compiler.sql_rewrite import write_target_unaliased
 
-        pg_sql = unalias_write_target(pg_sql)
-    pg_sql = _every_match_unflagged(pg_sql, target_dialect)
-    pg_sql = _like_escape_written(pg_sql, target_dialect)
-    pg_sql = _like_patterns_read(pg_sql, target_dialect)
-    pg_sql = _stamp_inputs_held(pg_sql, target_dialect)
-    pg_sql = _instants_as_utc(pg_sql, target_dialect)
-    # The given tree, unless a text step above wrote the statement anew.
-    lowered = tree if tree is not None and pg_sql == given else None
-    lowered = _lower_universal_regex(pg_sql, target_dialect, lowered)
-    if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(pg_sql):
+        tree = write_target_unaliased(tree)
+    tree = _every_match_unflagged(said, tree, target_dialect)
+    tree = _like_escape_written(said, tree, target_dialect)
+    tree = _like_patterns_read(said, tree, target_dialect)
+    tree = _stamp_inputs_held(said, tree, target_dialect)
+    tree = _instants_as_utc(said, tree, target_dialect)
+    # What the steps above wrote is what the mention tests below read (REQ-913: walk-test).
+    said = _said_again(tree, said, before)
+    tree = _lower_universal_regex(said, tree, target_dialect)
+    if target_dialect == "clickhouse" and generated and _JSON_BUILT.search(said):
         # #362: a compiled statement's JSON (a relationship field's object and list) in
         # ClickHouse's text, before a form reads a function the grid would refuse untyped.
         from provisa.transpiler.clickhouse_json import relationship_json
 
-        lowered = relationship_json(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and "FILTER(" in pg_sql.upper():
-        lowered = postgres_array_filters(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and _SEQUENCE_CALLED.search(pg_sql):
-        lowered = postgres_list_ranges(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and _TO_JSON_CALLED.search(pg_sql):
-        lowered = postgres_json_of_text(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and _MAP_CALLED.search(pg_sql):
-        lowered = postgres_maps(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and _PG_LIST_CALLED.search(pg_sql):
-        lowered = postgres_list_functions(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect == "postgres" and "ARRAY[]" in pg_sql.upper():
-        lowered = postgres_empty_arrays(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
+        tree = relationship_json(tree)
+    if target_dialect == "postgres":
+        tree = _postgres_forms(said, tree)
     from provisa.transpiler.native_subtype import MARKER as _SUBTYPE_MARKER, resolve_subtypes
 
-    if target_dialect != "duckdb" and target_dialect != "postgres" and "in_range" in pg_sql.lower():
-        function_macros.refuse_named(sqlglot.parse_one(pg_sql, read="postgres"), target_dialect)
+    if target_dialect != "duckdb" and target_dialect != "postgres" and "in_range" in said.lower():
+        function_macros.refuse_named(tree, target_dialect)
     if target_dialect == "clickhouse":
         # REQ-2236: a call of literals, one a date or a timestamp ClickHouse's calendar does not
         # read, answered from PostgreSQL's integers before any step reads its instant
         # (a range's subdiff among them).
         from provisa.transpiler.polyfill import held_instants
 
-        lowered = held_instants.folded(pg_sql, lowered)
-    if target_dialect != "postgres" and "range" in pg_sql.lower():
+        tree = held_instants.folded(said, tree)
+    if target_dialect != "postgres" and "range" in said.lower():
         # REQ-2171: ranges and multiranges, which only PostgreSQL has, as text and its parts.
         from provisa.transpiler import pg_ranges
 
-        lowered = pg_ranges.rewrite(
-            function_macros.range_rows_chosen(
-                lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-            ),
-            target_dialect,
-        )
-    if _SUBTYPE_MARKER in pg_sql.lower():
+        tree = pg_ranges.rewrite(function_macros.range_rows_chosen(tree), target_dialect)
+    if _SUBTYPE_MARKER in said.lower():
         # REQ-2171: each sort, filter, join or operator on a subtyped column, in this dialect's
         # native type, an emulation, or refused by name.
-        lowered = resolve_subtypes(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres"),
-            target_dialect,
-        )
-    if target_dialect in _OWN_TRY_CASTS and "TRY_CAST" in pg_sql.upper():
-        lowered = _OWN_TRY_CASTS[target_dialect](
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
+        tree = resolve_subtypes(tree, target_dialect)
+    if target_dialect in _OWN_TRY_CASTS and "TRY_CAST" in said.upper():
+        tree = _OWN_TRY_CASTS[target_dialect](tree)
     # REQ-2171: each read of an instant in the session's zone, on what is not told it. Before the
     # functions, so what they write of their own text is not read as a statement's.
-    lowered = zoned_instants.written(pg_sql, lowered, target_dialect)
+    tree = zoned_instants.written(said, tree, target_dialect)
     if target_dialect in _ARRAY_TEXT_UNREAD:
         # REQ-2171: an array's text form as its elements, before a function's form reads it. Each
         # cast is read on the tree (REQ-913), never by a substring of the statement.
-        lowered = array_inputs(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if function_macros.mentioned(pg_sql, target_dialect):
+        tree = array_inputs(tree)
+    if function_macros.mentioned(said, target_dialect):
         # REQ-2167: each function the target does not have, in its form there, or refused by name.
-        lowered = function_macros.inline(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres"),
-            target_dialect,
-            generated=generated,
-        )
-    if target_dialect not in ("postgres", "duckdb") and _CAST_LITERAL_NAMED.search(pg_sql):
-        lowered = literals_as_said(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect != "postgres" and pg_held_types.mentioned(pg_sql):
+        tree = function_macros.inline(tree, target_dialect, generated=generated)
+    if target_dialect not in ("postgres", "duckdb") and _CAST_LITERAL_NAMED.search(said):
+        tree = literals_as_said(tree)
+    if target_dialect != "postgres" and pg_held_types.mentioned(said):
         # REQ-2171: a value of a type only PostgreSQL has, as what the target holds it as. After
         # the functions: the type a statement casts to chooses the overload a call reads.
-        lowered = pg_held_types.held(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if target_dialect != "postgres" and "COLLATE" in pg_sql.upper():
+        tree = pg_held_types.held(tree)
+    if target_dialect != "postgres" and "COLLATE" in said.upper():
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
-        lowered = collations_as_compared(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
+        tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
-        lowered = clickhouse_semantics(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(pg_sql):
+        tree = clickhouse_semantics(tree)
+    if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
         # REQ-2236: openGauss matches bytea LIKE as multibyte text; its rawlike matches bytes.
-        lowered = opengauss_bytea_like.byte_wise(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if engine_kind == opengauss_regexp.KIND and opengauss_regexp.mentioned(pg_sql):
+        tree = opengauss_bytea_like.byte_wise(tree)
+    if engine_kind == opengauss_regexp.KIND and opengauss_regexp.mentioned(said):
         # REQ-2236: openGauss's four-argument regexp_replace from a start replaces every match.
-        lowered = opengauss_regexp.first_match_from_start(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
+        tree = opengauss_regexp.first_match_from_start(tree)
     if column_types is not None:
         # REQ-2236: last before the dialect writes, so no rewrite above drops the types.
         if target_dialect not in TYPED_DIALECTS:
             raise ValueError(f"the {target_dialect} dialect reads no column types")
-        lowered = typed(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres"),
-            column_types,
-        )
+        tree = typed(tree, column_types)
     if target_dialect == "clickhouse":
         # REQ-2171: two columns of one name, as PostgreSQL answers them, are two aliases there.
-        from provisa.transpiler.polyfill.clickhouse import distinct_result_names
+        from provisa.transpiler.polyfill.clickhouse import distinct_result_names, typed_null_columns
 
-        lowered = distinct_result_names(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    if json_build_object:
-        if target_dialect != "postgres":
-            raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
-        if lowered is not None:
-            lowered = json_objects_built(lowered)
-    if target_dialect == "exasol":
-        result = _exasol_stored_case(
-            lowered if lowered is not None else sqlglot.parse_one(pg_sql, read="postgres")
-        )
-    elif lowered is not None:
-        # In place, the tree being this function's; a root a step lifted out of its parent keeps
-        # its copy, for the generator reads a root's parent.
-        result = lowered.sql(
-            dialect=target_dialect, identify=identify, copy=lowered.parent is not None
-        )
-    else:
-        results = sqlglot.transpile(
-            pg_sql, read="postgres", write=target_dialect, identify=identify
-        )
-        if not results:
-            raise ValueError(f"SQLGlot produced no output for: {pg_sql!r}")
-        result = results[0]
-    if target_dialect == "clickhouse":
+        tree = distinct_result_names(tree)
         # REQ-2236: a NULL column typed, for the server's Arrow output has no type for Nothing.
-        from provisa.transpiler.polyfill.clickhouse import typed_null_columns
-
-        result = typed_null_columns(result, given)
+        tree = typed_null_columns(tree, given)
+    if target_dialect == "exasol":
+        tree = _exasol_stored_case(tree)
     if target_dialect == "tsql":
-        result = _map_tsql_reserved_schemas(result)
+        tree = _map_tsql_reserved_schemas(tree)
     if target_dialect == "sqlite":
         # SQLite has no schema/catalog concept — a direct-execution write against a sqlite
         # source must reference the bare table name (matches provisa/observability/ops_schema.py's
         # `use_schema = engine.dialect.name != "sqlite"` convention elsewhere in the codebase).
-        result = _strip_schema_qualifiers(result)
+        tree = _strip_schema_qualifiers(tree)
     # REQ-1965: each read of a natively array/struct/map column becomes this backend's own
     # to-JSON expression here, the one place every route's dialect is known.
-    result = resolve_native_json(result, target_dialect)
+    tree = resolve_native_json(tree, target_dialect)
     # REQ-2171: each subtyped column read as a value, in PostgreSQL's canonical text.
-    result = resolve_reads(result, target_dialect)
+    tree = resolve_reads(tree, target_dialect)
     from provisa.vector.similarity import lower as _lower_similarity
 
     # REQ-423: a governed similarity search, in the target's own form. REQ-2000: Qdrant's driver
     # reads the governed call itself and runs the search through Qdrant's API.
     if target_dialect != "qdrant":
-        result = _lower_similarity(result, target_dialect, pgvector=pgvector)
-    # REQ-2171: last, for what a later step parses has no routine definitions at its head.
-    result = pg_forms_geometric.planned(result, target_dialect)
-    if target_dialect == "postgres" and pg_syntax.OVERLAPS in result.lower():
-        result = pg_syntax.overlaps_restored(sqlglot.parse_one(result, read="postgres")).sql(
-            dialect="postgres"
-        )
-    from provisa.observability.stage_trace import trace_stage
+        tree = _lower_similarity(tree, target_dialect, pgvector=pgvector)
+    # REQ-2171: last, for a shape's form is planned as the engine plans it.
+    tree = pg_forms_geometric.planned(tree, target_dialect)
+    if target_dialect == "postgres":
+        tree = pg_syntax.overlaps_restored(tree)
+    tree = ported.restored(tree)
+    if json_build_object:
+        if target_dialect != "postgres":
+            raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
+        tree = json_objects_built(tree)
+    return tree, identify
 
-    result = ported.restored(result)
-    if json_build_object and (lowered is None or "JSON_OBJECT" in result.upper()):
-        # Written from text, or a step above wrote a JSON_OBJECT after the tree was written: the
-        # written statement's own (REQ-913: walk-test, which only decides whether it is read).
-        result = rewrite_json_object_to_build_object(result)
-    trace_stage(f"transpile.{target_dialect}", result)
-    return result
+
+def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` for a PostgreSQL server: what the semantic SQL keeps of another dialect's, each
+    step walked only where ``said`` mentions what it writes (REQ-913: walk-test)."""
+    if "FILTER(" in said.upper():
+        tree = postgres_array_filters(tree)
+    if _SEQUENCE_CALLED.search(said):
+        tree = postgres_list_ranges(tree)
+    if _TO_JSON_CALLED.search(said):
+        tree = postgres_json_of_text(tree)
+    if _MAP_CALLED.search(said):
+        tree = postgres_maps(tree)
+    if _PG_LIST_CALLED.search(said):
+        tree = postgres_list_functions(tree)
+    if "ARRAY[]" in said.upper():
+        tree = postgres_empty_arrays(tree)
+    return tree
 
 
 #: A statement that builds JSON: a json_object, a json_agg, or a list field's empty default.
@@ -2381,12 +2435,12 @@ _JSON_BUILT = re.compile(r"\bjson_(?:object|agg)\s*\(|\bjsonb_agg\s*\(|AS JSON\)
 _REGEXP_REPLACE_BY_NAME = re.compile(r'\bpg_catalog\s*\.\s*"?regexp_replace"?\s*\(', re.IGNORECASE)
 
 
-def _regexp_replace_by_name(pg_sql: str) -> str:
-    """``pg_sql`` with each pg_catalog.regexp_replace(...) the bare call (REQ-2167): sqlglot reads
+def _regexp_replace_by_name(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text) with each pg_catalog.regexp_replace(...) the bare call (REQ-2167): sqlglot reads
     the qualified one as a function it does not know, and the bare one as REGEXP_REPLACE, whose
     flag the rewrites below read. PostgreSQL resolves the bare built-in in pg_catalog first."""
-    if _REGEXP_REPLACE_BY_NAME.search(pg_sql) is None:
-        return pg_sql
+    if _REGEXP_REPLACE_BY_NAME.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
     build = Postgres.Parser.FUNCTIONS["REGEXP_REPLACE"]
 
     def bare(node: exp.Expr) -> exp.Expr:
@@ -2399,7 +2453,7 @@ def _regexp_replace_by_name(pg_sql: str) -> str:
             return build([a.copy() for a in called.expressions], dialect="postgres")
         return node
 
-    return sqlglot.parse_one(pg_sql, read="postgres").transform(bare).sql(dialect="postgres")
+    return tree.transform(bare, copy=False)
 
 
 _CAST_LITERAL_NAMED = re.compile(
@@ -2427,7 +2481,8 @@ def literals_as_said(tree: exp.Expr) -> exp.Expr:  # REQ-2171
             continue
         if cast.to.is_type("decimal") and not cast.to.expressions and not value.is_string:
             scale = len(value.this.partition(".")[2])
-            cast.set("to", exp.DataType.build(f"DECIMAL(38, {scale})"))
+            digits = [exp.DataTypeParam(this=exp.Literal.number(n)) for n in (38, scale)]
+            cast.set("to", exp.DataType(this=exp.DataType.Type.DECIMAL, expressions=digits))
         elif cast.to.is_type("char") and not cast.to.expressions and value.is_string:
             value.replace(exp.Literal.string(value.this[:1]))
         elif cast.to.is_type("varbinary", "binary") and value.is_string:
@@ -2499,10 +2554,8 @@ def clickhouse_semantics(tree: exp.Expr) -> exp.Expr:  # REQ-2171
     return clocks.select_shown(tree, tree.transform(said))
 
 
-def _lower_universal_regex(
-    pg_sql: str, target_dialect: str, tree: exp.Expr | None
-) -> exp.Expr | None:  # REQ-2142
-    """``tree`` (``pg_sql`` parsed, when None) with each regex mask's call (provisa_regex_replace:
+def _lower_universal_regex(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:  # REQ-2142
+    """``tree`` (``said`` its text) with each regex mask's call (provisa_regex_replace:
     the value, universal pattern and replacement, and what a value the pattern does not match reads
     as) written for the target: the engine's REGEXP_REPLACE in its own regex flavour, every match
     replaced, where the pattern matches; the full mask where it does not (fail closed); NULL for
@@ -2510,10 +2563,8 @@ def _lower_universal_regex(
     from provisa.security.masking import UNIVERSAL_REGEX_REPLACE
     from provisa.security.universal_regex import lower
 
-    if UNIVERSAL_REGEX_REPLACE not in pg_sql.lower():  # REQ-913: walk-test, decides only the walk
+    if UNIVERSAL_REGEX_REPLACE not in said.lower():  # REQ-913: walk-test, decides only the walk
         return tree
-    if tree is None:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
     calls = [
         node
         for node in tree.find_all(exp.Anonymous)
@@ -2567,53 +2618,46 @@ _REGEXP_FLAGS_KEPT = frozenset({"postgres", "duckdb"})
 _FLAGS_IN_THE_GRID = frozenset({"trino", "presto", "athena", "clickhouse"})
 
 
-def _every_match_unflagged(pg_sql: str, target_dialect: str) -> str:  # REQ-263
-    """``pg_sql`` with the 'g' flag taken off each REGEXP_REPLACE for a target whose
+def _every_match_unflagged(said: str, tree: exp.Expr, target_dialect: str) -> exp.Expr:  # REQ-263
+    """``tree`` (``said`` its text) with the 'g' flag taken off each REGEXP_REPLACE for a target whose
     three-argument form replaces every match already (a regex mask masks every match)."""
-    if "REGEXP_REPLACE" not in pg_sql.upper():
-        return pg_sql
+    if "REGEXP_REPLACE" not in said.upper():  # REQ-913: walk-test, decides only the walk
+        return tree
     if target_dialect == "duckdb":
-        return _flag_past_n(pg_sql)
+        return _flag_past_n(tree)
     if target_dialect in _FLAGS_IN_THE_GRID:
-        return _no_flags_said(pg_sql)
+        return _no_flags_said(tree)
     if target_dialect in _REGEXP_FLAGS_KEPT:
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+        return tree
     flagged = [
         node
         for node in tree.find_all(exp.RegexpReplace)
         if isinstance(node.args.get("modifiers"), exp.Literal)
         and node.args["modifiers"].this == "g"
     ]
-    if not flagged:
-        return pg_sql
     for node in flagged:
         node.set("modifiers", None)
-    return tree.sql(dialect="postgres")
+    return tree
 
 
-def _no_flags_said(pg_sql: str) -> str:
-    """``pg_sql`` with each REGEXP_REPLACE the statement gives no flags given none (''), which
+def _no_flags_said(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each REGEXP_REPLACE the statement gives no flags given none (''), which
     PostgreSQL reads as the same call: the grid's row reads a call's flags, and a call of three
     arguments a rewrite writes (a regex mask's) is every match, as sqlglot writes one."""
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
     unflagged = [
         node
         for node in tree.find_all(exp.RegexpReplace)
         if node.args.get("modifiers") is None and node.args.get("position") is None
     ]
-    if not unflagged:
-        return pg_sql
     for node in unflagged:
         node.set("modifiers", exp.Literal.string(""))
-    return tree.sql(dialect="postgres")
+    return tree
 
 
-def _flag_past_n(pg_sql: str) -> str:
-    """``pg_sql`` for DuckDB, whose REGEXP_REPLACE sqlglot writes with a flag and without the start
+def _flag_past_n(tree: exp.Expr) -> exp.Expr:
+    """``tree`` for DuckDB, whose REGEXP_REPLACE sqlglot writes with a flag and without the start
     and N. PostgreSQL reads 'g' only where N is not given, so that call is the five-argument one;
     any other flag beside N has no form."""
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
     # A flag given as text ('i'::text) is its literal: sqlglot writes DuckDB's flags only from one.
     for node in tree.find_all(exp.RegexpReplace):
         said = node.args.get("modifiers")
@@ -2629,7 +2673,7 @@ def _flag_past_n(pg_sql: str) -> str:
         if not (isinstance(said, exp.Literal) and said.this == "g"):
             raise function_macros.FunctionRefused("regexp_replace", "duckdb")
         node.set("modifiers", None)
-    return tree.sql(dialect="postgres")
+    return tree
 
 
 # T-SQL fixed database principals: a schema cannot share a principal's name, so `CREATE SCHEMA
@@ -2647,10 +2691,9 @@ def tsql_physical_schema(schema: str) -> str:
     return f"provisa_{schema}" if schema.lower() in _TSQL_RESERVED_SCHEMAS else schema
 
 
-def _map_tsql_reserved_schemas(sql: str) -> str:
-    """Rename every table reference's schema through ``tsql_physical_schema`` (tsql target only)."""
-    tree = sqlglot.parse_one(sql, read="tsql")
-    changed = False
+def _map_tsql_reserved_schemas(tree: exp.Expr) -> exp.Expr:
+    """Rename every table reference's schema through ``tsql_physical_schema`` (tsql target only),
+    in place."""
     for table in tree.find_all(exp.Table):
         db = table.args.get("db")
         if db is None:
@@ -2658,11 +2701,10 @@ def _map_tsql_reserved_schemas(sql: str) -> str:
         mapped = tsql_physical_schema(db.name)
         if mapped != db.name:
             table.set("db", exp.to_identifier(mapped, quoted=True))
-            changed = True
-    return tree.sql(dialect="tsql") if changed else sql
+    return tree
 
 
-def _exasol_stored_case(tree: exp.Expr) -> str:  # REQ-1731
+def _exasol_stored_case(tree: exp.Expr) -> exp.Expr:  # REQ-1731
     """Address an Exasol source's objects as Exasol stores them.
 
     Exasol stores an identifier written without quotes in UPPERCASE, and Provisa registers and
@@ -2760,16 +2802,15 @@ def _exasol_stored_case(tree: exp.Expr) -> str:  # REQ-1731
         # An ORDER BY of an output alias names the alias, not a stored column.
         in_order = column.find_ancestor(exp.Order) is not None
         _stored(column.args.get("this"), output_aliases if in_order else set())
-    return tree.sql(dialect="exasol")
+    return tree
 
 
-def _strip_schema_qualifiers(sql: str) -> str:
-    """Drop db/catalog qualifiers from every table reference (sqlite target only)."""
-    tree = sqlglot.parse_one(sql, read="sqlite")
+def _strip_schema_qualifiers(tree: exp.Expr) -> exp.Expr:
+    """Drop db/catalog qualifiers from every table reference (sqlite target only), in place."""
     for table in tree.find_all(exp.Table):
         table.set("db", None)
         table.set("catalog", None)
-    return tree.sql(dialect="sqlite")
+    return tree
 
 
 # ── CTE rewriter ──────────────────────────────────────────────────────────────

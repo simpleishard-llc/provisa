@@ -20,26 +20,6 @@ import sqlglot  # noqa: F401
 import sqlglot.expressions as exp
 
 
-def _json_agg_object(expr: exp.Expression) -> exp.JSONObject | None:
-    """Return the inner JSONObject if ``expr`` is ``json_agg(json_object(...))``, else None.
-
-    sqlglot (read="postgres") lifts ``json_agg(json_object(...))`` — the shape the compiler
-    emits (sql_selection.py) — into ``exp.JSONArrayAgg(this=JSONObject)``, but parses
-    ``json_agg(<anything-else>)`` into ``exp.Anonymous(name=JSON_AGG)``. Detect both so the
-    one-to-many rewrite fires on real compiler output.
-    """
-    if isinstance(expr, exp.JSONArrayAgg) and isinstance(expr.this, exp.JSONObject):
-        return expr.this
-    if (
-        isinstance(expr, exp.Anonymous)
-        and expr.name.upper() in ("JSON_AGG", "JSONB_AGG")
-        and expr.expressions
-        and isinstance(expr.expressions[0], exp.JSONObject)
-    ):
-        return expr.expressions[0]
-    return None
-
-
 def _coalesced(
     expr: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 ) -> tuple[exp.Expression, exp.Expression | None]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -59,396 +39,24 @@ def _with_default(
     return expr if default is None else exp.Coalesce(this=expr, expressions=[default.copy()])
 
 
-def _rewrite_correlated_json_to_ctes(sql: str) -> str:
-    """Rewrite correlated json_object/json_agg SELECT subqueries to CTEs."""
-    # Parse failure must fail loud: returning input skips the required Trino CTE rewrite.
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not isinstance(tree, exp.Select):
-        return sql
-
-    # Handle "SELECT * FROM (inner_select) AS alias [LIMIT N]" sampling wrapper:
-    # the sampling wrapper is added by the frontend before the request is sent,
-    # so the correlated subqueries live in the inner select, not at the top level.
-    # Descend into the inner select, rewrite it, then hoist any new CTEs to the outer.
-    exprs = tree.args.get("expressions") or []
-    from_clause = tree.args.get("from_")
-    if (
-        len(exprs) == 1
-        and isinstance(exprs[0], exp.Star)
-        and from_clause is not None
-        and isinstance(from_clause.this, exp.Subquery)
-    ):
-        inner_subq = from_clause.this
-        inner_sel = inner_subq.this
-        if isinstance(inner_sel, exp.Select):
-            inner_sql = inner_sel.sql(dialect="postgres")
-            rewritten_inner = _rewrite_correlated_json_to_ctes(inner_sql)
-            if rewritten_inner == inner_sql:
-                return sql
-            rewritten_tree = sqlglot.parse_one(rewritten_inner, read="postgres")
-            if not isinstance(rewritten_tree, exp.Select):
-                return sql
-            # Hoist new CTEs from rewritten inner, merged after existing outer CTEs
-            inner_with = rewritten_tree.args.get("with_")
-            new_inner_ctes = list(inner_with.args.get("expressions") or []) if inner_with else []
-            new_tree = tree.copy()
-            outer_with = new_tree.args.get("with_")
-            existing_outer_ctes = (
-                list(outer_with.args.get("expressions") or []) if outer_with else []
-            )
-            all_ctes = existing_outer_ctes + new_inner_ctes
-            if all_ctes:
-                new_tree.set("with_", exp.With(expressions=all_ctes))
-            rewritten_tree.set("with_", None)
-            new_inner_subq = inner_subq.copy()
-            new_inner_subq.set("this", rewritten_tree)
-            new_from = from_clause.copy()
-            new_from.set("this", new_inner_subq)
-            new_tree.set("from_", new_from)
-            return new_tree.sql(dialect="postgres")
-
-    cte_defs: list[exp.CTE] = []
-    cte_counter = [0]
-    new_joins: list[exp.Join] = []
-    new_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    modified = False
-
-    for expr in tree.args.get("expressions") or []:
-        rewritten = _try_rewrite_to_cte(expr, cte_defs, new_joins, cte_counter)
-        if rewritten is not None:
-            new_exprs.append(rewritten)
-            modified = True
-        else:
-            new_exprs.append(expr)
-
-    if not modified:
-        return sql
-
-    new_tree = tree.copy()
-    new_tree.set("expressions", new_exprs)
-    existing_joins = list(new_tree.args.get("joins") or [])
-    new_tree.set("joins", existing_joins + new_joins)
-
-    if cte_defs:
-        existing_with = new_tree.args.get("with_")
-        if existing_with:
-            existing_ctes = list(existing_with.args.get("expressions") or [])
-            existing_with.set("expressions", existing_ctes + cte_defs)
-        else:
-            new_tree.set("with_", exp.With(expressions=cte_defs))
-
-    return new_tree.sql(dialect="postgres")
-
-
-def _try_rewrite_to_cte(
-    expr: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    cte_defs: list[exp.CTE],
-    new_joins: list[exp.Join],
-    cte_counter: list[int],
-) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Attempt to rewrite a correlated json subquery SELECT expression to a CTE join.
-
-    Returns the replacement SELECT expression, or None if not applicable.
-    """
-    if not isinstance(expr, exp.Alias):
-        return None
-    subquery, default = _coalesced(expr.this)
-    if not isinstance(subquery, exp.Subquery):
-        return None
-
-    alias_name = expr.alias
-    inner = subquery.this
-    if not isinstance(inner, exp.Select):
-        return None
-
-    inner_exprs = inner.args.get("expressions") or []
-    if len(inner_exprs) != 1:
-        return None
-
-    inner_expr = inner_exprs[0]
-    # Detect json_object (many-to-one) or json_agg(json_object) (one-to-many)
-    is_many_to_one = isinstance(inner_expr, exp.JSONObject)
-    agg_json_object = _json_agg_object(inner_expr)
-    is_one_to_many = agg_json_object is not None
-    if not is_many_to_one and not is_one_to_many:
-        return None
-
-    # Identify the inner FROM table
-    from_clause = inner.args.get("from_")
-    if not from_clause:
-        return None
-    from_expr = from_clause.this
-    if isinstance(from_expr, exp.Subquery):
-        inner_alias = from_expr.alias or from_expr.alias_or_name
-        inner_table_expr: exp.Expression = from_expr  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    elif isinstance(from_expr, exp.Table):
-        inner_alias = from_expr.alias or from_expr.name
-        inner_table_expr = from_expr
-    else:
-        return None
-
-    # Extract the WHERE correlation condition
-    where = inner.args.get("where")
-    if not where:
-        return None
-    cond = where.this
-
-    jk_expr, outer_expr = _split_eq_condition(cond, inner_alias)
-    if jk_expr is None or outer_expr is None:
-        return None
-
-    # Flatten nested correlated subqueries within the json expression
-    if is_many_to_one:
-        json_expr = inner_expr
-    else:
-        assert agg_json_object is not None  # guarded by is_one_to_many above
-        json_expr = agg_json_object
-
-    extra_joins: list[exp.Join] = []
-    flat_json = _flatten_json_subqueries(json_expr, extra_joins)
-    if flat_json is None:
-        flat_json = json_expr
-
-    cte_name = f"_rel_{cte_counter[0]}"
-    cte_counter[0] += 1
-
-    # Build CTE: SELECT jk_expr AS _jk, flat_json AS _json FROM inner_table [extra_joins]
-    cte_select = exp.Select(
-        expressions=[
-            exp.Alias(this=jk_expr.copy(), alias=exp.to_identifier("_jk")),
-            exp.Alias(this=flat_json.copy(), alias=exp.to_identifier("_json")),
-        ]
-    ).from_(inner_table_expr.copy())
-    for ej in extra_joins:
-        cte_select = cte_select.join(ej.copy(), append=True)
-
-    cte_def = exp.CTE(
-        this=cte_select,
-        alias=exp.TableAlias(this=exp.to_identifier(cte_name)),
-    )
-    cte_defs.append(cte_def)
-
-    cte_jk_col = exp.Column(
-        this=exp.to_identifier("_jk"),
-        table=exp.to_identifier(cte_name),
-    )
-
-    if is_many_to_one:
-        # LEFT JOIN _rel_N ON _rel_N._jk = outer_expr
-        join = exp.Join(
-            this=exp.Table(this=exp.to_identifier(cte_name)),
-            on=exp.EQ(this=cte_jk_col, expression=outer_expr.copy()),
-            kind="LEFT",
-        )
-        new_joins.append(join)
-        replacement = exp.Alias(
-            this=exp.Column(
-                this=exp.to_identifier("_json"),
-                table=exp.to_identifier(cte_name),
-            ),
-            alias=exp.to_identifier(alias_name),
-        )
-    else:
-        # One-to-many: aggregate in a sub-CTE
-        agg_name = f"{cte_name}_agg"
-        agg_select = (
-            exp.select(
-                exp.Column(this=exp.to_identifier("_jk"), table=exp.to_identifier(cte_name)),
-                exp.Alias(
-                    this=exp.Anonymous(
-                        this="JSON_AGG",
-                        expressions=[
-                            exp.Column(
-                                this=exp.to_identifier("_json"),
-                                table=exp.to_identifier(cte_name),
-                            )
-                        ],
-                    ),
-                    alias=exp.to_identifier("_val"),
-                ),
-            )
-            .from_(cte_name)
-            .group_by(exp.Column(this=exp.to_identifier("_jk"), table=exp.to_identifier(cte_name)))
-        )
-        agg_cte = exp.CTE(
-            this=agg_select,
-            alias=exp.TableAlias(this=exp.to_identifier(agg_name)),
-        )
-        cte_defs.append(agg_cte)
-
-        agg_jk_col = exp.Column(
-            this=exp.to_identifier("_jk"),
-            table=exp.to_identifier(agg_name),
-        )
-        join = exp.Join(
-            this=exp.Table(this=exp.to_identifier(agg_name)),
-            on=exp.EQ(this=agg_jk_col, expression=outer_expr.copy()),
-            kind="LEFT",
-        )
-        new_joins.append(join)
-        replacement = exp.Alias(
-            this=_with_default(
-                exp.Column(
-                    this=exp.to_identifier("_val"),
-                    table=exp.to_identifier(agg_name),
-                ),
-                default,
-            ),
-            alias=exp.to_identifier(alias_name),
-        )
-
-    return replacement
-
-
-def _flatten_json_subqueries(
-    jbo: exp.JSONObject,
-    extra_joins: list[exp.Join],
-) -> exp.JSONObject | None:
-    """Replace KEY 'k' VALUE (subquery) pairs with direct expressions + LEFT JOINs.
-
-    Returns a new JSONObject with all nested subqueries replaced, or None if unchanged.
-    """
-    new_kvs: list[exp.JSONKeyValue] = []
-    changed = False
-
-    for kv in jbo.expressions or []:
-        if not isinstance(kv, exp.JSONKeyValue):
-            new_kvs.append(kv)
-            continue
-
-        val, default = _coalesced(kv.expression)
-        if not isinstance(val, exp.Subquery):
-            new_kvs.append(kv)
-            continue
-
-        inner = val.this
-        if not isinstance(inner, exp.Select):
-            new_kvs.append(kv)
-            continue
-
-        inner_exprs = inner.args.get("expressions") or []
-        if len(inner_exprs) != 1:
-            new_kvs.append(kv)
-            continue
-
-        inner_expr = inner_exprs[0]
-        is_jbo = isinstance(inner_expr, exp.JSONObject)
-        agg_json_object = _json_agg_object(inner_expr)
-        is_agg = agg_json_object is not None
-        if not is_jbo and not is_agg:
-            new_kvs.append(kv)
-            continue
-
-        # Extract inner table + correlation
-        from_clause = inner.args.get("from_")
-        if not from_clause:
-            new_kvs.append(kv)
-            continue
-
-        from_expr = from_clause.this
-        if isinstance(from_expr, exp.Table):
-            nested_alias = from_expr.alias or from_expr.name
-            nested_table: exp.Expression = from_expr  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        elif isinstance(from_expr, exp.Subquery):
-            nested_alias = from_expr.alias or from_expr.alias_or_name
-            nested_table = from_expr
-        else:
-            new_kvs.append(kv)
-            continue
-
-        where = inner.args.get("where")
-        if not where:
-            new_kvs.append(kv)
-            continue
-
-        jk_expr, outer_ref = _split_eq_condition(where.this, nested_alias)
-        if jk_expr is None or outer_ref is None:
-            new_kvs.append(kv)
-            continue
-
-        # Recursively flatten any deeper subqueries
-        if is_jbo:
-            nested_json = inner_expr
-        else:
-            assert agg_json_object is not None  # guarded by is_agg above
-            nested_json = agg_json_object
-
-        deeper_joins: list[exp.Join] = []
-        flat_nested = _flatten_json_subqueries(nested_json, deeper_joins)
-        if flat_nested is None:
-            flat_nested = nested_json
-
-        # Add a LEFT JOIN for the nested table
-        join_cond = exp.EQ(this=jk_expr.copy(), expression=outer_ref.copy())
-        extra_joins.append(
-            exp.Join(
-                this=nested_table.copy(),
-                on=join_cond,
-                kind="LEFT",
-            )
-        )
-        extra_joins.extend(deeper_joins)
-
-        if is_jbo:
-            new_val = flat_nested.copy()
-        else:
-            new_val = _with_default(
-                exp.Anonymous(this="JSON_AGG", expressions=[flat_nested.copy()]), default
-            )
-
-        new_kvs.append(exp.JSONKeyValue(this=kv.this.copy(), expression=new_val))
-        changed = True
-
-    if not changed:
-        return None
-    return exp.JSONObject(expressions=new_kvs)
-
-
-def _split_eq_condition(
-    cond: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    inner_alias: str,
-) -> tuple[exp.Expression | None, exp.Expression | None]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Split an EQ condition into (inner_table_expr, outer_expr).
-
-    Identifies which side references inner_alias and which is the outer correlation.
-    Returns (None, None) if the condition is not a simple EQ or cannot be identified.
-    """
-    if not isinstance(cond, exp.EQ):
-        return None, None
-
-    left, right = cond.this, cond.expression
-
-    def _references_alias(e: exp.Expression, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        if isinstance(e, exp.Column):
-            tbl = e.args.get("table")
-            if tbl is not None:
-                return tbl.name == alias
-        return False
-
-    if _references_alias(left, inner_alias):
-        return left, right
-    if _references_alias(right, inner_alias):
-        return right, left
-    return None, None
-
-
 # ── General correlated subquery rewriter (experimental) ───────────────────────
 # rewrite_correlated_subqueries_for_trino lifts ANY correlated scalar subquery
 # (not just json_object / json_agg) from a SELECT into CTEs + LEFT JOINs.
-# The original _rewrite_correlated_json_to_ctes path is preserved unchanged.
 
 
-def rewrite_correlated_subqueries_for_trino(sql: str) -> str:  # REQ-066, REQ-068
-    """Rewrite all correlated scalar subqueries to CTEs for Trino compatibility.
+def rewrite_correlated_subqueries_for_trino(tree: exp.Expr) -> exp.Expr:  # REQ-066, REQ-068
+    """``tree`` with all correlated scalar subqueries rewritten to CTEs for Trino, in place.
 
     Handles: scalar subqueries, json_object, json_agg, multi-condition AND WHERE,
     recursive nesting, and the SELECT * FROM (inner) AS alias LIMIT N wrapper.
-    The original json-specific path is preserved; this is an independent entry point.
     """
-    # Parse failure must fail loud: returning input skips the required Trino CTE rewrite.
-    tree = sqlglot.parse_one(sql, read="postgres")
+    return _lifted(tree)[0]
+
+
+def _lifted(tree: exp.Expr) -> tuple[exp.Expr, bool]:
+    """``tree`` with its correlated scalar subqueries lifted to CTEs, and whether any was."""
     if not isinstance(tree, exp.Select):
-        return sql
+        return tree, False
 
     # Handle sampling wrapper: SELECT * FROM (inner_select) AS alias [LIMIT N]. Its CTEs
     # are hoisted to the outer WITH rather than left local to the derived table.
@@ -463,30 +71,21 @@ def rewrite_correlated_subqueries_for_trino(sql: str) -> str:  # REQ-066, REQ-06
         inner_subq = from_clause.this
         inner_sel = inner_subq.this
         if isinstance(inner_sel, exp.Select):
-            inner_sql = inner_sel.sql(dialect="postgres")
-            rewritten_inner = rewrite_correlated_subqueries_for_trino(inner_sql)
-            if rewritten_inner == inner_sql:
-                return sql
-            rewritten_tree = sqlglot.parse_one(rewritten_inner, read="postgres")
-            if not isinstance(rewritten_tree, exp.Select):
-                return sql
+            rewritten_tree, changed = _lifted(inner_sel.copy())
+            if not changed or not isinstance(rewritten_tree, exp.Select):
+                return tree, False
             inner_with = rewritten_tree.args.get("with_")
             new_inner_ctes = list(inner_with.args.get("expressions") or []) if inner_with else []
-            new_tree = tree.copy()
-            outer_with = new_tree.args.get("with_")
+            outer_with = tree.args.get("with_")
             existing_outer_ctes = (
                 list(outer_with.args.get("expressions") or []) if outer_with else []
             )
             all_ctes = existing_outer_ctes + new_inner_ctes
             if all_ctes:
-                new_tree.set("with_", exp.With(expressions=all_ctes))
+                tree.set("with_", exp.With(expressions=all_ctes))
             rewritten_tree.set("with_", None)
-            new_inner_subq = inner_subq.copy()
-            new_inner_subq.set("this", rewritten_tree)
-            new_from = from_clause.copy()
-            new_from.set("this", new_inner_subq)
-            new_tree.set("from_", new_from)
-            return new_tree.sql(dialect="postgres")
+            inner_subq.set("this", rewritten_tree)
+            return tree, True
 
     # Recurse into FROM/JOIN-nested derived tables: correlated subqueries can be buried
     # inside a derived table's own projection list (e.g. a group-by's nodes aggregation
@@ -511,9 +110,8 @@ def rewrite_correlated_subqueries_for_trino(sql: str) -> str:  # REQ-066, REQ-06
             new_exprs.append(expr)
 
     if not modified:
-        return tree.sql(dialect="postgres") if recursed else sql
+        return tree, recursed
 
-    # In place: this function parsed the tree and returns its text. The render below keeps its copy.
     tree.set("expressions", new_exprs)
     existing_joins = list(tree.args.get("joins") or [])
     tree.set("joins", existing_joins + new_joins)
@@ -526,7 +124,7 @@ def rewrite_correlated_subqueries_for_trino(sql: str) -> str:  # REQ-066, REQ-06
         else:
             tree.set("with_", exp.With(expressions=cte_defs))
 
-    return tree.sql(dialect="postgres")
+    return tree, True
 
 
 def _rewrite_from_join_subqueries(tree: exp.Select) -> tuple[exp.Select, bool]:
@@ -575,12 +173,8 @@ def _rewrite_subquery_node(subq: exp.Subquery) -> tuple[exp.Subquery, bool]:
     inner = subq.this
     if not isinstance(inner, exp.Select):
         return subq, False
-    inner_sql = inner.sql(dialect="postgres")
-    rewritten_inner_sql = rewrite_correlated_subqueries_for_trino(inner_sql)
-    if rewritten_inner_sql == inner_sql:
-        return subq, False
-    rewritten_inner_tree = sqlglot.parse_one(rewritten_inner_sql, read="postgres")
-    if not isinstance(rewritten_inner_tree, exp.Select):
+    rewritten_inner_tree, changed = _lifted(inner.copy())
+    if not changed or not isinstance(rewritten_inner_tree, exp.Select):
         return subq, False
     new_subq = subq.copy()
     new_subq.set("this", rewritten_inner_tree)

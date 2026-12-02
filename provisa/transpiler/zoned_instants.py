@@ -446,13 +446,15 @@ def _refuse_json_of_said_instant(tree: exp.Expr) -> None:
 WRITTEN = f"{_MARKED}zoned_written"
 
 
-def written(sql: str, tree: exp.Expr | None, dialect: str) -> exp.Expr | None:
-    """``tree`` (the parse of ``sql``, or None for it not yet parsed) with each read of an instant
+def written(sql: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (``sql`` its text) with each read of an instant
     in the session's zone, on ``dialect``; ``tree`` as it was where nothing is to be written."""
     engine = _ENGINES.get(dialect)
-    if engine is None or _MENTIONED.search(sql) is None:
+    if (
+        engine is None or _MENTIONED.search(sql) is None
+    ):  # REQ-913: walk-test, decides only the walk
         return tree
-    parsed = tree if tree is not None else sqlglot.parse_one(sql, read="postgres")
+    parsed = tree
     if dialect == "trino":
         _refuse_json_of_said_instant(parsed)
     wrote = False

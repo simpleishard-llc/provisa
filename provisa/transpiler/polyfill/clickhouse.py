@@ -77,7 +77,6 @@ import math
 import re
 import struct
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgwire import function_types
@@ -1678,35 +1677,27 @@ def _described(pg_sql: str, count: int) -> tuple[bool, ...]:
     return tuple(cast is not None for cast in casts)
 
 
-def typed_null_columns(written: str, pg_sql: str) -> str:
-    """``written``, ``pg_sql`` in ClickHouse's SQL, with each column of its select list that
-    ClickHouse types Nullable(Nothing) a NULL the server's Arrow output types: the server sends its
-    result as Arrow (REQ-986), and 24.3's Arrow output has no type for Nothing. A column pgwire
-    describes by PostgreSQL's type is a NULL of ``_DESCRIBED_NULL``, any other a NULL of
-    ``_UNTYPED_NULL``. Read on the statement as written, for the generator folds a CASE of NULLs
-    to NULL. Only a plain SELECT's list: a set operation's branch takes its type from the other
-    branches, which a typed NULL would not share. Unchanged where no column is such a NULL."""
-    if not _MENTIONS_NULL.search(written):
-        return written
-    tree = sqlglot.parse_one(written, read="clickhouse")
+def typed_null_columns(tree: exp.Expr, pg_sql: str) -> exp.Expr:
+    """``tree``, ``pg_sql`` as written for ClickHouse, with each column of its select list that
+    ClickHouse types Nullable(Nothing) a NULL the server's Arrow output types, in place: the server
+    sends its result as Arrow (REQ-986), and 24.3's Arrow output has no type for Nothing. A column
+    pgwire describes by PostgreSQL's type is a NULL of ``_DESCRIBED_NULL``, any other a NULL of
+    ``_UNTYPED_NULL``. Read on the statement as written, after every form, not as given. Only a
+    plain SELECT's list: a set operation's branch takes its type from the other branches, which a
+    typed NULL would not share. Unchanged where no column is such a NULL."""
     if not isinstance(tree, exp.Select):
-        return written
-    nulls = [
-        (c.unalias(), described)
-        for c, described in zip(tree.selects, _described(pg_sql, len(tree.selects)))
-        if _untyped_null(c.unalias())
-    ]
-    if not nulls:
-        return written
-    for value, described in nulls:
+        return tree
+    columns = [c.unalias() for c in tree.selects]
+    if not any(_untyped_null(c) for c in columns):
+        return tree
+    for value, described in zip(columns, _described(pg_sql, len(columns))):
+        if not _untyped_null(value):
+            continue
         typed = exp.DataType.build(
             _DESCRIBED_NULL if described else _UNTYPED_NULL, dialect="clickhouse"
         )
         value.replace(exp.cast(exp.null(), typed))
-    return tree.sql(dialect="clickhouse")
-
-
-_MENTIONS_NULL = re.compile(r"\bNULL\b", re.IGNORECASE)
+    return tree
 
 
 def distinct_result_names(tree: exp.Expr) -> exp.Expr:

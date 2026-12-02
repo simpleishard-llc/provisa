@@ -21,9 +21,7 @@ from __future__ import annotations
 
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError
 from provisa.transpiler.metadata_arguments import read_oid
@@ -186,7 +184,7 @@ def _refuse_call(call: exp.Anonymous) -> None:
             raise PostgresError("22008", "date out of range for timestamp")
 
 
-def refuse_past_inputs(pg_sql: str) -> None:
+def refuse_past_inputs(said: str, tree: exp.Expr) -> None:
     """Raise PostgreSQL's error for a constant of ``pg_sql`` its input refuses (REQ-2236, amended
     2026-11-23: a recognisable edge with a fixed answer raises PostgreSQL's SQLSTATE): an oid,
     integer or date literal past its type, int8's cast to oid past oid's range, a NaN numeric into
@@ -194,12 +192,8 @@ def refuse_past_inputs(pg_sql: str) -> None:
     call given it, as PostgreSQL reads a literal when it parses the statement. DuckDB's cast
     answers these (its BIGINT holds an oid, its DATE and INTEGER read further) or fails with an
     error of its own. A TRY_CAST is not refused: it answers NULL where its type refuses."""
-    if _PAST_INPUT.search(pg_sql) is None:
+    if _PAST_INPUT.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return  # a text sqlglot cannot read: the transpile that follows reports it
     # A TRY_CAST answers NULL for an input its type refuses: it is the lowered form of
     # pg_input_is_valid and pg_input_error_info (catalog_server_answers.input_check) and of a
     # null-on-failure cast, whose job is to report the refusal, not raise it.

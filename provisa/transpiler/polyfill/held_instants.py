@@ -40,7 +40,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.session_time_zone import current_zone
@@ -709,17 +708,19 @@ def held(node: exp.Expr, dialect: str) -> exp.Expr | None:
     return _answer(function, read)
 
 
-def folded(sql: str, tree: exp.Expr | None) -> exp.Expr | None:
-    """``tree`` (the parse of ``sql``, or None for it not yet parsed) with each call :func:`held`
+def folded(sql: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``sql`` its text) with each call :func:`held`
     answers in its ClickHouse form, read before any step reads an instant of it (zoned_instants
     writes date_trunc's ClickHouse form, which reads its value by ClickHouse's calendar); ``tree``
     as it was where no call is read. Each form is ClickHouse's SQL already (zoned_instants.WRITTEN),
     as a zoned form is."""
     from provisa.transpiler import zoned_instants  # it reads this package's families
 
-    if re.search(_MENTIONS, sql, re.IGNORECASE) is None:
+    if (
+        re.search(_MENTIONS, sql, re.IGNORECASE) is None
+    ):  # REQ-913: walk-test, decides only the walk
         return tree
-    parsed = tree if tree is not None else sqlglot.parse_one(sql, read="postgres")
+    parsed = tree
     wrote = False
     from provisa.transpiler.function_macros import RowRefused
 

@@ -1972,14 +1972,10 @@ def zoned_call(sql: str) -> str | None:
     return next((name for name in calls if name in ZONED), None)
 
 
-def readable(sql: str, dialect: str | None = None) -> str:
-    """``sql`` with each call of these functions as its row reads it (``pg_syntax`` reads
-    ``::cstring[]`` and ``::bit varying``). A text it cannot parse is left, for the engine to say
-    so. ``dialect`` is the engine it is for, where that changes a NULL's type."""
-    if _CALLED.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-        return _lowered(tree, dialect).sql(dialect="postgres")
-    except SqlglotError:
-        return sql
+def readable(said: str, tree: exp.Expr, dialect: str | None = None) -> exp.Expr:
+    """``tree`` (``said`` its text) with each call of these functions as its row reads it
+    (``pg_syntax`` reads ``::cstring[]`` and ``::bit varying``). ``dialect`` is the engine it is
+    for, where that changes a NULL's type."""
+    if _CALLED.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return _lowered(tree, dialect)

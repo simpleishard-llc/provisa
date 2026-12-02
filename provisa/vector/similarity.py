@@ -341,20 +341,15 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
     raise SimilarityRefused(f"cosine_similarity cannot be computed in {dialect} SQL")
 
 
-def lower(sql: str, dialect: str, *, pgvector: bool = False) -> str:  # REQ-423
-    """``sql`` (already in ``dialect``) with each governed call written in that dialect's own
-    form: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
+def lower(tree: exp.Expr, dialect: str, *, pgvector: bool = False) -> exp.Expr:  # REQ-423
+    """``tree`` (to be written in ``dialect``) with each governed call written in that dialect's
+    own form, in place: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
     ``VECTOR_COSINE_SIMILARITY``, PostgreSQL pgvector's ``cosine_distance`` where the source has
     the extension (``pgvector``) and a plain array computation where it has not."""
-    if not mentions(sql):
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
     calls = _governed_calls(tree) + [n for n in tree.find_all(exp.Anonymous) if _is_distance(n)]
-    if not calls:
-        return sql
     for call in calls:
         call.replace(_lowered(call, dialect, pgvector))
-    return tree.sql(dialect=dialect)
+    return tree
 
 
 # --------------------------------------------------------------------------------------------- #

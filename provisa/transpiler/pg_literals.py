@@ -192,15 +192,13 @@ def _exact_input(node: exp.Expr, room: int = _ROOM) -> exp.Expr:
 _SIZED_CAST = re.compile(r"(::|\bas)\s*\"?(numeric|decimal|char|character)\b", re.IGNORECASE)
 
 
-def exact_inputs(pg_sql: str, room: int = _ROOM) -> str:
-    """``pg_sql`` with each literal cast as PostgreSQL's input function reads it (REQ-2171, AN
-    ANSWER THAT DIFFERS IS REFUSED). The text of a statement with none is returned as it is.
+def exact_inputs(said: str, tree: exp.Expr, room: int = _ROOM) -> exp.Expr:
+    """``tree`` (``said`` its text) with each literal cast as PostgreSQL's input function reads it
+    (REQ-2171, AN ANSWER THAT DIFFERS IS REFUSED). A statement with none is returned as given.
     ``room``: the digits a literal's decimal has beside its own (``TIGHT`` on Trino)."""
-    if _SIZED_CAST.search(pg_sql) is None:
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
-    written = tree.transform(lambda node: _exact_input(node, room))
-    return pg_sql if written == tree else written.sql(dialect="postgres")
+    if _SIZED_CAST.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(lambda node: _exact_input(node, room), copy=False)
 
 
 def text_literal(node: exp.Expr) -> exp.Literal | None:
@@ -367,14 +365,20 @@ def postgres_literals(pg_sql: str) -> str:
     lowered = pg_sql.lower()
     if "::" not in pg_sql and "cast" not in lowered and "null" not in lowered:
         return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    tree = postgres_literals_tree(sqlglot.parse_one(pg_sql, read="postgres"))
+    return tree.sql(dialect="postgres", copy=False)
+
+
+def postgres_literals_tree(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with its literal input and untyped NULL result columns written so DuckDB reads
+    them as PostgreSQL does (:func:`postgres_literals`), in place."""
     tree = tree.transform(literal_input, copy=False)
     if isinstance(tree, exp.Select):
         for select in tree.selects:
             target = select.this if isinstance(select, exp.Alias) else select
             if isinstance(target, exp.Null):
                 target.replace(exp.cast(exp.null(), exp.DataType.Type.TEXT))
-    return tree.sql(dialect="postgres", copy=False)
+    return tree
 
 
 #: An edit of a statement's text: the characters ``start`` to ``end`` (exclusive) and their
