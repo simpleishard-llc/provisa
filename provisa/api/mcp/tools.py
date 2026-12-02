@@ -1971,6 +1971,35 @@ async def search_reference_library(state: Any, role: str, question: str, k: int 
     return await search_for_role(state, role, question, k=k)
 
 
+async def search_text(  # REQ-2282
+    state: Any,
+    role: str,
+    question: str,
+    domains: list[str] | None = None,
+    tables: list[str] | None = None,
+    k: int = 5,
+) -> dict:
+    """The built-in ``search_text`` table function, called as ``role``: hits over every
+    natural_language column the role reads, by meaning and keyword, and the columns not searched
+    with why (``provisa.vector.text_runtime``)."""
+    role = require_role(role, state)
+    from provisa.api.data.action_exec import invoke_tracked_function
+    from provisa.vector.text_runtime import from_rows
+
+    rows = await invoke_tracked_function(
+        "search_text",
+        {
+            "question": question,
+            "k": k,
+            "domains": ",".join(domains or []),
+            "tables": ",".join(tables or []),
+        },
+        state,
+        role,
+    )
+    return from_rows(rows)
+
+
 async def _jev_api_key(state: Any) -> str:
     from provisa.core.org_secrets import JEV, org_ai_key
 

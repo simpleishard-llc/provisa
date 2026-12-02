@@ -14,10 +14,11 @@ Every hub, link and edge row a tool returns is read through the governed pipelin
 (here a recorded stand-in for it); the link and edge tables of a domain the caller cannot read are
 read as the system only to count them, and never reach the answer by value."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2372
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -26,6 +27,7 @@ import pytest
 from provisa.api.mcp import entity_tools
 from provisa.entities.graph import EdgeType
 from provisa.entities.model import Entity
+from provisa.entities.weights import NameWeight, explain
 from tests.role_state import RoleState
 
 pytestmark = pytest.mark.asyncio
@@ -123,14 +125,30 @@ def _normalizer(by_rules: dict[tuple[str, ...], str]):
     return normalized
 
 
-async def _resolve(governed, entity: Entity, normalized: str | dict, **kw):
+#: REQ-2372: the weights of the names the CRM's rows hold, as a refresh wrote them.
+_WEIGHTS = {
+    "acme ltd": NameWeight("acme ltd", 2, 8, 0.25, 0.9, 0, math.log2(0.9 / 0.25), 0.9 / 1.15, True)
+}
+
+
+async def _resolve(governed, entity: Entity, normalized: str | dict, weights=None, **kw):
     by_rules = normalized if isinstance(normalized, dict) else {entity.name_rules: normalized}
-    reader, allowed = _readers(None)
+    reader, allowed = _readers(frozenset({"crm"}))
+    held = _WEIGHTS if weights is None else weights
+
+    async def name_weights(name, domains, names):
+        # Only the domains the caller reaches are read.
+        assert (name, domains) == ("lei", ["crm"])
+        return {n: held[n] for n in names if n in held}
+
+    sources = [{"domain_id": "crm"}, {"domain_id": "hr"}]
     with (
         reader,
         allowed,
         patch("provisa.entities.store.entity_for_build", new=AsyncMock(return_value=entity)),
         patch("provisa.entities.store._normalized", new=_normalizer(by_rules)),
+        patch("provisa.entities.groundings.entity_sources", new=AsyncMock(return_value=sources)),
+        patch("provisa.api._entity_tables.name_weights", new=name_weights),
         patch.object(entity_tools, "_governed", new=governed),
     ):
         return await entity_tools.resolve_entity(_state(), "analyst", _request(), "lei", **kw)
@@ -143,7 +161,15 @@ async def test_resolve_entity_reads_the_hub_row_holding_the_name_as_the_caller()
         "entity": "lei",
         "value": " Acme Ltd ",
         "normalized": "acme ltd",
-        "matches": [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 1.0}],
+        "matches": [
+            {
+                "hub_key": _A1,
+                "display_name": "Acme Ltd",
+                "score": 1.0,
+                "matched": "acme ltd",
+                "explanation": explain("acme ltd", "acme ltd", _WEIGHTS["acme ltd"]),
+            }
+        ],
     }
     [sql] = governed.statements
     # The hub row is found by its values (its names), never by a column the hub does not have.
@@ -164,6 +190,8 @@ async def test_resolve_entity_matches_an_identifier_by_its_kinds_rules():
         kind="lei",
     )
     assert answer["normalized"] == "5493001KJTIIGC8Y1R12" and answer["kind"] == "lei"
+    # An identifier matches exactly: no name band explains it.
+    assert "explanation" not in answer["matches"][0]
     [sql] = governed.statements
     assert "v.role = 'identifier'" in sql and "v.key_space = 'lei'" in sql
     assert "v.value = '5493001KJTIIGC8Y1R12'" in sql
@@ -197,15 +225,34 @@ async def test_resolve_entity_matches_nothing_for_a_negative_alias():
 
 
 async def test_resolve_entity_below_one_scores_names_by_similarity():
-    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 0.5)])])
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 0.5, "acme ltd")])])
     with patch(
         "provisa.api._entity_tables.entity_store", return_value=SimpleNamespace(matches_fuzzy=True)
     ):
         answer = await _resolve(governed, _lei(), "acme", value="Acme", min_score=0.5)
-    assert answer["matches"] == [{"hub_key": _A1, "display_name": "Acme Ltd", "score": 0.5}]
+    told = explain("acme", "acme ltd", _WEIGHTS["acme ltd"])
+    assert answer["matches"] == [
+        {
+            "hub_key": _A1,
+            "display_name": "Acme Ltd",
+            "score": 0.5,
+            "matched": "acme ltd",
+            "explanation": told,
+        }
+    ]
+    # REQ-2372: 1 - 4/8 is the far band, a twentieth of m, against the hub name's frequency.
+    assert (told["band"], told["similarity"]) == ("far", 0.5)
+    assert told["score"] == pytest.approx(0.045 / (0.045 + 0.25))
     [sql] = governed.statements
     assert "levenshtein(v.value, 'acme')" in sql.lower() and "score >= 0.5" in sql
+    assert "rn = 1" in sql
     assert "v.role = 'name'" in sql
+
+
+async def test_resolve_entity_explains_nothing_for_a_name_no_readable_domain_weighs():
+    governed = _Governed([("entities.lei", [(_A1, "Acme Ltd", 1)])])
+    answer = await _resolve(governed, _lei(), "acme ltd", weights={}, value="Acme Ltd")
+    assert answer["matches"][0]["explanation"] is None
 
 
 async def test_resolve_entity_refuses_similarity_on_an_engine_without_edit_distance():

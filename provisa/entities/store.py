@@ -73,6 +73,17 @@ def _check_fuzzy_threshold(threshold: float | None) -> None:
         )
 
 
+def _check_name_frequency_threshold(threshold: float | None) -> None:
+    """REQ-2372: a name frequency threshold is a share of the entity's name rows."""
+    if threshold is not None and not 0 < threshold < 1:
+        raise EntityRefused(
+            f"A name frequency threshold is a share of the name rows between 0 and 1, not "
+            f"{threshold!r}",
+            "entity.bad_name_frequency_threshold",
+            threshold=str(threshold),
+        )
+
+
 def _check_survivorship(rule: str) -> None:
     if rule not in SURVIVORSHIP:
         raise EntityRefused(
@@ -113,6 +124,7 @@ async def create_entity(
     disclosure: str = "count",
     survivorship: str = "most_complete",
     fuzzy_threshold: float | None = None,
+    name_frequency_threshold: float | None = None,
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
@@ -125,6 +137,7 @@ async def create_entity(
     _check_disclosure(disclosure)
     _check_survivorship(survivorship)
     _check_fuzzy_threshold(fuzzy_threshold)
+    _check_name_frequency_threshold(name_frequency_threshold)
     term = (
         await conn.execute_core(
             select(glossary_terms.c.name, glossary_terms.c.retired).where(
@@ -160,6 +173,7 @@ async def create_entity(
             disclosure=disclosure,
             survivorship=survivorship,
             fuzzy_threshold=fuzzy_threshold,
+            name_frequency_threshold=name_frequency_threshold,
             canonical=[],
             closed=False,
             created_by=by,
@@ -215,12 +229,14 @@ async def update_entity(
     survivorship: str | None = None,
     fuzzy_threshold: float | None = None,
     no_fuzzy: bool = False,
+    name_frequency_threshold: float | None = None,
+    no_name_frequency: bool = False,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    canonical sources or whether it is closed; None leaves one as it is. ``no_fuzzy`` turns fuzzy
-    matching off."""
+    name frequency threshold, canonical sources or whether it is closed; None leaves one as it is.
+    ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every equal name merge."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -236,6 +252,11 @@ async def update_entity(
     elif fuzzy_threshold is not None:
         _check_fuzzy_threshold(fuzzy_threshold)
         values["fuzzy_threshold"] = fuzzy_threshold
+    if no_name_frequency:
+        values["name_frequency_threshold"] = None
+    elif name_frequency_threshold is not None:
+        _check_name_frequency_threshold(name_frequency_threshold)
+        values["name_frequency_threshold"] = name_frequency_threshold
     if canonical is not None:
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
@@ -487,6 +508,7 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         disclosure=entity["disclosure"],
         survivorship=entity["survivorship"],
         fuzzy_threshold=entity["fuzzy_threshold"],
+        name_frequency_threshold=entity["name_frequency_threshold"],
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
     )

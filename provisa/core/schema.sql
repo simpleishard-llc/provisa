@@ -1399,6 +1399,11 @@ CREATE TABLE IF NOT EXISTS entities (
     status_at     TIMESTAMPTZ,
     tenant_id     UUID
 );
+-- REQ-2372: the frequency (share of the entity's name rows) above which an equal normalized name
+-- is a scored candidate instead of a merge (NULL: every equal name merges, scored by frequency).
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PRECISION
+    CHECK (name_frequency_threshold IS NULL
+           OR (name_frequency_threshold > 0 AND name_frequency_threshold < 1));
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is

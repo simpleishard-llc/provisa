@@ -58,10 +58,12 @@ from provisa.entities.graph import (
 )
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.references import REFERENCE_LINKS, Link
+from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
     EDGE_OBS_TABLE,
     OBS_TABLE,
     VETO_TABLE,
+    WEIGHTS_TABLE,
     ServedTable,
     edge_table,
     hub_table,
@@ -83,6 +85,11 @@ def obs_table(domain_id: str) -> ServedTable:
 def veto_table(domain_id: str) -> ServedTable:
     """REQ-2373: domain ``domain_id``'s veto table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, VETO_TABLE, (), None, "", None)
+
+
+def weights_table(domain_id: str) -> ServedTable:
+    """REQ-2372: domain ``domain_id``'s name weights table: a store table, never served."""
+    return ServedTable(0, domain_id, domain_id, WEIGHTS_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -337,6 +344,7 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         obs_ref=lambda d: store.ref(obs_table(d)),
         values_ref=lambda n: store.ref(values_table(n, plan_terms[n])),
         veto_ref=lambda d: store.ref(veto_table(d)),
+        weights_ref=lambda d: store.ref(weights_table(d)),
     )
 
 
@@ -401,7 +409,7 @@ async def refresh_plan(
             if await store.exists(obs):
                 for sql in observation_store_statements(entity, store.ref(obs), None):
                     await store.run(sql)
-            for gone in (link_table(domain_id), veto_table(domain_id)):
+            for gone in (link_table(domain_id), veto_table(domain_id), weights_table(domain_id)):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
             book.tokens.pop((name, domain_id), None)
@@ -622,5 +630,39 @@ async def read_vetoes(store: EntityStore, entity_name: str, domains: list[str]) 
                     "score": float(score),
                     "rows": [dict(zip(sides, a, strict=True)), dict(zip(sides, b, strict=True))],
                 }
+            )
+    return out
+
+
+async def read_weights(
+    store: EntityStore, entity_name: str, domains: list[str], names: list[str]
+) -> dict[str, NameWeight]:
+    """REQ-2372: the weights of the normalized ``names`` among ``entity_name``'s names in the
+    weights tables of ``domains`` that stand in the store, by name. Read as the system; the
+    caller names only the domains its reader reaches."""
+    if not names:
+        return {}
+    entity = entity_name.replace("'", "''")
+    listed = ", ".join("'" + n.replace("'", "''") + "'" for n in sorted(set(names)))
+    out: dict[str, NameWeight] = {}
+    for domain_id in domains:
+        table = weights_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            "SELECT norm_value, rows_n, total, frequency, m, m_pairs, weight, score, merges "
+            f"FROM {store.ref(table)} WHERE entity = '{entity}' AND norm_value IN ({listed})"
+        )
+        for value, n, total, frequency, m, pairs, weight, score, merges in rows:
+            out[value] = NameWeight(
+                value,
+                int(n),
+                int(total),
+                float(frequency),
+                float(m),
+                int(pairs),
+                float(weight),
+                float(score),
+                bool(merges),
             )
     return out

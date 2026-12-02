@@ -13,13 +13,14 @@
 An entity is a glossary term the Entities domain has made a shared key. Its value sources are its
 term's groundings and those of every term that is a kind of it, each with a role (amended
 2026-12-01): a name (text, equal normalized names resolve to one hub row at a lower score than an
-identifier, fuzzy matches are scored candidates), an identifier (a code of a kind such as an
-LEI or an email, matched exactly across sources; amended 2026-12-02, the kind is one of the org's
-known kinds, and an integer column is one only of a declared numeric code kind), a surrogate (a key
-of any type, never an entity value, with no key space: which surrogate values denote the same row
-comes from the identity relationships between their columns, and the row's name or identifier gives
-the hub row), or an attribute (carried for survivorship). An entity needs a text grounding: a name
-or identifier whose column is text. Its hub (one row per resolved instance, a stable
+identifier, weighted by how common the name is (REQ-2372), fuzzy matches are scored candidates),
+an identifier (a code of a kind such as an LEI or an email, matched exactly across sources; amended
+2026-12-02, the kind is one of the org's known kinds, and an integer column is one only of a
+declared numeric code kind), a surrogate (a key of any type, never an entity value, with no key
+space: which surrogate values denote the same row comes from the identity relationships between
+their columns, and the row's name or identifier gives the hub row), or an attribute (carried for
+survivorship). An entity needs a text grounding: a name or identifier whose column is text. Its hub
+(one row per resolved instance, a stable
 key) is a governed table of the Entities domain; each source domain's link table maps that
 domain's rows to hub keys with a score.
 """
@@ -38,7 +39,6 @@ __all__ = [
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "MATCHED_ROLES",
-    "NAME_SCORE",
     "ROLES",
     "SURVIVORSHIP",
     "Entity",
@@ -61,11 +61,6 @@ ROLES: tuple[str, ...] = ("name", "identifier", "surrogate", "attribute")
 #: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
-#: REQ-2281 (amended 2026-12-01): "equal normalized names resolve to the same hub row with a lower
-#: score than an identifier match". A link that reaches its hub row only through an exact name
-#: match scores this; one reached through an identifier or a surrogate scores 1.
-NAME_SCORE = 0.9
-
 
 class EntityRefused(ValueError):
     """An entity change refused, with the API code and parameters that name why."""
@@ -80,7 +75,8 @@ class EntityRefused(ValueError):
 class Entity:
     """An entity as a build reads it: its name, its normalization rules per role and identifier
     kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
-    its disclosure, its survivorship rule, its fuzzy-matching threshold, its canonical sources
+    its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
+    threshold, its canonical sources
     (``<table>.<column>`` in precedence) and whether it is closed."""
 
     name: str
@@ -96,6 +92,10 @@ class Entity:
     #: REQ-2281 MATCHING: the similarity at or above which a name is also written as a scored
     #: candidate of another hub row; None: no fuzzy matching. A candidate never merges.
     fuzzy_threshold: float | None = None
+    #: REQ-2372: the frequency (share of the entity's name rows) above which an exact name
+    #: agreement is a scored candidate instead of a merge; None: every equal name merges, scored by
+    #: its frequency (:mod:`provisa.entities.weights`).
+    name_frequency_threshold: float | None = None
     canonical: tuple[str, ...] = ()
     closed: bool = False
 

@@ -31,6 +31,8 @@ _REGISTRY: dict[str, str] = {
     "apoc.meta.data": "provisa.bolt.apoc_meta:meta_data",
     "apoc.meta.schema": "provisa.bolt.apoc_meta:meta_schema",
     "apoc.schema.nodes": "provisa.bolt.apoc_meta:schema_nodes",
+    # REQ-2282: prose searched by meaning and keyword, read as the caller.
+    "provisa.search_text": "provisa.vector.text_runtime:search_text_command",
 }
 
 

@@ -340,6 +340,13 @@ export function EntityPanel({
                 : String(entity.fuzzy_threshold),
           },
           {
+            label: t("entitiesPage.nameFrequencyLabel"),
+            value:
+              entity.name_frequency_threshold === null
+                ? t("entitiesPage.nameFrequencyNone")
+                : String(entity.name_frequency_threshold),
+          },
+          {
             label: t("entitiesPage.closedLabel"),
             value: entity.closed ? t("entitiesPage.closedYes") : t("entitiesPage.closedNo"),
           },
