@@ -57,6 +57,17 @@ if sys.platform != "win32":
 # Libraries preloaded before their extension is created.
 PRELOAD = ("pg_duckdb", "pg_analytics")
 
+
+def preload_sql(libraries: list[str]) -> str:
+    """The ALTER SYSTEM that preloads ``libraries``: one quoted literal per library.
+
+    shared_preload_libraries is a GUC_LIST_QUOTE list, so a single 'a,b' literal is stored as the
+    one library name "a,b" (dry run 46744098356: FATAL: could not access file
+    "pg_duckdb,pg_analytics")."""
+    listed = ", ".join(f"'{lib}'" for lib in libraries)
+    return f"ALTER SYSTEM SET shared_preload_libraries = {listed};"
+
+
 # The repository root: the smoke runs Provisa's own fake functions and interpreter linking.
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -243,7 +254,7 @@ def main(bundle: Path, pginstall: Path | None, required: set[str]) -> int:
     # pg_duckdb (and every PRELOAD library the bundle ships) is preloaded before CREATE EXTENSION.
     preload = [lib for lib in PRELOAD if (bundle / "lib" / f"{lib}.{suffix}").exists()]
     if preload:
-        db.psql(f"ALTER SYSTEM SET shared_preload_libraries = '{','.join(preload)}';")
+        db.psql(preload_sql(preload))
         db.cleanup()
         db = get_server(base)
 

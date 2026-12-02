@@ -68,8 +68,13 @@ jobs:
       - name: Install build deps (macOS)
         if: matrix.target.os == 'darwin'
         run: |
-          brew install cmake ninja pkgconf autoconf automake libtool jansson snappy xz lz4 zstd openssl@3
+          brew install cmake ninja pkgconf autoconf automake libtool jansson snappy xz lz4 zstd openssl@3 bison
           if brew list openssl@4 >/dev/null 2>&1; then brew unlink openssl@4; fi
+          # vcpkg's thrift (an Arrow dependency) needs bison > 2.5, and Xcode's /usr/bin/bison is
+          # 2.3 ("unrecognized option --file-prefix-map", dry run 46744098356, every macOS
+          # parquet_fdw/parquet_s3_fdw job). vcpkg finds bison on PATH before Homebrew's keg-only
+          # prefix, so the keg goes first on PATH.
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
 
       - name: Install build deps (Linux)
         if: matrix.target.os == 'linux'

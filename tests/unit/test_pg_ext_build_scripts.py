@@ -1,0 +1,133 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+"""The pg extension build and smoke scripts (REQ-898) against the root causes of dry run
+46744098356: each test names the failure it keeps from coming back."""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+BUILD = REPO / "scripts/ci/build_pg_extensions.sh"
+SMOKE_WRAPPER = REPO / "scripts/ci/smoke_pg_ext_bundle.sh"
+WORKFLOW = REPO / ".github/workflows/build-pg-extensions.yml"
+
+
+def _smoke():
+    spec = importlib.util.spec_from_file_location(
+        "smoke_pg_extensions", REPO / "scripts/ci/smoke_pg_extensions.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules["smoke_pg_extensions"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_two_preloaded_libraries_are_two_list_entries():
+    """One 'pg_duckdb,pg_analytics' literal is stored as one library of that name: every bundle
+    shipping pg_analytics failed to start ("could not access file "pg_duckdb,pg_analytics")."""
+    sql = _smoke().preload_sql(["pg_duckdb", "pg_analytics"])
+    assert sql == "ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb', 'pg_analytics';"
+
+
+def test_one_preloaded_library_is_one_literal():
+    assert (
+        _smoke().preload_sql(["pg_duckdb"])
+        == "ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb';"
+    )
+
+
+def test_darwin_dependency_lists_never_read_the_dylib_id_as_a_dependency():
+    """`otool -L` lists a dylib's own install name first; the vendoring loop took pg_analytics'
+    builder-path id for a dependency, rewrote it with -change (a no-op) and looped until the
+    6-hour job limit. Dependencies come from the load commands only."""
+    text = BUILD.read_text()
+    assert 'otool -L "$f" | tail -n +2' not in text
+    assert not re.search(r"otool -L [^|\n]*\| tail -n \+2", text)
+    assert re.search(r"dylib_deps\(\) \{\n\s+otool -l .*LC_\(LOAD\|", text)
+
+
+def test_a_darwin_module_built_as_a_dylib_is_named_by_rpath():
+    text = BUILD.read_text()
+    relocate = text[text.index("relocate() {") : text.index("# manifest rows")]
+    assert "LC_ID_DYLIB" in relocate
+    assert 'install_name_tool -id "@rpath/$(basename "$f")" "$f"' in relocate
+
+
+def test_a_vendored_librarys_rpath_dependencies_ship_beside_it():
+    """Homebrew's x86_64 libbrotlidec loads @rpath/libbrotlicommon.1.dylib: the core darwin-x64
+    bundles failed "loads @rpath/libbrotlicommon.1.dylib, which the bundle does not ship"."""
+    text = BUILD.read_text()
+    assert "rpath_source()" in text
+    loop = text[text.index("rpath_source()") : text.index("echo '' >> \"$manifest\"")]
+    assert "@rpath/*)" in loop and 'vendor "$src" "$dir"' in loop
+
+
+def test_arrow_fdws_compile_as_cpp20_against_the_result_returning_file_reader():
+    """vcpkg's Arrow needs C++20 of its users and FileReader::Make returns a Result."""
+    text = BUILD.read_text()
+    fdw = text[text.index("arrow_fdw() {") : text.index(': > "$XLOG"')]
+    assert r"s/-std=c\+\+17/-std=c++20/" in fdw
+    assert "FileReader::Make($1, $2)" in fdw
+    assert "out-parameter calls the edit did not rewrite" in fdw
+
+
+def test_the_file_reader_edit_rewrites_the_out_parameter_form(tmp_path):
+    """The perl edit arrow_fdw applies, run on the call form parquet_fdw d15664eb uses."""
+    text = BUILD.read_text()
+    edit = re.search(r"-exec perl -0pi -e '\n(.*?)' \{\} \+", text, re.S)
+    assert edit is not None
+    src = tmp_path / "reader.cpp"
+    src.write_text(
+        "        status = parquet::arrow::FileReader::Make(\n"
+        "                        arrow::default_memory_pool(),\n"
+        "                        parquet::ParquetFileReader::OpenFile(filename, use_mmap),\n"
+        "                        &reader);\n"
+    )
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(src)], check=True)  # noqa: S603,S607
+    out = src.read_text()
+    assert "&reader" not in out
+    assert (
+        "auto made = parquet::arrow::FileReader::Make(arrow::default_memory_pool(), "
+        "parquet::ParquetFileReader::OpenFile(filename, use_mmap));" in out
+    )
+    assert "reader = std::move(made).ValueUnsafe();" in out
+    # Idempotent: a cached, already-edited checkout is left as it is.
+    subprocess.run(["perl", "-0pi", "-e", edit.group(1), str(src)], check=True)  # noqa: S603,S607
+    assert src.read_text() == out
+
+
+def test_parquet_s3_fdw_links_aws_sdk_from_its_cmake_config():
+    """vcpkg deletes aws-sdk-cpp's pkg-config files: "No package 'aws-cpp-sdk-s3' found"."""
+    text = BUILD.read_text()
+    s3 = text[text.index("  parquet_s3_fdw)\n    echo") : text.index("  pg_analytics)")]
+    assert "aws-cpp-sdk" not in s3.split("aws_link")[0].split("arrow_link")[1]
+    assert 'aws="$(aws_link)"' in s3
+    probe = text[text.index("aws_link() {") : text.index("arrow_fdw() {")]
+    assert "find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)" in probe
+
+
+def test_macos_extras_put_homebrew_bison_first_on_path():
+    """Xcode's bison 2.3 cannot build vcpkg's thrift (an Arrow dependency)."""
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    step = next(s for s in jobs["extras"]["steps"] if s.get("name") == "Install build deps (macOS)")
+    assert re.search(r"brew install [^\n]*\bbison\b", step["run"])
+    assert 'echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"' in step["run"]
+
+
+def test_a_plain_darwin_runtime_loads_its_own_libpq():
+    """initdb failed "Library not loaded: .../pg1712/lib/libpq.5.dylib": the build prefix is moved
+    aside for the smoke, so the runtime's client programs are pointed at the runtime's libpq."""
+    text = SMOKE_WRAPPER.read_text()
+    plain = text[text.index("  plain)") : text.index("  *) echo")]
+    assert "@executable_path/../lib/" in plain
+    assert "codesign -f -s -" in plain

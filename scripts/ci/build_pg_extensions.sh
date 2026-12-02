@@ -211,15 +211,51 @@ vcpkg_install() {  # $@ vcpkg ports, for this platform's triplet, into $VCPKG_RO
   [ -n "${VCPKG_TARGET_TRIPLET:-}" ] || { echo "FAIL: VCPKG_TARGET_TRIPLET is not set"; exit 1; }
   run_logged "$HOME/vcpkg/vcpkg" install --classic --triplet "$VCPKG_TARGET_TRIPLET" "$@"
 }
-arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 pkg-config modules; Arrow and Parquet linked static
-  local name="$1" repo="$2" ref="$3" mods="$4" src="$CACHE/$1-pg$PG_MAJOR"
+arrow_link() {  # $@ pkg-config modules: their static link line from vcpkg
+  local vi="$HOME/vcpkg/installed/$VCPKG_TARGET_TRIPLET"
+  PKG_CONFIG_PATH="$vi/lib/pkgconfig" pkg-config --static --libs "$@" \
+    || { echo "FAIL: pkg-config --static --libs $* under $vi/lib/pkgconfig" >&2; exit 1; }
+}
+aws_link() {  # the static link line of vcpkg's aws-sdk-cpp s3 + core, as CMake resolves it
+  # vcpkg deletes aws-sdk-cpp's pkg-config files (dry run 46744098356, parquet_s3_fdw on every
+  # platform: "No package 'aws-cpp-sdk-s3' found"); its CMake config is what it ships. A probe
+  # module linked against the two targets gives the transitive archives (aws-crt-cpp, aws-c-*,
+  # s2n, curl, openssl, zlib) and system libraries/frameworks in link order.
+  local probe="$CACHE/aws-link-probe"
+  rm -rf "$probe"; mkdir -p "$probe"
+  cat > "$probe/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(aws_link_probe CXX)
+find_package(aws-cpp-sdk-core CONFIG REQUIRED)
+find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)
+file(WRITE "${CMAKE_BINARY_DIR}/probe.cpp" "int probe() { return 0; }\n")
+add_library(probe MODULE "${CMAKE_BINARY_DIR}/probe.cpp")
+target_link_libraries(probe PRIVATE aws-cpp-sdk-s3 aws-cpp-sdk-core)
+CMAKE
+  run_logged cmake -S "$probe" -B "$probe/build" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+    -DVCPKG_TARGET_TRIPLET="$VCPKG_TARGET_TRIPLET" >&2  # stdout is the link line
+  # link.txt is "<c++> <flags> -o <module> <object> <libraries>": the libraries follow the object.
+  awk '{for (i = 1; i <= NF; i++) if (f) print $i; else if ($i ~ /probe\.cpp\.o$/) f = 1}' \
+    "$probe/build/CMakeFiles/probe.dir/link.txt" | awk '!/^-Wl,-rpath/' | tr '\n' ' '
+}
+arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parquet linked static
+  local name="$1" repo="$2" ref="$3" link="$4" src="$CACHE/$1-pg$PG_MAJOR"
   local vi="$HOME/vcpkg/installed/$VCPKG_TARGET_TRIPLET" cxxlib=-lstdc++
   [ "$OS" = darwin ] && cxxlib=-lc++
   if [ ! -d "$src/.git" ]; then
     git clone -q "$repo" "$src" && git -C "$src" checkout -q "$ref"
   fi
-  local link; link="$(PKG_CONFIG_PATH="$vi/lib/pkgconfig" pkg-config --static --libs $mods)" \
-    || { echo "FAIL: pkg-config --static --libs $mods under $vi/lib/pkgconfig"; exit 1; }
+  # vcpkg's Arrow (26) needs C++20 of its users (dry run 46744098356, parquet_fdw linux-x64:
+  # "arrow/array/data.h: error: 'span' in namespace 'std' does not name a template type"), and
+  # parquet::arrow::FileReader::Make returns Result<unique_ptr<FileReader>> instead of filling an
+  # out-parameter. Both edits are idempotent: a cached, already-edited checkout is left as it is.
+  perl -pi -e 's/-std=c\+\+17/-std=c++20/' "$src/Makefile"
+  find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0pi -e '
+    s{status\s*=\s*parquet::arrow::FileReader::Make\(\s*(arrow::default_memory_pool\(\)),\s*(parquet::ParquetFileReader::Open(?:File)?\(.*?\)),\s*&(\w+)\);}{{ auto made = parquet::arrow::FileReader::Make($1, $2); status = made.status(); if (status.ok()) $3 = std::move(made).ValueUnsafe(); }}gs' {} +
+  left="$(find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0ne \
+    'print "$ARGV\n" if /FileReader::Make\([^;]*?,\s*&\w+\s*\)/s' {} +)"
+  [ -z "$left" ] || { echo "FAIL: FileReader::Make out-parameter calls the edit did not rewrite: $left"; exit 1; }
   echo "  link: $link"
   # SHLIB_LINK on the command line replaces the Makefile's -larrow -lparquet (shared) with vcpkg's
   # static archives; CPATH reaches their headers from C and C++ alike.
@@ -235,13 +271,17 @@ case "$ONLY" in
     # The port links every codec (brotli, bzip2, lz4, snappy, zlib, zstd) as a plain dependency;
     # it has no codec features ("arrow has no feature named zstd", dry run 46717409445).
     vcpkg_install "arrow[core,parquet]"
+    # Assigned first: a failing $(...) inside a command's arguments would not stop the script.
+    link="$(arrow_link parquet arrow)"
     arrow_fdw parquet_fdw https://github.com/adjust/parquet_fdw \
-      "${PARQUET_FDW_REF:-d15664ebdcb1cbb759a7bb39fd26fb2fa2fff3ea}" "parquet arrow" ;;
+      "${PARQUET_FDW_REF:-d15664ebdcb1cbb759a7bb39fd26fb2fa2fff3ea}" "$link" ;;
   parquet_s3_fdw)
     echo "== build parquet_s3_fdw (Arrow/Parquet + aws-sdk-cpp s3 from vcpkg, static) =="
     vcpkg_install "arrow[core,parquet]" "aws-sdk-cpp[core,s3]"
+    link="$(arrow_link parquet arrow)"
+    aws="$(aws_link)"
     arrow_fdw parquet_s3_fdw https://github.com/pgspider/parquet_s3_fdw \
-      "${PARQUET_S3_FDW_REF:-v1.1.1}" "parquet arrow aws-cpp-sdk-s3 aws-cpp-sdk-core" ;;
+      "${PARQUET_S3_FDW_REF:-v1.1.1}" "$link $aws" ;;
   pg_analytics)
     echo "== build pg_analytics (pgrx) =="
     src="$CACHE/pg_analytics-pg$PG_MAJOR"
@@ -273,6 +313,14 @@ if [ -n "$ONLY" ]; then
   [ "${#ADDED[@]}" -gt 0 ] || { echo "FAIL: the $ONLY build added nothing to $PREFIX"; exit 1; }
 fi
 rpaths() { otool -l "$1" | awk '/cmd LC_RPATH/ {getline; getline; print $2}'; }
+# The libraries a Mach-O file loads. Not `otool -L`: for a dylib that lists the file's own install
+# name (LC_ID_DYLIB) first, and pg_analytics (a pgrx cdylib, so an MH_DYLIB) carried its builder
+# path there; rewriting it with -change never took, so the vendoring loop below re-ran until the
+# 6-hour job limit (dry run 46744098356, extra pg_analytics darwin-x64/darwin-arm64: cancelled
+# after 23466 re-signings of pg_analytics.dylib).
+dylib_deps() {
+  otool -l "$1" | awk '/cmd LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/ {getline; getline; print $2}'
+}
 relocate() {  # make a lib self-contained: @loader_path (macOS) / $ORIGIN (linux) for sibling deps
   local f="$1"
   if [ "$OS" = darwin ]; then
@@ -281,6 +329,10 @@ relocate() {  # make a lib self-contained: @loader_path (macOS) / $ORIGIN (linux
       [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$f"
     done
     rpaths "$f" | grep -qx "@loader_path" || install_name_tool -add_rpath "@loader_path" "$f"
+    # A module built as a dylib (pg_analytics) names itself by its builder path: name it @rpath.
+    if otool -l "$f" | awk '/cmd LC_ID_DYLIB$/ {id=1} END {exit !id}'; then
+      install_name_tool -id "@rpath/$(basename "$f")" "$f"
+    fi
     codesign -f -s - "$f"
   else
     patchelf --set-rpath '$ORIGIN' "$f" 2>/dev/null || true
@@ -353,7 +405,7 @@ if [ -n "$ONLY" ]; then
         [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$OUT/$dst/$n"
       done
       rpaths "$OUT/$dst/$n" | grep -qx "@loader_path" || install_name_tool -add_rpath "@loader_path" "$OUT/$dst/$n"
-      for d in $(otool -L "$OUT/$dst/$n" | tail -n +2 | awk '{print $1}'); do
+      for d in $(dylib_deps "$OUT/$dst/$n"); do
         case "$d" in "$PREFIX"/lib/*) install_name_tool -change "$d" "@rpath/$(basename "$d")" "$OUT/$dst/$n" ;; esac
       done
       codesign -f -s - "$OUT/$dst/$n"
@@ -418,29 +470,60 @@ if [ "$OS" = darwin ]; then
   # else it links by absolute path (Homebrew's libssl/libcrypto/lz4/zstd for pg_clickhouse) ships
   # beside it and loads through @rpath + @loader_path; repeat until the vendored libraries' own
   # dependencies are covered too.
+  #
+  # A vendored library's own @rpath references resolve against the run paths of the file it was
+  # copied from (Homebrew's x86_64 libbrotlidec loads @rpath/libbrotlicommon.1.dylib through
+  # @loader_path/../lib): resolve them there before those run paths are dropped, and ship the
+  # target beside it. Dry run 46744098356, darwin-x64: "libbrotlidec.1.dylib loads
+  # @rpath/libbrotlicommon.1.dylib, which the bundle does not ship".
+  VSRC="$(mktemp -d)"  # VSRC/<copied name> holds the path it was copied from
+  vendor() {  # vendor <source path> <dest dir>: copy a non-OS library into the bundle
+    local src="$1" dir="$2" name rel sha rp
+    name="$(basename "$src")"; rel="${dir#"$OUT"/}"
+    [ -e "$dir/$name" ] && return 0
+    cp -L "$src" "$dir/$name"; chmod 755 "$dir/$name"
+    readlink -f "$src" > "$VSRC/$name"
+    install_name_tool -id "@rpath/$name" "$dir/$name"
+    for rp in $(rpaths "$dir/$name"); do  # its own install's run paths mean nothing here
+      [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$dir/$name"
+    done
+    rpaths "$dir/$name" | grep -qx "@loader_path" \
+      || install_name_tool -add_rpath "@loader_path" "$dir/$name"
+    codesign -f -s - "$dir/$name"
+    sha="$(shasum -a256 "$dir/$name" | awk '{print $1}')"
+    echo ',' >> "$manifest"
+    printf '  {"name":"%s","key":"%s","file":"%s/%s","sha256":"%s","redistribution":"bundled","runtime_deps":""}' \
+      "${name%%.*}" "${name%%.*}" "$rel" "$name" "$sha" >> "$manifest"
+    changed=1
+  }
+  rpath_source() {  # rpath_source <original file> <@rpath/name>: the file it resolves to there
+    local orig="$1" name="${2#@rpath/}" rp
+    for rp in $(rpaths "$orig"); do
+      rp="${rp/#@loader_path/$(dirname "$orig")}"
+      [ -e "$rp/$name" ] && { echo "$rp/$name"; return 0; }
+    done
+    return 1
+  }
   changed=1
   while [ "$changed" = 1 ]; do
     changed=0
     for f in "$OUT"/lib/*.dylib "$OUT"/pgduck/*; do
       [ -e "$f" ] || continue
-      for d in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
-        case "$d" in /usr/lib/*|/System/*|@rpath/*|@loader_path/*) continue ;; esac
-        name="$(basename "$d")"; dir="$(dirname "$f")"; rel="${dir#"$OUT"/}"
-        if [ ! -e "$dir/$name" ]; then
-          cp -L "$d" "$dir/$name"; chmod 755 "$dir/$name"
-          install_name_tool -id "@rpath/$name" "$dir/$name"
-          for rp in $(rpaths "$dir/$name"); do  # its own install's run paths mean nothing here
-            [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$dir/$name"
-          done
-          rpaths "$dir/$name" | grep -qx "@loader_path" \
-            || install_name_tool -add_rpath "@loader_path" "$dir/$name"
-          codesign -f -s - "$dir/$name"
-          sha="$(shasum -a256 "$dir/$name" | awk '{print $1}')"
-          echo ',' >> "$manifest"
-          printf '  {"name":"%s","key":"%s","file":"%s/%s","sha256":"%s","redistribution":"bundled","runtime_deps":""}' \
-            "${name%%.*}" "${name%%.*}" "$rel" "$name" "$sha" >> "$manifest"
-        fi
-        install_name_tool -change "$d" "@rpath/$name" "$f"
+      dir="$(dirname "$f")"
+      for d in $(dylib_deps "$f"); do
+        case "$d" in
+          /usr/lib/*|/System/*|@loader_path/*) continue ;;
+          @rpath/*)
+            # Only a vendored library's references resolve against its source; the bundle's
+            # own modules' @rpath references are checked by the verify step below.
+            if [ ! -e "$dir/${d#@rpath/}" ] && [ -e "$VSRC/$(basename "$f")" ] \
+              && src="$(rpath_source "$(cat "$VSRC/$(basename "$f")")" "$d")"; then
+              vendor "$src" "$dir"
+            fi
+            continue ;;
+        esac
+        vendor "$d" "$dir"
+        install_name_tool -change "$d" "@rpath/$(basename "$d")" "$f"
         rpaths "$f" | grep -qx "@loader_path" || install_name_tool -add_rpath "@loader_path" "$f"
         codesign -f -s - "$f"
         changed=1
@@ -454,7 +537,7 @@ echo "== verify: the bundle loads only the OS's libraries and its own =="
 for f in "$OUT"/lib/*."$SUF" "$OUT"/pgduck/*; do
   [ -e "$f" ] || continue
   if [ "$OS" = darwin ]; then
-    for d in $(otool -L "$f" | tail -n +2 | awk '{print $1}'); do
+    for d in $(dylib_deps "$f"); do
       case "$d" in
         /usr/lib/*|/System/*) ;;
         @rpath/libpython3.12.dylib) ;;  # linked at staging: the running interpreter's
@@ -468,7 +551,7 @@ for f in "$OUT"/lib/*."$SUF" "$OUT"/pgduck/*; do
       [ "$rp" = "@loader_path" ] || { echo "FAIL: $(basename "$f") has run path $rp"; exit 1; }
     done
   fi
-  if [ "$OS" = darwin ]; then deps="$(otool -L "$f" | tail -n +2 | awk '{print $1}') $(rpaths "$f")"
+  if [ "$OS" = darwin ]; then deps="$(dylib_deps "$f") $(rpaths "$f")"
   else deps="$(patchelf --print-needed "$f") $(patchelf --print-rpath "$f" | tr ':' ' ')"; fi
   for d in $deps; do
     # Library references and run paths both: neither may name the build tree or a home directory.

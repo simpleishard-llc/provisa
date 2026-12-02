@@ -28,6 +28,19 @@ case "$mode" in
     rm -rf "$runtime"
     # The core server only: no contrib, no extension, nothing the tree is meant to bring.
     make -C "$cache/postgresql-$pg_version" install DESTDIR="$runtime" >/dev/null
+    if [ "$(uname)" = Darwin ]; then
+      # The runtime's client programs (initdb, pg_ctl, psql) load libpq by the absolute
+      # install name of the build prefix, which is moved aside below: point them at the runtime's
+      # own libpq. Only the client programs link libpq; the server and the tree's modules do not
+      # see this. Dry run 46744098356, darwin-arm64-pg17: "initdb failed: dyld: Library not
+      # loaded: .../pg1712/lib/libpq.5.dylib".
+      for f in "$runtime$prefix"/bin/*; do
+        old="$(otool -L "$f" | awk -v p="$prefix/lib/libpq" 'index($1, p) == 1 {print $1}')"
+        [ -n "$old" ] || continue
+        install_name_tool -change "$old" "@executable_path/../lib/$(basename "$old")" "$f"
+        codesign -f -s - "$f"
+      done
+    fi
     args=(--pginstall "$runtime$prefix") ;;
   *) echo "mode must be pgserver or plain, not $mode"; exit 2 ;;
 esac
