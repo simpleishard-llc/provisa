@@ -108,7 +108,7 @@ def test_no_relationship_makes_breed_name_a_key_of_pets_or_assignments(path):
             "target_column": tgt_col,
             "cardinality": cardinality,
         }
-        for rel_id, src, tgt, src_col, tgt_col, cardinality, _alias in _DEMO_GRAPHQL_RELATIONSHIPS
+        for rel_id, src, tgt, src_col, tgt_col, cardinality, _alias, _kind in _DEMO_GRAPHQL_RELATIONSHIPS
     ]
     declared = [r for r in cfg["relationships"] if not r.get("via_table")]
     tables = {r[k] for r in [*declared, *seeded] for k in ("source_table_id", "target_table_id")}

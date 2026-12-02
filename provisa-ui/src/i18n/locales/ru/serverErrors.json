@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Недействительный API-ключ AskAmerica: {{error}}",
       "invalid_calendar": "недействительный календарь: {{error}}",
       "invalid_cardinality": "Недопустимая кардинальность: '{{cardinality}}'",
+      "invalid_relation_kind": "Недопустимый вид связи: '{{kind}}'",
       "invalid_off_peak_window": "недопустимое окно внепиковой нагрузки: {{error}}",
       "load_protection_gate_required": "{{who}}: защита от нагрузки требует хотя бы одного условия обновления. Задайте окно непиковых часов, периодичность cache_ttl или опрашивающий change_signal (probe/ttl_probe)",
       "metric_deleted": "Метрика '{{metric}}' удалена",

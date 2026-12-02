@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "AskAmerica API 密鑰無效：{{error}}",
       "invalid_calendar": "行事曆無效：{{error}}",
       "invalid_cardinality": "基數無效：「{{cardinality}}」",
+      "invalid_relation_kind": "無效的關係類型：'{{kind}}'",
       "invalid_off_peak_window": "離峰時段無效：{{error}}",
       "load_protection_gate_required": "{{who}}：負載保護最少需要一個重新整理閘門。請設定非繁忙時段、cache_ttl 週期或探測型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指標「{{metric}}」已刪除",

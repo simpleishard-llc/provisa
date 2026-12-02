@@ -249,6 +249,16 @@ class Cardinality(str, Enum):
     one_to_one = "one-to-one"
 
 
+class RelationKind(str, Enum):  # REQ-2371
+    """What a relationship means. ``identity``: its referencing column names the same thing the
+    column it references names (a crosswalk, or billing.customer_id naming the customer
+    crm.customers.id names). ``association``: it relates two different things (customers.sub to
+    customers.id, two customers; an order that is itself an entity to its customer)."""
+
+    identity = "identity"
+    association = "association"
+
+
 _SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
 
 
@@ -2563,6 +2573,11 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
     # REQ-2141: the rows this edge joins are the same entity -- two tables one class term grounds,
     # joined one-to-one on a key of each (repositories/identity.py).
     same_entity: bool = False
+    # REQ-2371: what the edge means. None: not stated, so a new relationship is given the suggested
+    # kind (repositories/relationship_kind.py) and a stored one keeps the kind it has.
+    # relation_kind_confirmed: a steward stated it; a suggestion or a discovery default is not.
+    relation_kind: RelationKind | None = None
+    relation_kind_confirmed: bool = False
     # REQ-2281: generated from a grounding of an entity's term (provisa.entities.relationships),
     # never registered: the grounding is its approval, and removing it retires it.
     generated: bool = False
@@ -2605,6 +2620,15 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
                 "relationship_owner entitlement row naming it. Remove the key."
             )
         return data
+
+    @model_validator(mode="after")
+    def _confirmed_kind_stated(self) -> "Relationship":
+        # REQ-2371: a steward confirms a kind; there is none to confirm when none is stated.
+        if self.relation_kind_confirmed and self.relation_kind is None:
+            raise ValueError(
+                f"relationship {self.id!r}: relation_kind_confirmed needs a relation_kind"
+            )
+        return self
 
     @property
     def kind(self) -> str:
@@ -4434,6 +4458,15 @@ class ProvisaConfig(BaseModel):
     kafka_sources: list[dict[str, Any]] = Field(default_factory=list)
     # REQ-2221: the connectors this organization offers, built by `provisa connector build`.
     connectors: list[ConnectorConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _stated_kinds_are_confirmed(self) -> "ProvisaConfig":
+        # REQ-2371: a kind a configuration states is its author's, so it is stored confirmed; a
+        # relationship stating none is given the suggested kind, unconfirmed.
+        for rel in self.relationships:
+            if rel.relation_kind is not None:
+                rel.relation_kind_confirmed = True
+        return self
 
     @model_validator(mode="after")
     def _connector_names_are_unique(self) -> "ProvisaConfig":

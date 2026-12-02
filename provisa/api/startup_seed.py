@@ -664,6 +664,7 @@ async def _seed_meta_domain(
                 "source_column": "id",
                 "target_column": "table_id",
                 "cardinality": "one-to-many",
+                "via_table_id": None,
             },
             [],
         )

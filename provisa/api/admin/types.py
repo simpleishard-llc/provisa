@@ -1083,6 +1083,10 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     refresh_interval: int
     target_function_name: str | None
     function_arg: str | None
+    # REQ-2371: identity or association -- the suggested kind until relation_kind_confirmed says
+    # a steward confirmed or changed it.
+    relation_kind: str
+    relation_kind_confirmed: bool
     alias: str | None = None
     graphql_alias: str | None = None
     computed_cypher_alias: str | None = None
@@ -1689,6 +1693,9 @@ class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     disable_cypher: bool = False  # when True, exclude from Cypher graph edges
     # REQ-2141: mark the rows this edge joins as the same entity (repositories/identity.py).
     same_entity: bool = False
+    # REQ-2371: the kind a steward states, identity or association, which confirms it. None states
+    # none: a stored relationship keeps its kind, a new one is given the suggested kind.
+    relation_kind: str | None = None
     # REQ-1586: junction declaration — the associative table this edge traverses, its two key
     # columns, an optional discriminator, and which source names the exposed Cypher type.
     via_table: str = ""  # registered table name of the junction; empty = FK/PK-backed edge

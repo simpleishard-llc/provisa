@@ -265,6 +265,8 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
         {
             "id": "pets-to-orders",
             "cardinality": "one-to-many",
+            "relation_kind": "association",  # REQ-2371
+            "relation_kind_confirmed": False,
             "source_table_id": 35,  # int in DB → must resolve to "pets"
             "target_table_id": 37,  # → "orders"
             "source_column": "id",
@@ -281,6 +283,11 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
     assert r["source_table_id"] == "pets" and r["target_table_id"] == "orders"
     for db_only in ("disable_cypher", "materialize", "version", "refresh_interval"):
         assert db_only not in r
+    # REQ-2371: an unconfirmed suggestion is not written; loading suggests it again.
+    assert "relation_kind" not in r and "relation_kind_confirmed" not in r
+    confirmed = [{**rels[0], "relation_kind": "identity", "relation_kind_confirmed": True}]
+    r = (await _run(base={"tables": []}, tables=tables, rels=confirmed))["relationships"][0]
+    assert r["relation_kind"] == "identity" and "relation_kind_confirmed" not in r
 
 
 async def test_table_id_resolves_to_alias_when_set():
@@ -306,6 +313,8 @@ async def test_table_id_resolves_to_alias_when_set():
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "relation_kind": "association",  # REQ-2371
+            "relation_kind_confirmed": False,
         }
     ]
     cfg = await _run(base={"tables": []}, tables=tables, rels=rels)
@@ -342,6 +351,8 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "relation_kind": "association",  # REQ-2371
+            "relation_kind_confirmed": False,
         },
         {
             "id": "to-seeded",
@@ -350,6 +361,8 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
+            "relation_kind": "association",  # REQ-2371
+            "relation_kind_confirmed": False,
         },
     ]
     cfg = await _run(base={"tables": []}, tables=tables, rels=rels)
@@ -578,6 +591,8 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
         {
             "id": "pets-littermate",
             "cardinality": "one-to-many",
+            "relation_kind": "association",  # REQ-2371
+            "relation_kind_confirmed": False,
             "source_table_id": 35,
             "target_table_id": 35,
             "source_column": "id",

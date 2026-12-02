@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "无效的 AskAmerica API 密钥：{{error}}",
       "invalid_calendar": "无效的日历：{{error}}",
       "invalid_cardinality": "无效的基数：'{{cardinality}}'",
+      "invalid_relation_kind": "无效的关系类型：'{{kind}}'",
       "invalid_off_peak_window": "无效的非高峰时段：{{error}}",
       "load_protection_gate_required": "{{who}}：负载保护至少需要一个刷新闸门。请设置非高峰时段、cache_ttl 周期或探测型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指标 '{{metric}}' 已删除",

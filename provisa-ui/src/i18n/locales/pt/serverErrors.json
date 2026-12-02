@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Chave de API do AskAmerica inválida: {{error}}",
       "invalid_calendar": "calendário inválido: {{error}}",
       "invalid_cardinality": "Cardinalidade inválida: '{{cardinality}}'",
+      "invalid_relation_kind": "Tipo de relacionamento inválido: '{{kind}}'",
       "invalid_off_peak_window": "janela fora de pico inválida: {{error}}",
       "load_protection_gate_required": "{{who}}: a proteção de carga exige pelo menos uma condição de atualização. Defina uma janela fora do pico, uma cadência cache_ttl ou um change_signal de sondagem (probe/ttl_probe)",
       "metric_deleted": "Métrica '{{metric}}' excluída",

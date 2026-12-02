@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "Invalid AskAmerica API Key: {{error}}",
       "invalid_calendar": "invalid calendar: {{error}}",
       "invalid_cardinality": "Invalid cardinality: '{{cardinality}}'",
+      "invalid_relation_kind": "Invalid relationship kind: '{{kind}}'",
       "invalid_off_peak_window": "invalid off-peak window: {{error}}",
       "load_protection_gate_required": "{{who}}: load protection requires at least one refresh gate. Set an off-peak window, a cache_ttl cadence, or a probing change_signal (probe/ttl_probe)",
       "metric_deleted": "Metric '{{metric}}' deleted",

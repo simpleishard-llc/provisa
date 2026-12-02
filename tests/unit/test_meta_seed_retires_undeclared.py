@@ -77,6 +77,7 @@ async def test_a_reseed_retires_the_glossary_registrations_meta_no_longer_declar
         old_refs = await _register(conn, "glossary_term_refs")
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="meta:registered_tables:glossary_term_refs",
                 source_table_id=rt_id,
                 target_table_id=old_refs,

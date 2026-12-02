@@ -206,5 +206,5 @@ views:
   - {name: status, data_type: varchar, description: booked or reversed, visible_to: [data_steward, ops_analyst]}
   - {name: updated_at, data_type: timestamp, description: When this version was entered (UTC), visible_to: [data_steward, ops_analyst]}
 relationships:
-- {id: total-to-postings, alias: MADE_UP_OF, graphql_alias: postings, cardinality: one-to-many, source_table_id: view_eod_totals, source_column: group_key, target_table_id: view_ledger_postings, target_column: group_key}
-- {id: posting-to-account, alias: POSTED_TO, graphql_alias: account, cardinality: many-to-one, source_table_id: view_ledger_postings, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: total-to-postings, relation_kind: association, alias: MADE_UP_OF, graphql_alias: postings, cardinality: one-to-many, source_table_id: view_eod_totals, source_column: group_key, target_table_id: view_ledger_postings, target_column: group_key}
+- {id: posting-to-account, relation_kind: association, alias: POSTED_TO, graphql_alias: account, cardinality: many-to-one, source_table_id: view_ledger_postings, source_column: account_id, target_table_id: accounts, target_column: account_id}

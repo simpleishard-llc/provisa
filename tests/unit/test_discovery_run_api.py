@@ -40,6 +40,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.naming import domain_to_sql_name
 from provisa.core import schema_org as so
 from provisa.core.database import Database, create_engine_from_url
+from provisa.core.models import RelationKind
 from provisa.core.parameter_binding import ParameterRequired
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.discovery import context, gather, windows
@@ -2298,6 +2299,8 @@ class _Made:
 
         self.views: list[Any] = []
         self.edges: list[Any] = []
+        # REQ-2371: the kind each save was proposed, by relationship id.
+        self.kinds: dict[str, Any] = {}
         self.refused: set[str] = set()
         self.rebuilt = 0
 
@@ -2330,9 +2333,10 @@ class _Made:
                     )
             return MutationResult(success=True, message=f"registered (id={tid})")
 
-        async def save_relationship(info, input, *, creating):
+        async def save_relationship(info, input, *, creating, proposed_kind=None):
             assert creating
             self.edges.append(input)
+            self.kinds[input.id] = proposed_kind
             if input.id in self.refused:
                 return MutationResult(success=False, message=f"{input.id} is refused")
             async with db.acquire() as conn:
@@ -2346,6 +2350,7 @@ class _Made:
                 }
                 await conn.execute_core(
                     insert(so.relationships).values(
+                        relation_kind="identity",  # REQ-2371
                         id=input.id,
                         source_table_id=ids[input.source_table_id],
                         source_column=input.source_column,
@@ -2461,6 +2466,13 @@ async def test_a_many_to_many_pair_is_accepted_as_a_shared_dimension_both_sides_
         (1, "hood", 4, "one-to-many", 101),
     }
     assert {e.graphql_alias for e in made.edges if not e.via_table} == {"neighborhood_dimension"}
+    # REQ-2371: a shared dimension is never identity: each side's edge is proposed association,
+    # and the junction-backed join between the sides is suggested association by the rule.
+    assert sorted((e.via_table != "", made.kinds[e.id]) for e in made.edges) == [
+        (False, RelationKind.association),
+        (False, RelationKind.association),
+        (True, None),
+    ]
     (joined,) = [e for e in made.edges if e.via_table]
     assert (joined.via_table, joined.via_source_column, joined.via_target_column) == (
         "neighborhood",
@@ -2624,6 +2636,8 @@ async def test_accepting_a_junction_suggestion_creates_one_relationship_through_
         "customer_id",
         "store_id",
     )
+    # REQ-2371: junction-backed, so no kind is proposed: the rule suggests association.
+    assert made.kinds == {"customers-stores": None}
     remaining = _named((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
     assert [r["via"] for r in remaining] == [None, None]
     # A later run finding the legs again finds the relationship through orders already there:
@@ -2657,7 +2671,10 @@ async def test_a_junction_suggestion_marked_not_again_is_left_out_of_later_runs(
 async def _register(db: Database, *rows: dict) -> None:
     async with db.acquire() as conn:
         for row in rows:
-            await conn.execute_core(insert(so.relationships).values(**row))
+            # REQ-2371: every relationship has a kind; these are registered as identity.
+            await conn.execute_core(
+                insert(so.relationships).values(**{"relation_kind": "identity", **row})
+            )
 
 
 def _direct(rel_id: str, source: tuple[int, str], target: tuple[int, str]) -> dict:
