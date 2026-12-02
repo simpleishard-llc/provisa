@@ -1498,15 +1498,6 @@ async def run_cypher(
     }
 
 
-async def clear_graph_session(state: Any, principal: tuple[str, list[str]]) -> dict:
-    """End ``principal``'s graph session (REQ-2176): the labels, nodes and relationships its
-    Cypher statements made, on every client, are dropped."""
-    from provisa.api import graph_session
-
-    await graph_session.clear(state, principal[0])
-    return {"cleared": True}
-
-
 #: render_graph's renderer: provisa-ui/graph-render bundled (the image builds it there; in a
 #: checkout, build that package and link this directory to it).
 GRAPH_RENDERER = Path(__file__).resolve().parents[2] / "_graph_render" / "dist" / "render.mjs"

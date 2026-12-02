@@ -37,6 +37,16 @@ COMMAND_OF: dict[str, str] = {
     "search_reference_library": "provisa.search_reference_library",
     "generate_explore_queries": "provisa.generate_explore_queries",
     "search_text": "provisa.search_text",
+    # The data changes (MCP-CMD-DATA-CHANGES), each a CALL.
+    "refresh_mv": "provisa.refresh_mv",
+    "clear_graph_session": "provisa.graph_clear",
+    "run_profiler": "provisa.profiler_run",
+    "run_table_profile": "provisa.profile_table",
+    "generate_synthetic_dataset": "provisa.synthetic_generate",
+    "drop_synthetic_dataset": "provisa.synthetic_drop",
+    "generate_environment_model": "provisa.environment_generate_model",
+    "recopy_environment_sources": "provisa.environment_recopy_sources",
+    "reset_environment_mutations": "provisa.environment_reset_mutations",
 }
 
 # The tools whose capability is the query language itself: SQL and Cypher.
@@ -81,17 +91,6 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "meta_resolve",
         "request_entity_exclusion",
         "request_entity_grounding",
-    ),
-    "MCP-CMD-DATA-CHANGES": (
-        "refresh_mv",
-        "clear_graph_session",
-        "run_profiler",
-        "run_table_profile",
-        "generate_synthetic_dataset",
-        "drop_synthetic_dataset",
-        "generate_environment_model",
-        "recopy_environment_sources",
-        "reset_environment_mutations",
     ),
     "MCP-CMD-GLOSSARY": (
         "list_glossary_terms",

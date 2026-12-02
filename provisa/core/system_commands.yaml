@@ -210,3 +210,231 @@ functions:
       exclude: true
     sparql:
       exclude: true
+# The data changes (MCP-CMD-DATA-CHANGES): each a change, called CALL provisa.<name>(...), granted
+# to the standard role that first holds the right its tool asks for (core/standard_roles.yaml), so
+# every role inheriting it is granted it too; inside, the change asks that right of the caller again.
+- name: provisa.refresh_mv
+  description: 'Refreshes the materialized view mv_id now, as the caller, who needs the table
+    editor''s right. One row: success, and message (the view''s own error when it failed).'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: refresh_mv
+  returns: ''
+  binding:
+    callable: provisa.refresh_mv
+  arguments:
+  - name: mv_id
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_refresh_mv
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.graph_clear
+  description: 'Ends the caller''s graph session: the labels, nodes and relationships its Cypher
+    statements made, on every client, are dropped. One row: cleared.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: graph_clear
+  returns: ''
+  binding:
+    callable: provisa.graph_clear
+  arguments: []
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_graph_clear
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.profiler_run
+  description: 'Profiles every member table of the Data Profiler source source_id now, as the
+    caller, who needs source_registration. One row per member: table, run_id, error, not_read and
+    requires (the parameters a member not read needs, as JSON).'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: profiler_run
+  returns: ''
+  binding:
+    callable: provisa.profiler_run
+  arguments:
+  - name: source_id
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_profiler_run
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.profile_table
+  description: 'Profiles the registered table table_id now, as the caller, who needs
+    table_registration. One row: runId, rowCount and profiledRows.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: profile_table
+  returns: ''
+  binding:
+    callable: provisa.profile_table
+  arguments:
+  - name: table_id
+    type: integer
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_profile_table
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.synthetic_generate
+  description: 'Generates the synthetic dataset dataset_id''s rows into its store schema, as the
+    caller, who needs environment_management. One row: id and status.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: synthetic_generate
+  returns: ''
+  binding:
+    callable: provisa.synthetic_generate
+  arguments:
+  - name: dataset_id
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_synthetic_generate
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.synthetic_drop
+  description: 'Drops the synthetic dataset dataset_id and its generated tables, as the caller, who
+    needs environment_management. One row: id and dropped.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: synthetic_drop
+  returns: ''
+  binding:
+    callable: provisa.synthetic_drop
+  arguments:
+  - name: dataset_id
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_synthetic_drop
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_generate_model
+  description: 'Generates the Test environment env''s whole model, as the caller, who needs
+    environment_data, in two calls. Without digest it answers the Limitations of Synthetic Data
+    warning (as JSON) and generates nothing; called again with that warning''s digest and the same
+    choices it starts the generation. runs is each table''s profile run by table id as JSON (null:
+    the plan''s); seed and scale shape the rows. One row: status, warning, and tables once started.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_generate_model
+  returns: ''
+  binding:
+    callable: provisa.environment_generate_model
+  arguments:
+  - name: env
+    type: text
+  - name: runs
+    type: text
+    default: null
+  - name: seed
+    type: integer
+    default: 0
+  - name: scale
+    type: double
+    default: 1.0
+  - name: digest
+    type: text
+    default: null
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_generate_model
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_recopy_sources
+  description: 'Replaces the connections of the environment env''s sources (comma-separated ids;
+    null for every source) with its parent''s, as the caller, who needs environment_data. One row:
+    sources (as JSON) and refreshed.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_recopy_sources
+  returns: ''
+  binding:
+    callable: provisa.environment_recopy_sources
+  arguments:
+  - name: env
+    type: text
+  - name: sources
+    type: text
+    default: null
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_recopy_sources
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_reset_mutations
+  description: 'Drops the Reversible environment env''s kept mutations, returning it to its
+    baseline, as the caller, who needs environment_data. One row: tables (as JSON) and refreshed.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_reset_mutations
+  returns: ''
+  binding:
+    callable: provisa.environment_reset_mutations
+  arguments:
+  - name: env
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_reset_mutations
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true

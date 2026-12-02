@@ -47,6 +47,22 @@ _REGISTRY: dict[str, str] = {
     "provisa.generate_explore_queries": (
         "provisa.api.search_commands:generate_explore_queries_command"
     ),
+    # The data changes, each run as the caller under the caller's rights.
+    "provisa.refresh_mv": "provisa.api.data_change_commands:refresh_mv_command",
+    "provisa.graph_clear": "provisa.api.data_change_commands:graph_clear",
+    "provisa.profiler_run": "provisa.api.data_change_commands:profiler_run",
+    "provisa.profile_table": "provisa.api.data_change_commands:profile_table",
+    "provisa.synthetic_generate": "provisa.api.data_change_commands:synthetic_generate",
+    "provisa.synthetic_drop": "provisa.api.data_change_commands:synthetic_drop",
+    "provisa.environment_generate_model": (
+        "provisa.api.data_change_commands:environment_generate_model"
+    ),
+    "provisa.environment_recopy_sources": (
+        "provisa.api.data_change_commands:environment_recopy_sources"
+    ),
+    "provisa.environment_reset_mutations": (
+        "provisa.api.data_change_commands:environment_reset_mutations"
+    ),
 }
 
 # The files the shipped commands are declared in, beside this module.
