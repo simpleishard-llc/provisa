@@ -9183,6 +9183,7 @@
   "zh/sourceTypePicker.json::sourceTypePicker.categorySubtitles.Code": "Business logic in Python or Node",
   "zh/sourceTypePicker.json::sourceTypePicker.noMatch": "No source type matches.",
   "zh/sourceTypePicker.json::sourceTypePicker.reachLive": "Live (read in place)",
+  "zh/sourceTypePicker.json::sourceTypePicker.reachLiveDev": "Live in dev mode; built sources are copied",
   "zh/sourceTypePicker.json::sourceTypePicker.reachLiveOn": "Live on {{engines}} only",
   "zh/sourceTypePicker.json::sourceTypePicker.reachNone": "Not reachable from this engine",
   "zh/sourceTypePicker.json::sourceTypePicker.reachReplica": "Replica (a refreshed copy)",

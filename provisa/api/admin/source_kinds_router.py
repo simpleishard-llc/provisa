@@ -43,8 +43,9 @@ router = APIRouter(prefix="/admin/source-kinds", tags=["admin"])
 @router.get("")
 async def source_reach(request: Request) -> dict:
     """The engine serving the bound org, and each engine's reach faces (REQ-947): every kind it
-    reads in place (``live_source_types``) and every kind it reaches at all
-    (``reachable_source_types``). An engine whose driver library is absent answers with
+    reads in place (``live_source_types``), every code kind it reads in place in dev mode alone,
+    its built sources landed (``dev_live_source_types``, REQ-2267), and every kind it reaches at
+    all (``reachable_source_types``). An engine whose driver library is absent answers with
     ``unavailable`` naming it and no reach; the others are unaffected."""
     require_capability_request(request, "source_registration")
     from provisa.api.app import state
@@ -57,6 +58,7 @@ async def source_reach(request: Request) -> dict:
                 "key": e["key"],
                 "label": e["label"],
                 "live_source_types": e["live_source_types"],
+                "dev_live_source_types": e["dev_live_source_types"],
                 "reachable_source_types": e["reachable_source_types"],
                 "unavailable": e["unavailable"],
             }
