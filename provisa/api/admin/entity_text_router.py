@@ -102,7 +102,14 @@ async def get_settings(request: Request) -> dict:
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        settings = await load_settings(c)
+        try:
+            settings = await load_settings(c)
+        except SettingRefused as exc:
+            # The stored setting is not one the setting takes (it predates its shape): refused by
+            # name, as a save of it would be.
+            error = ApiError(409, exc.code, str(exc))
+            error.params = dict(exc.params)
+            raise error from exc
         names = [e["name"] for e in await store.list_entities(c)]
     return _settings_view(settings, names, has_right(request, Capability.ORG_SETTINGS.value))
 
