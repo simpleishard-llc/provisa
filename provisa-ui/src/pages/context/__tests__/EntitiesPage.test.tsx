@@ -174,10 +174,10 @@ const detail = (canEdit: boolean): EntityDetail => ({
 });
 
 const EMPLOYS: EdgeType = {
-  name: "employs",
+  name: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
-  inverse_name: "employed_by",
+  inverse_name: "EMPLOYED_BY",
   hierarchical: false,
   transitive: false,
   description: null,
@@ -194,7 +194,7 @@ const STAFF: StatingRelationship = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
-  edge_type: "employs",
+  edge_type: "EMPLOYS",
   origin: "rule",
   row_entity: "party",
   end_entity: "company",
@@ -257,7 +257,7 @@ describe("EntitiesPage", () => {
   it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
@@ -318,7 +318,7 @@ describe("EntitiesPage", () => {
     auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const edge = await screen.findByTestId("entity-edge-rel-9");
-    expect(edge.textContent).toContain("employs");
+    expect(edge.textContent).toContain("EMPLOYS");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",

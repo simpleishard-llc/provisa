@@ -20,7 +20,7 @@ edge; a junction-backed relationship has no referenced column of its own and yie
 WHICH TYPE. The relationship types that connect the two entities are its options: a type from the
 row's entity to the referenced one, or a type the other way round by its inverse name. Exactly one
 type: its edges follow by rule, with the relationship as their source. A type relating an entity
-to itself offers both its names, so its direction (parent_of or child_of) is guessed and reviewed. Several or none: the
+to itself offers both its names, so its direction (PARENT_OF or CHILD_OF) is guessed and reviewed. Several or none: the
 relationship waits in the entity relationship review, where the model guesses a type from the
 relationship's name, the two entities and the closed list, and a steward accepts a type, one at a
 time or in bulk, or adds one to the list.
@@ -63,7 +63,7 @@ from provisa.core.schema_org import (
     relationships,
 )
 from provisa.entities.build import Grounding, _ident, _lit, row_key_sql, value_sql
-from provisa.entities.graph import EdgeEnd, EdgeType, _links
+from provisa.entities.graph import TYPE_NAME, EdgeEnd, EdgeType, _links
 from provisa.entities.model import MATCHED_ROLES, Entity, EntityRefused
 
 if TYPE_CHECKING:
@@ -219,6 +219,9 @@ class Decision:
     auto_undone: bool = False
     reason: str | None = None
     decided_by: str | None = None
+    #: REQ-2371 (amended 2026-12-02): where no type connects the entities, the inverse name of
+    #: the type the model proposes (``guess``), for a steward to confirm.
+    guess_inverse: str | None = None
 
 
 @dataclass(frozen=True)
@@ -272,7 +275,7 @@ def _ends(
 def _one_option(options: tuple[str, ...]) -> str | None:
     """The option to apply by rule: the one type connecting the two entities, where it states the
     edge in one direction only. A type relating an entity to itself offers its name and its
-    inverse name, so which way a row relates to the row it references (parent_of or child_of) is
+    inverse name, so which way a row relates to the row it references (PARENT_OF or CHILD_OF) is
     the model's guess and the review's, never a rule's."""
     return options[0] if len(options) == 1 else None
 
@@ -671,6 +674,7 @@ def _decision(row: Any) -> Decision:
         guess=row.guess,
         guess_confidence=row.guess_confidence,
         guess_error=row.guess_error,
+        guess_inverse=row.guess_inverse,
         options=None if options is None else tuple(options),
         signals=_json(row.signals),
         score=row.score,
@@ -757,6 +761,7 @@ def _carried(d: Derived) -> dict[str, Any]:
     return {
         "guess": None if g is None else g.guess,
         "guess_confidence": None if g is None else g.guess_confidence,
+        "guess_inverse": None if g is None else g.guess_inverse,
         "options": list(d.options),
         "signals": None if g is None else (dict(g.signals) if g.signals else None),
         "score": None if g is None else g.score,
@@ -862,10 +867,11 @@ class GuessAsk:
 @dataclass(frozen=True)
 class Guess:
     """The model's guess: an option (or, where none connects the entities, the name of a type to
-    add), or None for no relationship; and its confidence."""
+    add and its inverse name, REQ-2371), or None for no relationship; and its confidence."""
 
     choice: str | None
     confidence: float
+    inverse: str | None = None
 
 
 Guesser = Callable[[GuessAsk], Awaitable[Guess]]
@@ -950,6 +956,7 @@ async def score_pending(
             edge_type=guess.choice if applies else None,
             guess=guess.choice,
             guess_confidence=guess.confidence,
+            guess_inverse=guess.inverse,
             options=list(d.options),
             signals=signals,
             score=score,
@@ -965,7 +972,8 @@ async def score_pending(
 
 _GUESS_SYSTEM = (
     "You type relationships between entities in a data catalog. Answer with one JSON object "
-    'only: {"type": <name or null>, "confidence": <number from 0 to 1>}.'
+    'only: {"type": <name or null>, "confidence": <number from 0 to 1>}, adding '
+    '"inverse": <name> when you name a type to add.'
 )
 
 
@@ -984,8 +992,11 @@ def guess_prompt(ask: GuessAsk) -> str:
         )
     else:
         choose = (
-            "No type on the list connects these two entities. Name the type to add, lower snake "
-            "case, stated from the first entity to the second; or null when they are not related."
+            "No type on the list connects these two entities. Name the type to add as a Cypher "
+            "relationship type: an upper snake case verb phrase read from the first entity to the "
+            'second (PARENT_OF, SUBSIDIARY_OF, EMPLOYS), with its "inverse", the same relationship '
+            "read from the second to the first (CHILD_OF, HAS_SUBSIDIARY, EMPLOYED_BY); or null "
+            "when they are not related."
         )
     return (
         f"Relationship: {ask.relationship}\n"
@@ -996,7 +1007,8 @@ def guess_prompt(ask: GuessAsk) -> str:
 
 def parse_guess(text: str, ask: GuessAsk) -> Guess:
     """The model's answer as a guess. Refused (ValueError) when it is no JSON object of a type
-    and a confidence from 0 to 1, or names a listed type outside the options."""
+    and a confidence from 0 to 1; or, where no option connects the entities, when a type it
+    names to add has no inverse name of its own or either is not upper snake case (REQ-2371)."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         raise ValueError(f"The model's answer holds no JSON object: {text[:200]!r}")
@@ -1009,7 +1021,17 @@ def parse_guess(text: str, ask: GuessAsk) -> Guess:
         raise ValueError(f"The model's confidence is no number: {confidence!r}")
     if not 0 <= confidence <= 1:
         raise ValueError(f"The model's confidence is not from 0 to 1: {confidence!r}")
-    return Guess(choice, float(confidence))
+    if ask.options or choice is None:
+        return Guess(choice, float(confidence))
+    inverse = body.get("inverse")
+    if not isinstance(inverse, str):
+        raise ValueError(f"The model named type {choice!r} to add with no inverse name")
+    for name in (choice, inverse):
+        if not TYPE_NAME.match(name):
+            raise ValueError(f"The model's name {name!r} is not upper snake case")
+    if inverse == choice:
+        raise ValueError(f"The model's type {choice!r} has no inverse name of its own")
+    return Guess(choice, float(confidence), inverse)
 
 
 async def model_guesser(pool: Any) -> Guesser:
@@ -1061,6 +1083,7 @@ def _item(d: Derived) -> dict:
         "state": d.state,
         "edge_type": d.edge_type,
         "guess": None if g is None else g.guess,
+        "guess_inverse": None if g is None else g.guess_inverse,
         "confidence": None if g is None else g.guess_confidence,
         "guess_error": None if g is None else g.guess_error,
         "signals": None if g is None or g.signals is None else dict(g.signals),

@@ -1290,6 +1290,8 @@ entity_relationship_edges = Table(
     Column("guess", Text),
     Column("guess_confidence", Float),
     Column("guess_error", Text),
+    # REQ-2371 (amended 2026-12-02): the inverse name of a type the model proposes to add.
+    Column("guess_inverse", Text),
     Column("options", JSON(none_as_null=True)),
     Column("signals", JSON(none_as_null=True)),
     Column("score", Float),

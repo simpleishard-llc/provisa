@@ -41,10 +41,10 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
 import { EntityTypesTab } from "../EntityTypesTab";
 
 const PARENT: EdgeType = {
-  name: "parent_of",
+  name: "PARENT_OF",
   from_entity: "lei",
   to_entity: "lei",
-  inverse_name: "child_of",
+  inverse_name: "CHILD_OF",
   hierarchical: true,
   transitive: true,
   description: null,
@@ -74,8 +74,8 @@ describe("EntityTypesTab", () => {
   it("lists the relationship types and declares no edges", async () => {
     serve(false);
     render(<EntityTypesTab />);
-    const row = await screen.findByTestId("entity-graph-type-parent_of");
-    expect(within(row).getByText("child_of")).toBeInTheDocument();
+    const row = await screen.findByTestId("entity-graph-type-PARENT_OF");
+    expect(within(row).getByText("CHILD_OF")).toBeInTheDocument();
     expect(within(row).getByText("Hierarchical")).toBeInTheDocument();
     expect(within(row).getByText("Transitive")).toBeInTheDocument();
     // Each end links to its entity's panel.
@@ -89,29 +89,29 @@ describe("EntityTypesTab", () => {
     expect(screen.queryByTestId("entity-graph-declaration-add")).toBeNull();
     // Not a steward of the Entities domain: no + Type, no removing a type.
     expect(screen.queryByTestId("entity-graph-type-add")).toBeNull();
-    expect(screen.queryByTestId("entity-graph-type-remove-parent_of")).toBeNull();
+    expect(screen.queryByTestId("entity-graph-type-remove-PARENT_OF")).toBeNull();
   });
 
   it("adds a relationship type for a steward", async () => {
     serve(true);
-    api.createEdgeType.mockResolvedValue({ name: "owns" });
+    api.createEdgeType.mockResolvedValue({ name: "OWNS" });
     const user = userEvent.setup();
     render(<EntityTypesTab />);
     await user.click(await screen.findByTestId("entity-graph-type-add"));
-    await user.type(screen.getByTestId("entity-graph-type-name"), "owns");
-    await user.type(screen.getByTestId("entity-graph-type-inverse"), "owned_by");
+    await user.type(screen.getByTestId("entity-graph-type-name"), "OWNS");
+    await user.type(screen.getByTestId("entity-graph-type-inverse"), "OWNED_BY");
     await choose(user, "entity-graph-type-from", "lei");
     await choose(user, "entity-graph-type-to", "lei");
     await user.click(screen.getByTestId("entity-graph-type-submit"));
     expect(api.createEdgeType).toHaveBeenCalledWith({
-      name: "owns",
-      inverse_name: "owned_by",
+      name: "OWNS",
+      inverse_name: "OWNED_BY",
       from_entity: "lei",
       to_entity: "lei",
       hierarchical: false,
       transitive: false,
       description: null,
     });
-    expect(await screen.findByText("Relationship type owns added.")).toBeInTheDocument();
+    expect(await screen.findByText("Relationship type OWNS added.")).toBeInTheDocument();
   });
 });

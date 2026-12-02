@@ -41,9 +41,9 @@ const edges = (over: Partial<EdgeReviewItem>): EdgeReviewItem => ({
   relation_kind_confirmed: true,
   row_entity: "person",
   end_entity: "company",
-  options: ["employed_by"],
+  options: ["EMPLOYED_BY"],
   state: "rule",
-  edge_type: "employed_by",
+  edge_type: "EMPLOYED_BY",
   guess: null,
   confidence: null,
   guess_error: null,
@@ -66,7 +66,7 @@ describe("RelationshipEntityEdges", () => {
     render(<RelationshipEntityEdges id="employer" kind="association" />);
     const line = await screen.findByTestId("relationship-entity-edges");
     expect(line.textContent).toContain("From person to company");
-    expect(line.textContent).toContain("employed_by");
+    expect(line.textContent).toContain("EMPLOYED_BY");
   });
 
   it("links an association waiting for a type to the review", async () => {

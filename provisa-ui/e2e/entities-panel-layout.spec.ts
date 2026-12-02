@@ -97,10 +97,10 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "party",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -122,7 +122,7 @@ const STATING = {
       target_table_id: 20,
       target_table_name: "companies",
       target_column: "id",
-      edge_type: "employs",
+      edge_type: "EMPLOYS",
       origin: "rule",
       row_entity: "party",
       end_entity: "company",
@@ -165,7 +165,7 @@ for (const width of [1280, 1900]) {
       "crm.customers.full_name",
     );
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
-    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("employs");
+    await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
     await expect(page.getByTestId("entity-alias-form")).toBeVisible();
     await testInfo.attach(`entities-panel-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
