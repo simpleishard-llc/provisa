@@ -358,6 +358,7 @@ postgresql:
   username: provisa
   storageClass: ""   # "" = use cluster default; set for enterprise (e.g. "standard-ssd")
   storage: 5Gi
+  maxConnections: 100  # /dev/shm is sized 64Mi + 2Mi x this (templates/postgresql.yaml)
   pdb:
     minAvailable: 1
 

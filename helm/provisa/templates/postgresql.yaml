@@ -41,6 +41,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          args: ["-c", "max_connections={{ .Values.postgresql.maxConnections }}"]
           ports:
             - containerPort: 5432
           env:
@@ -62,6 +63,8 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: init-sql
               mountPath: /docker-entrypoint-initdb.d
+            - name: dshm
+              mountPath: /dev/shm
           resources:
             requests:
               cpu: 250m
@@ -80,6 +83,10 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 15
       volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ add 64 (mul 2 (int .Values.postgresql.maxConnections)) }}Mi
         - name: init-sql
           configMap:
             name: {{ .Release.Name }}-init-sql
