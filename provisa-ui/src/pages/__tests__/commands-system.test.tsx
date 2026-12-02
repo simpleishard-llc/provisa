@@ -180,10 +180,19 @@ describe("a system command's grant", () => {
     );
     // the definition is not offered for editing
     expect(within(held).queryByRole("button", { name: "Edit provisa.list_metrics" })).toBeNull();
-    await userEvent.click(within(held).getByRole("textbox", { name: "Visible To" }));
-    await userEvent.click(await screen.findByRole("option", { name: "analyst" }));
-    await userEvent.click(within(held).getByTestId("command-grant-save"));
-    expect(setSystemGrant).toHaveBeenCalledWith("provisa.list_metrics", ["viewer", "analyst"]);
+    const field = within(held).getByRole("textbox", { name: "Visible To" });
+    await userEvent.click(field);
+    const list = await vi.waitFor(() => {
+      const id = field.getAttribute("aria-controls");
+      const open = id === null ? null : document.getElementById(id);
+      if (open === null) throw new Error("the field's list is not open");
+      return open;
+    });
+    await userEvent.click(within(list).getByRole("option", { name: "analyst", hidden: true }));
+    fireEvent.click(within(held).getByTestId("command-grant-save"));
+    await vi.waitFor(() =>
+      expect(setSystemGrant).toHaveBeenCalledWith("provisa.list_metrics", ["viewer", "analyst"]),
+    );
   });
 
   it("returns an overridden grant to its default", async () => {
@@ -201,7 +210,7 @@ describe("a system command's grant", () => {
       "Default roles: viewer",
     );
     await userEvent.click(within(held).getByTestId("command-grant-reset-provisa.list_metrics"));
-    expect(removeSystemGrant).toHaveBeenCalledWith("provisa.list_metrics");
+    await vi.waitFor(() => expect(removeSystemGrant).toHaveBeenCalledWith("provisa.list_metrics"));
   });
 
   it("offers no grant edit to a role without the command-management right", async () => {
