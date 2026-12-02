@@ -49,6 +49,10 @@ sparql_router = APIRouter(prefix="/admin/sources/sparql", tags=["admin", "sparql
 
 
 def _refused(exc: wikidata.InvalidWikidataSource) -> ApiError:
+    if isinstance(exc, wikidata.WikidataRateLimited):
+        # Wikidata is rate-limiting, not unreachable: a 429 that says when to retry.
+        headers = {"Retry-After": str(exc.seconds)} if exc.seconds is not None else None
+        return ApiError(429, exc.code, str(exc), headers=headers, **exc.params)
     return ApiError(422, exc.code, str(exc), **exc.params)
 
 

@@ -978,7 +978,9 @@
       "bad_column_type": "Wikidata 屬性不提供的欄類型：{{types}}",
       "filter_required": "此類別有 {{count}} 個實例，超過 {{limit}}：請選擇篩選條件",
       "filter_too_wide": "篩選後仍有超過 {{limit}} 個實例",
-      "unreachable": "無法連接 Wikidata：{{reason}}"
+      "unreachable": "無法連接 Wikidata：{{reason}}",
+      "rate_limited": "Wikidata 正在限制請求速率：請在 {{seconds}} 秒後重試",
+      "rate_limited_unstated": "Wikidata 正在限制請求速率，且未說明需等待多久：請稍後重試"
     },
     "access_review": {
       "not_found": "沒有這個存取審查",

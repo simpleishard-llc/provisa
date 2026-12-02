@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2365: a column restriction's cell names the roles it lists, each as a chip; a chip whose role
-// has descendants carries +N, which lists the roles it admits by inheritance in place; the cell is
+// REQ-2365: a column restriction's cell shows the topmost roles it admits, each as a chip; a chip
+// whose role has descendants carries +N, which opens in place, nested, to the roles inheriting
+// directly from it, each with its own +N; the cell is
 // at most three chip rows tall and scrolls inside itself. The list is an allow-list: one admitting
 // only the org's default read roles' readers shows nothing, any other shows its roles, an empty one
 // "No role".
@@ -27,7 +28,12 @@ vi.mock("../../api/admin", () => ({
 import { fireEvent, render, screen } from "../../test-utils/render";
 import { forgetDefaultReadRoles } from "../../hooks/useDefaultReadRoles";
 import { RESTRICTED_CELL_MAX_HEIGHT, RestrictedToCell } from "../RestrictedToCell";
-import { admitsOnlyTheDefault, inheritingRoles } from "../restrictedToRoles";
+import {
+  admitsOnlyTheDefault,
+  entrySuccessors,
+  inheritingRoles,
+  topmostEntries,
+} from "../restrictedToRoles";
 
 const ROLES = [
   { id: "analyst", parents: [] },
@@ -54,6 +60,55 @@ describe("inheritingRoles", () => {
 
   it("places a role whose definition is withheld under none", () => {
     expect(inheritingRoles("analyst", [{ id: "analyst" }, { id: "hidden" }])).toEqual([]);
+  });
+});
+
+// REQ-2365 (amended: the topmost admitted roles): a role the list names whose parent the list also
+// admits is not a chip of its own; it is reached through its parent's expansion.
+describe("topmostEntries", () => {
+  it("drops a named role whose parent is named", () => {
+    expect(topmostEntries(["analyst", "finance_analyst"], ROLES)).toEqual(["analyst"]);
+    expect(topmostEntries(["finance_analyst", "analyst"], ROLES)).toEqual(["analyst"]);
+  });
+
+  it("drops a named role whose parent is admitted by inheritance only", () => {
+    expect(topmostEntries(["analyst", "eu_finance"], ROLES)).toEqual(["analyst"]);
+  });
+
+  it("keeps every root, in list order", () => {
+    expect(topmostEntries(["steward", "analyst", "region__eu"], ROLES)).toEqual([
+      "steward",
+      "analyst",
+      "region__eu",
+    ]);
+  });
+
+  it("keeps a composite entry, which names no single role", () => {
+    expect(topmostEntries(["analyst+region__eu"], ROLES)).toEqual(["analyst+region__eu"]);
+  });
+
+  it("drops a named role whose parent a composite entry admits", () => {
+    const tree = [...ROLES, { id: "eu_finance_lead", parents: ["eu_finance"] }];
+    expect(topmostEntries(["analyst+region__eu", "eu_finance_lead"], tree)).toEqual([
+      "analyst+region__eu",
+    ]);
+  });
+
+  it("keeps a named role the caller is not shown", () => {
+    expect(topmostEntries(["hidden", "analyst"], ROLES)).toEqual(["hidden", "analyst"]);
+  });
+});
+
+describe("entrySuccessors", () => {
+  it("is, for a role, the roles inheriting directly from it", () => {
+    expect(entrySuccessors("analyst", ROLES)).toEqual(["finance_analyst", "emea_analyst"]);
+    expect(entrySuccessors("finance_analyst", ROLES)).toEqual(["eu_finance"]);
+    expect(entrySuccessors("steward", ROLES)).toEqual([]);
+  });
+
+  it("is, for a composite, the topmost roles it admits", () => {
+    const tree = [...ROLES, { id: "eu_finance_lead", parents: ["eu_finance"] }];
+    expect(entrySuccessors("analyst+region__eu", tree)).toEqual(["eu_finance"]);
   });
 });
 
@@ -198,8 +253,11 @@ describe("RestrictedToCell", () => {
   it("shows Restricted to's roles for a list naming a role outside the default", async () => {
     render(<RestrictedToCell entries={["org_admin", "viewer", "steward"]} roles={ORG} />);
     expect(await screen.findByTestId("restricted-to-chip-steward")).toBeInTheDocument();
-    expect(screen.getByTestId("restricted-to-chip-org_admin")).toBeInTheDocument();
     expect(screen.getByTestId("restricted-to-chip-viewer")).toBeInTheDocument();
+    // org_admin inherits from viewer, which the list admits: it is under viewer's +, not a chip.
+    expect(screen.queryByTestId("restricted-to-chip-org_admin")).toBeNull();
+    fireEvent.click(screen.getByTestId("restricted-to-more-viewer"));
+    expect(screen.getByTestId("restricted-to-inherited-viewer-org_admin")).toBeInTheDocument();
   });
 
   it("shows Restricted to's roles for a list omitting a default role", async () => {
@@ -217,6 +275,63 @@ describe("RestrictedToCell", () => {
     settings.defaults = ["analyst"];
     render(<RestrictedToCell entries={["viewer"]} roles={TREE} />);
     expect(await screen.findByTestId("restricted-to-chip-viewer")).toBeInTheDocument();
+  });
+
+  it("shows a list naming a parent and its child as one chip, the child under its +", async () => {
+    render(<RestrictedToCell entries={["analyst", "finance_analyst"]} roles={ROLES} />);
+    expect(await screen.findByTestId("restricted-to-chip-analyst")).toBeInTheDocument();
+    const cell = screen.getByTestId("restricted-to");
+    expect(cell.querySelectorAll("[data-testid^='restricted-to-chip-']")).toHaveLength(1);
+    expect(screen.queryByTestId("restricted-to-chip-finance_analyst")).toBeNull();
+    expect(screen.queryByText("finance_analyst")).toBeNull();
+    fireEvent.click(screen.getByTestId("restricted-to-more-analyst"));
+    expect(screen.getByTestId("restricted-to-inherited-analyst-finance_analyst")).toHaveTextContent(
+      "finance_analyst",
+    );
+  });
+
+  it("shows a role admitted by inheritance only under its admitted parent, nested", async () => {
+    render(<RestrictedToCell entries={["analyst"]} roles={ROLES} />);
+    const more = await screen.findByTestId("restricted-to-more-analyst");
+    // Every role admitted through analyst, its grandchild eu_finance included.
+    expect(more).toHaveTextContent("+3");
+    fireEvent.click(more);
+    // Its children show; the grandchild waits behind its own parent's +.
+    expect(
+      screen.getByTestId("restricted-to-inherited-analyst-finance_analyst"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("restricted-to-inherited-analyst-emea_analyst")).toBeInTheDocument();
+    expect(screen.queryByText("eu_finance")).toBeNull();
+    expect(screen.queryByTestId("restricted-to-more-analyst/emea_analyst")).toBeNull();
+    const nested = screen.getByTestId("restricted-to-more-analyst/finance_analyst");
+    expect(nested).toHaveTextContent("+1");
+    expect(nested).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(nested);
+    const grandchild = screen.getByTestId(
+      "restricted-to-inherited-analyst/finance_analyst-eu_finance",
+    );
+    expect(grandchild).toHaveTextContent("eu_finance");
+    // Nested inside its parent's successors, which sit inside analyst's.
+    const outer = screen.getByTestId("restricted-to-successors-analyst");
+    const inner = screen.getByTestId("restricted-to-successors-analyst/finance_analyst");
+    expect(outer).toContainElement(inner);
+    expect(inner).toContainElement(grandchild);
+    // Collapsing analyst hides the whole subtree.
+    fireEvent.click(more);
+    expect(screen.queryByText("eu_finance")).toBeNull();
+    expect(screen.queryByText("finance_analyst")).toBeNull();
+  });
+
+  it("gives each of several roots a chip of its own", async () => {
+    render(<RestrictedToCell entries={["steward", "analyst", "region__eu"]} roles={ROLES} />);
+    await screen.findByTestId("restricted-to-chip-steward");
+    const cell = screen.getByTestId("restricted-to");
+    const chips = [...cell.querySelectorAll("[data-testid^='restricted-to-chip-']")];
+    expect(chips.map((c) => c.getAttribute("data-testid"))).toEqual([
+      "restricted-to-chip-steward",
+      "restricted-to-chip-analyst",
+      "restricted-to-chip-region__eu",
+    ]);
   });
 
   it("says No role for an empty list, which admits no role", () => {

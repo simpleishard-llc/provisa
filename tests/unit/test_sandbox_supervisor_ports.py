@@ -25,7 +25,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
 #: A child: answers /live on its port; given SLOW_STOP, it takes that many seconds to exit on
@@ -87,7 +87,7 @@ def _supervisor(tmp_path: Path, ports: range, *, slow_stop_s: float = 0.0) -> Su
         admit=lambda _org: None,
         max_children=len(ports),
         telemetry_root=tmp_path / "telemetry",
-        pg_connections=len(ports) * child_connections(1),
+        pg_connections=len(ports) * child_connections(CHILD_POOL_FLOOR),
         ready_timeout_s=20.0,
         env={**os.environ, "SLOW_STOP": str(slow_stop_s)},
     )

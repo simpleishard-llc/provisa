@@ -94,21 +94,36 @@ async def load_settings(conn: "Connection") -> TextScanSettings:
     return parse_settings(None if row is None else row.value, names)
 
 
-async def _hub_rows(state: Any, name: str, term_id: int) -> tuple[tuple[str, str, str], ...]:
+async def _hub_rows(
+    state: Any, name: str, term_id: int
+) -> tuple[tuple[tuple[str, str, str], ...], tuple[tuple[str, str], ...]]:
+    """An entity's in-service hub rows (hub key, normalized name, display name) and every name
+    they hold (hub key, normalized name: each name observation of its values table)."""
     from provisa.api._entity_tables import entity_store
-    from provisa.entities.served import hub_table
+    from provisa.entities.served import hub_table, values_table
 
     writer = entity_store(state, f"text patterns of {name}")
     hub = hub_table(name, term_id)
     if not await writer.exists(hub):
-        return ()
+        return (), ()
     # A hub row's normalized name and display name (REQ-2281, amended 2026-12-01); a row with no
     # name grounding linked to it has none and is no pattern.
     rows = await writer.read(
         "SELECT hub_key, norm_name, display_name "
         f"FROM {writer.ref(hub)} WHERE retired = FALSE AND excluded = FALSE"
     )
-    return tuple((str(k), str(c), str(d)) for k, c, d in rows if c is not None)
+    listed = tuple((str(k), str(c), str(d)) for k, c, d in rows if c is not None)
+    # REQ-2282 (amended 2026-12-01): every name a hub row holds is a pattern, not only its
+    # norm_name and display_name. The values table holds them normalized by the name rules; the
+    # build writes it in the same step as the hub (build.Resolution: _hub, then _values).
+    values = values_table(name, term_id)
+    names = await writer.read(
+        f"SELECT v.hub_key, v.value FROM {writer.ref(values)} v "
+        f"JOIN {writer.ref(hub)} h ON h.hub_key = v.hub_key "
+        "WHERE v.role = 'name' AND v.value IS NOT NULL "
+        "AND h.retired = FALSE AND h.excluded = FALSE"
+    )
+    return listed, tuple((str(k), str(v)) for k, v in names)
 
 
 async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
@@ -128,10 +143,12 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
     entities = []
     for e in await store.list_entities(conn):
         built = await store.entity_for_build(conn, e["name"])
+        rows, names = await _hub_rows(state, e["name"], e["term_id"])
         entities.append(
             pl.EntityValues(
                 name=e["name"],
-                rows=await _hub_rows(state, e["name"], e["term_id"]),
+                rows=rows,
+                names=names,
                 aliases=dict(built.aliases),
                 negative_aliases=built.negative_aliases,
             )

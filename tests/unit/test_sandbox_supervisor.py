@@ -29,7 +29,7 @@ import pytest
 
 from provisa import sandbox_supervisor
 from provisa.api.errors import ApiError
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.sandbox_supervisor import Supervisor, SupervisorError
 
 #: A child: answers /live, its pid, and the org and telemetry folder its environment names; exits
@@ -95,8 +95,8 @@ async def _served(port: int) -> dict:
         return (await client.get(f"http://127.0.0.1:{port}/")).json()
 
 
-#: Each child's pool in these tests: two connections, the tier's budget sized for it.
-_POOL = 2
+#: Each child's pool in these tests: the floor, the tier's budget sized for it.
+_POOL = CHILD_POOL_FLOOR
 
 
 def _supervisor(

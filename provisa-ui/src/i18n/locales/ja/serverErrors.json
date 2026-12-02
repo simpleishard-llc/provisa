@@ -978,7 +978,9 @@
       "bad_column_type": "Wikidata のプロパティに提供されない列の型: {{types}}",
       "filter_required": "このクラスのインスタンスは {{count}} 件で {{limit}} 件を超えています。フィルターを選択してください",
       "filter_too_wide": "フィルター後も {{limit}} 件を超えるインスタンスが残っています",
-      "unreachable": "Wikidata に接続できません: {{reason}}"
+      "unreachable": "Wikidata に接続できません: {{reason}}",
+      "rate_limited": "Wikidata がリクエストのレートを制限しています: {{seconds}} 秒後に再試行してください",
+      "rate_limited_unstated": "Wikidata がリクエストのレートを制限しており、待機時間が示されていません: 後で再試行してください"
     },
     "access_review": {
       "not_found": "そのようなアクセスレビューはありません",
