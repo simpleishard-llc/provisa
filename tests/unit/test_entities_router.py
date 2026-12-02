@@ -11,7 +11,7 @@ reach is counted, never named. An entity's sources are its term's groundings (am
 2026-12-01): confirming a grounding's role is the right to create relationships in the column's
 domain, or a request to its stewards."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2373
 
 from __future__ import annotations
 
@@ -570,6 +570,54 @@ async def test_grounding_a_column_to_an_entitys_term_needs_the_right_or_asks(pla
                 conn, _request("crm_steward"), away, "billing", term_id
             )
     assert (refused.value.status_code, refused.value.code) == (409, "entity.last_grounding")
+
+
+def _veto(domain_id: str) -> dict:
+    return {
+        "entity": "party",
+        "domain_id": domain_id,
+        "key_space": "email_address",
+        "joined_by": "n||bob",
+        "score": 0.0,
+        "rows": [
+            {
+                "hub_key": "k1",
+                "source_table": "t",
+                "source_column": "email",
+                "raw_value": "a@x",
+                "name": "Bob",
+            },
+            {
+                "hub_key": "k2",
+                "source_table": "t",
+                "source_column": "email",
+                "raw_value": "b@x",
+                "name": "Bob",
+            },
+        ],
+    }
+
+
+async def test_context_health_lists_the_vetoed_pairs_in_the_domains_the_caller_reaches(
+    plane, monkeypatch
+):
+    # REQ-2373: each vetoed pair with both rows and both identifiers; another domain's counted.
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+    asked: list[object] = []
+
+    async def vetoes(name, domains):
+        asked.append((name, domains))
+        return [_veto(d) for d in domains]
+
+    monkeypatch.setattr(_entity_tables, "vetoes", vetoes)
+    out = await entities_router.vetoed_pairs(_request("entity_steward"))  # type: ignore[arg-type]
+    assert asked == [("party", ["billing", "crm"])]
+    assert out == {"vetoes": [_veto("crm")], "hidden_count": 1}
+    with pytest.raises(ApiError):
+        await entities_router.vetoed_pairs(_request("entity_reader"))  # type: ignore[arg-type]
 
 
 # -- REQ-2281: a change the schema build would refuse is refused before it is stored -------------

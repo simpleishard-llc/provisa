@@ -29,6 +29,9 @@
     "syncRunOk_one": "Dernière synchronisation : {{count}} élément publié",
     "syncRunOk_other": "Dernière synchronisation : {{count}} éléments publiés",
     "syncRunFailed_one": "Dernière synchronisation : {{count}} échec",
-    "syncRunFailed_other": "Dernière synchronisation : {{count}} échecs"
+    "syncRunFailed_other": "Dernière synchronisation : {{count}} échecs",
+    "vetoesTitle": "Conflits d'identifiants",
+    "vetoesCount": "Paires de lignes tenues séparées",
+    "vetoesPair": "{{entity}} dans {{domain}} : {{kind}} différents"
   }
 }

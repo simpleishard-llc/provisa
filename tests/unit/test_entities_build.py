@@ -14,7 +14,7 @@ survive by their own rule after the canonical sources, a closed entity mints hub
 canonical sources alone and lists the rest as unmatched, the key stays stable across refreshes, a
 retired hub row is never deleted, and exclusions and negative aliases survive every refresh."""
 
-# Requirements: REQ-2281, REQ-2282
+# Requirements: REQ-2281, REQ-2282, REQ-2373
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ TARGETS = BuildTargets(
     stage_ref=lambda name: f'"stage_{name}"',
     obs_ref=lambda domain: f'"obs_{domain}"',
     values_ref=lambda entity: f'"values_{entity}"',
+    veto_ref=lambda domain: f'"vetoes_{domain}"',
 )
 PARTY = Entity(name="party")
 
@@ -100,15 +101,18 @@ def _refresh(
             ),
         )
     resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
-    _run(con, resolution.setup())
-    for _ in range(MAX_ROUNDS):
-        _run(con, resolution.step())
-        [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
-        _run(con, resolution.advance())
-        if moved == 0:
-            break
-    else:
-        raise resolution.not_converged()
+    statements = resolution.setup()
+    while statements is not None:
+        _run(con, statements)
+        for _ in range(MAX_ROUNDS):
+            _run(con, resolution.step())
+            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            _run(con, resolution.advance())
+            if moved == 0:
+                break
+        else:
+            raise resolution.not_converged()
+        statements = resolution.next_pass()
     _run(con, resolution.finish())
 
 
@@ -612,3 +616,154 @@ def test_a_found_value_is_matched_as_the_name_its_alias_stands_for(con):
         found=[("alphabet", "Alphabet")],
     )
     assert len(_hub(con)) == 1
+
+
+# -- REQ-2373: conflicting identifiers veto a merge within a domain --------------------------------
+
+
+def _vetoes(con, domain, entity="party"):
+    return con.execute(
+        "SELECT key_space, score, a_hub_key, a_source_table, a_source_column, a_raw_value, "
+        "a_name, b_hub_key, b_source_table, b_source_column, b_raw_value, b_name "
+        f"FROM \"vetoes_{domain}\" WHERE entity = '{entity}' ORDER BY a_raw_value, b_raw_value"
+    ).fetchall()
+
+
+@pytest.fixture
+def lei_rows(con):
+    """Two rows of the registry domain named Acme Corp with different LEIs, and one row of the
+    CRM domain named Acme Corp with a third."""
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'ACME CORP')")
+    con.execute("CREATE TABLE clients (lei VARCHAR, cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('LEI-3', 'Acme Corp')")
+    registry = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+    ]
+    clients = [
+        _g("crm", "clients", "lei", "identifier", "lei"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    return registry, clients
+
+
+def _hub_of(con, domain, raw):
+    [key] = {r[3] for r in _links(con, domain) if r[2] == raw and r[5] in ("exact", "name")}
+    return key
+
+
+def test_rows_of_one_domain_with_different_identifiers_stay_apart(con, lei_rows):
+    registry, _clients = lei_rows
+    _refresh(con, registry)
+    assert len(_hub(con)) == 2
+    assert _hub_of(con, "reg", "LEI-1") != _hub_of(con, "reg", "LEI-2")
+    # Each is alone in its hub row.
+    assert {r[4:] for r in _links(con, "reg")} == {(1.0, "exact")}
+
+
+def test_the_veto_is_listed_with_both_identifiers_and_both_rows(con, lei_rows):
+    registry, _clients = lei_rows
+    _refresh(con, registry)
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert _vetoes(con, "reg") == [
+        (
+            "lei",
+            0.0,
+            one,
+            "registry",
+            "lei",
+            "LEI-1",
+            "Acme Corp",
+            two,
+            "registry",
+            "lei",
+            "LEI-2",
+            "ACME CORP",
+        ),
+    ]
+
+
+def test_rows_of_different_domains_are_not_vetoed_and_merge_as_before(con, lei_rows):
+    registry, clients = lei_rows
+    con.execute("DELETE FROM registry WHERE lei = 'LEI-2'")
+    _refresh(con, [*registry, *clients])
+    [(key, *_)] = _hub(con)
+    assert _hub_of(con, "reg", "LEI-1") == _hub_of(con, "crm", "LEI-3") == key
+    assert _vetoes(con, "reg") == []
+    assert _vetoes(con, "crm") == []
+
+
+def test_another_domains_row_resolves_by_its_name_score_beside_a_veto(con, lei_rows):
+    # The requirement's scenario: the first domain's rows resolve to different hub rows, and the
+    # other domain's row is resolved by its name score and not vetoed.
+    registry, clients = lei_rows
+    _refresh(con, [*registry, *clients])
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    # It joins the first of them by its name; its own LEI scores its row as an identified one.
+    assert {(r[2], r[3]) for r in _links(con, "crm")} == {("Acme Corp", one), ("LEI-3", one)}
+    assert len(_vetoes(con, "reg")) == 1
+    assert _vetoes(con, "crm") == []
+
+
+def test_a_veto_holds_through_a_row_of_another_domain(con):
+    # The two registry rows share no node; a CRM row naming both would join them.
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Holdings')")
+    con.execute("CREATE TABLE clients (cname VARCHAR, trading_as VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('Acme Corp', 'Acme Holdings')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "cname", "name"),
+        _g("crm", "clients", "trading_as", "name"),
+    ]
+    _refresh(con, groundings)
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    assert {r[3] for r in _links(con, "crm")} == {one}
+    [veto] = _vetoes(con, "reg")
+    assert (veto[5], veto[10]) == ("LEI-1", "LEI-2")
+
+
+def test_rows_of_one_domain_sharing_an_identifier_still_merge(con, lei_rows):
+    registry, _clients = lei_rows
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corporation')")
+    _refresh(con, registry)
+    assert len(_hub(con)) == 2
+    assert _hub_of(con, "reg", "Acme Corporation") == _hub_of(con, "reg", "LEI-1")
+    assert _hub_of(con, "reg", "LEI-2") != _hub_of(con, "reg", "LEI-1")
+
+
+def test_a_fuzzy_candidate_is_never_proposed_between_conflicting_rows(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Widgets'), ('LEI-2', 'Acme Widget')")
+    registry = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+    ]
+    _refresh(con, registry, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert len(_hub(con)) == 2
+    assert [r for r in _links(con, "reg") if r[5] == "fuzzy"] == []
+
+
+def test_a_closed_entitys_row_never_links_to_a_canonical_row_it_conflicts_with(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp')")
+    con.execute("CREATE TABLE filings (lei VARCHAR, filer VARCHAR)")
+    con.execute("INSERT INTO filings VALUES ('LEI-2', 'Acme Corp')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("reg", "filings", "lei", "identifier", "lei"),
+        _g("reg", "filings", "filer", "name"),
+    ]
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, groundings, entity=entity)
+    canonical = _hub_of(con, "reg", "LEI-1")
+    filed = {r[2]: r for r in _links(con, "reg") if r[0] == "filings"}
+    assert filed["Acme Corp"][5] == "unmatched"
+    [veto] = _vetoes(con, "reg")
+    assert {veto[5], veto[10]} == {"LEI-1", "LEI-2"}
+    assert canonical in {veto[2], veto[7]}

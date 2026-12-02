@@ -53,6 +53,9 @@ VALUES_SUFFIX = "__values"
 #: the store, never served.
 OBS_TABLE = "entity_observations"
 EDGE_OBS_TABLE = "entity_edge_observations"
+#: The name of each domain's veto table: its rows' vetoed pairs (REQ-2373), in the store, never
+#: served; Context Health reads it.
+VETO_TABLE = "entity_vetoes"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.

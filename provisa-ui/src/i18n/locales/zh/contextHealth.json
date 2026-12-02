@@ -29,6 +29,9 @@
     "syncRunOk_one": "上次同步：已发布 {{count}} 项",
     "syncRunOk_other": "上次同步：已发布 {{count}} 项",
     "syncRunFailed_one": "上次同步：{{count}} 项失败",
-    "syncRunFailed_other": "上次同步：{{count}} 项失败"
+    "syncRunFailed_other": "上次同步：{{count}} 项失败",
+    "vetoesTitle": "标识符冲突",
+    "vetoesCount": "保持分开的行对",
+    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同"
   }
 }

@@ -214,6 +214,28 @@ async def grounded_columns(request: Request) -> dict:
     return out
 
 
+@router.get("/vetoes")
+async def vetoed_pairs(request: Request) -> dict:
+    """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
+    different values of one identifier kind, which no refresh merges -- each with both rows and
+    both identifiers, in the domains the caller reaches; the others are counted."""
+    from provisa.api import _entity_tables
+
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        sources = await groundings.entity_sources(cast("Connection", conn))
+    domains: dict[str, set[str]] = {}
+    for s in sources:
+        domains.setdefault(s["entity"], set()).add(s["domain_id"])
+    rows: list[dict] = []
+    for name, fed in sorted(domains.items()):
+        rows.extend(await _entity_tables.vetoes(name, sorted(fed)))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"vetoes": shown, "hidden_count": len(rows) - len(shown)}
+
+
 def _grounding_row(g: dict, entity: str | None) -> dict:
     """A grounding as the entity panel and the Make an entity action list it: its role when
     confirmed, its suggestion, and why it is not a source when it is not one."""
