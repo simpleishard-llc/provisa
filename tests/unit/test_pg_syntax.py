@@ -132,6 +132,21 @@ def test_the_overlaps_operator_is_left_as_the_operator() -> None:
 
 
 @pytest.mark.parametrize(
+    "written",
+    ["SELECT * FROM provisa.describe('SELECT 1')", "SELECT provisa.describe('SELECT 1')"],
+)
+def test_a_call_of_describe_is_a_call_not_the_describe_statement(written: str) -> None:
+    # REQ-1008: provisa.describe(sql) is a system command, called as any function is.
+    call = sqlglot.parse_one(written, read="postgres").find(sqlglot.exp.Anonymous)
+    assert call is not None and call.name == "describe"
+    assert call.expressions[0].this == "SELECT 1"
+
+
+def test_the_describe_statement_is_left_as_the_statement() -> None:
+    assert isinstance(sqlglot.parse_one("DESCRIBE t", read="postgres"), sqlglot.exp.Describe)
+
+
+@pytest.mark.parametrize(
     ("dialect", "written"),
     [
         ("postgres", "SELECT CONVERT(b, 'UTF8', 'LATIN1') FROM t"),

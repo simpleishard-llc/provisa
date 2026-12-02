@@ -237,6 +237,93 @@ class TestQueryMetric:
         assert pipeline == []
 
 
+# -- the statistics commands on SQL and MCP (REQ-2090) -------------------------------------------
+
+
+@pytest.fixture
+def duck(monkeypatch):
+    """The pipeline's stand-in: runs each statement in DuckDB over ``sales`` and ``series``."""
+    import duckdb
+    import numpy as np
+    import pandas as pd
+
+    r = np.random.default_rng(20261202)
+    region = np.where(np.arange(60) % 2 == 0, "east", "west")
+    sales = pd.DataFrame(
+        {
+            "region": region,
+            "amount": np.where(region == "east", 100.0, 110.0) + r.normal(scale=5, size=60),
+            "qty": r.integers(1, 9, size=60).astype(float),
+        }
+    )
+    series = pd.DataFrame({"t": np.arange(24), "y": 10.0 + np.arange(24) + r.normal(size=24)})
+    conn = duckdb.connect()
+    conn.register("sales", sales)
+    conn.register("series", series)
+    sent: list[tuple[str, str]] = []
+
+    async def execute_sql_batch(sql, role, state, *args, **kwargs):
+        sent.append((sql, role))
+        cur = conn.execute(sql)
+        return QueryResult(
+            rows=[tuple(row) for row in cur.fetchall()],
+            column_names=[d[0] for d in cur.description],
+        )
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", execute_sql_batch)
+    monkeypatch.setattr("provisa.api.stats_commands._stats_max_rows", lambda: 1000)
+    return sent
+
+
+_STATS_CALLS = {
+    "describe": (
+        "SELECT * FROM provisa.describe('SELECT region, amount FROM sales')",
+        {"sql": "SELECT region, amount FROM sales"},
+    ),
+    "correlate": (
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,qty', 'spearman')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,qty", "method": "spearman"},
+    ),
+    "regress": (
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'amount', 'qty')",
+        {"sql": "SELECT * FROM sales", "target": "amount", "features": "qty"},
+    ),
+    "compare": (
+        "SELECT * FROM provisa.compare('SELECT * FROM sales', 'amount', 'region')",
+        {"sql": "SELECT * FROM sales", "value": "amount", "group": "region"},
+    ),
+    "forecast": (
+        "SELECT * FROM provisa.forecast('SELECT * FROM series', 't', 'y', 3)",
+        {"sql": "SELECT * FROM series", "time": "t", "value": "y", "horizon": 3},
+    ),
+}
+
+
+class TestStatistics:
+    @pytest.mark.parametrize("tool", sorted(_STATS_CALLS))
+    async def test_sql_and_mcp_answer_the_same_row_as_the_caller(self, state, duck, tool):
+        sql, arguments = _STATS_CALLS[tool]
+        in_sql = await _sql(sql, "analyst", state)
+        in_mcp = await tool_commands.call(state, "analyst", tool, arguments)
+        assert in_sql is not None and len(in_sql) == 1
+        assert in_sql == in_mcp
+        assert duck and {role for _, role in duck} == {"analyst"}
+        # each statement the SQL call sent, the MCP call sent too
+        half = len(duck) // 2
+        assert duck[:half] == duck[half:]
+
+    @pytest.mark.parametrize("tool", sorted(_STATS_CALLS))
+    @pytest.mark.parametrize("role", ["outsider", "no_meta"])
+    async def test_a_role_without_the_command_is_refused_on_both(self, state, duck, tool, role):
+        from provisa.api.errors import ApiError
+
+        sql, arguments = _STATS_CALLS[tool]
+        assert await _sql(sql, role, state) is None
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(state, role, tool, arguments)
+        assert duck == []
+
+
 # -- the provisa namespace ----------------------------------------------------------------------
 
 

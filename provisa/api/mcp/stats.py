@@ -10,7 +10,7 @@
 
 """The statistics the MCP stats tools answer with (REQ-2090), over data already read.
 
-Nothing here reads data: provisa/api/mcp/tools.py runs the caller's SQL through the governed
+Nothing here reads data: provisa/api/stats_commands.py runs the caller's SQL through the governed
 pipeline as the caller's role and hands the results here -- the rows a role may read, masked as
 it reads them, or the aggregates the engine computed over them. Every answer names its method
 and its n.

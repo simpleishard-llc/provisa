@@ -26,7 +26,8 @@ import pandas as pd
 import pytest
 from scipy import stats as sps
 
-from provisa.api.mcp import stats, tools
+from provisa.api import stats_commands
+from provisa.api.mcp import stats, tool_commands
 
 # --- the math, against known answers --------------------------------------------------------------
 
@@ -216,18 +217,20 @@ def pipeline(monkeypatch):
     )
     stand_in = _DuckPipeline(frame)
     monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", stand_in)
-    monkeypatch.setattr(tools, "_stats_max_rows", lambda: 50)
+    monkeypatch.setattr(stats_commands, "_stats_max_rows", lambda: 50)
     return stand_in
 
 
 async def test_every_statement_runs_as_the_callers_role(pipeline):
-    await tools.stats_describe(_STATE, "analyst", "SELECT * FROM sales;")
+    await stats_commands.describe({"sql": "SELECT * FROM sales;"}, _STATE, "analyst")
     assert pipeline.sent and {role for _, role in pipeline.sent} == {"analyst"}
     assert all("SELECT * FROM sales" in sql for sql, _ in pipeline.sent)
 
 
 async def test_describe_counts_every_row_and_reports_the_rows_it_read(pipeline):
-    out = await tools.stats_describe(_STATE, "analyst", "SELECT region, amount FROM sales")
+    (out,) = await stats_commands.describe(
+        {"sql": "SELECT region, amount FROM sales"}, _STATE, "analyst"
+    )
     assert out["n"] == 120
     assert out["rows_read"] == 50 and out["row_cap"] == 50 and out["truncated"] is True
     amount = next(c for c in out["columns"] if c["column"] == "amount")
@@ -239,7 +242,9 @@ async def test_describe_counts_every_row_and_reports_the_rows_it_read(pipeline):
 
 
 async def test_compare_asks_the_engine_for_each_groups_summary(pipeline):
-    out = await tools.stats_compare(_STATE, "analyst", "SELECT * FROM sales", "amount", "region")
+    (out,) = await stats_commands.compare(
+        {"sql": "SELECT * FROM sales", "value": "amount", "group": "region"}, _STATE, "analyst"
+    )
     f = pipeline.frame
     east, west = f[f.region == "east"].amount, f[f.region == "west"].amount
     assert out["n"] == 120 and out["groups_read"] == 2
@@ -248,34 +253,79 @@ async def test_compare_asks_the_engine_for_each_groups_summary(pipeline):
 
 
 async def test_a_model_reads_at_most_the_cap_and_says_so(pipeline):
-    out = await tools.stats_regress(
-        _STATE, "analyst", "SELECT * FROM sales ORDER BY id", "amount", ["qty"], "linear"
+    (out,) = await stats_commands.regress(
+        {
+            "sql": "SELECT * FROM sales ORDER BY id",
+            "target": "amount",
+            "features": "qty",
+            "kind": "linear",
+        },
+        _STATE,
+        "analyst",
     )
     assert out["n"] == 50 and out["truncated"] is True and out["row_cap"] == 50
     assert any("LIMIT 51" in sql for sql, _ in pipeline.sent)
 
 
 async def test_a_result_within_the_cap_is_not_truncated(pipeline):
-    out = await tools.stats_correlate(
-        _STATE, "analyst", "SELECT amount, qty FROM sales WHERE id < 30", ["amount", "qty"]
+    (out,) = await stats_commands.correlate(
+        {
+            "sql": "SELECT amount, qty FROM sales WHERE id < 30",
+            "columns": "amount, qty",
+            "method": "pearson",
+        },
+        _STATE,
+        "analyst",
     )
     assert out["n"] == 30 and out["rows_read"] == 30 and out["truncated"] is False
 
 
 async def test_a_column_not_in_the_result_is_refused_by_name(pipeline):
     with pytest.raises(ValueError, match="'nope'"):
-        await tools.stats_correlate(_STATE, "analyst", "SELECT * FROM sales", ["amount", "nope"])
+        await stats_commands.correlate(
+            {"sql": "SELECT * FROM sales", "columns": "amount,nope", "method": "pearson"},
+            _STATE,
+            "analyst",
+        )
 
 
 async def test_sql_the_pipeline_refuses_fails_as_run_sql_fails(pipeline):
     import duckdb
 
     with pytest.raises(duckdb.Error):
-        await tools.stats_describe(_STATE, "analyst", "SELEC nothing")
+        await stats_commands.describe({"sql": "SELEC nothing"}, _STATE, "analyst")
+
+
+def _commands() -> SimpleNamespace:
+    """A state holding the shipped statistics commands, granted to analyst only."""
+    from provisa.core.builtin_commands import declared
+
+    functions = {}
+    for fn in declared():
+        if fn["name"] in tool_commands.COMMAND_OF.values():
+            fn["visible_to"] = ["analyst"]
+            functions[fn["name"]] = fn
+    return SimpleNamespace(
+        tracked_functions=functions,
+        tracked_webhooks={},
+        roles={
+            "analyst": {"id": "analyst", "domain_access": ["meta"]},
+            # a role the caller acts as, not granted the commands
+            "stranger": {"id": "stranger", "domain_access": ["meta"]},
+        },
+    )
+
+
+_COMMANDS = _commands()
 
 
 async def test_a_role_the_caller_cannot_act_as_is_refused():
-    with pytest.raises(PermissionError):
-        await tools.stats_describe(_STATE, "stranger", "SELECT 1")
-    with pytest.raises(ValueError, match="role is required"):
-        await tools.stats_compare(_STATE, "", "SELECT 1", "a", "b")
+    # REQ-1008: the tool calls its system command, which admits the role before anything runs.
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="Unknown command"):
+        await tool_commands.call(_COMMANDS, "stranger", "describe", {"sql": "SELECT 1"})
+    with pytest.raises(ApiError, match="no acting role"):
+        await tool_commands.call(
+            _COMMANDS, "", "compare", {"sql": "SELECT 1", "value": "a", "group": "b"}
+        )

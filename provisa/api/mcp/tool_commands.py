@@ -32,6 +32,11 @@ from typing import Any
 COMMAND_OF: dict[str, str] = {
     "list_metrics": "provisa.list_metrics",
     "query_metric": "provisa.query_metric",
+    "describe": "provisa.describe",
+    "correlate": "provisa.correlate",
+    "regress": "provisa.regress",
+    "compare": "provisa.compare",
+    "forecast": "provisa.forecast",
     "search_catalog": "provisa.search_catalog",
     "search_terms": "provisa.search_terms",
     "search_reference_library": "provisa.search_reference_library",
@@ -71,7 +76,6 @@ OUT_OF_SCOPE: dict[str, str] = {
 # The backlog: each tool not yet backed by a system command, and the job that converts it
 # (docs/arch/mcp-tool-commands.md, Proposed jobs). A job removes its tools here as it lands.
 _JOBS: dict[str, tuple[str, ...]] = {
-    "MCP-CMD-STATS": ("describe", "correlate", "regress", "compare", "forecast"),
     "MCP-CMD-ENTITY": (
         "list_entities",
         "describe_entity",
