@@ -8,11 +8,11 @@ This page lists every feature that has a polyfill or a limitation on Db2. A feat
 
 When Db2 is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 421, of which 148 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 422, of which 148 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of Db2: `db2` on icr.io/db2_community/db2@sha256:77095d4e04cf4448c0257086afcb2c166193d718dc33441da3b949f97e21efd5. They were last verified by run 46338523532 at 315dabb20f, on db2. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-247 of the grid's 649 features are native on Db2 and left out.
+247 of the grid's 650 features are native on Db2 and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -1115,6 +1115,9 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>parameters out of order</strong><br>$2 before $1, or a parameter used twice.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>Each $n is written as a positional marker (?), so parameters must appear once each, in order. <code>0A000</code> parameters not each used once in order has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>text&#x27;s bound</strong><br>text and an unbounded varchar.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>A cast to text, and an unbounded varchar, is VARCHAR(8168 CODEUNITS32), Db2&#x27;s longest: a longer value raises.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>string comparison</strong><br>a = b, a &lt; b of strings.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>String equality ignores trailing blanks: &#x27;a&#x27; = &#x27;a &#x27; is true.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM((CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($g) || &#x27; &#x27; END) || (CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($m) || &#x27; &#x27; END) || (CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($f) || &#x27; &#x27; END) || (CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($s) || &#x27; &#x27; END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 ## Hints
