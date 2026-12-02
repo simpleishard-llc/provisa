@@ -43,6 +43,9 @@ const PARTY = {
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
   name_frequency_threshold: 0.02,
+  // REQ-2374: the route always sends both; null blocks by the roles' defaults.
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
