@@ -8,10 +8,11 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281, REQ-2277 rule 7: the Entities page's detail panel lays its body out with the standard
-// rhythm (PanelBody and its sections: scan, references, aliases, exclusions) at 1280 and 1900
-// wide, with nothing pushing the page wider than the window. The entities are the route's answer,
-// so the panel shows every section whatever the backend holds.
+// REQ-2281 (amended 2026-12-01), REQ-2277 rule 7: the Entities page's detail panel lays its body
+// out with the standard rhythm (PanelBody and its sections: groundings and roles, canonical
+// sources, normalization, scan, references, aliases, exclusions, edges) at 1280 and 1900 wide, with
+// nothing pushing the page wider than the window. The entity, its references and the entity graph
+// are the routes' answers, so the panel shows every section whatever the backend holds.
 
 import { test, expect } from "./coverage";
 
@@ -19,27 +20,51 @@ test.describe.configure({ timeout: 180_000 });
 
 const SCAN = { state: "built", refreshed_at: "2026-11-30 10:00:00", domains: ["crm"], error: null };
 
+const source = (table_id: number, table_name: string, column_name: string, role: string) => ({
+  domain_id: "crm",
+  table_id,
+  table_name,
+  column_name,
+  term_id: 7,
+  role,
+  key_space: role === "identifier" ? "email_address" : null,
+  survivorship: null,
+});
+
 const PARTY = {
   name: "party",
   term_id: 7,
   definition: "Someone we deal with",
-  rules: ["trim", "lowercase"],
+  normalization: {},
+  canonical: [{ table_id: 1, column_name: "full_name" }],
+  closed: false,
   disclosure: "count",
-  survivorship: "preferred_source",
+  survivorship: "most_complete",
   fuzzy_threshold: 0.85,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
-    { domain_id: "crm", table_id: 1, table_name: "customers", column_name: "email" },
-    { domain_id: "sales", table_id: 2, table_name: "orders", column_name: "buyer_email" },
+    source(1, "customers", "email", "identifier"),
+    source(1, "customers", "full_name", "name"),
   ],
   hidden_sources: 1,
   scan: SCAN,
 };
 
+const grounding = (s: ReturnType<typeof source>) => ({
+  ...s,
+  term_name: "party",
+  data_type: "varchar",
+  suggested: { role: s.role, key_space: s.key_space },
+  source: true,
+  not_a_source: null,
+});
+
 const DETAIL = {
   ...PARTY,
   can_edit: true,
+  groundings: PARTY.sources.map(grounding),
+  hidden_groundings: 1,
   aliases: [
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },
     { alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null },
@@ -58,6 +83,55 @@ const DETAIL = {
   ],
 };
 
+const REFERENCES = {
+  references: {
+    crm: { customers: { email: [{ raw_value: "bob@x.com", hub_key: "k1", score: 1 }] } },
+  },
+  hidden_count: 1,
+};
+
+const TYPES = {
+  can_create: false,
+  scan: SCAN,
+  types: [
+    {
+      name: "employs",
+      from_entity: "company",
+      to_entity: "party",
+      inverse_name: "employed_by",
+      hierarchical: false,
+      transitive: false,
+      description: null,
+      cypher_type: "EMPLOYS",
+    },
+  ],
+};
+
+const DECLARATIONS = {
+  hidden_count: 0,
+  relationships: [],
+  declarations: [
+    {
+      id: 4,
+      relationship_id: "rel-9",
+      table_id: 21,
+      table_name: "staff",
+      domain_id: "hr",
+      source_column: "employer_id",
+      target_table_id: 20,
+      target_table_name: "companies",
+      target_column: "id",
+      edge_type: "employs",
+      kind_column: null,
+      kind_map: null,
+      valid_from_column: null,
+      valid_to_column: null,
+      declared_by: "steward",
+      can_withdraw: false,
+    },
+  ],
+};
+
 for (const width of [1280, 1900]) {
   test(`the Entities detail panel keeps the standard body at ${width}px`, async ({
     page,
@@ -70,13 +144,30 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entities/party",
       (route) => route.fulfill({ json: DETAIL }),
     );
+    await page.route(
+      (url) => url.pathname === "/admin/entities/party/references",
+      (route) => route.fulfill({ json: REFERENCES }),
+    );
+    await page.route(
+      (url) => url.pathname === "/admin/entity-graph/types",
+      (route) => route.fulfill({ json: TYPES }),
+    );
+    await page.route(
+      (url) => url.pathname === "/admin/entity-graph/declarations",
+      (route) => route.fulfill({ json: DECLARATIONS }),
+    );
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
     await expect(panel).toBeVisible({ timeout: 90_000 });
     await expect(panel).toHaveClass(/panel-body/);
-    await expect(panel.locator(".panel-section")).toHaveCount(4);
+    await expect(panel.locator(".panel-section")).toHaveCount(8);
+    await expect(page.getByTestId("entity-grounding-1.email")).toBeVisible();
+    await expect(page.getByTestId("entity-canonical-list")).toContainText(
+      "crm.customers.full_name",
+    );
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
+    await expect(page.getByTestId("entity-edge-4")).toContainText("employs");
     await expect(page.getByTestId("entity-alias-form")).toBeVisible();
     await testInfo.attach(`entities-panel-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),

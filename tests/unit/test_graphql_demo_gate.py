@@ -112,8 +112,66 @@ async def test_the_registration_writes_the_model_inside_one_change(monkeypatch):
     monkeypatch.setenv("GRAPHQL_DEMO_ENABLED", "true")
     await app_startup._auto_register_graphql_demo(logging.getLogger("test"))
     assert len(spawned) == 1
-    await spawned[0]
+    # Not a refused connection: raised, for the background pool to log with its traceback.
+    with pytest.raises(RuntimeError, match="stop after recording the scope"):
+        await spawned[0]
     assert len(seen) == 1 and seen[0] is not None, "the registration ran outside a model change"
+
+
+async def _registration(monkeypatch, url: str):
+    spawned: list = []
+    monkeypatch.setattr(app_startup, "spawn_background", lambda coro, **_kw: spawned.append(coro))
+    monkeypatch.setenv("GRAPHQL_DEMO_ENABLED", "true")
+    monkeypatch.setenv("GRAPHQL_DEMO_URL", url)
+    await app_startup._auto_register_graphql_demo(logging.getLogger("test.graphql_demo"))
+    (coro,) = spawned
+    return coro
+
+
+@pytest.mark.asyncio
+async def test_a_refused_graphql_demo_is_one_warning_line_without_a_traceback(monkeypatch, caplog):
+    """The demo service down at boot is an outage, said in one line naming the address; a
+    traceback is for a failure nobody expects."""
+    from provisa.core.port_lease import lease_ports
+
+    from provisa.api.admin import graphql_remote_router
+    from provisa.graphql_remote.introspect import introspect_schema
+
+    async def _introspect(_source_id, url, *_a, **_kw):
+        await introspect_schema(url)  # the real request: refused by the closed port
+        raise AssertionError(f"{url} answered")
+
+    monkeypatch.setattr(graphql_remote_router, "_introspect_and_map", _introspect)
+    (port,) = lease_ports(1)  # leased and closed: nothing listens on it
+    url = f"http://localhost:{port}/graphql"
+    coro = await _registration(monkeypatch, url)
+    with caplog.at_level(logging.DEBUG, logger="test.graphql_demo"):
+        await coro
+    records = [r for r in caplog.records if r.name == "test.graphql_demo"]
+    assert len(records) == 1, [r.getMessage() for r in records]
+    (record,) = records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is None
+    assert record.getMessage().startswith(
+        f"graphql-demo auto-registration skipped: the connection to POST {url} was refused"
+    ), record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_registration_failure_is_raised_not_logged_as_an_outage(
+    monkeypatch, caplog
+):
+    from provisa.api.admin import graphql_remote_router
+
+    async def _introspect(*_a, **_kw):
+        raise ValueError("Introspection errors: [boom]")
+
+    monkeypatch.setattr(graphql_remote_router, "_introspect_and_map", _introspect)
+    coro = await _registration(monkeypatch, _URL)
+    with caplog.at_level(logging.DEBUG, logger="test.graphql_demo"):
+        with pytest.raises(ValueError, match="Introspection errors"):
+            await coro
+    assert not [r for r in caplog.records if "skipped" in r.getMessage()]
 
 
 def test_detached_work_does_not_join_its_spawners_change():

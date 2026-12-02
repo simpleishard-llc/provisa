@@ -48,7 +48,7 @@ import psutil
 import pytest
 import yaml
 
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from scripts.demo_walk import Walk, all_roles
 from tests.integration.sandbox_rss import (
     CHILD_RSS_BUDGET_MB,
@@ -240,7 +240,10 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 # A block of connector-server ports per child (sandbox_supervisor.py).
                 "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
                 "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
-                "PROVISA_SANDBOX_PG_CONNECTIONS": str(_PROCESSES * child_connections(2)),
+                "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
+                "PROVISA_SANDBOX_PG_CONNECTIONS": str(
+                    _PROCESSES * child_connections(CHILD_POOL_FLOOR)
+                ),
                 "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
             },
         )

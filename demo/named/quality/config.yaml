@@ -203,8 +203,8 @@ views:
   - {name: min_price, data_type: 'decimal(8,2)', description: The lowest price paid, visible_to: [data_steward]}
   - {name: max_price, data_type: 'decimal(8,2)', description: The highest price paid, visible_to: [data_steward]}
 relationships:
-- {id: batch-checks, alias: CHECKED_BY, cardinality: one-to-many, source_table_id: bronze, source_column: batch_id, target_table_id: view_dq_results, target_column: batch_id}
-- {id: silver-checks, alias: ADMITTED_BY, cardinality: one-to-many, source_table_id: view_silver, source_column: run_id, target_table_id: view_dq_results, target_column: run_id}
-- {id: silver-store, alias: SOLD_AT, cardinality: many-to-one, source_table_id: view_silver, source_column: store_id, target_table_id: store, target_column: store_id}
+- {id: batch-checks, relation_kind: association, alias: CHECKED_BY, cardinality: one-to-many, source_table_id: bronze, source_column: batch_id, target_table_id: view_dq_results, target_column: batch_id}
+- {id: silver-checks, relation_kind: association, alias: ADMITTED_BY, cardinality: one-to-many, source_table_id: view_silver, source_column: run_id, target_table_id: view_dq_results, target_column: run_id}
+- {id: silver-store, relation_kind: association, alias: SOLD_AT, cardinality: many-to-one, source_table_id: view_silver, source_column: store_id, target_table_id: store, target_column: store_id}
 # The rows of one batch: silver joins bronze to the checks computed over bronze, by batch.
-- {id: batch-rows, alias: IN_BATCH, cardinality: one-to-many, source_table_id: bronze, source_column: batch_id, target_table_id: bronze, target_column: batch_id}
+- {id: batch-rows, relation_kind: association, alias: IN_BATCH, cardinality: one-to-many, source_table_id: bronze, source_column: batch_id, target_table_id: bronze, target_column: batch_id}

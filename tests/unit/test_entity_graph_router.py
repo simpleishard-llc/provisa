@@ -117,6 +117,7 @@ async def plane(monkeypatch, control_plane):
         ):
             await conn.execute_core(
                 insert(relationships).values(
+                    relation_kind="identity",  # REQ-2371
                     id=rel_id,
                     source_table_id=ids["level2"],
                     target_table_id=ids["level1"],

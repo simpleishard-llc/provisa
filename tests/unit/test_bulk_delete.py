@@ -254,6 +254,7 @@ async def test_a_relationship_is_named_by_its_two_tables(plane, monkeypatch):
     async with plane.acquire() as conn:
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="users-to-inquiries",
                 source_table_id=users,
                 target_table_id=inquiries,

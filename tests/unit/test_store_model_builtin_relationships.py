@@ -100,6 +100,7 @@ async def db(control_plane) -> Database:
                 target_column="id",
                 cardinality="many-to-one",
                 alias="builtin_customer",
+                relation_kind="association",  # REQ-2371
             )
         )
     return plane

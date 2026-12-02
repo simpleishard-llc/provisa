@@ -685,6 +685,7 @@ views:
     description: The goals, each a G with its minute
 relationships:
 - id: name-matched
+  relation_kind: association
   alias: MATCHED_AS
   graphql_alias: alias
   cardinality: one-to-many
@@ -695,6 +696,7 @@ relationships:
   parameters:
     name: name
 - id: country-won-final
+  relation_kind: association
   alias: WON
   graphql_alias: finals_won
   cardinality: one-to-many
@@ -707,6 +709,7 @@ relationships:
   via_target_column: name
   via_label_source: fixed
 - id: country-runner-up
+  relation_kind: association
   alias: RUNNER_UP
   graphql_alias: finals_lost
   cardinality: one-to-many
@@ -719,6 +722,7 @@ relationships:
   via_target_column: name
   via_label_source: fixed
 - id: country-played-home
+  relation_kind: association
   alias: PLAYED_HOME
   graphql_alias: home_matches
   cardinality: one-to-many
@@ -731,6 +735,7 @@ relationships:
   via_target_column: name
   via_label_source: fixed
 - id: country-played-away
+  relation_kind: association
   alias: PLAYED_AWAY
   graphql_alias: away_matches
   cardinality: one-to-many
@@ -743,6 +748,7 @@ relationships:
   via_target_column: name
   via_label_source: fixed
 - id: country-scored
+  relation_kind: association
   alias: SCORED
   graphql_alias: goals
   cardinality: one-to-many
@@ -755,6 +761,7 @@ relationships:
   via_target_column: name
   via_label_source: fixed
 - id: final-winner
+  relation_kind: association
   alias: WON_AS
   graphql_alias: winner
   cardinality: many-to-one
@@ -763,6 +770,7 @@ relationships:
   target_table_id: country_alias
   target_column: name
 - id: goal-in-match
+  relation_kind: association
   alias: SCORED_IN
   graphql_alias: match
   cardinality: many-to-one

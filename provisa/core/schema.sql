@@ -496,6 +496,13 @@ CREATE TABLE IF NOT EXISTS relationships (
     -- REQ-2141: the rows this edge joins are the same entity (both tables grounded in one class
     -- term, joined one-to-one on a key of each; repositories/identity.py holds the rule).
     same_entity      BOOLEAN NOT NULL DEFAULT FALSE,
+    -- REQ-2371: what the edge means. 'identity': the referencing column names the same thing the
+    -- referenced column names (billing.customer_id naming the customer crm.customers.id names);
+    -- 'association': it relates two different things (customers.sub to customers.id). Suggested
+    -- when the relationship is created (repositories/relationship_kind.py) until a steward confirms
+    -- or changes it; relation_kind_confirmed says a steward has.
+    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'association')),
+    relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     -- The Cypher type name a steward pinned on this edge; also what the 'fixed' junction
     -- nomination below reads, which is why it is declared here rather than added by the
     -- ALTER block that follows.

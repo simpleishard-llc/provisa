@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Créer une entité",
+    "makeTip": "Faire de {{name}} une entité",
+    "makeTitle": "Faire de {{name}} une entité",
+    "open": "Ouvrir l'entité {{name}}",
+    "intro": "Confirmez le rôle de chaque colonne dans laquelle le terme est ancré. Chaque ancrage doté d'un rôle devient une source ; au moins un nom ou un identifiant est requis.",
+    "loading": "Chargement des ancrages du terme...",
+    "hidden": "Ancrages dans des domaines que vous ne pouvez pas lire : {{count}}"
+  }
+}

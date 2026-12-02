@@ -25,7 +25,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from provisa.core.sandbox_pg_budget import child_connections
+from provisa.core.sandbox_pg_budget import CHILD_POOL_FLOOR, child_connections
 from provisa.federation import pgwire_replica
 from provisa.federation.pgwire_replica import PORTS_ENV, PortAllocationError, PortAllocator
 from provisa.sandbox_supervisor import CHILD_PGWIRE_PORTS, Supervisor
@@ -89,7 +89,8 @@ def _supervisor(
             admit=lambda _org: None,
             max_children=len(ports),
             telemetry_root=tmp_path / "telemetry",
-            pg_connections=len(ports) * child_connections(1),
+            pg_connections=len(ports) * child_connections(CHILD_POOL_FLOOR),
+            starts_at_once=len(ports),
             ready_timeout_s=20.0,
             env=env,
             pgwire_ports=pgwire_ports,
@@ -128,7 +129,8 @@ def test_every_child_port_has_a_block_of_its_own():
         admit=lambda _org: None,
         max_children=len(ports),
         telemetry_root=Path("/nonexistent"),
-        pg_connections=len(ports) * child_connections(1),
+        pg_connections=len(ports) * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=len(ports),
         env={},
         pgwire_ports=range(19000, 19640),
     )
@@ -146,7 +148,8 @@ def test_the_range_is_divided_evenly_over_the_child_ports():
         admit=lambda _org: None,
         max_children=6,
         telemetry_root=Path("/nonexistent"),
-        pg_connections=6 * child_connections(1),
+        pg_connections=6 * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=6,
         env={},
         pgwire_ports=range(30000, 30050),
     )
@@ -163,7 +166,8 @@ def test_a_range_too_small_for_one_server_per_child_port_is_refused():
             admit=lambda _org: None,
             max_children=40,
             telemetry_root=Path("/nonexistent"),
-            pg_connections=40 * child_connections(1),
+            pg_connections=40 * child_connections(CHILD_POOL_FLOOR),
+            starts_at_once=40,
             env={},
             pgwire_ports=range(19000, 19079),
         )

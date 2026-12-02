@@ -73,6 +73,7 @@ async def model(control_plane) -> Any:
             ).scalar_one()
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders_customer",
                 source_table_id=ids["orders"],
                 target_table_id=ids["customers"],

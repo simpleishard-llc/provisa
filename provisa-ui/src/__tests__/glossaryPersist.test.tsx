@@ -95,6 +95,8 @@ const LIVE_DETAIL: GlossaryTermDetail = {
   pending_on: [],
   curatable: true,
   iri: null,
+  entity: null,
+  can_make_entity: false,
 };
 
 const search = () =>

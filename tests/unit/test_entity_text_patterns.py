@@ -152,3 +152,40 @@ def test_a_one_word_column_name_needs_its_table_in_the_same_sentence():
 
 def test_a_date_matches_no_pattern():
     assert _keys("Shipped on 2026-01-05.") == {}
+
+
+# -- every name a hub row holds (REQ-2282, amended 2026-12-01) -------------------------------------
+
+#: One hub row holding two names (its values table's name observations) and a confirmed alias of
+#: its second name; "acme" is a negative alias and also observed as a name of the row.
+_ORG = pl.EntityValues(
+    name="organization",
+    rows=(("k-acme", "acme corp", "Acme Corp"),),
+    names=(("k-acme", "acme corp"), ("k-acme", "acme corporation"), ("k-acme", "acme")),
+    aliases={"acme inc": "acme corporation"},
+    negative_aliases=frozenset({"acme"}),
+)
+
+
+def _org_keys(text: str) -> dict[tuple[str, str], float]:
+    found = PhraseMatcher(pl.build([_ORG], [], [])).match(text)
+    return {(m.key.kind, m.key.key): m.score for m in found}
+
+
+def test_every_name_of_a_hub_row_is_a_pattern_keyed_to_that_row():
+    by_phrase = {p.phrase: p.key.key for p in pl.entity_patterns(_ORG)}
+    assert by_phrase["acme corp"] == "k-acme"
+    assert by_phrase["acme corporation"] == "k-acme"
+    # An alias of a name other than the display name stands for the row holding that name.
+    assert by_phrase["acme inc"] == "k-acme"
+    assert "acme" not in by_phrase
+
+
+def test_text_naming_a_hub_row_by_any_of_its_names_or_alias_links_to_it():
+    assert _org_keys("Signed with Acme Corp today.") == {("entity", "k-acme"): 1.0}
+    assert _org_keys("Signed with ACME Corporation today.") == {("entity", "k-acme"): 1.0}
+    assert _org_keys("Signed with Acme Inc today.") == {("entity", "k-acme"): 1.0}
+
+
+def test_a_negative_alias_never_matches_even_when_observed_as_a_name():
+    assert _org_keys("Signed with Acme today.") == {}

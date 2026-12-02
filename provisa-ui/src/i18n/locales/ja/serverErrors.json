@@ -385,6 +385,7 @@
       "invalid_askamerica_key": "無効な AskAmerica API キーです：{{error}}",
       "invalid_calendar": "無効なカレンダーです：{{error}}",
       "invalid_cardinality": "無効なカーディナリティです：「{{cardinality}}」",
+      "invalid_relation_kind": "無効なリレーションシップの種類: '{{kind}}'",
       "invalid_off_peak_window": "無効なオフピークウィンドウです：{{error}}",
       "load_protection_gate_required": "{{who}}: 負荷保護には少なくとも 1 つの更新ゲートが必要です。オフピークの時間帯、cache_ttl の周期、またはプローブする change_signal(probe/ttl_probe)を設定してください",
       "metric_deleted": "メトリクス「{{metric}}」を削除しました",
@@ -977,7 +978,9 @@
       "bad_column_type": "Wikidata のプロパティに提供されない列の型: {{types}}",
       "filter_required": "このクラスのインスタンスは {{count}} 件で {{limit}} 件を超えています。フィルターを選択してください",
       "filter_too_wide": "フィルター後も {{limit}} 件を超えるインスタンスが残っています",
-      "unreachable": "Wikidata に接続できません: {{reason}}"
+      "unreachable": "Wikidata に接続できません: {{reason}}",
+      "rate_limited": "Wikidata がリクエストのレートを制限しています: {{seconds}} 秒後に再試行してください",
+      "rate_limited_unstated": "Wikidata がリクエストのレートを制限しており、待機時間が示されていません: 後で再試行してください"
     },
     "access_review": {
       "not_found": "そのようなアクセスレビューはありません",

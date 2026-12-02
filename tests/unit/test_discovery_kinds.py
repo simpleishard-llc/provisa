@@ -315,6 +315,7 @@ async def test_all_already_present_is_reported(monkeypatch, tmp_path):
     async with d.db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders-customer",
                 source_table_id=1,
                 source_column="customer_id",

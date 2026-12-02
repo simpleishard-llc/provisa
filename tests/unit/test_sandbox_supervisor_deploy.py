@@ -182,13 +182,19 @@ def test_the_sandbox_tiers_connections_fit_under_the_control_planes_limit(tmp_pa
     each a pool, and together with every other process the server's limit is not reached."""
     import re
 
-    from provisa.core.sandbox_pg_budget import BUDGET_ENV, child_connections, child_pool
+    from provisa.core.sandbox_pg_budget import (
+        BUDGET_ENV,
+        CHILD_POOL_FLOOR,
+        child_connections,
+        child_pool,
+    )
 
     env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
     budget = int(env[BUDGET_ENV])
     most = int(env["PROVISA_SANDBOX_MAX_PROCESSES"])
     pool = child_pool(budget, most)
-    assert pool >= 2  # a pool of one would stall a nested checkout on the same engine
+    # Every user of a child's pool at once (an open, its loops, a request) gets a connection.
+    assert pool >= CHILD_POOL_FLOOR
     assert most * child_connections(pool) <= budget
     # control_db_setup (terraform/gcp-saas/main.tf) writes control-db's compose from this template.
     compose = (_REPO / "terraform" / "gcp-saas" / "control-db.compose.yml.tftpl").read_text()
@@ -241,3 +247,48 @@ def test_each_child_is_given_a_block_of_connector_server_ports_of_its_own(tmp_pa
         most = max(most, sum(1 for s in sources if s.get("type") in servers))
     assert most >= 1  # the count found the demos' servers
     assert 2 * most <= CHILD_PGWIRE_SERVERS
+
+
+def test_a_deploy_gives_the_sandbox_tier_the_budget_its_compose_names(tmp_path):
+    """REQ-2006: the overlay a deploy installs sets the children's connection budget to
+    first-launch.sh's, so a sandbox VM whose compose was written under an older budget runs the
+    one its supervisor accepts (sandbox_pg_budget.CHILD_POOL_FLOOR)."""
+    import yaml
+
+    from tests.unit.test_deploy_cloud_sandbox_ai import _bash
+    from tests.unit.test_deploy_cloud_sandbox_ai import _function as _deploy_function
+
+    out = tmp_path / "docker-compose.overlay.yml"
+    result = _bash(
+        tmp_path,
+        [
+            f"REPO={_REPO}",
+            f"STAGE={tmp_path}",
+            "OVERLAY_DIR=/o HF_CACHE_DIR=/h RUNTIME_DEPS_DIR=/r OVERLAY_EXT=/x/overlay.yml",
+            "SANDBOX_PUBLISH=127.0.0.1:18000 API_CONTAINER=compose-provisa-1",
+            'REGIONS_NODES_OVERLAY=""',
+            "COMMERCIAL_DIR=/no-plugin",
+            "SITE=https://cloud.provisa.dev",
+            _deploy_function("org_base_domain"),
+            _deploy_function("render_overlay"),
+            "render_overlay",
+        ],
+    )
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load(out.read_text())["services"]["provisa-sandbox"]["environment"]
+    compose = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    from provisa.core.sandbox_pg_budget import BUDGET_ENV
+
+    assert overlay[BUDGET_ENV] == compose[BUDGET_ENV]
+
+
+def test_the_tier_starts_at_most_its_cpus_children_at_once(tmp_path):
+    """REQ-2006: the sandbox compose bounds how many children start at once by the CPUs the
+    supervisor may run on (~31 started at once on the VM's 8 vCPUs each took over 3 minutes to
+    reach their app's startup), and the deploy's overlay names the same, so a VM whose compose
+    predates it is given it."""
+    from provisa.sandbox_supervisor import STARTS_CPUS, STARTS_ENV
+
+    env = _compose(tmp_path)["services"]["provisa-sandbox"]["environment"]
+    assert env[STARTS_ENV] == STARTS_CPUS
+    assert f'{STARTS_ENV}: "{STARTS_CPUS}"' in _source()
