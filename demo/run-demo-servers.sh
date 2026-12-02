@@ -8,7 +8,12 @@
 # Provisa before the sources its demo config registers at boot (graphql-demo is introspected once,
 # app_startup._auto_register_graphql_demo) can be reached.
 #
-# Usage: run-demo-servers.sh {start|stop}
+# `check` starts nothing: it exits 0 when every server this checkout started is still running and
+# answers, and otherwise names each one that does not and exits 1. A launcher runs it before every
+# start of Provisa after the first (a restart of the backend), and starts the servers again when it
+# fails: one that died since the launch would otherwise be found missing only by the boot.
+#
+# Usage: run-demo-servers.sh {start|stop|check}
 #   DEMO_PYTHON overrides the interpreter (default: <repo>/.venv/bin/python)
 #   DEMO_PETSTORE_PORT, DEMO_GRAPHQL_PORT, DEMO_GRPC_PORT override the ports (18080, 4000, 50071)
 #   DEMO_LOG_DIR overrides the log and pid-file directory (default: <repo>/.logs)
@@ -180,8 +185,31 @@ stop() {
   _stop_owned
 }
 
+# Whether one server is this checkout's, still running, and answers its probe.
+_answers() {
+  local name="$1" file
+  file=$(_pidfile "$name")
+  [ -f "$file" ] && _owned_pid "$file" >/dev/null || return 1
+  case "$name" in
+    petstore-server) _petstore_answers >/dev/null 2>&1 ;;
+    graphql-server) _graphql_answers >/dev/null 2>&1 ;;
+    grpc-server) _grpc_answers ;;
+  esac
+}
+
+check() {
+  local name down=""
+  for name in $SERVERS; do
+    _answers "$name" || down="$down $name"
+  done
+  [ -z "$down" ] && return 0
+  echo "Demo servers not answering:$down" >&2
+  return 1
+}
+
 case "${1:-start}" in
   start) start ;;
   stop) stop ;;
-  *) echo "usage: $0 {start|stop}" >&2; exit 1 ;;
+  check) check ;;
+  *) echo "usage: $0 {start|stop|check}" >&2; exit 1 ;;
 esac
