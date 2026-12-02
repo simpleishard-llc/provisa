@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-11-30): the entity graph's reads and writes -- the closed list of
-// relationship types, the relationships whose kind yields edges (amended 2026-12-01: edges follow
+// REQ-2281 (amended 2026-11-30): the entity graph's reads and writes -- the optional closed list
+// of relationship types (REQ-2371, amended 2026-12-02: each association is an edge under its own
+// name; a listed type unifies several), the relationships whose kind yields edges (amended 2026-12-01: edges follow
 // from the relationship kind, REQ-2371), the entity relationship review and its thresholds
 // (provisa/api/admin/entity_graph_router.py).
 
@@ -18,7 +19,9 @@ import type { EntityScan } from "./entities";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
-/** A relationship type on the closed list. */
+/** A relationship type on the closed list. REQ-2371 (amended 2026-12-02): its name and inverse
+ * name are Cypher relationship types, upper snake case (PARENT_OF and CHILD_OF): one type read in
+ * two directions. */
 export interface EdgeType {
   name: string;
   from_entity: string;
@@ -27,13 +30,14 @@ export interface EdgeType {
   hierarchical: boolean;
   transitive: boolean;
   description: string | null;
-  /** The Cypher type its edges are served under (PARENT_OF). */
+  /** The Cypher type its edges are served under: its name. */
   cypher_type: string;
 }
 
-/** How a relationship's edges follow: by rule (the one type connecting its entities), applied
- * automatically by its score, or accepted by a steward. */
-export type EdgeOrigin = "rule" | "auto" | "accepted";
+/** How a relationship's edges follow (REQ-2371, amended 2026-12-02): under its own name (with a
+ * unification proposed, or declined), or unified under a listed type automatically by its score or
+ * by a steward. */
+export type EdgeOrigin = "own" | "review" | "rejected" | "auto" | "accepted";
 
 /** An association relationship whose edges follow from its kind: each source row is one end, the
  * row its column references the other, typed by ``edge_type`` (a type's name or inverse name). */
@@ -62,7 +66,7 @@ export interface EdgeSignals {
   agreement: number | null;
 }
 
-export type EdgeReviewState = "rule" | "auto" | "accepted" | "rejected" | "review";
+export type EdgeReviewState = EdgeOrigin | "conflict";
 
 /** An association relationship whose ends resolve to entities, as the review lists it. */
 export interface EdgeReviewItem {
@@ -79,8 +83,12 @@ export interface EdgeReviewItem {
   relation_kind_confirmed: boolean;
   row_entity: string;
   end_entity: string;
-  /** The names (types' names or inverse names) that connect its two entities. */
+  /** The listed types' names (or inverse names) that could unify it. */
   options: string[];
+  /** Its own type's name and inverse name (null on a name conflict), and its own name. */
+  own_type: string | null;
+  own_inverse: string | null;
+  own_name: string;
   state: EdgeReviewState;
   edge_type: string | null;
   guess: string | null;
@@ -133,6 +141,9 @@ export const fetchEdgeTypes = () =>
 
 export const createEdgeType = (body: Omit<EdgeType, "cypher_type">) =>
   call<{ name: string }>("createEdgeType", "/admin/entity-graph/types", json(body));
+
+/** REQ-2371 (amended 2026-12-02): a type's name or inverse name, upper snake case. */
+export const EDGE_TYPE_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 
 export const removeEdgeType = (name: string) =>
   call<{ removed: string }>(

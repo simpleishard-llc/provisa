@@ -98,6 +98,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The pgwire connector bundles ui-core-prepare.sh stages (REQ-294) are asked of Maven Central
+  # once per pin, here: both jobs below need this one and restore its cache
+  # (.github/actions/pgwire-bundles), so they never fetch the same bundle at once (HTTP 429, Demo
+  # bundles run 46896937727).
+  pgwire-bundles:
+    name: pgwire bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   # Both jobs are the one lane workflow (lane.yml). They run side by side on two runners: the
   # lane took 2.0 h as one job (run 37918605161, which reached its 120-minute bound), and the
   # provisioning specs must not share a host with other workers' pages -- a Docker network made
@@ -117,9 +134,11 @@ jobs:
     # Maintainer 2026-10-29: no live cloud warehouse is touched here (no credentials are passed),
     # so this job neither wakes nor stops the shared compute and holds no live-cloud-warehouses
     # group; the warehouse specs run in integration-suite-lanes.yml warehouse-ui.
+    needs: pgwire-bundles
     uses: ./.github/workflows/lane.yml
     with:
       name: ui-core ${{ matrix.shard }}/2
+      pgwire-bundles: true
       timeout: 120
       # playwright.config.ts's webServer commands invoke `.venv/bin/uvicorn` by path, so the
       # environment must be a real repo-root .venv. `cassandra` and `saphana` are their demo
@@ -194,9 +213,11 @@ jobs:
   # runner of their own.
   provisioning:
     name: Playwright core lane, provisioning specs
+    needs: pgwire-bundles
     uses: ./.github/workflows/lane.yml
     with:
       name: ui-core-provisioning
+      pgwire-bundles: true
       timeout: 150
       python-extras: dev cassandra saphana gx soda
       # demo/sources/sqlserver/prime.py connects with pyodbc through "ODBC Driver 18 for SQL

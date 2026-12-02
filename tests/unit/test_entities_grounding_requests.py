@@ -22,10 +22,12 @@ import provisa.api.app as appmod
 from provisa.api import _entity_tables
 from provisa.api.admin import schema_mutation
 from provisa.api.admin.types import TagAssignmentInput
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     glossary_term_refs,
     registered_tables,
+    sources,
     table_columns,
     tag_assignments,
     tag_param_values,
@@ -59,6 +61,9 @@ async def columns(plane, monkeypatch):  # noqa: F811
     monkeypatch.setattr(_entity_tables, "after_grounding_change", after_grounding_change)
     monkeypatch.setattr(appmod.state, "roles", {**ROLES, "sales_tagger": SALES_TAGGER})
     async with plane.acquire() as conn:
+        # Every server registers the derived source the entities' tables are served from
+        # (startup_seed); the build judging a change reads each served table's source type.
+        await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         table_id = (
             await conn.execute_core(
                 select(registered_tables.c.id).where(registered_tables.c.table_name == "customers")

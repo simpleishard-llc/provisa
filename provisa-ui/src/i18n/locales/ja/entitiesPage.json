@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "別のエンティティの値と少なくともこの程度類似する値は、スコア付きの候補としてそのエンティティにもリンクされます。統合されることはありません。空欄: 完全一致のみ。",
     "fuzzyThresholdNone": "なし",
     "nameFrequencyLabel": "一般的な名前のしきい値",
-    "nameFrequencyHelp": "エンティティの名前行のうちこの割合 (0.01 は 1%) を超える行が持つ名前は、統合するには一般的すぎます。その名前を共有する行は、スコア付きの候補として互いにリンクされます。空欄: 同じ名前はすべて統合され、一般的な名前ほどスコアが低くなります。",
+    "nameFrequencyHelp": "これほど一般的な名前は統合されません。エンティティの行のうちこの割合 (0.01 = 1%) を超える行が同じ名前の場合、その名前の行は統合せず、代わりに一致の候補として提示されます。空欄にすると、名前が完全に一致するものをすべて統合し、名前が一般的なほどスコアが低くなります。",
     "nameFrequencyNone": "なし",
     "edit": "編集",
     "definitionLabel": "定義",
@@ -109,6 +109,18 @@
     "hiddenEdges": "読み取れないドメイン内：{{count}}",
     "saved": "保存しました。",
     "savedRequested_one": "保存しました。{{count}} 件のロール変更をドメインのスチュワードに送信しました。",
-    "savedRequested_other": "保存しました。{{count}} 件のロール変更を各ドメインのスチュワードに送信しました。"
+    "savedRequested_other": "保存しました。{{count}} 件のロール変更を各ドメインのスチュワードに送信しました。",
+    "blockingKeysLabel": "ブロッキングキー",
+    "blockingKeysHelp": "あいまい一致では、ある行をブロックを共有する行、つまりこれらのキーのいずれかで同じ値を持つ行とだけ比較します。何も選ばない場合: 名前の発音キーと最初の単語。",
+    "blockingKeysDefault": "発音キーと最初の単語",
+    "blockSizeLimitLabel": "ブロックサイズの上限",
+    "blockSizeLimitHelp": "この数を超える行を持つブロックは比較されません。キーを絞り込めるよう Context Health に一覧表示されます。",
+    "blockingKey": {
+      "phonetic": "発音キー",
+      "first_token": "最初の単語",
+      "last_token": "最後の単語",
+      "prefix": "先頭 {{n}} 文字",
+      "identifierPrefix": "{{kind}} の先頭 {{n}} 文字"
+    }
   }
 }

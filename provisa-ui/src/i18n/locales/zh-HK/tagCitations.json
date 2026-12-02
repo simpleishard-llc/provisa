@@ -3,7 +3,7 @@
     "page": "第 {{page}} 頁",
     "wholeDocument": "整份文件",
     "none": "尚未引用任何內容",
-    "document": "庫文件",
+    "document": "文件",
     "documentPlaceholder": "選擇文件",
     "section": "章節",
     "add": "新增引用",
@@ -16,7 +16,7 @@
     "drifted": "文字已更改",
     "driftedHelp": "所引用章節的文字在引用後已更改。請重新閱讀，然後確認該引用。",
     "broken": "已不存在",
-    "brokenHelp": "所引用的章節或其文件已不在庫中。",
+    "brokenHelp": "所引用的章節或其文件已不存在。",
     "needsReview": "需審閱",
     "reviewHelp": "此標籤的某則引用需要審閱：其章節已更改或已不存在。",
     "definitionReviewHelp": "定義此標籤的章節已更改或已不存在。請審閱其引用。",
@@ -25,7 +25,7 @@
     "definedBy": "定義於 {{title}}",
     "definedByLabel": "定義於",
     "requiresCitationLabel": "指派須附引用",
-    "requiresCitationDesc": "此標籤的指派若沒有引用庫章節，將標記為缺口。",
+    "requiresCitationDesc": "此標籤的指派若沒有引用的文件章節，將被標記為缺口。",
     "requiresCitationBadge": "須附引用",
     "citedByTag": "標籤",
     "citedByOn": "位於",
@@ -35,6 +35,6 @@
     "citationsLabel": "引用",
     "neededForCoverage": "必填",
     "definitionLabel": "定義來源",
-    "definitionDesc": "定義此標籤的庫文件和章節。某個指派的引用應加到該指派上。"
+    "definitionDesc": "定義此標籤的文件和章節。針對某個指派的引用應放在該指派上。"
   }
 }

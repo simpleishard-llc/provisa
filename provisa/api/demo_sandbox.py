@@ -1050,8 +1050,21 @@ async def reap(org_id: str) -> None:
         await note_in_use(row[2])
 
 
+def sandbox_shape() -> str:
+    """What a visitor's sandbox is provisioned under: the Provisa release and the DDL fingerprint
+    of the tables that code creates in an org's schema (schema_org.ddl_fingerprint). A cloud patch
+    keeps the release; code of another table shape fails the reads of a sandbox provisioned before
+    it (no migrations), and code of the same shape serves it as it is (REQ-2006: a patch keeps the
+    visitors' sandboxes)."""
+    from provisa.core.demo_bundles import running_provisa
+    from provisa.core.schema_org import ddl_fingerprint
+
+    return f"{running_provisa()}@{ddl_fingerprint()}"
+
+
 def _release_mark() -> Path:
-    """Where this tier records the Provisa release its open sandboxes were provisioned by: one
+    """Where this tier records the Provisa release and table shape (:func:`sandbox_shape`) its open
+    sandboxes were provisioned by: one
     mark for the sandbox tier, one for each node of the regions tier, which reaps its own (REQ-2068;
     each node has a data directory of its own)."""
     from provisa.api.demo_region_seed import regional
@@ -1061,10 +1074,11 @@ def _release_mark() -> Path:
 
 
 async def reap_visitors_of_another_release(started: datetime) -> list[str]:
-    """At the tier's start: once the release has changed since its last start, every open
-    visitor's sandbox has the old release's schema (no migrations), and a column added since fails
-    its reads. Each is reaped; its tab opens a fresh one from the rebuilt template. A named
-    sandbox, a signed-in person's, is kept. This release is then recorded. The sandboxes reaped.
+    """At the tier's start: once the release or the table shape has changed since its last start
+    (:func:`sandbox_shape`), every open visitor's sandbox has the old code's schema (no
+    migrations), and a column added since fails its reads. Each is reaped; its tab opens a fresh
+    one from the rebuilt template. A named sandbox, a signed-in person's, is kept. A cloud patch of
+    the same shape reaps none. This release and shape are then recorded. The sandboxes reaped.
 
     ``started``: when the tier started. A sandbox opened since is this release's: under a
     supervisor this runs at the designated process's first housekeeping pass, while visitors may
@@ -1072,10 +1086,9 @@ async def reap_visitors_of_another_release(started: datetime) -> list[str]:
     open (REQ-2006, amended 2026-11-30)."""
     from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.sandbox_tier import is_this_nodes_sandbox
-    from provisa.core.demo_bundles import running_provisa
 
     mark = _release_mark()
-    running = running_provisa()
+    running = sandbox_shape()
     if mark.is_file() and mark.read_text().strip() == running:
         return []
     async with _admin_pool().acquire() as conn:

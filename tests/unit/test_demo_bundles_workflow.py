@@ -21,6 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
+PGWIRE = "./.github/actions/pgwire-bundles"
 
 
 def _load(name: str) -> dict:
@@ -60,3 +61,60 @@ def test_no_release_or_image_build_carries_a_demo():
         text = path.read_text()
         assert "demo_bundle.py" not in text and "demo-bundle" not in text, path.name
     assert "demo/named" not in (ROOT / "Dockerfile").read_text()
+
+
+def test_demo_jobs_restore_the_staged_pgwire_bundles_and_fetch_none_themselves():
+    """Run 46896937727: every demo job fetched pgwire-shared-linux-x86_64 from Maven Central at
+    once and was refused with HTTP 429. One job stages the bundles; each demo job needs it and
+    restores them before its build and its walk, and no demo step runs the stager."""
+    jobs = _load("demo-bundles.yml")["jobs"]
+    prime = jobs["pgwire-bundles"]
+    assert prime["needs"] == "plan"
+    assert [s.get("with") for s in prime["steps"] if s.get("uses") == PGWIRE] == [
+        {"phase": "prime"}
+    ]
+    bundle = jobs["bundle"]
+    assert "pgwire-bundles" in bundle["needs"]
+    steps = bundle["steps"]
+    [restored] = [i for i, s in enumerate(steps) if s.get("uses") == PGWIRE]
+    assert steps[restored]["with"] == {"phase": "restore"}
+    build = next(i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/demo-bundle")
+    walk = next(i for i, s in enumerate(steps) if s.get("name") == "Walk the bundle as a visitor")
+    assert restored < build < walk
+    for step in steps:
+        run = step.get("run") or ""
+        assert "stage_pgwire_bundles" not in run and "download_maven_bundle" not in run
+
+
+def test_the_bundle_pins_the_action_keys_on_are_the_runtimes(tmp_path, monkeypatch):
+    """The action reads the pins from pgwire_bundles.py without importing it; the launchers it
+    checks are the ones BundleResolver looks for under ~/.cache/provisa/runtime_deps."""
+    import os
+    import subprocess
+
+    from provisa.runtime_deps.pgwire_bundles import (
+        BUNDLE_CONNECTOR,
+        BundleResolver,
+        bundle_spec_for,
+    )
+
+    action = yaml.safe_load((ROOT / PGWIRE.removeprefix("./") / "action.yml").read_text())
+    [pins] = [s for s in action["runs"]["steps"] if s.get("id") == "pins"]
+    script = pins["run"].split("<<'EOF'\n", 1)[1].rsplit("EOF", 1)[0]
+    out = subprocess.run(
+        ["python3", "-c", script],
+        cwd=ROOT,
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    outputs = dict(line.split("=", 1) for line in out.splitlines())
+    assert outputs["key"].startswith("pgwire-bundles-engine-v")
+    monkeypatch.delenv("PROVISA_RUNTIME_DEPS_CACHE", raising=False)
+    resolver = BundleResolver(cache_root=tmp_path / ".cache" / "provisa" / "runtime_deps")
+    source_types = {c: t for t, c in BUNDLE_CONNECTOR.items()}
+    expected = sorted(
+        str(resolver.launcher_path(bundle_spec_for(t))) for t in source_types.values()
+    )
+    assert sorted(outputs["launchers"].split()) == expected

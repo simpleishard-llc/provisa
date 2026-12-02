@@ -202,7 +202,7 @@ async def _rest_plans(door: _Door) -> list[Any]:
 
 async def _mcp_plans(door: _Door) -> list[Any] | Response:
     """The MCP tools that run a statement, each stopping where its tool hands that statement on."""
-    from provisa.api.mcp.tools import _metric_sql
+    from provisa.api.metric_commands import metric_sql
 
     tool, arguments = door.statement, door.arguments
     if tool == "run_sql":
@@ -210,7 +210,7 @@ async def _mcp_plans(door: _Door) -> list[Any] | Response:
     if tool == "run_cypher":
         return await _cypher_plan(door, arguments["cypher"], arguments.get("params") or {})
     if tool == "query_metric":
-        sql = _metric_sql(
+        sql = metric_sql(
             arguments["metric"], list(arguments.get("dimensions") or []), arguments.get("filters")
         )
         return await _sql_plan(door, sql)

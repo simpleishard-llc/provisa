@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS grpc_field_numbers (
 """
 
 
+def org_schema_ddl() -> list[str]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint)."""
+    return [FIELD_NUMBERS_SCHEMA_SQL]
+
+
 class FieldNumberAllocator:
     """In-memory view of ``grpc_field_numbers``, plus the allocation rules.
 

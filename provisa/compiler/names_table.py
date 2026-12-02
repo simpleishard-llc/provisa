@@ -31,6 +31,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from provisa.compiler import naming
+from provisa.compiler.context import ModelNotServable
 
 if TYPE_CHECKING:
     from provisa.compiler.schema_types import SchemaInput
@@ -165,13 +166,18 @@ class NameClash:
         )
 
 
-class NamesClashRefused(ValueError):  # REQ-194
+class NamesClashRefused(ModelNotServable):  # REQ-194
     """The model holds names that clash; under the refuse policy the model version is not
-    built. Every clash is named, with both its objects."""
+    built. Every clash is named, with both its objects: a change that would make one is refused
+    by name (as every ``ModelNotServable``), never the catch-all's "Internal server error"."""
+
+    code = "model.names_clash"
 
     def __init__(self, clashes: list[NameClash]) -> None:
         self.clashes = clashes
-        super().__init__("; ".join(c.message() for c in clashes))
+        message = "; ".join(c.message() for c in clashes)
+        self.params = {"clashes": message}
+        super().__init__(message)
 
 
 @dataclass(frozen=True)

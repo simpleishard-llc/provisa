@@ -38,7 +38,7 @@ import { FormField, FormFooter, FormLayout } from "../../components/form/FormLay
 import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { PanelActions } from "../../components/list/SplitPane";
-import { identifierKinds, placeOf } from "./entityPlaces";
+import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
 
 const SCAN_COLOR: Record<EntityScan["state"], string> = {
   never: "gray",
@@ -347,6 +347,14 @@ export function EntityPanel({
                 : String(entity.name_frequency_threshold),
           },
           {
+            label: t("entitiesPage.blockingKeysLabel"),
+            value:
+              entity.blocking_keys === null
+                ? t("entitiesPage.blockingKeysDefault")
+                : entity.blocking_keys.map((k) => blockingKeyLabel(k, t)).join(", "),
+          },
+          { label: t("entitiesPage.blockSizeLimitLabel"), value: String(entity.block_size_limit) },
+          {
             label: t("entitiesPage.closedLabel"),
             value: entity.closed ? t("entitiesPage.closedYes") : t("entitiesPage.closedNo"),
           },
@@ -382,6 +390,10 @@ export function EntityPanel({
                     </Text>
                   )}
                 </>
+              ) : g.references !== null ? (
+                <Text span fz="xs" c="dimmed">
+                  {t("groundingRoles.references", { ...g.references })}
+                </Text>
               ) : (
                 <Text span fz="xs" c="dimmed">
                   {t("entitiesPage.notASource", {

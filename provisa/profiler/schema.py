@@ -446,6 +446,12 @@ def parse_result_table_name(name: str) -> tuple[str, int, str]:
     return m["table"], int(m["id"]), m["kind"]
 
 
+def org_schema_ddl() -> list[sa.Table]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint): a
+    profiled table's result relation of each kind."""
+    return [result_sa_table("profiled", 0, kind) for kind in RESULT_KINDS]
+
+
 async def ensure_result_table(conn: Any, profiled_table: str, table_id: int, kind: str) -> sa.Table:
     """The relation ``kind`` of ``profiled_table``, created empty where it is not there yet, with
     every column of the shipped schema: a column the schema gained after the relation was created

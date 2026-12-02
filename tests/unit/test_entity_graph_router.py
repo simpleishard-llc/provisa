@@ -187,10 +187,10 @@ async def plane(monkeypatch, control_plane):
 
 
 _PARENT = {
-    "name": "parent_of",
+    "name": "PARENT_OF",
     "from_entity": "lei",
     "to_entity": "lei",
-    "inverse_name": "child_of",
+    "inverse_name": "CHILD_OF",
     "hierarchical": True,
 }
 
@@ -200,10 +200,10 @@ async def _add_type(role: str = "entity_steward") -> dict:
 
 
 _LOCATED = {
-    "name": "located_in",
+    "name": "LOCATED_IN",
     "from_entity": "lei",
     "to_entity": "region",
-    "inverse_name": "location_of",
+    "inverse_name": "LOCATION_OF",
 }
 
 
@@ -235,12 +235,12 @@ async def _set_kind(rel_id: str, kind: str) -> None:
 
 
 async def test_an_entity_steward_adds_a_type_and_a_reader_of_the_domain_lists_it(plane):
-    assert await _add_type() == {"name": "parent_of"}
+    assert await _add_type() == {"name": "PARENT_OF"}
     listed = await router.list_types(_request("gleif_steward"))  # type: ignore[arg-type]
     assert listed["can_create"] is False
     [parent] = listed["types"]
     assert (parent["inverse_name"], parent["hierarchical"], parent["cypher_type"]) == (
-        "child_of",
+        "CHILD_OF",
         True,
         "PARENT_OF",
     )
@@ -259,32 +259,45 @@ async def test_a_type_the_rules_refuse_is_refused_by_name(plane):
     assert (refused.value.status_code, refused.value.code) == (409, "entity.edge_type_name_taken")
 
 
-async def test_the_one_type_connecting_two_entities_types_an_associations_edges_by_rule(plane):
-    await _add_located()
-    assert await _stating() == [("level2_region", "located_in", "rule")]
+async def test_every_grounded_association_is_an_edge_under_its_own_name(plane):
+    # REQ-2371 (amended 2026-12-02): no type listed, nothing reviewed: each association whose ends
+    # ground entities states edges under the name Cypher serves it by.
+    assert await _stating() == [
+        ("level2_parent", "BELONGS_TO_PARENT", "own"),
+        ("level2_region", "BELONGS_TO_KIND", "own"),
+    ]
+    assert (await _review())["items"] == []
     # A reader of the Entities domain alone sees no gleif relationship, only how many there are.
     hidden = await router.list_stating(_request("entity_steward"))  # type: ignore[arg-type]
-    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 1)
+    assert (hidden["relationships"], hidden["hidden_count"]) == ([], 2)
 
 
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
-    await _add_located()
     await _set_kind("level2_region", "identity")
-    assert await _stating() == []
+    assert await _stating() == [("level2_parent", "BELONGS_TO_PARENT", "own")]
     await _set_kind("level2_region", "association")
-    assert await _stating() == [("level2_region", "located_in", "rule")]
+    assert await _stating() == [
+        ("level2_parent", "BELONGS_TO_PARENT", "own"),
+        ("level2_region", "BELONGS_TO_KIND", "own"),
+    ]
 
 
-async def test_a_type_relating_an_entity_to_itself_waits_in_review_for_its_direction(plane):
+async def test_a_listed_type_connecting_the_entities_is_proposed_as_a_unification(plane):
     await _add_type()
     review = await _review()
     [item] = await _waiting("level2_parent")
-    assert (item["relationship_id"], item["options"], item["state"]) == (
-        "level2_parent",
-        ["parent_of", "child_of"],
+    assert (item["options"], item["state"], item["own_type"], item["own_inverse"]) == (
+        ["PARENT_OF", "CHILD_OF"],
         "review",
+        "BELONGS_TO_PARENT",
+        "INVERSE_OF_BELONGS_TO_PARENT",
     )
-    assert review["can_decide"] is True and await _stating() == []
+    # Its edges follow under its own name while the unification waits.
+    assert review["can_decide"] is True
+    assert await _stating() == [
+        ("level2_parent", "BELONGS_TO_PARENT", "review"),
+        ("level2_region", "BELONGS_TO_KIND", "own"),
+    ]
 
 
 async def test_a_steward_accepts_types_in_bulk_and_the_edges_follow(plane):
@@ -292,21 +305,21 @@ async def test_a_steward_accepts_types_in_bulk_and_the_edges_follow(plane):
     await _add_type()
     await _add_located()
     done = await router.accept(
-        _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+        _request("entity_steward", {"choices": {"level2_parent": "CHILD_OF"}})  # type: ignore[arg-type]
     )
     assert done["accepted"] == ["level2_parent"] and changes == ["refreshed"]
     assert await _stating() == [
-        ("level2_parent", "child_of", "accepted"),
-        ("level2_region", "located_in", "rule"),
+        ("level2_parent", "CHILD_OF", "accepted"),
+        ("level2_region", "BELONGS_TO_KIND", "review"),
     ]
-    assert (await _review())["items"] == []
+    assert [i["relationship_id"] for i in (await _review())["items"]] == ["level2_region"]
 
 
 async def test_accepting_needs_the_entity_stewards_right(plane):
     await _add_type()
     with pytest.raises(ApiError) as refused:
         await router.accept(
-            _request("gleif_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+            _request("gleif_steward", {"choices": {"level2_parent": "CHILD_OF"}})  # type: ignore[arg-type]
         )
     assert refused.value.status_code == 403
 
@@ -316,13 +329,16 @@ async def test_a_type_outside_a_relationships_options_is_refused_by_name(plane):
     await _add_located()
     with pytest.raises(ApiError) as refused:
         await router.accept(
-            _request("entity_steward", {"choices": {"level2_parent": "located_in"}})  # type: ignore[arg-type]
+            _request("entity_steward", {"choices": {"level2_parent": "LOCATED_IN"}})  # type: ignore[arg-type]
         )
     assert refused.value.code == "entity.edge_type_not_connecting"
-    assert await _stating() == [("level2_region", "located_in", "rule")]
+    assert await _stating() == [
+        ("level2_parent", "BELONGS_TO_PARENT", "review"),
+        ("level2_region", "BELONGS_TO_KIND", "review"),
+    ]
 
 
-async def test_a_rejected_relationship_yields_no_edges_until_reopened(plane):
+async def test_a_rejected_unification_keeps_the_own_name_until_reopened(plane):
     await _add_located()
     with pytest.raises(ApiError) as refused:
         await router.reject(
@@ -334,21 +350,24 @@ async def test_a_rejected_relationship_yields_no_edges_until_reopened(plane):
             "entity_steward", {"relationship_ids": ["level2_region"], "reason": "not a location"}
         )
     )
-    assert await _stating() == []
+    assert ("level2_region", "BELONGS_TO_KIND", "rejected") in await _stating()
     [rejected] = (await _review())["rejected"]
     assert (rejected["relationship_id"], rejected["reason"]) == ("level2_region", "not a location")
     await router.reopen(_request("entity_steward"), "level2_region")  # type: ignore[arg-type]
-    assert await _stating() == [("level2_region", "located_in", "rule")]
+    assert ("level2_region", "BELONGS_TO_KIND", "review") in await _stating()
 
 
 async def test_a_type_whose_edges_follow_stays_on_the_list(plane):
     await _add_located()
+    await router.accept(
+        _request("entity_steward", {"choices": {"level2_region": "LOCATED_IN"}})  # type: ignore[arg-type]
+    )
     with pytest.raises(ApiError) as refused:
-        await router.remove_type(_request("entity_steward"), "located_in")  # type: ignore[arg-type]
+        await router.remove_type(_request("entity_steward"), "LOCATED_IN")  # type: ignore[arg-type]
     assert refused.value.code == "entity.edge_type_in_use"
     await _set_kind("level2_region", "identity")
-    assert await router.remove_type(_request("entity_steward"), "located_in") == {  # type: ignore[arg-type]
-        "removed": "located_in"
+    assert await router.remove_type(_request("entity_steward"), "LOCATED_IN") == {  # type: ignore[arg-type]
+        "removed": "LOCATED_IN"
     }
 
 
@@ -374,12 +393,11 @@ async def test_the_thresholds_are_an_org_setting_saved_by_its_administrators(pla
 
 
 async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane):
-    await _add_located()
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
     assert (shown["relation_kind"], shown["edges"]["state"], shown["edges"]["edge_type"]) == (
         "association",
-        "rule",
-        "located_in",
+        "own",
+        "BELONGS_TO_KIND",
     )
     await _set_kind("level2_region", "identity")
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
@@ -391,13 +409,13 @@ async def test_an_edge_exclusion_is_recorded_with_a_reason_and_reversible(plane)
     steward = "entity_steward"
     with pytest.raises(ApiError) as refused:
         await router.exclude(
-            _request(steward, {"edge_type": "parent_of", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
+            _request(steward, {"edge_type": "PARENT_OF", "from_key": "a", "to_key": "b"})  # type: ignore[arg-type]
         )
     assert refused.value.code == "entity.reason_required"
     made = await router.exclude(
         _request(  # type: ignore[arg-type]
             steward,
-            {"edge_type": "parent_of", "from_key": "a", "to_key": "b", "reason": "ended"},
+            {"edge_type": "PARENT_OF", "from_key": "a", "to_key": "b", "reason": "ended"},
         )
     )
     await router.reverse(_request(steward, {"reason": "resumed"}), made["id"])  # type: ignore[arg-type]
@@ -419,11 +437,16 @@ def _guesser(choice: str | None, confidence: float, calls: list | None = None):
     return guess
 
 
-async def _score(guesser) -> Any:
-    from provisa.entities.edge_derivation import score_pending
+async def _score(guesser, measured: Any = None) -> Any:
+    """Score the waiting relationships; the engine's measurements are ``measured`` (none taken:
+    the serving engine's own are tested on DuckDB in test_entity_edge_derivation)."""
+    from provisa.entities.edge_derivation import Measured, score_pending
+
+    async def measure(_derived):
+        return measured or Measured()
 
     async with appmod.state.model_db.acquire() as conn:
-        return await score_pending(conn, guesser)
+        return await score_pending(conn, guesser, measure=measure)
 
 
 async def _thresholds(auto: float, floor: float) -> None:
@@ -436,27 +459,27 @@ async def test_a_guess_scored_at_the_auto_threshold_is_applied_logged_and_undoab
     from provisa.entities.edge_derivation import edge_log
 
     await _add_type()
-    # child_of: confidence 0.95, it connects the two LEIs (1.0), level 2 to level 1 is no
+    # CHILD_OF: confidence 0.95, it connects the two LEIs (1.0), level 2 to level 1 is no
     # self-reference so a hierarchical type fits its shape poorly (0.25): (0.95 x 0.25)^(1/3).
     await _thresholds(0.6, 0.3)
     calls: list = []
-    done = await _score(_guesser("child_of", 0.95, calls))
+    done = await _score(_guesser("CHILD_OF", 0.95, calls))
     assert done.applied == ["level2_parent"]
-    assert calls[0].options == ("parent_of", "child_of")
-    assert await _stating() == [("level2_parent", "child_of", "auto")]
+    assert calls[0].options == ("PARENT_OF", "CHILD_OF")
+    assert ("level2_parent", "CHILD_OF", "auto") in await _stating()
     [applied] = (await _review())["applied"]
     assert applied["score"] == pytest.approx(0.6193, abs=1e-4)
     assert applied["signals"]["shape_fit"] == 0.25
     await router.undo(_request("entity_steward"), "level2_parent")  # type: ignore[arg-type]
-    assert await _stating() == []
+    assert ("level2_parent", "BELONGS_TO_PARENT", "review") in await _stating()
     [item] = await _waiting("level2_parent")
     assert (item["relationship_id"], item["guess"], item["auto_undone"]) == (
         "level2_parent",
-        "child_of",
+        "CHILD_OF",
         True,
     )
     # Its guess stands against the same options: scored again, it is never applied again.
-    assert (await _score(_guesser("child_of", 0.95))).applied == []
+    assert (await _score(_guesser("CHILD_OF", 0.95))).applied == []
     async with appmod.state.model_db.acquire() as conn:
         assert [r["action"] for r in await edge_log(conn)] == ["auto", "undo"]
 
@@ -465,15 +488,14 @@ async def test_a_guess_between_the_thresholds_waits_and_one_below_the_floor_is_n
     plane,
 ):
     await _add_type()
-    await _score(_guesser("child_of", 0.95))  # 0.6193, under the default auto threshold
+    await _score(_guesser("CHILD_OF", 0.95))  # 0.6193, under the default auto threshold
     [item] = await _waiting("level2_parent")
-    assert (item["state"], item["guess"]) == ("review", "child_of")
+    assert (item["state"], item["guess"]) == ("review", "CHILD_OF")
     await _thresholds(0.9, 0.7)
     assert await _waiting("level2_parent") == []
-    # Level 2's kind references a region no type connects a LEI to: it waits for a type to be
-    # added, whatever the floor.
-    [typeless] = await _waiting("level2_region")
-    assert typeless["options"] == []
+    # Level 2's kind references a region no listed type connects a LEI to: nothing to unify, so
+    # it is no review item; its edges follow under its own name.
+    assert await _waiting("level2_region") == []
 
 
 async def test_a_guess_the_model_could_not_give_is_listed_with_its_error_and_retried(plane):
@@ -485,7 +507,33 @@ async def test_a_guess_the_model_could_not_give_is_listed_with_its_error_and_ret
     assert "level2_parent" in (await _score(failing)).failed
     [item] = await _waiting("level2_parent")
     assert (item["guess_error"], item["score"]) == ("anthropic:claude cannot run: no key", None)
-    assert "level2_parent" in (await _score(_guesser("child_of", 0.95))).proposed
+    assert "level2_parent" in (await _score(_guesser("CHILD_OF", 0.95))).proposed
+
+
+async def test_the_measured_resolution_weighs_into_the_stored_score(plane):
+    from provisa.entities.edge_derivation import Measured
+
+    await _add_type()
+    # (0.95 x 1.0 x 0.25 x 0.5)^(1/4): the resolution is the fourth signal.
+    await _score(_guesser("CHILD_OF", 0.95), Measured(resolution=0.5))
+    [item] = await _waiting("level2_parent")
+    assert item["signals"]["resolution"] == 0.5
+    assert item["score"] == pytest.approx((0.95 * 0.25 * 0.5) ** 0.25, abs=1e-4)
+
+
+async def test_a_measurement_the_engine_could_not_take_is_listed_with_its_error(plane):
+    from provisa.entities.edge_derivation import score_pending
+
+    await _add_type()
+
+    async def failing(_derived):
+        raise RuntimeError("engine unreachable")
+
+    async with appmod.state.model_db.acquire() as conn:
+        done = await score_pending(conn, _guesser("CHILD_OF", 0.95), measure=failing)
+    assert "level2_parent" in done.failed
+    [item] = await _waiting("level2_parent")
+    assert (item["guess_error"], item["score"]) == ("engine unreachable", None)
 
 
 # -- REQ-2281: an acceptance the schema build would refuse is refused before it is stored ---------
@@ -527,7 +575,7 @@ async def test_an_acceptance_the_build_would_refuse_is_answered_409_and_not_stor
     await _add_type()
     with pytest.raises(ApiError) as refused:
         await router.accept(
-            _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+            _request("entity_steward", {"choices": {"level2_parent": "CHILD_OF"}})  # type: ignore[arg-type]
         )
     assert (refused.value.status_code, refused.value.code) == (
         409,
@@ -540,7 +588,7 @@ async def test_an_acceptance_the_build_would_refuse_is_answered_409_and_not_stor
     }
     # The build saw the acceptance inside the change's transaction; nothing of it is stored.
     assert build_check == [1]
-    assert await _stating() == [] and changes == []
+    assert ("level2_parent", "BELONGS_TO_PARENT", "review") in await _stating() and changes == []
     async with appmod.state.model_db.acquire() as conn:
         assert await _accepted_count(conn) == 0
 
@@ -557,8 +605,8 @@ async def test_a_servable_acceptance_is_stored_after_the_build_judges_it(plane, 
 
     monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
     done = await router.accept(
-        _request("entity_steward", {"choices": {"level2_parent": "child_of"}})  # type: ignore[arg-type]
+        _request("entity_steward", {"choices": {"level2_parent": "CHILD_OF"}})  # type: ignore[arg-type]
     )
     assert done["accepted"] == ["level2_parent"] and judged == [1]
-    assert await _stating() == [("level2_parent", "child_of", "accepted")]
+    assert ("level2_parent", "CHILD_OF", "accepted") in await _stating()
     assert changes == ["refreshed"]

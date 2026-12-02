@@ -40,7 +40,7 @@
     "fuzzyThresholdHelp": "I valori almeno così simili al valore di un'altra entità vengono collegati anche a essa come candidati con punteggio; non si uniscono mai. Vuoto: solo corrispondenza esatta.",
     "fuzzyThresholdNone": "Nessuna",
     "nameFrequencyLabel": "Soglia del nome comune",
-    "nameFrequencyHelp": "Un nome presente in più di questa quota delle righe di nome dell'entità (0,01 è l'1%) è troppo comune per unirsi: le righe che lo condividono vengono collegate tra loro come candidati con punteggio. Vuoto: ogni nome uguale si unisce, con punteggio più basso quanto più è comune.",
+    "nameFrequencyHelp": "I nomi così comuni non vengono uniti. Se più di questa quota delle righe dell'entità ha lo stesso nome (0,01 = 1%), le righe con quel nome restano separate e vengono proposte come possibili corrispondenze. Lascia vuoto per unire ogni corrispondenza esatta di nome, con un punteggio più basso quanto più il nome è comune.",
     "nameFrequencyNone": "Nessuna",
     "edit": "Modifica",
     "definitionLabel": "Definizione",
@@ -109,6 +109,18 @@
     "hiddenEdges": "In domini che non puoi leggere: {{count}}",
     "saved": "Salvato.",
     "savedRequested_one": "Salvato. {{count}} modifica di ruolo è stata inviata agli steward del suo dominio.",
-    "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini."
+    "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini.",
+    "blockingKeysLabel": "Chiavi di blocking",
+    "blockingKeysHelp": "La corrispondenza approssimata confronta una riga solo con le righe che condividono un blocco con essa: lo stesso valore di una di queste chiavi. Nessuna scelta: la chiave fonetica e la prima parola di un nome.",
+    "blockingKeysDefault": "Chiave fonetica e prima parola",
+    "blockSizeLimitLabel": "Limite di dimensione del blocco",
+    "blockSizeLimitHelp": "Un blocco con più righe di questo limite non viene mai confrontato; è elencato in Context Health perché la sua chiave possa essere ristretta.",
+    "blockingKey": {
+      "phonetic": "Chiave fonetica",
+      "first_token": "Prima parola",
+      "last_token": "Ultima parola",
+      "prefix": "Primi {{n}} caratteri",
+      "identifierPrefix": "Primi {{n}} caratteri di {{kind}}"
+    }
   }
 }

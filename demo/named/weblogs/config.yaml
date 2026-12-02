@@ -600,11 +600,6 @@ glossary_terms:
   definition: The group a product is sold under, such as kitchen or outdoor.
   domains:
   - shop
-- name: product description
-  approve: true
-  definition: The shop's description of a product.
-  domains:
-  - shop
 - name: product price
   approve: true
   definition: A product's current price, in US dollars.

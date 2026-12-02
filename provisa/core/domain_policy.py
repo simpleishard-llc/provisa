@@ -297,7 +297,18 @@ def system_domain_ids() -> list[str]:  # REQ-471
     return ids
 
 
+def system_like_domain_ids() -> list[str]:  # REQ-2281
+    """The domains grouped as system in every domain list and left out of every picker that puts
+    something into a domain: the system domains and the Entities domain. A listing rule only:
+    access to Entities stays the ordinary domain rights, so nothing that grants or gates reads this."""
+    return [*system_domain_ids(), ENTITIES_DOMAIN_ID]
+
+
+def is_system_like_domain(domain_id: str) -> bool:  # REQ-2281
+    return domain_id in system_like_domain_ids()
+
+
 def kept_domain_ids() -> list[str]:  # REQ-471, REQ-2281
     """Domain ids never deleted and always preserved across replace-mode reloads: the system
     domains and the Entities domain, which every org holds."""
-    return [*system_domain_ids(), ENTITIES_DOMAIN_ID]
+    return system_like_domain_ids()

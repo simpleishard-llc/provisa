@@ -92,6 +92,8 @@ const PARTY: EntitySummary = {
   survivorship: "most_complete",
   fuzzy_threshold: null,
   name_frequency_threshold: null,
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -118,12 +120,14 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   table_name: "customers",
   column_name: "email",
   data_type: "varchar",
+  integer: false,
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  references: null,
   ...over,
 });
 
@@ -155,6 +159,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   can_edit: canEdit,
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
+  kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
   exclusions: [
     {
@@ -171,10 +176,10 @@ const detail = (canEdit: boolean): EntityDetail => ({
 });
 
 const EMPLOYS: EdgeType = {
-  name: "employs",
+  name: "EMPLOYS",
   from_entity: "company",
   to_entity: "party",
-  inverse_name: "employed_by",
+  inverse_name: "EMPLOYED_BY",
   hierarchical: false,
   transitive: false,
   description: null,
@@ -191,8 +196,8 @@ const STAFF: StatingRelationship = {
   target_table_id: 20,
   target_table_name: "companies",
   target_column: "id",
-  edge_type: "employs",
-  origin: "rule",
+  edge_type: "EMPLOYS",
+  origin: "accepted",
   row_entity: "party",
   end_entity: "company",
 };
@@ -254,7 +259,7 @@ describe("EntitiesPage", () => {
   it("has the Entities, Relationship types, Review and Settings tabs, the tab in the URL", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=types"] });
-    expect(await screen.findByTestId("entity-graph-type-employs")).toBeInTheDocument();
+    expect(await screen.findByTestId("entity-graph-type-EMPLOYS")).toBeInTheDocument();
     expect(screen.queryByTestId("entities-table")).toBeNull();
     // No edge declarations: edges follow from relationship kinds.
     expect(screen.queryByTestId("entity-graph-declarations")).toBeNull();
@@ -315,7 +320,7 @@ describe("EntitiesPage", () => {
     auth.capabilities = ["glossary_read", "create_relationship"];
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const edge = await screen.findByTestId("entity-edge-rel-9");
-    expect(edge.textContent).toContain("employs");
+    expect(edge.textContent).toContain("EMPLOYS");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
       "href",
       "/relationships?relationship=rel-9",
@@ -344,6 +349,8 @@ describe("EntitiesPage", () => {
       survivorship: "most_complete",
       fuzzy_threshold: null,
       name_frequency_threshold: null,
+      blocking_keys: null,
+      block_size_limit: 1000,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -382,6 +389,51 @@ describe("EntitiesPage", () => {
     expect(api.updateEntity).toHaveBeenLastCalledWith(
       "party",
       expect.objectContaining({ name_frequency_threshold: null }),
+    );
+  });
+
+  it("shows the blocking keys and block size limit and lets a steward set them (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(true),
+      blocking_keys: ["prefix:4"],
+      block_size_limit: 500,
+    });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const read = within(panel).getByTestId("entity-read-party");
+    expect(read.textContent).toContain("Blocking keys");
+    expect(read.textContent).toContain("First 4 characters");
+    expect(read.textContent).toContain("500");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const limit = await screen.findByTestId("entity-block-size-limit");
+    expect(limit).toHaveValue("500");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "250");
+    await userEvent.click(screen.getByRole("textbox", { name: "Blocking keys" }));
+    // An identifier kind's prefix is offered for each identifier grounding's kind.
+    expect(
+      screen.getByRole("option", { name: "First 4 characters of email_address", hidden: true }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "First word", hidden: true }));
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({
+        blocking_keys: ["prefix:4", "first_token"],
+        block_size_limit: 250,
+      }),
+    );
+  });
+
+  it("blocks by the roles' defaults when no key is picked (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    expect(within(panel).getByTestId("entity-read-party").textContent).toContain(
+      "Phonetic key and first word",
     );
   });
 

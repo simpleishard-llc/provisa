@@ -239,6 +239,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 governed_sql="SELECT 1",
                 compiled_tree=None,
                 table_ids=(2,),
+                views_read=(),
                 audit=None,
                 cache_hint=None,  # type: ignore[arg-type]
                 exec_params=None,
@@ -285,9 +286,11 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
     monkeypatch.setattr(
         "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
     )
+    from provisa.api.metric_commands import list_metrics
+
     with selected_domains.within(frozenset({"sales"})):
-        assert tools.list_metrics(state, "analyst") == []
-    assert [m["name"] for m in tools.list_metrics(state, "analyst")] == ["revenue"]
+        assert await list_metrics({}, state, "analyst") == []
+    assert [m["name"] for m in await list_metrics({}, state, "analyst")] == ["revenue"]
 
 
 # -- the chat request ---------------------------------------------------------------------------
