@@ -61,18 +61,19 @@ class GeneratedRelationship:
     source_column: str
     target_table_id: int
     target_column: str
-    via_table_id: int
-    via_source_column: str
-    via_target_column: str
-    via_type_column: str
-    via_type_value: str
-    alias: str
+    alias: str | None
+    # A direct relationship (a values table to its hub) has no junction: every via_ field None.
+    via_table_id: int | None = None
+    via_source_column: str | None = None
+    via_target_column: str | None = None
+    via_type_column: str | None = None
+    via_type_value: str | None = None
     cardinality: str = "many-to-one"
-    via_label_source: str = "fixed"
+    via_label_source: str | None = "fixed"
     generated: bool = True
 
     def as_row(
-        self, *, target_table_name: str, via_table_name: str, naming_rules: list[dict]
+        self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
     ) -> dict[str, Any]:
         """The relationship in the shape the schema build reads a registered one in
         (``db_queries.fetch_relationships``), with its effective names derived as a stored
@@ -128,8 +129,8 @@ class GeneratedRelationship:
             "graphql_field": field,
             "target_table_name": target_table_name,
             "via_table_name": via_table_name,
-            # The alias is pinned: the stored type is served, none derived (fetch_relationships).
-            "computed_cypher_alias": None,
+            # The stored type where no alias is pinned, as fetch_relationships serves it.
+            "computed_cypher_alias": None if self.alias else cypher_type,
             "generated": self.generated,
         }
 
