@@ -32,6 +32,10 @@
     "syncRunFailed_other": "Last sync: {{count}} failures",
     "vetoesTitle": "Identifier conflicts",
     "vetoesCount": "Row pairs kept apart",
-    "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}",
+    "blocksTitle": "Oversized blocks",
+    "blocksCount": "Blocks never compared",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} rows, limit {{limit}}"
   }
 }

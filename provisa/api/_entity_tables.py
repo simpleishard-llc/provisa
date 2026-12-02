@@ -383,6 +383,15 @@ async def vetoes(name: str, domains: list[str]) -> list[dict]:
     return await read_vetoes(entity_store(state, f"vetoes of {name}"), name, domains)
 
 
+async def blocks(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2374: entity ``name``'s blocks past its block size limit in the blocks tables of
+    ``domains``, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_blocks
+
+    return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
+
+
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":
     """REQ-2281 GOVERNANCE: entity ``name``'s links in the link tables of ``domains``, each read
     through the governed pipeline as ``role_id``: the rules, masks and column visibility derived

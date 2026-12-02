@@ -60,6 +60,9 @@ VETO_TABLE = "entity_vetoes"
 #: REQ-2372: the name of each domain's weights table: the weight of each name its rows of an
 #: entity hold, in the store, never served; a pair's explanation reads it.
 WEIGHTS_TABLE = "entity_name_weights"
+#: REQ-2374: the name of each domain's blocks table: the blocks of its rows past their entity's
+#: block size limit, never compared, in the store, never served; Context Health reads it.
+BLOCKS_TABLE = "entity_blocks"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.

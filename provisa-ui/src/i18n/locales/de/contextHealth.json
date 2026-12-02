@@ -32,6 +32,10 @@
     "syncRunFailed_other": "Letzte Synchronisierung: {{count}} Fehler",
     "vetoesTitle": "Bezeichnerkonflikte",
     "vetoesCount": "Getrennt gehaltene Zeilenpaare",
-    "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}"
+    "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}",
+    "blocksTitle": "Übergroße Blöcke",
+    "blocksCount": "Nie verglichene Blöcke",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} Zeilen, Grenze {{limit}}"
   }
 }

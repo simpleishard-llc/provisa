@@ -11936,5 +11936,19 @@
   "ja/yourData.json::yourData.title": "Your data",
   "ja/entitiesPage.json::entitiesPage.nameFrequencyLabel": "Common-name threshold",
   "ja/entitiesPage.json::entitiesPage.nameFrequencyHelp": "A name held by more than this share of the entity's name rows (0.01 is 1%) is too common to merge: rows sharing it are linked to each other's entities as scored candidates. Blank: every equal name merges, scored lower the more common it is.",
-  "ja/entitiesPage.json::entitiesPage.nameFrequencyNone": "None"
+  "ja/entitiesPage.json::entitiesPage.nameFrequencyNone": "None",
+  "ja/contextHealth.json::contextHealth.blocksTitle": "Oversized blocks",
+  "ja/contextHealth.json::contextHealth.blocksCount": "Blocks never compared",
+  "ja/contextHealth.json::contextHealth.blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+  "ja/contextHealth.json::contextHealth.blocksSize": "{{size}} rows, limit {{limit}}",
+  "ja/entitiesPage.json::entitiesPage.blockingKeysLabel": "Blocking keys",
+  "ja/entitiesPage.json::entitiesPage.blockingKeysHelp": "Fuzzy matching compares a row only with the rows that share a block with it: the same value of one of these keys. None picked: a name's phonetic key and first word.",
+  "ja/entitiesPage.json::entitiesPage.blockingKeysDefault": "Phonetic key and first word",
+  "ja/entitiesPage.json::entitiesPage.blockSizeLimitLabel": "Block size limit",
+  "ja/entitiesPage.json::entitiesPage.blockSizeLimitHelp": "A block holding more rows than this is never compared; it is listed on Context Health so its key can be narrowed.",
+  "ja/entitiesPage.json::entitiesPage.blockingKey.phonetic": "Phonetic key",
+  "ja/entitiesPage.json::entitiesPage.blockingKey.first_token": "First word",
+  "ja/entitiesPage.json::entitiesPage.blockingKey.last_token": "Last word",
+  "ja/entitiesPage.json::entitiesPage.blockingKey.prefix": "First {{n}} characters",
+  "ja/entitiesPage.json::entitiesPage.blockingKey.identifierPrefix": "First {{n}} characters of {{kind}}"
 }

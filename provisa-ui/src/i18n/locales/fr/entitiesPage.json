@@ -109,6 +109,18 @@
     "hiddenEdges": "Dans des domaines que vous ne pouvez pas lire : {{count}}",
     "saved": "Enregistré.",
     "savedRequested_one": "Enregistré. {{count}} changement de rôle a été envoyé aux intendants de son domaine.",
-    "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines."
+    "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "blockingKeysLabel": "Clés de blocage",
+    "blockingKeysHelp": "La correspondance approximative ne compare une ligne qu'aux lignes qui partagent un bloc avec elle : la même valeur de l'une de ces clés. Aucune choisie : la clé phonétique et le premier mot d'un nom.",
+    "blockingKeysDefault": "Clé phonétique et premier mot",
+    "blockSizeLimitLabel": "Taille maximale de bloc",
+    "blockSizeLimitHelp": "Un bloc contenant plus de lignes que cette limite n'est jamais comparé ; il est listé dans Context Health pour que sa clé puisse être resserrée.",
+    "blockingKey": {
+      "phonetic": "Clé phonétique",
+      "first_token": "Premier mot",
+      "last_token": "Dernier mot",
+      "prefix": "{{n}} premiers caractères",
+      "identifierPrefix": "{{n}} premiers caractères de {{kind}}"
+    }
   }
 }
