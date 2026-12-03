@@ -14,7 +14,7 @@ Las suscripciones apuntan a una **tabla registrada**:
 
 ### Instalación automática de triggers en PostgreSQL {: #postgresql-trigger-auto-installation }
 
-Provisa instala automáticamente triggers `AFTER INSERT OR UPDATE OR DELETE` en todas las tablas de PostgreSQL **preaprobadas** al iniciar. Estos triggers invocan `pg_notify('provisa_{table}', ...)` para que las DML sin procesar (no solo las mutaciones de Provisa) sean captadas por las suscripciones.
+Provisa instala automáticamente triggers `AFTER INSERT OR UPDATE OR DELETE` en todas las tablas de PostgreSQL **preaprobadas** al iniciar. Estos triggers invocan `pg_notify('provisa_{table}', ...)` para que las suscripciones capten tanto las DML sin procesar como las mutaciones de Provisa.
 
 Si la instalación del trigger falla (por ejemplo, por privilegios insuficientes, porque el rol de base de datos debe ser propietario de la tabla), Provisa recurre al sondeo por marca de agua para esa tabla, siempre que haya un `watermark_column` configurado. Se registra una advertencia.
 
@@ -67,11 +67,11 @@ La entrega se selecciona mediante `live.strategy` en la configuración de la tab
 
 ### LISTEN/NOTIFY
 
-Provisa emite `LISTEN <channel>` en una conexión persistente a PG. Las mutaciones de Provisa disparan `NOTIFY` automáticamente. Los escritores externos deben invocar `NOTIFY <channel>, '<payload>'` después de cada escritura. No se requiere infraestructura adicional.
+Provisa emite `LISTEN <channel>` en una conexión persistente a PG. Las mutaciones de Provisa disparan `NOTIFY` automáticamente. Los escritores externos deben invocar `NOTIFY <channel>, '<payload>'` después de cada escritura. Esto no requiere infraestructura adicional.
 
 ### Sondeo {: #polling }
 
-Provisa vuelve a ejecutar periódicamente la consulta de origen, seleccionando solo las filas donde `watermark_column > last_watermark`. Las diferencias se emiten como eventos SSE. El sondeo no puede detectar eliminaciones definitivas (hard deletes): una fila eliminada no deja ninguna marca de agua que avance. Para que una eliminación sea visible, use una eliminación lógica (soft delete) (por ejemplo, active un indicador `deleted_at`) que incremente la columna de marca de agua; la eliminación llega entonces como un evento de actualización que transporta el indicador de eliminación lógica.
+Provisa vuelve a ejecutar periódicamente la consulta de origen, seleccionando solo las filas donde `watermark_column > last_watermark`. Las diferencias se emiten como eventos SSE. El sondeo no puede detectar eliminaciones definitivas (hard deletes), porque una fila eliminada no deja ninguna marca de agua que avance. Para que una eliminación sea visible, use una eliminación lógica (soft delete) (por ejemplo, active un indicador `deleted_at`) que incremente la columna de marca de agua; la eliminación llega entonces como un evento de actualización que transporta el indicador de eliminación lógica.
 
 Configuración de sondeo de tabla (en `provisa.yaml`):
 
@@ -89,7 +89,7 @@ tables:
 
 ### Debezium CDC
 
-Requiere un conector Debezium en ejecución que escriba en Kafka. Provisa consume el tema de Kafka y reenvía los eventos de cambio a los clientes SSE conectados.
+Esto requiere un conector Debezium en ejecución que escriba en Kafka. Provisa consume el tema de Kafka y reenvía los eventos de cambio a los clientes SSE conectados.
 
 El transporte CDC se configura una única vez por origen en un bloque `cdc`; los temas se derivan como `{topic_prefix}.{schema}.{table}` y nunca se repiten por tabla. Cada tabla selecciona entonces `strategy: debezium`:
 
@@ -140,7 +140,7 @@ Un registry caído o que rechaza las credenciales se rechaza cuando empieza la s
 | `bearer` | `schema_registry_token` | `Authorization: Bearer <token>` (un token estático) |
 | `mtls` | `schema_registry_client_cert`, `schema_registry_client_key` | El certificado de cliente, en el handshake TLS |
 
-`schema_registry_ca` es opcional con cualquier método: un paquete de CA en el que confiar cuando el certificado del registry no lo firma una autoridad pública.
+`schema_registry_ca` es opcional con cualquier método. Es un paquete de CA en el que confiar cuando el certificado del registry no lo firma una autoridad pública.
 
 La contraseña y el token siguen el contrato de secretos. Un valor escrito en el formulario del origen se guarda en la bóveda de la organización y el origen conserva una referencia `${secret:NAME}`; una referencia escrita en un archivo de configuración (`${env:...}`, `${secret:...}`) se conserva tal cual. El certificado, la clave y el paquete de CA son archivos que abre el proceso del servidor de Provisa, nombrados por ruta absoluta.
 
