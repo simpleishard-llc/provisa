@@ -32,10 +32,10 @@ Deklarieren Sie den Schlüssel mit `is_primary_key: true` an der Spalte. Ein Rep
 
 Ein Landen wartet nie auf Indizes. Das Replikat wird ab dem Moment gelesen, in dem es eingetauscht wird; der Replikat-Runner baut seine Indizes danach einzeln in einem getrennten Durchlauf auf, unter einer Index-Sperre pro Replikat. Rechnen Sie damit, dass die ersten Abfragen nach einem Landen ohne sie laufen.
 
-Jedes Landen hält die Indizes, die es angefordert hat, die aufgebauten und die fehlgeschlagenen, namentlich im Datensatz des Replikats in der Control Plane fest (`replica_state.index_state`).
+Jedes Landen hält die Indizes, die es angefordert hat, die aufgebauten und die fehlgeschlagenen, namentlich im Datensatz des Replikats im Model Store fest (`replica_state.index_state`).
 
 - **Ein fehlgeschlagener Index lässt das Landen nie scheitern.** Er wird mit seiner Ursache protokolliert und vom nächsten Landen erneut angefordert. Die Protokollzeile lautet `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`.
-- **Zeilen, die einen deklarierten Schlüssel wiederholen, sind ein eigener Fehler**, Code `replica.index_duplicate_key`, der die Spalten des Schlüssels nennt. Die Quelle enthält Duplikate einer Spaltenmenge, die das Modell als eindeutig deklariert. Eine Wiederholung behebt das nicht: Korrigieren Sie die Daten an der Quelle oder den deklarierten Schlüssel.
+- **Zeilen, die einen deklarierten Schlüssel wiederholen, sind ein eigener Fehler**, Code `replica.index_duplicate_key`, der die Spalten des Schlüssels nennt. Die Quelle enthält Duplikate einer Spaltenmenge, die das Modell als eindeutig deklariert. Eine Wiederholung behebt das nicht. Korrigieren Sie die Daten an der Quelle oder den deklarierten Schlüssel.
 - **Ein Landen, das die Tabelle mitten im Aufbau ersetzt**, lässt die früheren Aufbauten zurück; sie brechen ab und halten nichts fest, und die neue Tabelle erhält ihre eigenen. Bei einem PostgreSQL-Store bricht der Tausch einen Aufbau ab, der noch auf der ersetzten Tabelle läuft.
 - **Der Plan folgt bei jedem Landen dem Modell.** Eine später hinzugefügte Beziehung erhält ihren Index beim nächsten Landen des Replikats.
 
@@ -54,7 +54,7 @@ Die Admin-UI zeigt den Index-Datensatz nicht an. Lesen Sie das Server-Protokoll 
 Ein Index hilft nur einem Join, der dort läuft, wo der Index liegt. Zwei Engines lesen ihren Store, ohne dessen Indizes für Joins zu nutzen:
 
 - **DuckDB mit seiner eingebetteten Datei.** Die Engine hängt die Datei nie an. Jede Anweisung liest ihre eigene lokale Kopie jeder Store-Tabelle, die sie nennt, die neu erstellt wird, sobald sich der Store geändert hat. Joins laufen als Hash-Joins über diese Kopie, daher beschleunigen Join-Indizes sie nicht; die Indizes der Datei erzwingen den Schlüssel und bedienen alles, was die Datei an Ort und Stelle liest.
-- **DuckDB mit einem PostgreSQL-Store.** DuckDB liest den Store über seine Erweiterung `postgres` mit abgeschaltetem Filter-Pushdown (Upstream-Fehler duckdb/duckdb-postgres#564), scannt also das Replikat und filtert und joint in DuckDB. Die Indizes des Stores werden aufgebaut, aber diese Lesezugriffe nutzen sie nicht.
+- **DuckDB mit einem PostgreSQL-Store.** DuckDB liest den Store über seine Erweiterung `postgres`, die die Filter des Lesezugriffs an PostgreSQL weiterreicht, sodass die Indizes des Stores sie bedienen; Joins laufen in DuckDB.
 
 Ein MotherDuck-Store wird angehängt und an Ort und Stelle gelesen.
 
@@ -66,7 +66,7 @@ Führt die Engine ihre Joins innerhalb einer relationalen Datenbank aus, halten 
 - **Eine relationale Engine** (`mysql`, `oracle`, `mssql`, der `sqlalchemy`-Sammler und die übrigen). Jede Quelle landet in dieser Datenbank und wird dort abgefragt.
 - **Trino mit seinem PostgreSQL-Store.** PostgreSQL ist der einzige Store, den Trino unterstützt; Trino liest Replikate über seinen PostgreSQL-Connector. Ein Filter oder Join, den Trino an PostgreSQL weiterreicht, nutzt die Indizes; Arbeit, die Trino selbst erledigt, nicht.
 
-Richten Sie eine Engine mit `PROVISA_MATERIALIZE_URL` oder `materialize_store_url` auf einen Store aus; ein von der Org selbst registrierter Store hat Vorrang vor beiden.
+Richten Sie eine Engine mit `PROVISA_MATERIALIZE_URL` oder `materialize_store_url` auf einen Store aus; ein von der Org selbst registrierter Store hat Vorrang vor beiden. Die Engine `pg` ist die Ausnahme: Ihr Store ist ihre eigene Datenbank, und jeder andere wird abgelehnt.
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -85,14 +85,14 @@ Der Store ist ein Hebel unter mehreren, und sie überschneiden sich. Klären Sie
 
 | Hebel | Was er bewirkt | Wo er hilft |
 | --- | --- | --- |
-| Hot Tables | Eine kleine Nachschlagetabelle wird in Redis gehalten und in jede Abfrage, die sie liest, als Inline-`VALUES`-CTE (Common Table Expression) eingefügt. | Joins auf kleine Nachschlagetabellen, auf jedem Store: Die Zeilen reisen innerhalb der Abfrage. Das Ziel einer Many-to-One-Beziehung oder eine Tabelle mit höchstens `hot_tables.auto_threshold` Zeilen (standardmäßig 1.000) wird beim ersten Lesen zur Hot Table. `hot: true` erzwingt die Aufnahme einer Tabelle und `hot: false` hält sie draußen. |
-| Von Ihnen definierte materialisierte Sichten | Eine Sicht mit `materialize: true` wird gespeichert und aktualisiert. Eine Abfrage, die die Sicht liest, wird aus den gespeicherten Zeilen beantwortet, wenn sie aktuell ist und der Leser sie vollständig sieht: keine Eingabe trägt eine Zeilenregel, die enger ist als alles. | Aggregate über große Tabellen. Sie entscheiden, welche existieren; keine wird für Sie angelegt. Siehe [Sichten](configuration.md#views-governed-computed-datasets). |
+| Hot Tables | Eine kleine Nachschlagetabelle wird in Redis gehalten und in jede Abfrage, die sie liest, als Inline-`VALUES`-CTE (Common Table Expression) eingefügt. | Joins auf kleine Nachschlagetabellen, auf jedem Store, weil die Zeilen innerhalb der Abfrage reisen. Das Ziel einer Many-to-One-Beziehung oder eine Tabelle mit höchstens `hot_tables.auto_threshold` Zeilen (standardmäßig 1.000) wird beim ersten Lesen zur Hot Table. `hot: true` erzwingt die Aufnahme einer Tabelle und `hot: false` hält sie draußen. |
+| Von Ihnen definierte materialisierte Sichten | Eine Sicht mit `materialize: true` wird gespeichert und aktualisiert. Eine Abfrage, die die Sicht liest, wird aus den gespeicherten Zeilen beantwortet, wenn sie aktuell ist und der Leser sie vollständig sieht, das heißt, keine Eingabe trägt eine Zeilenregel, die enger ist als alles. | Aggregate über große Tabellen. Sie entscheiden, welche existieren; keine wird für Sie angelegt. Siehe [Sichten](configuration.md#views-governed-computed-datasets). |
 | Beziehung mit `materialize: true` | Eine quellenübergreifende Beziehung erhält eine gespeicherte, vorab gejointe Eltern-Kind-Sicht. Eine Anfrage, deren Join ganz oder teilweise dem Muster entspricht, wird umgeschrieben, damit sie sie liest, ob sie als SQL ankommt oder als vom Compiler gebaute Abfrage. | Joins auf einem Store, der keine Join-Indizes aufbaut. Siehe [Auto-Materialisierung](configuration.md#auto-materialization). |
 | Platzierung | Quellen, die die Engine live lesen kann, werden live gelesen; der Rest wird repliziert. Was im Store landet, folgt aus der gewählten Engine. | Die Wahl der Engine entscheidet über den größten Teil dessen, was der Store halten muss. |
 
 Beziehungsmaterialisierung und indizierte Joins beantworten denselben Bedarf auf zwei Wegen. Auf einem spaltenorientierten Store oder Warehouse-Store (die DuckDB-Datei, ClickHouse, Snowflake, BigQuery, Databricks, Fabric, Synapse) wird kein Join-Index aufgebaut; eine vorab gejointe Sicht ist dort der Weg, einen häufigen Join günstig zu machen. Auf einem relationalen Store sind die Join-Spalten bereits indiziert, und dieselben Joins können schnell laufen, ohne sie zu materialisieren.
 
-Was weiterhin vom Store abhängt: Ad-hoc-Scans und -Joins über große Tabellen, die keine materialisierte Sicht abdeckt und keine Hot Table bedient. Diese laufen in einer relationalen Datenbank auf den Indizes des Stores, in einer spaltenorientierten auf seiner Scan-Geschwindigkeit.
+Ad-hoc-Scans und -Joins über große Tabellen, die keine materialisierte Sicht abdeckt und keine Hot Table bedient, hängen weiterhin vom Store ab. Diese laufen in einer relationalen Datenbank auf den Indizes des Stores, in einer spaltenorientierten auf seiner Scan-Geschwindigkeit.
 
 Die Ergebnisse hängen von der Last ab. Messen Sie vor und nach einer Änderung mit dem [Dimensionierungswerkzeug](sizing.md); seine [Live-oder-Replikat-Läufe](sizing.md#live-or-replica-reads-and-the-ttl) geben die Kosten eines Replikat-Lesezugriffs im Vergleich zu einem Live-Lesezugriff in Ihrem Deployment an.
 
@@ -107,12 +107,12 @@ Unternehmensquellen unterstützen selten Echtzeit. Daten kommen per Batch-Ladung
 | Live-Lesezugriff | `replicate: -1` | Aktuell zum Zeitpunkt der Abfrage | Jede Abfrage liest die Quelle |
 | TTL | `change_signal: ttl`, `cache_ttl` | Ein Replikat, das nicht älter als `cache_ttl` ist | Ein Neuaufbau pro `cache_ttl`; mit einer `watermark_column` nur die Zeilen jenseits des Watermarks |
 | Änderungs-Probe | `change_signal: probe` oder `ttl_probe`, `cache_ttl` | Wird erst neu aufgebaut, nachdem die Probe eine Änderung meldet; die Probe läuft alle `cache_ttl` | Eine Probe pro Intervall und ein Neuaufbau nur bei einer Änderung |
-| Push-Change-Feed | Eine Kafka- oder WebSocket-Quelle; `change_signal: debezium` an einer Quelle mit `cdc`-Block; `change_signal: native` bei PostgreSQL, MongoDB oder Cosmos DB | Aktuell innerhalb der Verzögerung des Feeds und des Debounce | Kafka, WebSocket und Debezium: nach dem ersten Aufbau keine, der Feed trägt die Zeilen. PostgreSQL, MongoDB und Cosmos DB: ein Neuaufbau pro Änderungsschub |
+| Push-Change-Feed | Eine Kafka- oder WebSocket-Quelle; `change_signal: debezium` an einer Quelle mit `cdc`-Block; `change_signal: native` bei PostgreSQL, MongoDB oder Cosmos DB | Aktuell innerhalb der Verzögerung des Feeds und des Debounce | Kafka, WebSocket und Debezium: nach dem ersten Aufbau keine, weil der Feed die Zeilen trägt. PostgreSQL, MongoDB und Cosmos DB: ein Neuaufbau pro Änderungsschub |
 | Externes Signal | `change_signal: signal` | Neu aufgebaut, sobald `POST /data/sources/{source_id}/signal` meldet, dass sich die Quelle geändert hat; nie nach einer Uhr | Ein Neuaufbau pro Signal |
-| TTL pro Rolle | `role_ttl` an einer Tabelle | Eine aufgeführte Rolle akzeptiert ein Replikat bis zu ihrer eigenen TTL; das `cache_ttl` der Tabelle bleibt die Untergrenze | Weniger Neuaufbauten: Der Lesezugriff einer toleranten Rolle verlangt keinen |
+| TTL pro Rolle | `role_ttl` an einer Tabelle | Eine aufgeführte Rolle akzeptiert ein Replikat bis zu ihrer eigenen TTL; das `cache_ttl` der Tabelle bleibt die Untergrenze | Weniger Neuaufbauten, weil der Lesezugriff einer toleranten Rolle keinen verlangt |
 | Lastschutz | `load_protected: true`, mit `cache_ttl`, einer Probe oder einem `off_peak_window` | Abfragen lesen die Quelle nie; allein der Runner aktualisiert das Replikat, mit einem Off-Peak-Fenster nur, solange es offen ist | Nur die geplanten Aktualisierungen |
 | Aktualitäts-Gate | `freshness_gate: true` an einer Quelle | Jeder Lesezugriff wird zuerst gegen `change_signal` und `cache_ttl` der Quelle geprüft; ein Urteil „veraltet“ aktualisiert vor dem Lesen | Eine Aktualisierung im Lesepfad, wenn veraltet |
-| Läuft nie ab | `cache_ttl: -1` an einer Quelle oder Tabelle | Einmal geladen; jeder Lesezugriff wird aus dem Replikat beantwortet, und das Lesen einer noch nicht geladenen Tabelle wird mit ihrem Namen abgelehnt | Nur das eine Laden: Eine Quelle, deren Tabellen alle geladen sind, wird nie wieder angebunden, geprüft oder gelesen und braucht keine Anmeldedaten |
+| Läuft nie ab | `cache_ttl: -1` an einer Quelle oder Tabelle | Einmal geladen; jeder Lesezugriff wird aus dem Replikat beantwortet, und das Lesen einer noch nicht geladenen Tabelle wird mit ihrem Namen abgelehnt | Nur das eine Laden. Eine Quelle, deren Tabellen alle geladen sind, wird nie wieder angebunden, geprüft oder gelesen und braucht keine Anmeldedaten |
 
 Eine Probe, die nichts zum Vergleichen hat (kein Watermark, Sentinel oder keine Probe-Abfrage), fällt auf die TTL zurück.
 

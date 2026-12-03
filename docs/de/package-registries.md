@@ -1,8 +1,8 @@
 # Paket-Registries
 
-Node- und Python-Quellen installieren ihren eigenen Code und ihre Abhängigkeiten. **Admin → Paket-Registries** legt fest, woher sie installieren: aus den npm-Registries, PyPI-Indizes und Git-Hosts der Organisation. Ein Organisationsadministrator trägt sie einmal ein, und jede Node- und Python-Installation der Organisation verwendet sie. Die öffentliche npm-Registry und das öffentliche PyPI brauchen keinen Eintrag.
+Code-Quellen installieren ihren eigenen Code und ihre Abhängigkeiten. **Admin → Paket-Registries** legt fest, woher sie installieren: aus den npm-Registries, PyPI-Indizes, Go-Modul-Proxys und Git-Hosts der Organisation. Ein Organisationsadministrator trägt sie einmal ein, und jede Node-, Python- und Go-Installation der Organisation verwendet sie. Die öffentliche npm-Registry, das öffentliche PyPI und der öffentliche Go-Modul-Proxy brauchen keinen Eintrag.
 
-Jedes Feld enthält, was eingegeben wurde: einen Wert oder eine Referenz wie `${secret:npm_token}` oder `${env:NPM_TOKEN}`, die bei jeder Installation im eigenen Vault der Organisation aufgelöst wird. Eine Referenz, die sich zu nichts auflöst, beendet die Installation und nennt die Registry und das Feld. Provisa schreibt nie in den Vault und erfindet keine Secret-Namen. Siehe [Secrets](secrets.md).
+Jedes Feld enthält, was eingegeben wurde, also einen Wert oder eine Referenz wie `${secret:npm_token}` oder `${env:NPM_TOKEN}`, die bei jeder Installation im eigenen Vault der Organisation aufgelöst wird. Eine Referenz, die sich zu nichts auflöst, beendet die Installation und nennt die Registry und das Feld. Provisa schreibt nie in den Vault und erfindet keine Secret-Namen. Siehe [Secrets](secrets.md).
 
 ---
 
@@ -29,6 +29,17 @@ Ein Token wird als `_authToken` in die `.npmrc` der Installation geschrieben und
 
 Die Indizes und ihre Zugangsdaten erreichen uv nur in der eigenen Umgebung der Installation, nie in einer Datei.
 
+## Go-Modul-Proxys {: #go-module-proxies }
+
+| Feld | Enthält |
+|---|---|
+| Proxy-URL | Die GOPROXY-Adresse des Proxys, etwa `https://artifactory.example.com/artifactory/api/go/go` |
+| Benutzer:Passwort | Der Benutzer und das Passwort, mit denen sich der go-Befehl anmeldet. Ein Wert ohne Benutzer wird abgelehnt |
+| Standard-Proxy für jede Installation | Jedes Go-Modul wird über diesen Proxy statt über den öffentlichen, `proxy.golang.org`, geholt. Einer pro Organisation |
+| Zertifizierungsstelle (PEM) | Siehe [Eine eigene Zertifizierungsstelle](#a-private-certificate-authority) |
+
+Jedes Modul wird gegen die `go.sum` des Codes geprüft, und eines, das sie nicht abdeckt, wird abgelehnt; keine Prüfsummendatenbank wird befragt. Die Anmeldedaten erreichen den go-Befehl in einer `.netrc` im eigenen temporären Verzeichnis der Installation, nie in der Installation selbst.
+
 ## Git-Hosts {: #git-hosts }
 
 Ein Git-Host-Eintrag deckt die Repositories ab, aus denen der Code einer Quelle oder ihre Git-Abhängigkeiten geholt werden.
@@ -45,7 +56,7 @@ Ein Token allein wird mit dem Benutzer `x-access-token` gesendet. Andere Anbiete
 
 | Anbieter | Benutzer |
 |---|---|
-| GitHub | `x-access-token`, der Standard: das Token allein eingeben |
+| GitHub | `x-access-token`, der Standard; das Token allein eingeben |
 | GitLab | Ein beliebiger, nicht leerer Benutzername |
 | Bitbucket Cloud | `x-token-auth` für ein Repository- oder Workspace-Zugriffstoken; Ihr Benutzername oder Ihre E-Mail-Adresse für ein API-Token |
 | Bitbucket Data Center | Ihr Benutzername; `x-token-auth` für ein Projekt- oder Repository-Token |
