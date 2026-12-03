@@ -73,6 +73,7 @@ def plane(monkeypatch):
         deprovisioned=[],
         spawned=[],
         invalidated=[],
+        refreshed=[],
     )
     monkeypatch.setattr(orgs_router, "_admin_pool", lambda: _Db(p))
     monkeypatch.setattr(orgs_router, "_pool", lambda: "tenant-pool")
@@ -84,6 +85,11 @@ def plane(monkeypatch):
         ),
         raising=False,
     )
+
+    async def _refresh(*, dropping=None):
+        p.refreshed.append(dropping)  # the registry view made again without the org's schema
+
+    monkeypatch.setattr(orgs_router, "_refresh_root_registry_view", _refresh)
 
     async def _deprovision(pool, org_id, redis_url=None):
         p.deprovisioned.append(org_id)
@@ -102,6 +108,7 @@ def plane(monkeypatch):
 async def test_a_failed_org_is_deprovisioned_and_rebuilt_from_the_start(plane):
     out = await orgs_router.retry_provisioning("acme", _request())
     assert out == {"id": "acme", "provisioning_state": "provisioning"}
+    assert plane.refreshed == ["acme"]
     assert plane.deprovisioned == ["acme"]
     assert plane.invalidated == ["acme"]
     assert plane.spawned == ["org-provision:acme"]

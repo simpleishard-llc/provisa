@@ -18,6 +18,7 @@ named from the translation's graph_vars."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -37,7 +38,18 @@ def graph(pipe, monkeypatch):  # noqa: F811
 
     state = pipe.state
     state.cypher_label_maps = {}
-    state.schema_build_cache = {"tables": None, "relationships": None, "column_types": None}
+    state.schema_build_cache = {
+        "tables": None,
+        "relationships": None,
+        # table_id -> its registered columns: the pipeline derives a read's result shape from them
+        "column_types": {
+            1: [
+                SimpleNamespace(
+                    column_name="id", data_type="integer", subtype=None, native_type=None
+                )
+            ]
+        },
+    }
     state.contexts["analyst"].aggregate_columns[1] = [("id", "integer")]
     pipe.redirect_asked = []
     monkeypatch.setattr(

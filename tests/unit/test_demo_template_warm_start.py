@@ -360,6 +360,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
     "reference_library/store.py": "a held passage dimension's vector index (data)",
+    "vector/text_embedding.py": "text embedding companion table in the materialization store (data)",
 }
 
 

@@ -213,9 +213,9 @@ async def _served_end_offsets(bootstrap: str, topic: str, security: Any) -> dict
     import logging
     import time
 
-    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
-
     from provisa.kafka import landed_offsets
+
+    KafkaConnectionError = landed_offsets.connection_error()
 
     deadline = time.monotonic() + KAFKA_SERVED_WAIT_S
     while True:

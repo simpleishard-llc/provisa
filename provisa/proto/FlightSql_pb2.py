@@ -1,5 +1,4 @@
-# Copyright (c) 2026 Kenneth Stott
-# Canary: 18067b8d-3b42-41e3-896e-0569246028f2
+# Copyright (c) 2026 SimpleIsHard LLC
 #
 # Generated from FlightSql.proto (Apache Arrow, Apache-2.0) by scripts/gen_flightsql_proto.py.
 

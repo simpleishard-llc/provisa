@@ -56,6 +56,7 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     """The ClickHouse engine, its runtime the embedded chdb, bound to an app state."""
     engine = build_clickhouse_engine()
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
+    monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
     state = SimpleNamespace()
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)

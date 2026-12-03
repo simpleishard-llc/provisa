@@ -107,11 +107,15 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
             "close": lambda _self: None,
         },
     )()
-    runtime._pg_ext_loaded = False
+    # The extension's own bring-up (duckdb_extensions) is not under test.
+    runtime._pg_ext_loaded = True
     runtime._raw_attached = set()
     runtime._raw_attach_ddl = {}
     runtime._unreachable = {}
     runtime._attach_source = {}
+    runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
+    runtime._ext_loaded = set()
+    runtime._engine = type("_Engine", (), {"connector_for": lambda _self, _t: object()})()
     source = _pg(4)
     runtime._attach_raw(source, DuckDBPostgresConnector().details(source))
     attach = next(i for i, sql in enumerate(executed) if sql.startswith("ATTACH "))
