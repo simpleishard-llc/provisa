@@ -8,9 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The remote GraphQL source type (REQ-2251)."""
+"""The remote GraphQL source type (REQ-2251), a built-in code source (REQ-2267). Its type's own
+reach lands it (``materialize_only``); every engine with a code host attach for it reads it live
+through its pgwire sidecar instead (codesource.attach, federation.codehost_connectors), and a table
+of it lands by the code table rules: floored or replicated, kept for good, or a landing TTL above
+0. A join that feeds a table's key calls its code's loader (``loader_batch``, REQ-2100)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2267
 from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor

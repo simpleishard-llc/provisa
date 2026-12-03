@@ -276,5 +276,70 @@ describe("SourceTypePicker", () => {
     expect(pg.textContent).not.toContain("LIVE");
     expect(screen.getByTestId("source-reach-live")).toHaveAttribute("aria-label");
     expect(screen.getByTestId("source-type-picker-legend")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-type-picker-legend-liveDev")).toBeNull();
+  });
+
+  it("marks a code type live in dev mode alone, saying built sources are copied", async () => {
+    // REQ-2267: an engine that attaches dev-mode sidecars alone (ClickHouse) lands built sources.
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        groups={[
+          {
+            group: "Code",
+            items: [
+              {
+                value: "python",
+                label: "Python · LIVE in dev mode",
+                name: "Python",
+                reach: { tag: "liveDev", liveEngines: ["DuckDB"] },
+              },
+            ],
+          },
+        ]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const py = await screen.findByTestId("source-type-option-python");
+    expect(py).not.toBeDisabled();
+    expect(py.textContent).not.toContain("LIVE");
+    expect(screen.getByTestId("source-reach-liveDev")).toHaveAttribute(
+      "aria-label",
+      "Live in dev mode; built sources are copied",
+    );
+    expect(screen.getByTestId("source-type-picker-legend-liveDev")).toBeInTheDocument();
+  });
+
+  it("names the identity directory a built source needs when the engine is gated by it", async () => {
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        groups={[
+          {
+            group: "Code",
+            items: [
+              {
+                value: "python",
+                label: "Python · LIVE in dev mode",
+                name: "Python",
+                reach: { tag: "liveDevIdentity", liveEngines: ["DuckDB"] },
+              },
+            ],
+          },
+        ]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const py = await screen.findByTestId("source-type-option-python");
+    expect(py).not.toBeDisabled();
+    expect(screen.getByTestId("source-reach-liveDevIdentity")).toHaveAttribute(
+      "aria-label",
+      "Live in dev mode; built sources need the engine identity directory",
+    );
+    expect(screen.getByTestId("source-type-picker-legend-liveDevIdentity")).toBeInTheDocument();
   });
 });

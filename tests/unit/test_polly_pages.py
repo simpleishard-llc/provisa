@@ -330,3 +330,54 @@ def test_the_mcp_explorer_publishes_what_the_table_names():
     page = (ROOT / "provisa-ui/src/pages/McpExplorePage.tsx").read_text()
     assert 'useScreenInputs("/explore"' in page
     assert "mcpQuestion?: string" in page
+
+
+# -- REQ-2281 (amended 2026-12-01): every control and state of the Entities page and the Ontology
+# term panel's Make an entity and Open entity is named in its page's row ------------------------
+
+_ENTITY_UI = ROOT / "provisa-ui/src"
+_ENTITY_PAGES = {
+    "/context/entities": (
+        "pages/context/EntitiesPage.tsx",
+        "pages/context/EntityPanel.tsx",
+        "pages/context/EntityEditForm.tsx",
+        "pages/context/EntityTypesTab.tsx",
+        "pages/context/EntityTextScan.tsx",
+        "pages/context/EntityEdgeReview.tsx",
+    ),
+    "/context/ontology": ("components/admin/TermEntityAction.tsx",),
+}
+# GroundingRolesFields draws its rows under the prefix each page gives it.
+_ROLE_FIELDS = "components/entities/GroundingRolesFields.tsx"
+_ROLE_PREFIXES = {"/context/entities": "entity-edit", "/context/ontology": "term-entity"}
+_TEST_ID = re.compile(
+    r'(?:data-testid|testId)=(?:"([^"]+)"|\{`([^`]+)`\})|"data-testid": "([^"]+)"'
+)
+
+
+def _entity_test_ids(text: str, prefix: str | None = None) -> set[str]:
+    """Each test id a file names: a literal whole, a template up to its first substitution."""
+    ids: set[str] = set()
+    for literal, template, submit in _TEST_ID.findall(text):
+        if template:
+            if prefix is not None:
+                template = template.replace("${testPrefix}", prefix)
+            ids.add(template.split("${", 1)[0])
+        else:
+            ids.add(literal or submit)
+    return ids
+
+
+def _entity_page_ids(route: str) -> set[str]:
+    ids: set[str] = set()
+    for file in _ENTITY_PAGES[route]:
+        ids |= _entity_test_ids((_ENTITY_UI / file).read_text())
+    return ids | _entity_test_ids((_ENTITY_UI / _ROLE_FIELDS).read_text(), _ROLE_PREFIXES[route])
+
+
+@pytest.mark.parametrize("route", sorted(_ENTITY_PAGES))
+def test_every_entity_control_is_named_in_its_pages_row(route):
+    row = polly_pages.PAGES[route]
+    text = f"{row.what} {row.sets} {row.reads}"
+    missing = sorted(i for i in _entity_page_ids(route) if i not in text)
+    assert missing == [], f"{route} row does not name {missing}"

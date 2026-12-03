@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' स्रोत '{{source_id}}' की पंजीकृत तालिका नहीं है",
       "function_exists": "फ़ंक्शन '{{name}}' पहले से मौजूद है",
       "webhook_exists": "वेबहुक '{{name}}' पहले से मौजूद है",
-      "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})"
+      "mask_constant_not_text": "गैर-टेक्स्ट कॉलम पर स्थिरांक मास्क NULL के रूप में पढ़ा जाता है; केवल NULL सहेजा जा सकता है: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' एक सिस्टम कमांड है: इसकी परिभाषा संपादित नहीं की जा सकती",
+      "system_command_not_found": "'{{name}}' सिस्टम कमांड नहीं है"
     },
     "ai_models": {
       "vector_model_fields_required": "प्रत्येक vector_models प्रविष्टि के लिए id, provider और dimensions आवश्यक हैं",
@@ -385,6 +387,7 @@
       "invalid_askamerica_key": "अमान्य AskAmerica API Key: {{error}}",
       "invalid_calendar": "अमान्य कैलेंडर: {{error}}",
       "invalid_cardinality": "अमान्य कार्डिनैलिटी: '{{cardinality}}'",
+      "invalid_relation_kind": "अमान्य संबंध प्रकार: '{{kind}}'",
       "invalid_off_peak_window": "अमान्य ऑफ़-पीक विंडो: {{error}}",
       "load_protection_gate_required": "{{who}}: लोड सुरक्षा के लिए कम से कम एक रिफ़्रेश गेट आवश्यक है। ऑफ़-पीक विंडो, cache_ttl कैडेंस या प्रोबिंग change_signal (probe/ttl_probe) सेट करें",
       "metric_deleted": "मेट्रिक '{{metric}}' हटाया गया",
@@ -797,6 +800,7 @@
       "wrong_tier": "यह सैंडबॉक्स कहीं और से परोसा जाता है; इसे इसके अपने पते से खोलें।",
       "unknown_demo": "{{demo}} नाम का कोई प्रकाशित डेमो नहीं है।",
       "demo_not_ready": "यह डेमो अभी तैयार किया जा रहा है। थोड़ी देर में फिर से प्रयास करें।",
+      "demo_queued": "हमारे डेमो अभी बहुत लोकप्रिय हैं। कतार में आपका स्थान #{{position}} है; आपका डेमो अपने आप शुरू हो जाएगा।",
       "demo_stores_failed": "यह डेमो शुरू नहीं हो सका। कुछ मिनट बाद फिर से कोशिश करें।",
       "demo_failed": "यह डेमो तैयार नहीं हो सका। कुछ मिनट बाद फिर से कोशिश करें।",
       "failed_to_start": "डेमो सर्वर शुरू नहीं हो सका। बाद में फिर से कोशिश करें।",
@@ -977,7 +981,9 @@
       "bad_column_type": "विकिडेटा प्रॉपर्टी के लिए उपलब्ध नहीं कराए गए कॉलम प्रकार: {{types}}",
       "filter_required": "इस क्लास में {{count}} इंस्टेंस हैं, {{limit}} से अधिक: एक फ़िल्टर चुनें",
       "filter_too_wide": "फ़िल्टर के बाद {{limit}} से अधिक इंस्टेंस बचते हैं",
-      "unreachable": "विकिडेटा तक नहीं पहुँचा जा सका: {{reason}}"
+      "unreachable": "विकिडेटा तक नहीं पहुँचा जा सका: {{reason}}",
+      "rate_limited": "Wikidata अनुरोधों की दर सीमित कर रहा है: {{seconds}} सेकंड बाद फिर से प्रयास करें",
+      "rate_limited_unstated": "Wikidata अनुरोधों की दर सीमित कर रहा है और प्रतीक्षा का समय नहीं बताया: बाद में फिर से प्रयास करें"
     },
     "access_review": {
       "not_found": "ऐसी कोई एक्सेस समीक्षा नहीं है",

@@ -4,6 +4,7 @@
     "outsideModel": "fuori dal modello",
     "reportedEdge": "segnalato da OpenLineage",
     "columns_one": "{{count}} colonna",
+    "columns_many": "{{count}} di colonne",
     "columns_other": "{{count}} colonne",
     "via": "tramite {{views}}",
     "unused": "+{{count}} inutilizzate",

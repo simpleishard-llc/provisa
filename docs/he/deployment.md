@@ -31,6 +31,19 @@ Provisa תומכת בשישה נתיבי פריסה. בחרו בהתבסס על 
 
 **נתיב Helm / Kubernetes:** דחפו את האימג'ים הנפרדים למאגר שהאשכול מגיע אליו. הנתיב הזה מתאים ביותר לסריקה מבוססת מאגר (Prisma Cloud, Aqua, Trivy, AWS Inspector), כי אימג'ים הם אובייקטים שסורקים כבר מבינים. לאשכול מבודד, שכפלו את האימג'ים למאגר פנימי ודרסו את ההפניות ב-`values.yaml`.
 
+### ספריית embeddings בכל התקנה {: #embedding-library-in-every-install }
+
+כל התקנה כוללת את הספרייה שעליה רץ מודל ה-embeddings המוגדר כברירת מחדל: sentence-transformers על PyTorch ל-CPU בלבד. זה חל על מתקיני macOS ו-Windows, על ה-AppImage של Linux, על image הקונטיינר ועל `pip install 'provisa[embedded]'`. embeddings של מונחי מילון מונחים, חיפוש בקטלוג וספריית ההפניה אינם צריכים שום התקנה נוספת.
+
+הקצו כ-700 MB נוספים של דיסק, רובם PyTorch. אף התקנה אינה כוללת בניית CUDA. מתקיני Linux ו-image הקונטיינר לוקחים את PyTorch מאינדקס ה-CPU של PyTorch (`https://download.pytorch.org/whl/cpu`), וגם התקנת pip מ-PyPI ב-Linux צריכה את האינדקס הזה (ראו [מדריך CLI](cli.md)):
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+משקולות המודל (כ-180 MB) אינן כלולות. Provisa מורידה אותן מה-hub של Hugging Face בפעם הראשונה שבה משתמשים במודל. ברשת מבודדת הגדירו את `embedding.hub_endpoint` ל-mirror פנימי; ראו [Runtime Settings](admin.md#runtime-settings).
+
 ---
 
 ## פיתוח (מקוד-מקור) {: #development-from-source }

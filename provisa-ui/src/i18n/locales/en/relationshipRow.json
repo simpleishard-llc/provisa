@@ -41,6 +41,11 @@
     "parameterNotFed": "Not fed",
     "sameEntity": "Same entity",
     "sameEntityHint": "The rows it joins are one real-world thing: one term grounds both tables, joined 1:1 on keys",
+    "relationKind": "Kind",
+    "relationKindIdentity": "Identity",
+    "relationKindAssociation": "Association",
+    "relationKindSuggested": "Suggested: {{kind}}",
+    "relationKindHint": "Identity: the source column names the same thing the target column names. Association: it relates two different things. Picking one confirms it.",
     "cardinalityOneToOne": "one-to-one",
     "resolverNote": "Part of code resolver {{resolver}}. Its matches view and its three relationships are changed and retired together.",
     "changeResolver": "Change code resolver",
@@ -67,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "Count {{name}} in Cypher",

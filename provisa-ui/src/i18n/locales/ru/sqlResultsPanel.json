@@ -14,6 +14,8 @@
     "copied": "Скопировано",
     "copy": "Копировать",
     "rowCount_one": "{{count}} строка",
+    "rowCount_few": "{{count}} стр.",
+    "rowCount_many": "{{count}} стр.",
     "rowCount_other": "{{count}} стр.",
     "filteredFrom": " (отфильтровано из {{count}})",
     "firstPage": "Первая страница",

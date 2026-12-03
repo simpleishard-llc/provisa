@@ -1,0 +1,342 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 2f7a9c13-5e8b-4d06-a1c4-93e6b0d7f258
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-01): a steward edits an entity's rules from its panel: normalization
+// (name rules, and rules per identifier kind), disclosure, survivorship, the fuzzy-matching
+// threshold, the name frequency threshold (REQ-2372), the blocking keys and block size limit
+// (REQ-2374), the canonical setting (name and identifier groundings in order of precedence: the
+// order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
+// once in a domain where the steward may create relationships, else asked of that domain's
+// stewards as a request.
+
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { NumberInput, Switch } from "@mantine/core";
+import {
+  ENTITY_DISCLOSURES,
+  ENTITY_RULES,
+  ENTITY_SURVIVORSHIP,
+  IDENTIFIER_KIND_RULES,
+  NAME_RULES,
+  confirmGroundingRole,
+  updateEntity,
+  withdrawGroundingRole,
+  type EntityDetail,
+  type EntityDisclosure,
+  type EntityRule,
+  type EntitySurvivorship,
+  type GroundingRoleChoice,
+} from "../../api/entities";
+import { MultiSelect } from "../../components/MultiSelect";
+import { Select } from "../../components/Select";
+import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
+import {
+  cleanChoice,
+  groundingKey,
+  initialChoice,
+  sameChoice,
+} from "../../components/entities/groundingChoice";
+import {
+  FieldGroup,
+  FormChecks,
+  FormField,
+  FormFooter,
+  FormLayout,
+} from "../../components/form/FormLayout";
+import { PanelBody } from "../../components/list/PanelBody";
+import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
+
+/** REQ-2281, REQ-2372: the threshold a threshold field holds; a blank field is none. */
+function thresholdOf(value: number | string): number | null {
+  return typeof value === "number" ? value : null;
+}
+
+/** REQ-2374: the name blocking keys a steward picks from, and the prefix lengths offered. */
+const NAME_BLOCKING_KEYS = ["phonetic", "first_token", "last_token"] as const;
+const BLOCKING_PREFIXES = [3, 4, 5] as const;
+
+export function EntityEditForm({
+  entity,
+  onCancel,
+  onSaved,
+}: {
+  entity: EntityDetail;
+  onCancel: () => void;
+  /** Saved; ``requested`` counts the role changes asked of another domain's stewards. */
+  onSaved: (requested: number) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const kinds = identifierKinds(entity.groundings);
+  // REQ-2281 (amended 2026-12-01): a part of the normalization the entity leaves out keeps the
+  // requirement's rules, shown here as the field's starting value.
+  const [nameRules, setNameRules] = useState<string[]>([
+    ...(entity.normalization.name ?? NAME_RULES),
+  ]);
+  const [kindRules, setKindRules] = useState<Record<string, string[]>>(() =>
+    Object.fromEntries(
+      kinds.map((k) => [
+        k,
+        // The kind's own rules, else the requirement's for it; a kind it states none for has none.
+        [...(entity.normalization.identifier?.[k] ?? IDENTIFIER_KIND_RULES[k] ?? [])],
+      ]),
+    ),
+  );
+  const [disclosure, setDisclosure] = useState<EntityDisclosure>(entity.disclosure);
+  const [survivorship, setSurvivorship] = useState<EntitySurvivorship>(entity.survivorship);
+  // The field as typed ("0." while typing); a number is the threshold, anything else none.
+  const [fuzzyThreshold, setFuzzyThreshold] = useState<number | string>(
+    entity.fuzzy_threshold ?? "",
+  );
+  const [nameFrequency, setNameFrequency] = useState<number | string>(
+    entity.name_frequency_threshold ?? "",
+  );
+  // REQ-2374: none picked blocks by the roles' defaults.
+  const [blockingKeys, setBlockingKeys] = useState<string[]>([...(entity.blocking_keys ?? [])]);
+  const [blockLimit, setBlockLimit] = useState<number | string>(entity.block_size_limit);
+  const [canonical, setCanonical] = useState<string[]>(
+    entity.canonical.map((c) => groundingKey(c)),
+  );
+  const [closed, setClosed] = useState(entity.closed);
+  const held = Object.fromEntries(
+    entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
+  );
+  const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>(held);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  // A canonical source is a name or identifier grounding. One in a domain the steward cannot
+  // reach is kept in its place, unnamed.
+  const shown = new Set(entity.groundings.map((g) => groundingKey(g)));
+  const canonicalOptions = [
+    ...entity.groundings
+      .filter((g) => g.role === "name" || g.role === "identifier")
+      .map((g) => ({ id: groundingKey(g), label: placeOf(g) })),
+    ...entity.canonical
+      .filter((c) => !shown.has(groundingKey(c)))
+      .map((c) => ({
+        id: groundingKey(c),
+        label: t("entitiesPage.canonicalHidden"),
+        disabled: true,
+      })),
+  ];
+  const places = new Map(
+    [...entity.groundings, ...entity.canonical].map((c) => [
+      groundingKey(c),
+      { table_id: c.table_id, column_name: c.column_name },
+    ]),
+  );
+  const blockingOptions = [
+    ...new Set([
+      ...NAME_BLOCKING_KEYS,
+      ...BLOCKING_PREFIXES.map((n) => `prefix:${n}`),
+      ...kinds.flatMap((k) => BLOCKING_PREFIXES.map((n) => `identifier_prefix:${k}:${n}`)),
+      ...(entity.blocking_keys ?? []),
+    ]),
+  ].map((key) => ({ id: key, label: blockingKeyLabel(key, t) }));
+  const ruleOptions = ENTITY_RULES.map((r) => ({ id: r, label: t(`entitiesPage.rule.${r}`) }));
+
+  const save = async () => {
+    setSaving(true);
+    setProblem(null);
+    try {
+      let requested = 0;
+      for (const g of entity.groundings) {
+        const key = groundingKey(g);
+        const next = choices[key];
+        if (sameChoice(held[key], next)) continue;
+        if (next === null) {
+          await withdrawGroundingRole(g.table_id, g.column_name);
+        } else {
+          const done = await confirmGroundingRole(g.table_id, g.column_name, cleanChoice(next));
+          if (done.requested !== undefined) requested += 1;
+        }
+      }
+      await updateEntity(entity.name, {
+        normalization: {
+          name: nameRules as EntityRule[],
+          identifier: Object.fromEntries(
+            Object.entries(kindRules).map(([k, rules]) => [k, rules as EntityRule[]]),
+          ),
+        },
+        disclosure,
+        survivorship,
+        fuzzy_threshold: thresholdOf(fuzzyThreshold),
+        name_frequency_threshold: thresholdOf(nameFrequency),
+        blocking_keys: blockingKeys.length > 0 ? blockingKeys : null,
+        // A field cleared while typing changes no limit.
+        ...(typeof blockLimit === "number" ? { block_size_limit: blockLimit } : {}),
+        // Every key picked is an option, and every option is a place.
+        canonical: canonical.map((key) => places.get(key)!),
+        closed,
+      });
+      await onSaved(requested);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <PanelBody>
+      <FormLayout data-testid="entity-edit-form">
+        <FormField hint={t("entitiesPage.nameRulesHelp")} size="long">
+          <MultiSelect
+            label={t("entitiesPage.nameRulesLabel")}
+            ariaLabel={t("entitiesPage.nameRulesLabel")}
+            options={ruleOptions}
+            value={nameRules}
+            onChange={setNameRules}
+          />
+        </FormField>
+        {kinds.map((kind) => (
+          <FormField key={kind} hint={t("entitiesPage.identifierRulesHelp")} size="long">
+            <MultiSelect
+              label={t("entitiesPage.identifierRulesLabel", { kind })}
+              ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
+              options={ruleOptions}
+              value={kindRules[kind]}
+              onChange={(v) => setKindRules((all) => ({ ...all, [kind]: v }))}
+            />
+          </FormField>
+        ))}
+        <FieldGroup>
+          <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
+            <Select
+              label={t("entitiesPage.disclosureLabel")}
+              data={ENTITY_DISCLOSURES.map((d) => ({
+                value: d,
+                label: t(`entitiesPage.disclosure.${d}`),
+              }))}
+              value={disclosure}
+              allowDeselect={false}
+              onChange={(v) => v !== null && setDisclosure(v as EntityDisclosure)}
+              data-testid="entity-disclosure"
+            />
+          </FormField>
+          <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
+            <Select
+              label={t("entitiesPage.survivorshipLabel")}
+              data={ENTITY_SURVIVORSHIP.map((s) => ({
+                value: s,
+                label: t(`entitiesPage.survivorship.${s}`),
+              }))}
+              value={survivorship}
+              allowDeselect={false}
+              onChange={(v) => v !== null && setSurvivorship(v as EntitySurvivorship)}
+              data-testid="entity-survivorship"
+            />
+          </FormField>
+          {/* REQ-2281 MATCHING: blank is no fuzzy matching; a candidate never merges. */}
+          <FormField
+            help={t("entitiesPage.fuzzyThresholdHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.fuzzyThresholdLabel")}
+              placeholder={t("entitiesPage.fuzzyThresholdNone")}
+              min={0}
+              max={1}
+              step={0.05}
+              decimalScale={2}
+              value={fuzzyThreshold}
+              onChange={setFuzzyThreshold}
+              data-testid="entity-fuzzy-threshold"
+            />
+          </FormField>
+          {/* REQ-2372: blank is every equal name merging, scored by how common it is. */}
+          <FormField
+            help={t("entitiesPage.nameFrequencyHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.nameFrequencyLabel")}
+              placeholder={t("entitiesPage.nameFrequencyNone")}
+              min={0}
+              max={1}
+              step={0.01}
+              decimalScale={4}
+              value={nameFrequency}
+              onChange={setNameFrequency}
+              data-testid="entity-name-frequency-threshold"
+            />
+          </FormField>
+          {/* REQ-2374: a block past the limit is reported on Context Health, never compared. */}
+          <FormField
+            help={t("entitiesPage.blockSizeLimitHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.blockSizeLimitLabel")}
+              min={2}
+              step={100}
+              allowDecimal={false}
+              value={blockLimit}
+              onChange={setBlockLimit}
+              data-testid="entity-block-size-limit"
+            />
+          </FormField>
+        </FieldGroup>
+        {/* REQ-2374: none picked is the roles' defaults: a name's phonetic key and first word. */}
+        <FormField
+          help={t("entitiesPage.blockingKeysHelp")}
+          docs="ontology/#the-same-entity-in-several-tables"
+          size="long"
+        >
+          <MultiSelect
+            label={t("entitiesPage.blockingKeysLabel")}
+            ariaLabel={t("entitiesPage.blockingKeysLabel")}
+            placeholder={t("entitiesPage.blockingKeysDefault")}
+            options={blockingOptions}
+            value={blockingKeys}
+            onChange={setBlockingKeys}
+          />
+        </FormField>
+        <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
+          <MultiSelect
+            label={t("entitiesPage.canonicalTitle")}
+            ariaLabel={t("entitiesPage.canonicalTitle")}
+            options={canonicalOptions}
+            value={canonical}
+            onChange={setCanonical}
+          />
+        </FormField>
+        <FormChecks>
+          <FormField size="medium" help={t("entitiesPage.closedHelp")} docs="ontology/#closed-entities-and-canonical-sources">
+            <Switch
+              label={t("entitiesPage.closedLabel")}
+              checked={closed}
+              onChange={(e) => setClosed(e.currentTarget.checked)}
+              data-testid="entity-closed"
+            />
+          </FormField>
+        </FormChecks>
+        <GroundingRolesFields
+          groundings={entity.groundings}
+          kinds={entity.kinds}
+          choices={choices}
+          onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
+          testPrefix="entity-edit"
+        />
+        <FormFooter
+          panel
+          onSave={save}
+          saving={saving}
+          onCancel={onCancel}
+          problem={problem ?? undefined}
+          saveProps={{ "data-testid": "entity-edit-submit" }}
+        />
+      </FormLayout>
+    </PanelBody>
+  );
+}

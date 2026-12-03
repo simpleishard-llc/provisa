@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' אינה טבלה רשומה של המקור '{{source_id}}'",
       "function_exists": "הפונקציה '{{name}}' כבר קיימת",
       "webhook_exists": "ה-webhook '{{name}}' כבר קיים",
-      "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})"
+      "mask_constant_not_text": "מסכה קבועה על עמודה שאינה טקסט נקראת כ-NULL; ניתן לשמור רק NULL: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
+      "system_command_not_found": "'{{name}}' אינה פקודת מערכת"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -385,6 +387,7 @@
       "invalid_askamerica_key": "AskAmerica API Key לא תקין: {{error}}",
       "invalid_calendar": "לוח שנה לא תקין: {{error}}",
       "invalid_cardinality": "קרדינליות לא תקינה: '{{cardinality}}'",
+      "invalid_relation_kind": "סוג קשר לא חוקי: '{{kind}}'",
       "invalid_off_peak_window": "חלון שפל לא תקין: {{error}}",
       "load_protection_gate_required": "{{who}}: הגנת עומס דורשת לפחות שער רענון אחד. יש להגדיר חלון שעות שפל, קצב cache_ttl או change_signal מתשאל (probe/ttl_probe)",
       "metric_deleted": "המדד '{{metric}}' נמחק",
@@ -797,6 +800,7 @@
       "wrong_tier": "ארגז החול הזה מוגש ממקום אחר; פתחו אותו מהכתובת שלו.",
       "unknown_demo": "אין הדגמה שפורסמה בשם {{demo}}.",
       "demo_not_ready": "ההדגמה הזו עדיין בהכנה. נסו שוב בעוד רגע.",
+      "demo_queued": "ההדגמות שלנו מבוקשות מאוד כרגע. אתם במקום {{position}} בתור; ההדגמה שלכם תתחיל מעצמה.",
       "demo_stores_failed": "לא ניתן היה להפעיל את ההדגמה הזו. נסו שוב בעוד כמה דקות.",
       "demo_failed": "לא ניתן היה להכין את ההדגמה הזו. נסו שוב בעוד כמה דקות.",
       "failed_to_start": "לא ניתן היה להפעיל את שרת ההדגמה. נסו שוב מאוחר יותר.",
@@ -977,7 +981,9 @@
       "bad_column_type": "סוגי עמודות שאינם מוצעים למאפיין של ויקינתונים: {{types}}",
       "filter_required": "למחלקה זו יש {{count}} מופעים, יותר מ-{{limit}}: בחרו מסנן",
       "filter_too_wide": "המסנן משאיר יותר מ-{{limit}} מופעים",
-      "unreachable": "לא ניתן להגיע לוויקינתונים: {{reason}}"
+      "unreachable": "לא ניתן להגיע לוויקינתונים: {{reason}}",
+      "rate_limited": "Wikidata מגביל את קצב הבקשות: נסו שוב בעוד {{seconds}} שניות",
+      "rate_limited_unstated": "Wikidata מגביל את קצב הבקשות ולא ציין זמן המתנה: נסו שוב מאוחר יותר"
     },
     "access_review": {
       "not_found": "אין סקירת גישה כזו",

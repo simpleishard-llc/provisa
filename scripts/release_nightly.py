@@ -15,10 +15,12 @@ Run by .github/workflows/alpha-nightly.yml, from a clone that can push. In order
 1. A scheduled run goes on only if its cron is the one for New York's current UTC offset: the
    workflow holds one cron for each offset, because a cron is in UTC and 17:00 in New York is not
    one hour of it all year.
-2. One alpha at a time: an alpha is open until it ships or is abandoned, and while one is open the
-   night is skipped and the open branch is named in the log. release_merge.py deletes a release's
-   branch in the same push that merges it to main, and abandoning an alpha deletes its branch, so
-   any release/<alpha> branch still on origin is open, tagged or not.
+2. No new release while a failed one is not cleaned up (maintainer 2026-12-02). Published alphas
+   keep their branches, so a branch is no sign of an open alpha. The night is skipped, each
+   offender named with its reason in the log, for: a release branch with no tag of its version
+   (nothing is converging when the nightly runs, so it is a failed release); a tagged version
+   whose GitHub release is missing, still a draft, or lacks its installer assets. A published,
+   tagged alpha never blocks.
 3. With no alpha open, the last alpha is the highest tag. When it already holds main, or matches
    main (a shipped release merged back, or a fix cascaded to main, adds a commit and changes
    nothing), main has not moved and the night is skipped.
@@ -39,6 +41,7 @@ no alpha can be found to number from.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess  # nosec B404 - argv-list git invocations only, never shell=True
 import sys
@@ -50,6 +53,16 @@ _NEW_YORK = ZoneInfo("America/New_York")
 _HOUR = 17
 _RELEASE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
 _STAGES = {"alpha": 0, "beta": 1, "rc": 2, None: 3}
+
+
+def _release_assets(version: str) -> list[str]:
+    """The installer assets a published release holds (names from .github/actions/release-metadata)."""
+    return [
+        f"Provisa-{version}-macOS.dmg",
+        f"Provisa-{version}-linux-x86_64.AppImage",
+        f"Provisa-{version}-windows-x64.exe",
+        f"provisa-jdbc-{version}.jar",
+    ]
 
 
 class NightRefused(Exception):
@@ -116,6 +129,41 @@ def _last_alpha(releases: list[str]) -> str:
     return last
 
 
+def _release_problem(version: str) -> str | None:
+    """Why the tagged ``version``'s GitHub release is not a complete publication, else None."""
+    done = subprocess.run(  # nosec B603 B607 - fixed gh argv, no shell
+        ["gh", "release", "view", version, "--json", "isDraft,assets"],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        if "release not found" in done.stderr:
+            return "its GitHub release is missing"
+        raise NightRefused(f"gh release view {version}: {done.stderr.strip()}")
+    release = json.loads(done.stdout)
+    if release["isDraft"]:
+        return "its GitHub release is still a draft"
+    held = {a["name"] for a in release["assets"]}
+    missing = [n for n in _release_assets(version) if n not in held]
+    if missing:
+        return f"its GitHub release lacks assets: {', '.join(missing)}"
+    return None
+
+
+def _failed_releases(tags: list[str], branches: list[str], last: str) -> list[str]:
+    """Each failed release, named with its reason: a release branch with no tag, or a tagged
+    version (one with a kept branch, or the last alpha) whose publication is not complete."""
+    failed = [
+        f"release/{b}: no tag of its version, so it never shipped"
+        for b in sorted((b for b in branches if b not in tags), key=_order)
+    ]
+    for version in sorted({last, *(b for b in branches if b in tags)}, key=_order):
+        problem = _release_problem(version)
+        if problem:
+            failed.append(f"{version}: {problem}")
+    return failed
+
+
 def _main_moved(repo: Path, ref: str) -> bool:
     main = "refs/remotes/origin/main"
     if _git(repo, "merge-base", "--is-ancestor", main, ref).returncode == 0:
@@ -149,15 +197,17 @@ def upcoming(repo: Path) -> str:
 
 
 def start(repo: Path) -> str | None:
-    """The version started tonight, or None when an alpha is open or main has not moved."""
+    """The version started tonight, or None when a failed release stands or main has not moved."""
     _fetch(repo)
     tags = _tags(repo)
     branches = _branches(repo)
     last = _last_alpha(tags + branches)
-    open_alphas = sorted((b for b in branches if "-alpha." in b), key=_order)
-    if open_alphas:
-        names = ", ".join(f"release/{b}" for b in open_alphas)
-        print(f"skipping the night: an alpha is still open: {names}", file=sys.stderr)
+    failed = _failed_releases(tags, branches, last)
+    if failed:
+        print(
+            "skipping the night: a failed release is not cleaned up: " + "; ".join(failed),
+            file=sys.stderr,
+        )
         return None
     if not _main_moved(repo, f"refs/tags/{last}"):
         return None

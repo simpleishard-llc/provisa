@@ -7,6 +7,8 @@
     "noMatch": "沒有相符的數據源類型。",
     "browse": "瀏覽…",
     "reachLive": "即時（就地讀取）",
+    "reachLiveDev": "開發模式下即時；已建置的來源會被複製",
+    "reachLiveDevIdentity": "開發模式下即時；已建置的來源需要引擎的身分目錄",
     "reachReplica": "副本（定期更新的副本）",
     "reachLiveOn": "僅在 {{engines}} 上即時",
     "reachNone": "此引擎無法存取",

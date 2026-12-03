@@ -318,13 +318,13 @@ views:
   - {name: text, data_type: varchar, description: The line's words, visible_to: [data_steward]}
   - {name: score, data_type: double, description: 'How near the line is to the theme''s phrase: 1 the same', visible_to: [data_steward]}
 relationships:
-- {id: line-in-sonnet, alias: IN, cardinality: many-to-one, source_table_id: line, source_column: sonnet_number, target_table_id: sonnet, target_column: number}
-- {id: line-echoes-line, alias: ECHOES, cardinality: one-to-many, source_table_id: line, source_column: id, target_table_id: line, target_column: id, via_table: echo, via_source_column: line_id, via_target_column: echo_line_id, via_label_source: fixed}
-- {id: line-evokes-theme, alias: EVOKES, cardinality: one-to-many, source_table_id: line, source_column: id, target_table_id: theme, target_column: id, via_table: view_evokes, via_source_column: line_id, via_target_column: theme_id, via_label_source: fixed}
-- {id: echo-of-line, alias: ECHO_OF, graphql_alias: line, cardinality: many-to-one, source_table_id: echo, source_column: line_id, target_table_id: line, target_column: id}
-- {id: echo-to-line, alias: ECHOED_BY, graphql_alias: echoLine, cardinality: many-to-one, source_table_id: echo, source_column: echo_line_id, target_table_id: line, target_column: id}
+- {id: line-in-sonnet, relation_kind: association, alias: IN, cardinality: many-to-one, source_table_id: line, source_column: sonnet_number, target_table_id: sonnet, target_column: number}
+- {id: line-echoes-line, relation_kind: association, alias: ECHOES, cardinality: one-to-many, source_table_id: line, source_column: id, target_table_id: line, target_column: id, via_table: echo, via_source_column: line_id, via_target_column: echo_line_id, via_label_source: fixed}
+- {id: line-evokes-theme, relation_kind: association, alias: EVOKES, cardinality: one-to-many, source_table_id: line, source_column: id, target_table_id: theme, target_column: id, via_table: view_evokes, via_source_column: line_id, via_target_column: theme_id, via_label_source: fixed}
+- {id: echo-of-line, relation_kind: association, alias: ECHO_OF, graphql_alias: line, cardinality: many-to-one, source_table_id: echo, source_column: line_id, target_table_id: line, target_column: id}
+- {id: echo-to-line, relation_kind: association, alias: ECHOED_BY, graphql_alias: echoLine, cardinality: many-to-one, source_table_id: echo, source_column: echo_line_id, target_table_id: line, target_column: id}
 # Each line's words and sonnet searched for in lines_like: the line's own words, its sonnet's
 # points left out (REQ-2099). The search's points carry the words, so they join on them.
-- {id: line-searches, alias: SEARCHED, cardinality: one-to-many, source_table_id: line, source_column: text, target_table_id: lines_like, target_column: _nf_query, parameters: {query: text, sonnet: sonnet_number}}
-- {id: search-to-line, alias: FOUND, cardinality: many-to-one, source_table_id: lines_like, source_column: id, target_table_id: line, target_column: id}
-- {id: lines-self, alias: VECTOR_OF, cardinality: one-to-one, source_table_id: sonnet_lines, source_column: id, target_table_id: line, target_column: id}
+- {id: line-searches, relation_kind: association, alias: SEARCHED, cardinality: one-to-many, source_table_id: line, source_column: text, target_table_id: lines_like, target_column: _nf_query, parameters: {query: text, sonnet: sonnet_number}}
+- {id: search-to-line, relation_kind: association, alias: FOUND, cardinality: many-to-one, source_table_id: lines_like, source_column: id, target_table_id: line, target_column: id}
+- {id: lines-self, relation_kind: identity, alias: VECTOR_OF, cardinality: one-to-one, source_table_id: sonnet_lines, source_column: id, target_table_id: line, target_column: id}

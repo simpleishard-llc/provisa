@@ -8,25 +8,41 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2282 (amended 2026-11-30): the Entities page's text scanning surface -- the scanner's status
-// line, and the setting of the statistical model's entity types in the detail panel -- at 1280 and
-// at 1900 wide, with nothing pushing the page wider than the window.
+// REQ-2282 (amended 2026-12-02), REQ-2281 (amended 2026-12-01): the Entities page's Settings tab --
+// the text scanner's status line, and each type the statistical model detects as a built-in text
+// entity with its handling and the entity it also resolves against -- at 1280x800 and at 1900x1080,
+// with nothing pushing the page wider than the window, and the last type and Save reached by
+// scrolling the page (the tab was clipped at the window's bottom).
 
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 180_000 });
 
-for (const width of [1280, 1900]) {
+/** Wheel over the page until ``target`` is in the window: what a user does to reach it. A
+ * programmatic scrollIntoView would also move a clipped (overflow: hidden) box, a wheel does not. */
+async function wheelTo(page: Page, target: Locator, width: number, height: number) {
+  await page.mouse.move(width / 2, height / 2);
+  await expect(async () => {
+    await page.mouse.wheel(0, 200);
+    await expect(target).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+}
+
+for (const [width, height] of [
+  [1280, 800],
+  [1900, 1080],
+]) {
   test(`the text scanning setting lays out at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/context/entities");
+    await page.setViewportSize({ width, height });
+    await page.goto("/context/entities?tab=settings");
     await expect(page.getByTestId("entities-page")).toBeVisible({ timeout: 90_000 });
     await expect(page.getByTestId("text-scan-status")).toBeVisible({ timeout: 60_000 });
-    await page.getByTestId("entities-text-scan").click();
     const form = page.getByTestId("text-scan-settings");
     await expect(form).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByTestId("text-scan-entity-ORG")).toBeVisible();
-    await expect(page.getByTestId("text-scan-handling-ORG")).toBeVisible();
+    await expect(page.getByTestId("text-scan-handling-organization")).toHaveValue("Add");
+    await expect(page.getByTestId("text-scan-resolve-organization")).toBeVisible();
+    await expect(page.getByText("Organization (from text)")).toBeVisible();
     await expect(page.getByTestId("text-scan-budget")).toBeVisible();
     await testInfo.attach(`entities-text-scan-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
@@ -36,5 +52,7 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+    await wheelTo(page, page.getByTestId("text-scan-type-language"), width, height);
+    await wheelTo(page, page.getByTestId("text-scan-save"), width, height);
   });
 }

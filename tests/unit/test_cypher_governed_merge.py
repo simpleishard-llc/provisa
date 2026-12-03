@@ -328,7 +328,9 @@ def test_a_role_without_write_grants_is_refused(monkeypatch):
     _run(s, ADD_FRIEND, name="Arthur", friend="Merlin")
     _run(s, "MERGE (p:Person {name: 'Ann'}) ON MATCH SET p.age = 3")
     for sql in s.sent:
-        with pytest.raises(WriteNotAdmitted, match="holds no (insert|update) grant"):
+        with pytest.raises(
+            WriteNotAdmitted, match="is not permitted to (insert|update) this table"
+        ):
             apply_governance(sql, _gov("delete"), session_vars={})
 
 

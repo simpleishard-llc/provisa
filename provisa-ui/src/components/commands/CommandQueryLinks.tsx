@@ -52,7 +52,9 @@ export function CommandQueryLinks({
     ? tables.filter((tb) => reader.roots.has(rootKey(tb.domainId, tb.tableName)))
     : [];
   const open = (surface: CommandSurface, values: Record<string, ArgValue>) => {
-    const link = commandQueryLink(surface, call, served, reader, values);
+    const link = commandQueryLink(surface, call, served, reader, values, (tool, args) =>
+      t("commandQuery.mcpAsk", { tool, args }),
+    );
     navigate(link.to, { state: link.state });
   };
   return (

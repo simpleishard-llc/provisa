@@ -58,17 +58,17 @@ fi
 
 # REQ-294: a running Provisa never fetches a connector bundle, and an AskAmerica source's server is
 # the pgwire-govdata bundle (pgwire_bundles.py CONNECTOR_RELEASE["govdata"]). Staged here, from the
-# pinned GitHub release, for the job that runs the AskAmerica specs: the provisioning job, the one
+# pinned engine release on Maven, for the job that runs the AskAmerica specs: the provisioning job, the one
 # passed FREE_ASKAMERICA_KEY (ui-e2e-core.yml). Unstaged, the govdata case's source never serves
 # (run 45471924124).
 if [ -n "${FREE_ASKAMERICA_KEY:-}" ]; then
-  ( cd "$GITHUB_WORKSPACE" && uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only govdata --github-release )
+  ( cd "$GITHUB_WORKSPACE" && uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only govdata )
 fi
 
 # REQ-294: the files, Splunk and SharePoint sources the core specs register are served by the
 # pgwire-file, pgwire-splunk and pgwire-sharepoint bundles: file-connector*.spec.ts and
 # kaggle-source.spec.ts in the shards, source-to-query.spec.ts's files, splunk and sharepoint cases in
-# the provisioning job. Staged for every job from the pinned GitHub release, as suite-prepare.sh
+# the provisioning job. Staged for every job from Maven, as suite-prepare.sh
 # stages file and splunk. Unstaged, each source is refused with BundleNotStaged (release 513 run
 # 45676271172).
-( cd "$GITHUB_WORKSPACE" && uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --only sharepoint --github-release )
+( cd "$GITHUB_WORKSPACE" && uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --only sharepoint )

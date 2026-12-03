@@ -6,16 +6,19 @@ A polyfill is how Provisa gives a PostgreSQL client PostgreSQL's behaviour on a 
 
 ## [PostgreSQL](postgres.md)
 
-649 of the grid's 649 features are native on PostgreSQL and left out.
+649 of the grid's 650 features are native on PostgreSQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss. Verified on: pg, sqlalchemy, cockroachdb, yugabytedb, greenplum, opengauss, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 Hints: 1, listed under each source on [its page](postgres.md#hints).
 
 ## [DuckDB](duckdb.md)
 
-270 of the grid's 649 features are native on DuckDB and left out.
+270 of the grid's 650 features are native on DuckDB and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.duckdb_of_dimensions: On DuckDB, a call of an array of more than one dimension the statement writes or casts, as</code></pre></td><td><ul><li>Only an array the statement writes, or casts to an array of arrays, is read by its dimensions: a column of DuckDB&#x27;s list of lists keeps DuckDB&#x27;s own answer.</li><li>array_larger and array_smaller of arrays of different dimensions answer only for integer arrays of constants, as each answers a list of its own nesting: any other pair is refused. <code>0A000</code> array_larger() and array_smaller() of arrays of different dimensions have no form on duckdb unless both are integer arrays of constants</li></ul></td><td></td><td></td></tr>
@@ -40,12 +43,12 @@ array_to_string(list_transform(range(CAST(CASE WHEN len($a) &gt; 0 THEN length(r
 CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN 1 END AS INTEGER)</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>array_upper</strong><br>The upper bound of a dimension: its length.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_upper($a::anyarray, $d::integer)
 =&gt;
-CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CAST($d - 1 AS INTEGER))) END AS INTEGER)</code></pre></td><td><ul><li>Raises 22003 at an edge value it does not hold as PostgreSQL does: integer &#x27;-2147483648&#x27;, integer &#x27;2147483647&#x27;.</li></ul></td><td></td><td></td></tr>
+CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CASE WHEN $d &gt;= 1 AND $d &lt;= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER)</code></pre></td><td><ul><li>Raises 22003 at an edge value it does not hold as PostgreSQL does: integer &#x27;-2147483648&#x27;, integer &#x27;2147483647&#x27;.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_length</strong><br>The length of a dimension; NULL for a dimension the array does not have.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_length($a::anyarray, 1)
 =&gt;
 CAST(CASE WHEN len($a) &gt; 0 THEN len($a) END AS INTEGER)</code></pre><pre><code>array_length($a::anyarray, $d::integer)
 =&gt;
-CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CAST($d - 1 AS INTEGER))) END AS INTEGER)</code></pre></td><td><ul><li>Raises 22003 at an edge value it does not hold as PostgreSQL does: integer &#x27;-2147483648&#x27;, integer &#x27;2147483647&#x27;.</li></ul></td><td></td><td></td></tr>
+CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CASE WHEN $d &gt;= 1 AND $d &lt;= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER)</code></pre></td><td><ul><li>Raises 22003 at an edge value it does not hold as PostgreSQL does: integer &#x27;-2147483648&#x27;, integer &#x27;2147483647&#x27;.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_fill</strong><br>An array of a value repeated to the dimensions given.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_fill($v::anyelement, $dims::integer[])
 =&gt;
 CASE WHEN $dims IS NULL THEN error(&#x27;postgresql-error 22004: &#x27; || &#x27;dimension array or low bound array cannot be null&#x27;) WHEN len($dims) = 1 THEN list_transform(range($dims[1]), _i -&gt; $v) ELSE error(&#x27;postgresql-error 0A000: &#x27; || &#x27;array_fill does not read this value&#x27;) END</code></pre><pre><code>array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[])
@@ -77,7 +80,7 @@ list_transform(list_sort(list_transform($a, _x -&gt; {&#x27;k&#x27;: random(), &
 CASE WHEN $a IS NULL OR $n IS NULL THEN NULL WHEN $n &lt; 0 OR $n &gt; len($a) THEN error(&#x27;postgresql-error 2202E: &#x27; || &#x27;number of elements to trim must be between 0 and &#x27; || len($a)) ELSE $a[1:len($a) - $n] END</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>generate_subscripts</strong><br>The subscripts of a dimension, as rows, in either order.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>generate_subscripts($a::anyarray, $d::integer, $reverse::boolean)
 =&gt;
-unnest(CASE WHEN $reverse THEN range(CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CAST($d - 1 AS INTEGER))) END AS INTEGER), 0, -1) ELSE range(1, CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CAST($d - 1 AS INTEGER))) END AS INTEGER) + 1) END)</code></pre><pre><code>generate_subscripts($a::anyarray, $d::integer)
+unnest(CASE WHEN $reverse THEN range(CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CASE WHEN $d &gt;= 1 AND $d &lt;= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER), 0, -1) ELSE range(1, CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp_extract(typeof($a), &#x27;(\[\])+$&#x27;)) // 2 END AS INTEGER) THEN json_array_length(to_json($a), &#x27;$&#x27; || repeat(&#x27;[0]&#x27;, CASE WHEN $d &gt;= 1 AND $d &lt;= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER) + 1) END)</code></pre><pre><code>generate_subscripts($a::anyarray, $d::integer)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Raises 22003 at an edge value it does not hold as PostgreSQL does: integer &#x27;-2147483648&#x27;, integer &#x27;2147483647&#x27;.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_cat</strong><br>Two arrays concatenated; a NULL array is the other one, and two NULL arrays are NULL.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_cat(NULL::anycompatiblearray, $b::anycompatiblearray)
@@ -961,12 +964,12 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>lpad($t::text, $n::integer, $f::text)
 =&gt;
-function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Raises XX000 at an edge value it does not hold as PostgreSQL does: text &#x27;&#x27;.</li></ul></td><td></td><td></td></tr>
+CASE WHEN $t IS NULL OR $n IS NULL OR $f IS NULL THEN CAST(NULL AS VARCHAR) WHEN $n &lt;= 0 THEN &#x27;&#x27; WHEN $f = &#x27;&#x27; THEN LEFT($t, $n) ELSE LPAD($t, $n, $f) END</code></pre></td><td><ul><li>Raises XX000 at an edge value it does not hold as PostgreSQL does: text &#x27;&#x27;.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>rpad</strong><br>A text filled on the right to a count of characters.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>rpad($t::text, $n::integer)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre><pre><code>rpad($t::text, $n::integer, $f::text)
 =&gt;
-function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Raises XX000 at an edge value it does not hold as PostgreSQL does: text &#x27;&#x27;.</li></ul></td><td></td><td></td></tr>
+CASE WHEN $t IS NULL OR $n IS NULL OR $f IS NULL THEN CAST(NULL AS VARCHAR) WHEN $n &lt;= 0 THEN &#x27;&#x27; WHEN $f = &#x27;&#x27; THEN LEFT($t, $n) ELSE RPAD($t, $n, $f) END</code></pre></td><td><ul><li>Raises XX000 at an edge value it does not hold as PostgreSQL does: text &#x27;&#x27;.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>ascii</strong><br>The code point of a text&#x27;s first character.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>ascii($t::text)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
@@ -1069,13 +1072,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Trino](trino.md)
 
-185 of the grid's 649 features are native on Trino and left out.
+185 of the grid's 650 features are native on Trino and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: trino. Verified on: trino, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -2238,13 +2244,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: trino. Verified on: trino, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on trino</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: trino. Verified on: trino, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Presto](presto.md)
 
-186 of the grid's 649 features are native on Presto and left out.
+186 of the grid's 650 features are native on Presto and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -3406,13 +3415,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: encode($a, $f). <code>0A000</code> encode() has no form on presto</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Athena](athena.md)
 
-186 of the grid's 649 features are native on Athena and left out.
+186 of the grid's 650 features are native on Athena and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -4574,13 +4586,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on athena</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [ClickHouse](clickhouse.md)
 
-92 of the grid's 649 features are native on ClickHouse and left out.
+92 of the grid's 650 features are native on ClickHouse and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td><ul><li>Of an array the statement writes with nested braces only: a column&#x27;s array of arrays keeps each call&#x27;s own form. array_larger and array_smaller of arrays of different dimensions are refused by name: either is the answer, and ClickHouse&#x27;s CASE answers one type. <code>0A000</code> array_larger() of arrays of different dimensions has no form on clickhouse</li><li>array_smaller of arrays of different dimensions is refused by name. <code>0A000</code> array_smaller() of arrays of different dimensions has no form on clickhouse</li><li>array_cat of an array of more than one dimension is refused by name where another call reads its answer: that call would read an array of arrays as an array of one dimension. <code>0A000</code> array_cat() of an array of more than one dimension read by another call has no form on clickhouse</li></ul></td><td></td><td></td></tr>
@@ -5838,13 +5853,16 @@ function provisa.transpiler.polyfill.bytea.substr_of_bytes: substr of a bytea he
 =&gt;
 function provisa.transpiler.polyfill.bytea.encode_of_bytes: encode of a bytea held as ClickHouse&#x27;s String, its bytes.</code></pre></td><td><ul><li>ClickHouse&#x27;s String is the bytea&#x27;s bytes. A value is read where the statement says it is a bytea (a cast, or a column of a VALUES list cast to one) and ClickHouse holds its literal as those bytes: hex input, or text with no backslash. The escape form, and a value whose type no statement says, are refused by name. Its format is read as the statement writes it, a literal or a NULL; one a row computes is refused by name. base64 breaks its text into lines of 76 characters, as PostgreSQL&#x27;s does.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>carried_from_duckdb</strong><br>Overloads ClickHouse answers in the form DuckDB answers them with, each compared with PostgreSQL&#x27;s answer on its edge values: dexp(double precision), dlog1(double precision), text(xml), int8inc_any(bigint, &quot;any&quot;), int8dec_any(bigint, &quot;any&quot;), max(money), min(money), tideq(tid, tid), tidge(tid, tid), tidgt(tid, tid), tidlarger(tid, tid), tidle(tid, tid), tidlt(tid, tid), tidne(tid, tid), tidsmaller(tid, tid).<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>function provisa.transpiler.polyfill.ported._carried_by_the_grid: ``carried`` as the grid&#x27;s ClickHouse form, which reads a call apart from its statement.</code></pre></td><td><ul><li>A ClickHouse server of 24.3 (not chDB) computes dexp and dlog1 (exp and ln) with its own math library: a float result can differ from PostgreSQL&#x27;s in its last significant digits, by at most 1e-09 of PostgreSQL&#x27;s value.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: clickhouse, clickhouse-server. Verified on: clickhouse, clickhouse-server, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Snowflake](snowflake.md)
 
-288 of the grid's 649 features are native on Snowflake and left out.
+288 of the grid's 650 features are native on Snowflake and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: snowflake. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -6884,13 +6902,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: snowflake. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on snowflake</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: snowflake. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Databricks](databricks.md)
 
-288 of the grid's 649 features are native on Databricks and left out.
+288 of the grid's 650 features are native on Databricks and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: databricks. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -7930,13 +7951,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: databricks. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on databricks</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: databricks. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [BigQuery](bigquery.md)
 
-288 of the grid's 649 features are native on BigQuery and left out.
+288 of the grid's 650 features are native on BigQuery and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -8976,13 +9000,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on bigquery</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: bigquery. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [T-SQL (SQL Server, Fabric, Synapse)](tsql.md)
 
-288 of the grid's 649 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
+288 of the grid's 650 features are native on T-SQL (SQL Server, Fabric, Synapse) and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -10022,13 +10049,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on tsql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: mssql, fabric, synapse. Verified on: mssql, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Redshift](redshift.md)
 
-288 of the grid's 649 features are native on Redshift and left out.
+288 of the grid's 650 features are native on Redshift and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: redshift. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -11068,13 +11098,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: redshift. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on redshift</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: redshift. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM((CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($g) || &#x27; &#x27; END) || (CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($m) || &#x27; &#x27; END) || (CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($f) || &#x27; &#x27; END) || (CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($s) || &#x27; &#x27; END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [MySQL](mysql.md)
 
-288 of the grid's 649 features are native on MySQL and left out.
+288 of the grid's 650 features are native on MySQL and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -12114,13 +12147,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on mysql</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: mysql, mariadb, tidb. Verified on: mysql, mariadb, tidb, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [SingleStore](singlestore.md)
 
-288 of the grid's 649 features are native on SingleStore and left out.
+288 of the grid's 650 features are native on SingleStore and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: singlestore. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -13160,13 +13196,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: singlestore. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on singlestore</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: singlestore. Verified on: none (run 46338523532, the last measured, judged none of its legs).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [SQLite](sqlite.md)
 
-288 of the grid's 649 features are native on SQLite and left out.
+288 of the grid's 650 features are native on SQLite and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -14206,13 +14245,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on sqlite</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Oracle](oracle.md)
 
-288 of the grid's 649 features are native on Oracle and left out.
+288 of the grid's 650 features are native on Oracle and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: oracle. Verified on: oracle, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -15252,13 +15294,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: oracle. Verified on: oracle, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on oracle</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: oracle. Verified on: oracle, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM((CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($g) || &#x27; &#x27; END) || (CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($m) || &#x27; &#x27; END) || (CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($f) || &#x27; &#x27; END) || (CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($s) || &#x27; &#x27; END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Hive](hive.md)
 
-288 of the grid's 649 features are native on Hive and left out.
+288 of the grid's 650 features are native on Hive and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -16298,13 +16343,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on hive</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Exasol](exasol.md)
 
-288 of the grid's 649 features are native on Exasol and left out.
+288 of the grid's 650 features are native on Exasol and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: exasol. Verified on: exasol, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -17344,13 +17392,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: exasol. Verified on: exasol, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on exasol</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: exasol. Verified on: exasol, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Druid](druid.md)
 
-288 of the grid's 649 features are native on Druid and left out.
+288 of the grid's 650 features are native on Druid and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -18390,13 +18441,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>encode(bytea, text)</strong><br>A bytea&#x27;s text in hex, base64 or escape form.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>encode($a, $f)
 =&gt;
 function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (provisa.transpiler.function_macros): this row writes Trino&#x27;s only.</code></pre></td><td><ul><li>Refused for a call of (bytea, text) with an argument the statement says is of that type, not a NULL. <code>0A000</code> encode() has no form on druid</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM(CONCAT(CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($g), &#x27; &#x27;) END, CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($m), &#x27; &#x27;) END, CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($f), &#x27; &#x27;) END, CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE CONCAT(TRIM($s), &#x27; &#x27;) END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [Db2](db2.md)
 
-247 of the grid's 649 features are native on Db2 and left out.
+247 of the grid's 650 features are native on Db2 and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -19499,13 +19553,16 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>parameters out of order</strong><br>$2 before $1, or a parameter used twice.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>Each $n is written as a positional marker (?), so parameters must appear once each, in order. <code>0A000</code> parameters not each used once in order has no form on Db2 that gives PostgreSQL&#x27;s answer</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>text&#x27;s bound</strong><br>text and an unbounded varchar.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>A cast to text, and an unbounded varchar, is VARCHAR(8168 CODEUNITS32), Db2&#x27;s longest: a longer value raises.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>string comparison</strong><br>a = b, a &lt; b of strings.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>String equality ignores trailing blanks: &#x27;a&#x27; = &#x27;a &#x27; is true.</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: db2. Verified on: db2, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM((CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($g) || &#x27; &#x27; END) || (CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($m) || &#x27; &#x27; END) || (CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($f) || &#x27; &#x27; END) || (CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($s) || &#x27; &#x27; END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.
 
 ## [SAP HANA](saphana.md)
 
-234 of the grid's 649 features are native on SAP HANA and left out.
+234 of the grid's 650 features are native on SAP HANA and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: saphana. Verified on: saphana, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>array_ndims($a::anyarray)
@@ -20621,6 +20678,9 @@ function provisa.transpiler.polyfill.trino.kept: The old table&#x27;s form (prov
 <tr><td><strong>sum of bigint</strong><br>sum(a) of a bigint column.<br><em>Made on: saphana. Verified on: saphana, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>SUM over bigint can overflow where PostgreSQL widens to numeric.</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>timestamp precision</strong><br>A timestamp&#x27;s fractional seconds.<br><em>Made on: saphana. Verified on: saphana, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>Timestamps keep 7 fractional digits where PostgreSQL keeps 6 (unverified until a live HANA run).</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>length outside the BMP</strong><br>length(a) of characters outside the Basic Multilingual Plane.<br><em>Made on: saphana. Verified on: saphana, last by run 46338523532 at 315dabb20f.</em></td><td></td><td><ul><li>LENGTH may count a character outside the BMP differently from PostgreSQL (unverified until a live HANA run).</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>person_name</strong><br>A person&#x27;s name as Given Middle Family Suffix: parts trimmed, empty and NULL parts dropped, single spaces between the rest.<br><em>Made on: saphana. Verified on: saphana, last by run 46338523532 at 315dabb20f.</em></td><td><pre><code>person_name($g, $m, $f, $s)
+=&gt;
+TRIM((CASE WHEN TRIM($g) IS NULL OR TRIM($g) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($g) || &#x27; &#x27; END) || (CASE WHEN TRIM($m) IS NULL OR TRIM($m) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($m) || &#x27; &#x27; END) || (CASE WHEN TRIM($f) IS NULL OR TRIM($f) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($f) || &#x27; &#x27; END) || (CASE WHEN TRIM($s) IS NULL OR TRIM($s) = &#x27;&#x27; THEN &#x27;&#x27; ELSE TRIM($s) || &#x27; &#x27; END))</code></pre></td><td></td><td></td><td></td></tr>
 </tbody></table>
 
 No hint is known.

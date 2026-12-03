@@ -17,6 +17,7 @@
     "notRows": "{{name}}：請貼上首列為欄名的 CSV，或由物件組成的 JSON 陣列",
     "overCap": "{{name}}：最多 {{cap}} 列",
     "notReadable": "{{name}}：所選的表不是您可讀取的表",
-    "noTableFits": "您可讀取的表中沒有包含欄位 {{columns}} 的表。"
+    "noTableFits": "您可讀取的表中沒有包含欄位 {{columns}} 的表。",
+    "mcpAsk": "使用以下參數調用 {{tool}} 工具：{{args}}"
   }
 }

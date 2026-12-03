@@ -157,6 +157,7 @@ async def _build(conn: Any, org: _Org) -> None:
         insert(relationships).values(
             [
                 {
+                    "relation_kind": "identity",  # REQ-2371
                     "id": rid,
                     "source_table_id": tid,
                     "target_table_id": org.tables[0][0],

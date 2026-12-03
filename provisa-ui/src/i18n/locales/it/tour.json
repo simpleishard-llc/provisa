@@ -79,10 +79,12 @@
       },
       "step2": {
         "title": "Registra una sorgente",
-        "description": "➕ Le nuove connessioni iniziano da questo pulsante: PostgreSQL, Snowflake, MongoDB, un'API REST, un CSV e il resto dei 82 connettori."
+        "description": "➕ Le nuove connessioni iniziano da questo pulsante: PostgreSQL, Snowflake, MongoDB, un'API REST, un CSV e il resto dei {{count}} connettori."
       },
       "step3": {
-        "title": "83 tipi di fonte, 14 categorie",
+        "title_one": "{{count}} tipo di fonte, {{categories}} categorie",
+        "title_many": "{{count}} di tipi di fonte, {{categories}} categorie",
+        "title_other": "{{count}} tipi di fonte, {{categories}} categorie",
         "description": "Un selettore elenca ogni tipo, raggruppato per categoria: <strong>Abbonamenti, RDBMS, Data warehouse cloud, Analytics, Data lake, NoSQL, Resolver di codice, Grafi, File, API, Streaming, Enterprise, Qualità dei dati, Altro</strong>. Cerchi per nome o alias, oppure restringa con i chip di categoria. Ogni tipo mostra il proprio logo e un'icona di portata: ⚡ lettura diretta sul posto, oppure un'icona di copia dove Provisa legge una replica aggiornata.<p>Ne scelga uno, compili la connessione e salvi.</p>"
       },
       "stepBuildSource": {
@@ -1902,8 +1904,8 @@
         "description": "Le parole della norma sono definite in 31 CFR 1010.100: persona, giorno lavorativo, istituto finanziario, frazionamento. Ogni definizione è un passaggio a sé, quindi ogni termine è proposto con il paragrafo che lo definisce."
       },
       "banksecrecyLibrary": {
-        "title": "Conservato nella libreria di riferimento",
-        "description": "La costruzione della demo ha conservato ogni documento scansionato nella biblioteca di riferimento, così la normativa resta con il modello come riferimento governato: Polly e gli agenti dell'organizzazione ne citano i passaggi quando rispondono."
+        "title": "Conservato con il modello",
+        "description": "La build della demo ha conservato ogni documento scansionato, così la normativa resta con il modello come riferimento governato: Polly e gli agenti dell'organizzazione ne citano i passaggi quando rispondono."
       },
       "banksecrecyGrounded": {
         "title": "Le parole della legge, ancorate",
@@ -2060,6 +2062,70 @@
       "affirmationRecap": {
         "title": "Cosa hai visto",
         "description": "Quattro sistemi letti dal vivo, riconciliati da una funzione Python registrata come tabella, ogni discrepanza indicata con il tempo al cutoff e il suo costo, e le operazioni riconciliate affermate da un comando. Poni poi le domande del desk in Explore."
+      },
+      "realcustomersScenario": {
+        "title": "Chi sono i nostri clienti reali?",
+        "description": "Le vendite tengono i clienti nel <strong>CRM</strong>, la finanza in <strong>billing</strong>, l'assistenza in <strong>support</strong>. La stessa azienda compare spesso due o tre volte, scritta in modo diverso. Questo tour costruisce la risposta passo dopo passo: acquisire i dati, mettere in relazione le tabelle, nominare ciò che significano e risolvere i clienti."
+      },
+      "realcustomersRecap": {
+        "title": "Cosa ha visto",
+        "description": "Tre origini acquisite e lette dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, senza i timestamp di caricamento. Poi le schede si risolvono in clienti: le entità customer e document."
+      },
+      "realcustomersIngest": {
+        "title": "Tre origini, lette dal vivo",
+        "description": "<strong>billing</strong> e <strong>support</strong> stanno accanto al CRM, ciascuna un proprio database Postgres, registrato come origine e letto dove si trova. Non si copia nulla."
+      },
+      "realcustomersRecords": {
+        "title": "Le schede cliente",
+        "description": "<strong>customers</strong> ha una riga per scheda come l'hanno digitata le vendite: Northwind Traders e Northwind Traders Inc., Contoso Ltd e Contoso Limited. <strong>aka</strong> elenca gli altri nomi di un'azienda, separati da ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "Gli impianti restano fuori",
+        "description": "Ogni tabella ha <strong>loaded_at</strong>, quando il caricamento notturno ha scritto la riga. È etichettata <em>technical</em>: non ha significato di business, quindi non raggiunge alcun termine e non è un attributo di un cliente."
+      },
+      "realcustomersIdentity": {
+        "title": "Identità: il conto è il cliente",
+        "description": "<strong>IS_CUSTOMER</strong> collega ogni conto di fatturazione alla scheda CRM che è, uno a uno sulla chiave della scheda. Il suo tipo è identità: le due righe indicano lo stesso cliente e si risolvono in uno."
+      },
+      "realcustomersLookup": {
+        "title": "Un codice e la sua etichetta",
+        "description": "<strong>HAS_STATUS</strong> collega una fattura alla riga che dice cosa significa il suo codice di stato. La riga referenziata descrive un valore della fattura; non è una cosa a sé."
+      },
+      "realcustomersHierarchy": {
+        "title": "Una gerarchia",
+        "description": "<strong>ROLLS_UP_TO</strong> collega un conto al conto da cui dipende: Adventure Works Europe e il negozio online dipendono da Adventure Works Cycles. Il conto sul lato uno è il padre."
+      },
+      "realcustomersRelated": {
+        "title": "Due cose diverse",
+        "description": "<strong>RAISED_BY</strong> collega un ticket alla scheda CRM per cui è stato aperto. Un ticket e un cliente sono cose diverse: oltre l'arco non si deduce nulla."
+      },
+      "realcustomersJunction": {
+        "title": "Attraverso una tabella ponte",
+        "description": "<strong>CONTAINS</strong> collega una fattura ai prodotti che addebita, attraverso <strong>invoice_lines</strong>. Quantità e importo di ogni riga viaggiano con l'arco."
+      },
+      "realcustomersTermCustomer": {
+        "title": "Il termine: customer",
+        "description": "<strong>customer</strong> è ciò che significano sia la scheda CRM sia il conto di fatturazione, approvato con la sua definizione. Un termine dice cosa significano i dati, qualunque sistema li contenga."
+      },
+      "realcustomersTermAddress": {
+        "title": "Due tipi di indirizzo",
+        "description": "<strong>billing address</strong> e <strong>shipping address</strong> sono entrambi tipi di <strong>address</strong>. Due significati tra gli stessi concetti sono due termini più specifici, così indirizzo di fatturazione e di consegna non si fondono mai."
+      },
+      "realcustomersTermDocument": {
+        "title": "Fattura, prodotto, documento",
+        "description": "<strong>invoice</strong>, <strong>product</strong> e <strong>document</strong> nominano il resto. Un documento è una nota, una lettera o una trascrizione archiviata con un caso di assistenza; il suo testo nomina i clienti come li ha scritti la gente."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "La domanda, posta alle schede",
+        "description": "Una riga per scheda CRM con il suo conto, le fatture non pagate e i ticket aperti. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee compaiono più volte: le schede non sono ancora i clienti."
+      },
+      "realcustomersGraphql": {
+        "title": "Quanto viene fatturato a ogni conto",
+        "description": "Gli stessi dati via GraphQL: quanto è stato fatturato a ogni conto, per prodotto e stato, attraverso il ponte delle righe di fattura."
+      },
+      "realcustomersGraph": {
+        "title": "Conto, scheda, ticket, documento",
+        "description": "Ogni conto di fatturazione, la scheda CRM che è, i ticket aperti per quella scheda e i documenti archiviati con essi, come grafo."
       }
     },
     "status": {
@@ -2201,6 +2267,10 @@
       "affirmation": {
         "title": "Affermazione delle operazioni",
         "summary": "Un gestore patrimoniale riconcilia ogni operazione di oggi tra il sistema ordini, il sistema di esecuzione, il broker e la banca depositaria. Ogni discrepanza mostra il tempo rimasto al cutoff e quanto costerebbe un regolamento fallito, e le operazioni riconciliate vengono affermate."
+      },
+      "realcustomers": {
+        "title": "Clienti reali",
+        "summary": "CRM, fatturazione e assistenza tengono ciascuno le proprie schede di un cliente; relazioni, termini ed entità le risolvono nei clienti che ha davvero."
       }
     }
   }

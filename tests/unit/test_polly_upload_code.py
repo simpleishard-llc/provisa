@@ -33,7 +33,7 @@ import pytest
 
 from provisa.api.mcp import chat
 from provisa.api.mcp import code_upload
-from provisa.api.mcp import tools as mcp_tools
+from provisa.api import catalog_commands
 from provisa.codesource import bundle
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic, _state
 
@@ -81,7 +81,7 @@ async def test_a_blank_ending_with_every_tool_green_states_the_stop_reason(monke
     async def _schemas(*_a, **_k):
         return []
 
-    monkeypatch.setattr(mcp_tools, "list_schemas", _schemas)
+    monkeypatch.setattr(catalog_commands, "list_schemas", _schemas)
     with caplog.at_level(logging.INFO, logger=chat.__name__):
         events = await _turn("yes. upload it.")
     [text] = [e["text"] for e in events if e["type"] == "text"]
@@ -113,7 +113,7 @@ async def test_a_failed_tool_is_logged_as_an_error(monkeypatch, caplog):
     async def _tables(state, role, schema):
         raise ValueError(f"Unknown schema {schema!r}")
 
-    monkeypatch.setattr(mcp_tools, "list_tables", _tables)
+    monkeypatch.setattr(catalog_commands, "list_tables", _tables)
     with caplog.at_level(logging.INFO, logger=chat.__name__):
         await _turn("q")
     [summary] = [r.getMessage() for r in caplog.records if "Polly turn:" in r.getMessage()]

@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Nome",
+      "identifier": "Identificatore",
+      "attribute": "Attributo"
+    },
+    "none": "Non è una fonte",
+    "noSuggestion": "nessun ruolo",
+    "keyLocates": "Una chiave intera della sua tabella: individua le righe della tabella e non è mai un ancoraggio.",
+    "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
+    "typeUnknown": "tipo sconosciuto",
+    "kindLabel": "Tipo di identificatore",
+    "kindPlaceholder": "Scegli o digita un tipo",
+    "kindHelp": "I valori di un tipo, come lei o email_address, corrispondono esattamente tra le origini. Una colonna di interi accetta solo un tipo di codice numerico.",
+    "kindNone": "Nessun tipo noto corrisponde",
+    "createKind": "Crea il tipo {{kind}}",
+    "attributeLabel": "Nome dell'attributo",
+    "attributeHelp": "Il nome con cui la riga dell'hub porta questo valore.",
+    "survivorshipLabel": "Scelto da",
+    "references": "Fa riferimento a {{entity}} tramite {{relationship}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
+    "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere."
+  }
+}

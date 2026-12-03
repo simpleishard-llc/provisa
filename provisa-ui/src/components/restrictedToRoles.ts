@@ -10,7 +10,10 @@
 
 // REQ-2365: the roles a column restriction admits by inheritance. A restriction naming a role admits
 // every role that inherits from it (security/inheritance.py: a union up the chain), so a restriction
-// entry admits, beyond the roles it names, every role whose ancestors include all of them.
+// entry admits, beyond the roles it names, every role whose ancestors include all of them. The cell
+// shows the topmost admitted roles, each opening to the roles inheriting directly from it.
+// The editor shows only the explicitly chosen roles; allInheritingRoles counts those admitted by
+// inheritance (not explicitly named) for the "Also admits N roles through inheritance" line.
 
 import { grantParts } from "../lib/grants";
 
@@ -79,4 +82,62 @@ export function admitsOnlyTheDefault(
   const admits = (role: string) =>
     entries.some((e) => grantParts(e).every((p) => p === role || upOf(role).has(p)));
   return namesOnlyDefault && defaults.every(admits);
+}
+
+/** The roles that inherit directly from `id`: those listing it among their parents. In the roles
+ *  list's order. */
+export function childrenOf(id: string, roles: readonly RoleNode[]): string[] {
+  return roles.filter((r) => (r.parents ?? []).includes(id)).map((r) => r.id);
+}
+
+/** The roles `entry` admits: each role whose ancestors, with itself, include every role the entry
+ *  names. A role the entry names alone is admitted whether or not the caller is shown it. */
+function admittedBy(entry: string, roles: readonly RoleNode[]): Set<string> {
+  const parts = grantParts(entry);
+  const ancestors = ancestorsOf(roles);
+  const out = new Set<string>(parts.length === 1 ? parts : []);
+  for (const r of roles) {
+    const up = ancestors.get(r.id) ?? new Set<string>();
+    if (parts.every((p) => p === r.id || up.has(p))) out.add(r.id);
+  }
+  return out;
+}
+
+/** The entries the cell shows as chips (REQ-2365, amended: the topmost admitted roles). A role
+ *  entry is shown unless one of its parents is itself admitted by the list, in which case it
+ *  appears under that parent's expansion. A composite entry names no single role, so it is always
+ *  shown, its admitted roles under it. Every role admitted by a role entry is the named role or
+ *  sits below it, so the shown role entries are exactly the topmost admitted roles. In list order. */
+export function topmostEntries(entries: readonly string[], roles: readonly RoleNode[]): string[] {
+  const admitted = new Set<string>();
+  for (const e of entries) for (const id of admittedBy(e, roles)) admitted.add(id);
+  const parentsOf = new Map(roles.map((r) => [r.id, r.parents ?? []]));
+  return entries.filter((e) => {
+    const parts = grantParts(e);
+    if (parts.length > 1) return true;
+    return !(parentsOf.get(e) ?? []).some((p) => admitted.has(p));
+  });
+}
+
+/** All roles admitted by inheritance across a list of entries, excluding the explicitly named roles
+ *  themselves. Used by the editor to show "Also admits N roles through inheritance" (REQ-2365). */
+export function allInheritingRoles(entries: readonly string[], roles: readonly RoleNode[]): string[] {
+  if (entries.length === 0) return [];
+  const explicitParts = new Set(entries.flatMap((e) => grantParts(e)));
+  const admitted = new Set<string>();
+  for (const entry of entries) {
+    for (const r of inheritingRoles(entry, roles)) admitted.add(r);
+  }
+  return roles.map((r) => r.id).filter((id) => admitted.has(id) && !explicitParts.has(id));
+}
+
+/** The roles an entry's chip expands to: for a role entry, the roles inheriting directly from it;
+ *  for a composite entry, the topmost roles it admits (those none of whose parents it admits). */
+export function entrySuccessors(entry: string, roles: readonly RoleNode[]): string[] {
+  const parts = grantParts(entry);
+  if (parts.length === 1) return childrenOf(entry, roles);
+  const admitted = admittedBy(entry, roles);
+  return roles
+    .filter((r) => admitted.has(r.id) && !(r.parents ?? []).some((p) => admitted.has(p)))
+    .map((r) => r.id);
 }

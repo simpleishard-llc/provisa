@@ -111,12 +111,14 @@ TENANT_TABLES: dict[str, str] = {
     "entities": MODEL,
     "entity_aliases": MODEL,
     "entity_column_rules": MODEL,
+    "entity_groundings": MODEL,
     "entity_exclusions": MODEL,
     # REQ-2282: the build reads which tables and columns found text mentions name (each role's
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
     "entity_text_edges": MODEL,
     "entity_edge_types": MODEL,
-    "entity_edge_declarations": MODEL,
+    "entity_relationship_edges": MODEL,
+    "entity_relationship_edge_log": MODEL,
     "entity_edge_exclusions": MODEL,
 }
 
@@ -133,7 +135,7 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
     "entity_text_edges": (
         "score",
         "mentions",
-        "origin",
+        "curation_state",
         "reason",
         "decided_by",
         "decided_at",
@@ -220,6 +222,52 @@ def trigger_function_body() -> str:
     )
 
 
+def function_ddl(schema: str) -> str:
+    """The statement creating ``schema``'s trigger function."""
+    return (
+        f'CREATE OR REPLACE FUNCTION "{schema}".{_PG_FUNCTION}() RETURNS trigger '
+        f"LANGUAGE plpgsql AS $fn$ {trigger_function_body()} $fn$"
+    )
+
+
+def trigger_ddl(
+    schema: str, tables: dict[str, str], uncomparable: set[str]
+) -> dict[tuple[str, str], str]:
+    """The statement creating each trigger of ``tables`` (table name → kind) in ``schema``, by
+    (table, trigger name). ``uncomparable``: the tables holding a ``json`` column, whose rows have
+    no equality, so their every UPDATE advances the stamp."""
+    function = f'"{schema}".{_PG_FUNCTION}'
+    statements: dict[tuple[str, str], str] = {}
+    for table, kind in tables.items():
+        target = f'"{schema}"."{table}"'
+        call = f"EXECUTE FUNCTION {function}('{kind}')"
+        # A row rewritten with the values it already holds is not a change.
+        changed = "" if table in uncomparable else "WHEN (OLD.* IS DISTINCT FROM NEW.*) "
+        wanted = {
+            "config_stamp_rows": f"AFTER INSERT OR DELETE ON {target} FOR EACH ROW {call}",
+            "config_stamp_update": (f"AFTER UPDATE ON {target} FOR EACH ROW {changed}{call}"),
+            "config_stamp_truncate": f"AFTER TRUNCATE ON {target} FOR EACH STATEMENT {call}",
+        }
+        for name, definition in wanted.items():
+            statements[(table, name)] = f"CREATE TRIGGER {name} {definition};"
+    return statements
+
+
+def org_schema_ddl() -> list[str]:
+    """REQ-2006: what this module creates in an org's schema (schema_org.ddl_fingerprint): the
+    trigger function, a trigger of each tenant table, and the stamp rows the triggers advance."""
+    schema = "org"
+    return [
+        function_ddl(schema),
+        *trigger_ddl(schema, TENANT_TABLES, set()).values(),
+        "INSERT INTO config_stamp (kind, stamp) VALUES "
+        + ", ".join(
+            f"('{kind}', 0)"
+            for kind in sorted(set(TENANT_TABLES.values()) | {BUILD} | set(TENANT_ADVANCED))
+        ),
+    ]
+
+
 def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -> None:
     if schema is None:
         schema = conn.execute(text("SELECT current_schema()")).scalar_one()
@@ -228,13 +276,7 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
     stamp = f'"{schema}".config_stamp'
     kinds = set(tables.values())
     _seed(conn, stamp, kinds | {BUILD} if MODEL in kinds else kinds)
-    function = f'"{schema}".{_PG_FUNCTION}'
-    conn.execute(
-        text(
-            f"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $fn$ "
-            f"{trigger_function_body()} $fn$"
-        )
-    )
+    conn.execute(text(function_ddl(schema)))
     existing = {
         (row[0], row[1])
         for row in conn.execute(
@@ -267,22 +309,11 @@ def _install_postgresql(conn: Any, tables: dict[str, str], schema: str | None) -
             {"schema": schema},
         )
     }
-    missing: list[str] = []
-    for table, kind in tables.items():
-        target = f'"{schema}"."{table}"'
-        call = f"EXECUTE FUNCTION {function}('{kind}')"
-        # A row rewritten with the values it already holds is not a change.
-        changed = "" if table in uncomparable else "WHEN (OLD.* IS DISTINCT FROM NEW.*) "
-        wanted = {
-            "config_stamp_rows": f"AFTER INSERT OR DELETE ON {target} FOR EACH ROW {call}",
-            "config_stamp_update": (f"AFTER UPDATE ON {target} FOR EACH ROW {changed}{call}"),
-            "config_stamp_truncate": f"AFTER TRUNCATE ON {target} FOR EACH STATEMENT {call}",
-        }
-        missing.extend(
-            f"CREATE TRIGGER {name} {definition};"
-            for name, definition in wanted.items()
-            if (table, name) not in existing
-        )
+    missing = [
+        statement
+        for (table, name), statement in trigger_ddl(schema, tables, uncomparable).items()
+        if (table, name) not in existing
+    ]
     if missing:
         # One statement for them all: a new schema has ~100 of them, and each was a round trip.
         conn.execute(text(f"DO $install$ BEGIN {' '.join(missing)} END $install$"))
@@ -328,7 +359,9 @@ async def read(db: "Database") -> dict[str, int]:
 
 def read_sync(db: "Database") -> dict[str, int]:
     """:func:`read` for a caller that cannot await (the settings snapshot)."""
-    with db.engine.connect() as conn:
+    from provisa.core.database import bounded_connection
+
+    with bounded_connection(db.engine) as conn:  # REQ-1900: through the pool gate
         enter = db.capabilities.enter_org_sql(db.search_path) if db.search_path else None
         if enter:
             conn.execute(text(enter))

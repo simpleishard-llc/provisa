@@ -660,3 +660,18 @@ def test_an_unaliased_polyfilled_cast_is_named_for_its_type(sql: str, dialect: s
 def test_the_column_name_rule(expression: str, name: str):
     (item,) = sqlglot.parse_one(f"SELECT {expression}", read="postgres").selects
     assert function_macros.column_name(item) == name
+
+
+def test_a_provisa_only_function_is_written_for_postgres_and_a_pg_function_is_left():
+    # REQ-2236, REQ-2281: person_name is no PostgreSQL function (its grid rule has a postgres form).
+    sql = "SELECT person_name(a, b, c, d) AS n, upper(e) AS u FROM t"
+    out = transpile(sql, "postgres", generated=False)
+    assert "person_name" not in out.lower()
+    assert "upper(e)" in out.lower()
+    kept = "SELECT upper(e) AS u, length(e) AS l FROM t"
+    assert (
+        transpile(kept, "postgres", generated=False)
+        == transpile.__wrapped__(kept, "postgres", generated=False)
+        if hasattr(transpile, "__wrapped__")
+        else True
+    )

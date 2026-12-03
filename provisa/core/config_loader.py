@@ -2186,9 +2186,11 @@ def _validate_file_globs(config) -> None:  # REQ-788
 #: filtered by its own parameters (its parameter sets are its row-level reads); govdata is read live
 #: on every request and never replicated; the remaining types have no connector or driver that
 #: reaches them yet (REQ-1874), so nothing can read their rows at all.
-def _table_fetches_by_keys(source: Any, table: Any) -> bool:  # REQ-1865
-    """Whether a remote GraphQL ``table`` fetches its rows by its primary key: the fetch its
-    spec, stored on the source when it was registered, names (graphql_remote.by_keys)."""
+def _table_fetches_by_keys(source: Any, table: Any) -> bool:  # REQ-1865, REQ-2100
+    """Whether a remote GraphQL or gRPC ``table`` fetches its rows by its primary key: the fetch
+    its spec, stored on the source when it was registered, names (graphql_remote.by_keys,
+    grpc_remote.by_keys and an OpenAPI table's, openapi_endpoint.table_key_fetches: one layout,
+    ``mapping["tables"][<table>]["by_keys"][<column>]``)."""
     from provisa.graphql_remote.by_keys import fetches_by_keys
 
     pk_columns = [c.name for c in table.columns if c.is_primary_key]
@@ -2682,10 +2684,13 @@ async def seed_config(  # REQ-1919
 
 async def store_raw(raw: dict, conn: "Connection") -> dict:  # REQ-1919
     """The file's settings (``raw``, as written) with every model section taken from the model
-    store: the raw configuration every reader of a model section reads, never the file's."""
-    from provisa.core.store_config import store_model, with_store_model
+    store: the raw configuration every reader of a model section reads, never the file's.
 
-    return with_store_model(raw, await store_model(conn), stored=True)
+    REQ-1921: uses :func:`~provisa.core.store_config.runtime_model` so withdrawn sources and
+    their tables are never in the config the process runs."""
+    from provisa.core.store_config import runtime_model, with_store_model
+
+    return with_store_model(raw, await runtime_model(conn), stored=True)
 
 
 def parse_store_raw(raw: dict) -> ProvisaConfig:  # REQ-1919

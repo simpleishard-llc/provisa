@@ -266,8 +266,22 @@ const DANGLING: GlossaryTermSummary = {
   domains: [],
 };
 
-const REVENUE_DETAIL: GlossaryTermDetail = {
+// What every detail fixture below holds alike.
+const DETAIL_COMMON: Pick<
+  GlossaryTermDetail,
+  "command_refs" | "tags" | "pending_on" | "curatable" | "iri" | "entity" | "can_make_entity"
+> = {
   command_refs: [],
+  tags: [],
+  pending_on: [],
+  curatable: true,
+  iri: null,
+  entity: null,
+  can_make_entity: false,
+};
+
+const REVENUE_DETAIL: GlossaryTermDetail = {
+  ...DETAIL_COMMON,
   ...REVENUE,
   refs: [
     {
@@ -283,37 +297,25 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],
   edges_in: [],
   experts: [{ user_id: "u1", kind: "expert" }],
-  tags: [],
-  pending_on: [],
-  curatable: true,
-  iri: null,
 };
 
 const CHURN_DETAIL: GlossaryTermDetail = {
-  command_refs: [],
+  ...DETAIL_COMMON,
   ...CHURN,
   refs: [],
   edges_out: [],
   edges_in: [{ term_id: 1, rel_type: "RELATED_TO", name: "Revenue", domains: [] }],
   experts: [],
-  tags: [],
-  pending_on: [],
-  curatable: true,
-  iri: null,
 };
 
 // No refs, no relationships: the one fixture where delete is actually enabled.
 const MARGIN_DETAIL: GlossaryTermDetail = {
-  command_refs: [],
+  ...DETAIL_COMMON,
   ...MARGIN,
   refs: [],
   edges_out: [],
   edges_in: [],
   experts: [],
-  tags: [],
-  pending_on: [],
-  curatable: true,
-  iri: null,
 };
 
 // Mantine Select in jsdom: floating-ui hides the detached dropdown (all rects are 0),

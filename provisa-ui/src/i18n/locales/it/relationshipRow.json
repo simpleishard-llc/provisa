@@ -41,6 +41,11 @@
     "parameterNotFed": "Non alimentato",
     "sameEntity": "Stessa entità",
     "sameEntityHint": "Le righe unite sono la stessa cosa: un termine ancora entrambe le tabelle, unite 1:1 su chiavi",
+    "relationKind": "Tipo",
+    "relationKindIdentity": "Identità",
+    "relationKindAssociation": "Associazione",
+    "relationKindSuggested": "Suggerito: {{kind}}",
+    "relationKindHint": "Identità: la colonna di origine indica la stessa cosa della colonna di destinazione. Associazione: collega due cose diverse. Sceglierne uno lo conferma.",
     "cardinalityOneToOne": "uno-a-uno",
     "resolverNote": "Parte del resolver di codice {{resolver}}. La sua vista delle corrispondenze e le sue tre relazioni vengono modificate e ritirate insieme.",
     "changeResolver": "Modifica resolver di codice",
@@ -67,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "Conta {{name}} in Cypher",

@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' não é uma tabela registrada da fonte '{{source_id}}'",
       "function_exists": "A função '{{name}}' já existe",
       "webhook_exists": "O webhook '{{name}}' já existe",
-      "mask_constant_not_text": "Uma máscara constante em uma coluna que não é de texto é lida como NULL; só é possível salvar NULL: {{column}} ({{type}})"
+      "mask_constant_not_text": "Uma máscara constante em uma coluna que não é de texto é lida como NULL; só é possível salvar NULL: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' é um comando do sistema: a definição não pode ser editada",
+      "system_command_not_found": "'{{name}}' não é um comando do sistema"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
@@ -385,6 +387,7 @@
       "invalid_askamerica_key": "Chave de API do AskAmerica inválida: {{error}}",
       "invalid_calendar": "calendário inválido: {{error}}",
       "invalid_cardinality": "Cardinalidade inválida: '{{cardinality}}'",
+      "invalid_relation_kind": "Tipo de relacionamento inválido: '{{kind}}'",
       "invalid_off_peak_window": "janela fora de pico inválida: {{error}}",
       "load_protection_gate_required": "{{who}}: a proteção de carga exige pelo menos uma condição de atualização. Defina uma janela fora do pico, uma cadência cache_ttl ou um change_signal de sondagem (probe/ttl_probe)",
       "metric_deleted": "Métrica '{{metric}}' excluída",
@@ -797,6 +800,7 @@
       "wrong_tier": "Este sandbox é servido em outro lugar; abra-o pelo seu próprio endereço.",
       "unknown_demo": "Não há nenhuma demonstração publicada chamada {{demo}}.",
       "demo_not_ready": "Esta demonstração ainda está sendo preparada. Tente novamente em instantes.",
+      "demo_queued": "Nossas demos estão muito procuradas agora. Você é o nº {{position}} na fila; sua demo começa sozinha.",
       "demo_stores_failed": "Não foi possível iniciar esta demonstração. Tente novamente em alguns minutos.",
       "demo_failed": "Não foi possível preparar esta demonstração. Tente novamente em alguns minutos.",
       "failed_to_start": "Não foi possível iniciar o servidor de demonstração. Tente novamente mais tarde.",
@@ -977,7 +981,9 @@
       "bad_column_type": "Tipos de coluna não oferecidos para uma propriedade do Wikidata: {{types}}",
       "filter_required": "Esta classe tem {{count}} instâncias, mais de {{limit}}: escolha um filtro",
       "filter_too_wide": "O filtro deixa mais de {{limit}} instâncias",
-      "unreachable": "Não foi possível acessar o Wikidata: {{reason}}"
+      "unreachable": "Não foi possível acessar o Wikidata: {{reason}}",
+      "rate_limited": "O Wikidata está limitando a taxa de solicitações: tente novamente em {{seconds}} segundos",
+      "rate_limited_unstated": "O Wikidata está limitando a taxa de solicitações e não indicou quanto esperar: tente novamente mais tarde"
     },
     "access_review": {
       "not_found": "Essa revisão de acessos não existe",

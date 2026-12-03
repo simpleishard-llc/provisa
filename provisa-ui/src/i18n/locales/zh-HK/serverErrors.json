@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' 不是資料來源 '{{source_id}}' 的已註冊表",
       "function_exists": "函數「{{name}}」已存在",
       "webhook_exists": "Webhook「{{name}}」已存在",
-      "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})"
+      "mask_constant_not_text": "非文字欄上的常數遮罩讀取為 NULL；只能儲存 NULL：{{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' 是系統命令：其定義不可編輯",
+      "system_command_not_found": "'{{name}}' 不是系統命令"
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
@@ -385,6 +387,7 @@
       "invalid_askamerica_key": "AskAmerica API 密鑰無效：{{error}}",
       "invalid_calendar": "行事曆無效：{{error}}",
       "invalid_cardinality": "基數無效：「{{cardinality}}」",
+      "invalid_relation_kind": "無效的關係類型：'{{kind}}'",
       "invalid_off_peak_window": "離峰時段無效：{{error}}",
       "load_protection_gate_required": "{{who}}：負載保護最少需要一個重新整理閘門。請設定非繁忙時段、cache_ttl 週期或探測型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指標「{{metric}}」已刪除",
@@ -797,6 +800,7 @@
       "wrong_tier": "此沙盒由其他位置提供；請從它自己的地址開啟。",
       "unknown_demo": "沒有名為 {{demo}} 的已發佈示範。",
       "demo_not_ready": "此示範仍在準備中。請稍後再試。",
+      "demo_queued": "我們的示範現在非常受歡迎。您在輪候隊列中排第 {{position}} 位；您的示範將自動開始。",
       "demo_stores_failed": "無法啟動此示範。請過幾分鐘再試。",
       "demo_failed": "無法準備此示範。請過幾分鐘再試。",
       "failed_to_start": "無法啟動示範伺服器。請稍後再試。",
@@ -977,7 +981,9 @@
       "bad_column_type": "Wikidata 屬性不提供的欄類型：{{types}}",
       "filter_required": "此類別有 {{count}} 個實例，超過 {{limit}}：請選擇篩選條件",
       "filter_too_wide": "篩選後仍有超過 {{limit}} 個實例",
-      "unreachable": "無法連接 Wikidata：{{reason}}"
+      "unreachable": "無法連接 Wikidata：{{reason}}",
+      "rate_limited": "Wikidata 正在限制請求速率：請在 {{seconds}} 秒後重試",
+      "rate_limited_unstated": "Wikidata 正在限制請求速率，且未說明需等待多久：請稍後重試"
     },
     "access_review": {
       "not_found": "沒有這個存取審查",

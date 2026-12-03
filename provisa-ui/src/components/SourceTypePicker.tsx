@@ -26,7 +26,10 @@ export interface PickerItem {
   disabled?: boolean;
   /** The plain name, shown with ``reach`` as an icon; ``label`` carries the select's text suffix. */
   name?: string;
-  reach?: { tag: "live" | "replica" | "unreachable"; liveEngines: string[] };
+  reach?: {
+    tag: "live" | "liveDev" | "liveDevIdentity" | "replica" | "unreachable";
+    liveEngines: string[];
+  };
   /** A connector's own image (a data: URI), shown in place of the type's logo. */
   icon?: string;
   /** A connector's own line saying what it is. */
@@ -128,11 +131,19 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
   const reachText = (r: NonNullable<PickerItem["reach"]>) =>
     r.tag === "live"
       ? t("sourceTypePicker.reachLive")
-      : r.tag === "replica"
-        ? t("sourceTypePicker.reachReplica")
-        : r.liveEngines.length
-          ? t("sourceTypePicker.reachLiveOn", { engines: r.liveEngines.join(", ") })
-          : t("sourceTypePicker.reachNone");
+      : r.tag === "liveDev"
+        ? t("sourceTypePicker.reachLiveDev")
+        : r.tag === "liveDevIdentity"
+          ? t("sourceTypePicker.reachLiveDevIdentity")
+          : r.tag === "replica"
+            ? t("sourceTypePicker.reachReplica")
+            : r.liveEngines.length
+              ? t("sourceTypePicker.reachLiveOn", { engines: r.liveEngines.join(", ") })
+              : t("sourceTypePicker.reachNone");
+  const anyLiveDev = groups.some((g) => g.items.some((i) => i.reach?.tag === "liveDev"));
+  const anyLiveDevIdentity = groups.some((g) =>
+    g.items.some((i) => i.reach?.tag === "liveDevIdentity"),
+  );
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("__all__");
   const [recent] = useState<string[]>(readRecent);
@@ -279,6 +290,23 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
             {t("sourceTypePicker.reachLive")}
           </Text>
         </Group>
+        {/* REQ-2267: shown only on an engine that attaches some type in dev mode alone. */}
+        {anyLiveDev && (
+          <Group gap={4} data-testid="source-type-picker-legend-liveDev">
+            <Zap size={13} aria-hidden="true" color="var(--mantine-color-yellow-7)" />
+            <Text size="xs" c="dimmed">
+              {t("sourceTypePicker.reachLiveDev")}
+            </Text>
+          </Group>
+        )}
+        {anyLiveDevIdentity && (
+          <Group gap={4} data-testid="source-type-picker-legend-liveDevIdentity">
+            <Zap size={13} aria-hidden="true" color="var(--mantine-color-yellow-7)" />
+            <Text size="xs" c="dimmed">
+              {t("sourceTypePicker.reachLiveDevIdentity")}
+            </Text>
+          </Group>
+        )}
         <Group gap={4}>
           <Copy size={13} aria-hidden="true" color="var(--mantine-color-blue-6)" />
           <Text size="xs" c="dimmed">
@@ -342,12 +370,16 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
 }
 
 // REQ-1938: how the current engine reaches a type, as a small icon (its text is the tooltip and
-// the accessible name): live in place, through a replica, or not from this engine.
+// the accessible name): live in place, live in dev mode alone, through a replica, or not from
+// this engine.
 function ReachIcon({ reach, label }: { reach: NonNullable<PickerItem["reach"]>; label: string }) {
   const common = { size: 13, "aria-label": label, role: "img" } as const;
   const testId = `source-reach-${reach.tag}`;
   if (reach.tag === "live")
     return <Zap {...common} data-testid={testId} color="var(--mantine-color-green-6)" />;
+  // REQ-2267: live in dev mode, its built sources copied.
+  if (reach.tag === "liveDev" || reach.tag === "liveDevIdentity")
+    return <Zap {...common} data-testid={testId} color="var(--mantine-color-yellow-7)" />;
   if (reach.tag === "replica")
     return <Copy {...common} data-testid={testId} color="var(--mantine-color-blue-6)" />;
   return <Ban {...common} data-testid={testId} color="var(--mantine-color-gray-6)" />;

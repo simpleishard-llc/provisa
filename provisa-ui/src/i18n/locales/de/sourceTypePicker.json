@@ -7,6 +7,8 @@
     "noMatch": "Kein Quelltyp passt.",
     "browse": "Durchsuchen…",
     "reachLive": "Live (direkt gelesen)",
+    "reachLiveDev": "Live im Entwicklungsmodus; erstellte Quellen werden kopiert",
+    "reachLiveDevIdentity": "Live im Entwicklungsmodus; erstellte Quellen benötigen das Identitätsverzeichnis der Engine",
     "reachReplica": "Replikat (aktualisierte Kopie)",
     "reachLiveOn": "Live nur auf {{engines}}",
     "reachNone": "Von dieser Engine nicht erreichbar",

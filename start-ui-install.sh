@@ -10,6 +10,7 @@ set -euo pipefail
 KEEP_DOCKER=false
 FAST=false
 KEEP_DATA=false  # --keep-data: a named demo reuses its seeded data instead of reseeding from empty
+FAULTHANDLER=false  # --faulthandler: backend dumps every thread's stack on kill -USR1 (diagnose a hang)
 DEMO=false
 DEMO_NAME=""  # "" = standard demo; a name (e.g. "perf") selects a named demo variant
 DEMO_FROM_SOURCE=false  # --from-source: a published demo is run from this checkout's demo/named/<name>/
@@ -37,6 +38,7 @@ while [ "$_i" -lt "${#_ARGV[@]}" ]; do
       fi
       ;;
     --keep-data) KEEP_DATA=true ;;
+    --faulthandler) FAULTHANDLER=true ;;
     # The demos this checkout can run: each demo/named/<name>/demo.yaml's title, and whether it is
     # published (pulled as its bundle) or runs from this checkout's demo/named/<name>/.
     --list-demos)
@@ -58,7 +60,7 @@ while [ "$_i" -lt "${#_ARGV[@]}" ]; do
     --native) NATIVE=true ;;
     --idp=*) IDP="${arg#--idp=}" ;;
     --source=*) SOURCES+=("${arg#--source=}") ;;
-    *) echo "Unknown option: $arg"; echo "Usage: $0 [--keep-docker] [--fast] [--keep-data] [--demo [name[@version]]] [--list-demos] [--from-source] [--native] [--idp=basic|firebase] [--source=<name>]..."; echo "  --demo [name[@version]]: standard demo, or a named demo variant (e.g. 'perf' — see demo/named/<name>/). A published demo is pulled as its bundle: its latest, or the version named"; echo "  --list-demos: list the demos this checkout can run"; echo "  --from-source: run a published demo from this checkout's demo/named/<name>/, built here (development)"; echo "  --keep-data: with a named demo, reuse its seeded data; without it the demo is reseeded from empty on every start"; echo "  --source=<name>: provision demo/sources/<name> (a Docker container, primed with data) and include its config fragment"; exit 1 ;;
+    *) echo "Unknown option: $arg"; echo "Usage: $0 [--keep-docker] [--fast] [--keep-data] [--faulthandler] [--demo [name[@version]]] [--list-demos] [--from-source] [--native] [--idp=basic|firebase] [--source=<name>]..."; echo "  --demo [name[@version]]: standard demo, or a named demo variant (e.g. 'perf' — see demo/named/<name>/). A published demo is pulled as its bundle: its latest, or the version named"; echo "  --list-demos: list the demos this checkout can run"; echo "  --from-source: run a published demo from this checkout's demo/named/<name>/, built here (development)"; echo "  --keep-data: with a named demo, reuse its seeded data; without it the demo is reseeded from empty on every start"; echo "  --faulthandler: run the backend with PYTHONFAULTHANDLER=1 and SIGUSR1 registered; kill -USR1 <backend pid> writes every thread's stack to the backend log without stopping it"; echo "  --source=<name>: provision demo/sources/<name> (a Docker container, primed with data) and include its config fragment"; exit 1 ;;
   esac
   _i=$((_i + 1))
 done
@@ -674,8 +676,8 @@ docker exec provisa-postgres-1 psql -U provisa -d provisa -c "
 " 2>/dev/null || echo "pet_store schema setup skipped (will retry on next start)"
 fi  # end NATIVE=false Docker block
 
-if [ "$DEMO" = true ]; then
-  "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+# The pet store's users and orders, seeded into the mock each time it starts (it keeps them in memory).
+_seed_petstore() {
   _petstore_ready=true
   if [ "$_petstore_ready" = true ]; then
     _users_seeded=false
@@ -726,6 +728,11 @@ if [ "$DEMO" = true ]; then
   else
     echo "Petstore order seed skipped."
   fi
+}
+
+if [ "$DEMO" = true ]; then
+  "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+  _seed_petstore
 fi
 
 # Kill any existing UI and backend processes.
@@ -886,6 +893,15 @@ start_headless_nodes() {
 
 start_backend() {
   cd "$SCRIPT_DIR"
+  # REQ-1100: Provisa starts only once the demo servers answer -- at the launch (above) and at every
+  # restart of the backend (Ctrl-R, ~/.provisa-server-version). Its boot registers graphql-demo and
+  # reads the pet store's API document once, and replica builds of both read them, so a server that
+  # died since the launch is started again here, before the backend, never found missing by the boot.
+  if [ "$DEMO" = true ] && ! "$SCRIPT_DIR/demo/run-demo-servers.sh" check; then
+    echo "Starting the demo servers again before the backend..."
+    "$SCRIPT_DIR/demo/run-demo-servers.sh" start
+    _seed_petstore
+  fi
   # REQ-294: the runtime never fetches a connector bundle, so when the calcite pin moves (a pull, a
   # merge) the bundles this machine staged at the older release are staged at the new one before
   # the backend starts. Without it the File Crawler's server could not start and its tables were
@@ -983,6 +999,9 @@ start_backend() {
     _BACKEND_ENV+=( PROVISA_HTTP_LISTEN="0.0.0.0:$PROVISA_API_PORT" )
     _bind_args=( --uds "${TMPDIR:-/tmp}/provisa-supervisor-$$.sock" )
   fi
+  if [ "$FAULTHANDLER" = true ]; then
+    _BACKEND_ENV+=( PYTHONFAULTHANDLER=1 PROVISA_FAULTHANDLER=1 )
+  fi
   # scripts/serve_backend.py: with --reload, a failed first start ends this process, which the
   # wait below sees; plain uvicorn's reloader would keep running with no server under it.
   env "${_BACKEND_ENV[@]}" \
@@ -991,6 +1010,9 @@ start_backend() {
       "${_bind_args[@]}" \
       >> "$LOG_DIR/backend.log" 2>&1 &
   BACKEND_PID=$!
+  if [ "$FAULTHANDLER" = true ]; then
+    echo "Backend pid $BACKEND_PID: kill -USR1 $BACKEND_PID dumps all thread stacks to $LOG_DIR/backend.log (reload children log their own pid there)"
+  fi
 }
 
 restart_backend() {

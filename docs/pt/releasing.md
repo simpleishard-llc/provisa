@@ -66,7 +66,16 @@ A versão do cliente Python é automaticamente convertida para o formato PEP 440
 
 ## Configuração de Publicação PyPI (única vez) {: #pypi-publishing-setup-one-time }
 
-Os jobs `publish-pypi` (`provisa-client`) e `publish-provisa-pypi` (`provisa`) em `.github/workflows/build-dmg.yml` publicam com o trusted publishing do PyPI: o token OIDC do GitHub do job (`id-token: write`) o autentica, e nenhum token de API é lido. Registre este repositório e `build-dmg.yml` como trusted publisher de cada projeto em pypi.org (**Your projects → Manage → Publishing**). As publicações então ocorrem automaticamente em cada tag.
+Todo pacote Python de uma versão vai para o PyPI com o trusted publishing: o token OIDC do GitHub do job (`id-token: write`) o autentica, e nenhum token de API é lido. Cada projeto nomeia no pypi.org o workflow que o envia como trusted publisher (**Your projects → Manage → Publishing**):
+
+| Projeto | Workflow | Job | Ambiente |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | qualquer |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, depois de `publish-pypi` (ele fixa `provisa-notebook`) | qualquer |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | qualquer |
+
+Os dois jobs de `build-dmg.yml` rodam no ambiente do GitHub `pypi`: o PyPI permite um publisher pendente por repositório, workflow e ambiente, e um token desse ambiente satisfaz os publishers pendentes registrados com o ambiente `pypi` ou com qualquer ambiente. Um projeto que ainda não está no PyPI recebe um publisher pendente com o mesmo workflow. Os uploads rodam apenas em uma versão (uma execução iniciada na sua tag com `publish` marcado), depois que cada etapa for construída, e a versão deixa de ser rascunho somente depois que eles tiverem sucesso. O PyPI recusa um token de trusted publisher emitido para um workflow reutilizável, então todo upload é um job do workflow de nível superior, nunca de uma etapa `release-*.yml`.
 
 ## Assinatura e Cadeia de Suprimentos {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ O que cada artefato de release carrega, conforme os workflows de release o const
 
 | Artefato | Assinatura |
 | -------- | --------- |
-| `provisa` e `provisa-client` no PyPI | Atestação PEP 740 assinada com Sigstore por arquivo (`attestations: true`), verificável em pypi.org |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` no PyPI | Atestação PEP 740 assinada com Sigstore por arquivo (`attestations: true`), verificável em pypi.org |
 | `provisa-pg-ext`, `provisa-duckdb-ext` no PyPI | Atestação PEP 740 assinada com Sigstore por arquivo |
 | `.jar` do driver JDBC | Atestação de build provenance do Sigstore (`actions/attest-build-provenance`) |
 | Instaladores macOS `.dmg` | Assinatura de código Developer ID e notarização da Apple |
 | Instaladores Windows `.exe` | Não assinados |
 | Linux `.AppImage` | Não assinado |
 
-A instalação assinada em qualquer SO é `pip install provisa`: o pacote PyPI atestado com Sigstore. Um revisor que precisa de um artefato assinado no Linux ou no Windows instala com pip. O build do Windows assina com Authenticode quando um certificado de assinatura de código está configurado (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, lidos por `packaging/windows/build-sfx.ps1`); nenhum está configurado, então ele é distribuído sem assinatura.
+Instale o servidor com `pip install provisa`; no Linux, adicione `--extra-index-url https://download.pytorch.org/whl/cpu` para o torch somente de CPU. Cada wheel também é anexado à versão do GitHub para os instaladores. O build do Windows assina com Authenticode quando um certificado de assinatura de código está configurado (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, lidos por `packaging/windows/build-sfx.ps1`); nenhum está configurado, então ele é distribuído sem assinatura.
 
 Dependências e gates de CVE:
 

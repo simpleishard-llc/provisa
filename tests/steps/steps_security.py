@@ -540,6 +540,14 @@ def request_to_skip_path(shared_data: dict) -> None:
         # REQ-2006: the limits every demo sandbox runs under, the same on every node of the tier.
         # It reveals only what the hosted-sandbox page states, so no credential gates it.
         "/sandboxes/limits",
+        # REQ-2006 (amended 2026-11-30): the sandbox supervisor's own processes call these before
+        # any sign-in exists; each route refuses a request without the key the supervisor gave its
+        # children (provisa/api/sandbox_process.py), so the key, not a token, protects them.
+        "/internal/sandbox-process/open",
+        "/internal/sandbox-process/warm",
+        "/internal/sandbox-process/template",
+        "/internal/sandbox-process/template/prepare",
+        "/internal/sandbox-process/housekeep",
         # REQ-1486: an org's branding dresses its sign-in page, which renders before a token
         # exists. Both answer only what the org chose to show every visitor at its address.
         "/orgs/branding",

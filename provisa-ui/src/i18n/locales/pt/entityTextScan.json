@@ -1,0 +1,41 @@
+{
+  "entityTextScan": {
+    "open": "Análise de texto",
+    "command": "Escolha como tratar os tipos de entidade que o modelo estatístico encontra no texto",
+    "title": "Análise de texto",
+    "loading": "Carregando a configuração de análise de texto...",
+    "intro": "As colunas marcadas com natural_language são pesquisadas em busca de entidades, termos do glossário e nomes de tabelas e colunas. O modelo estatístico (spaCy) também encontra nesse texto nomes de pessoas, organizações, locais, produtos e mais. Cada tipo que ele detecta é uma entidade própria, como Pessoa (do texto), sem nada a criar antes: adicione cada nome encontrado como linha dessa entidade, envie os nomes novos para a lista de revisão ou ignore o tipo. Um tipo também pode ser resolvido em relação a uma das suas entidades: uma menção que corresponde a uma linha dessa entidade é vinculada a ela, e as demais continuam sendo linhas da entidade de texto. Datas, valores e números nunca são usados.",
+    "typesTitle": "Tipos de entidade",
+    "runTitle": "Onde é executado",
+    "noEntity": "Nenhuma entidade",
+    "handlingHelp": "Adicionar cada nome encontrado, enviar os nomes novos para revisão ou ignorar este tipo.",
+    "resolveLabel": "Resolver também em relação a",
+    "resolveHelp": "Uma menção que corresponde a uma linha desta entidade é vinculada a ela.",
+    "handling": {
+      "add": "Adicionar",
+      "review": "Revisar",
+      "ignore": "Ignorar"
+    },
+    "type": {
+      "person": "Pessoa (do texto)",
+      "organization": "Organização (do texto)",
+      "place": "Local (do texto)",
+      "product": "Produto (do texto)",
+      "group": "Nacionalidade ou grupo (do texto)",
+      "event": "Evento (do texto)",
+      "work_of_art": "Obra de arte (do texto)",
+      "law": "Lei (do texto)",
+      "language": "Idioma (do texto)"
+    },
+    "placementLabel": "Posicionamento",
+    "placementHelp": "Onde o modelo estatístico é executado.",
+    "placement": {
+      "server": "Servidor Provisa",
+      "remote": "Worker remoto pareado"
+    },
+    "budgetLabel": "Orçamento",
+    "budgetHelp": "Textos analisados novamente por ciclo.",
+    "saved": "Configuração de análise de texto salva",
+    "scanNow": "Analisar agora"
+  }
+}

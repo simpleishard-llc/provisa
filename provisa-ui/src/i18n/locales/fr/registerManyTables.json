@@ -12,6 +12,7 @@
     "registerOne": "Enregistrer",
     "registerOneLabel": "Enregistrer {{table}} séparément",
     "register_one": "Enregistrer {{count}} table",
+    "register_many": "Enregistrer {{count}} de tables",
     "register_other": "Enregistrer {{count}} tables",
     "refused": "{{table}} n'a pas été enregistrée : {{message}}",
     "skip": "Ignorer l'enregistrement des tables",

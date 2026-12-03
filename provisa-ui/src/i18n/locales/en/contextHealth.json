@@ -29,6 +29,16 @@
     "syncRunOk_one": "Last sync: {{count}} item published",
     "syncRunOk_other": "Last sync: {{count}} items published",
     "syncRunFailed_one": "Last sync: {{count}} failure",
-    "syncRunFailed_other": "Last sync: {{count}} failures"
+    "syncRunFailed_other": "Last sync: {{count}} failures",
+    "vetoesTitle": "Identifier conflicts",
+    "vetoesCount": "Row pairs kept apart",
+    "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}",
+    "unresolvableTitle": "Entity tables without a key",
+    "unresolvableCount": "Tables whose rows cannot be located",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key",
+    "blocksTitle": "Oversized blocks",
+    "blocksCount": "Blocks never compared",
+    "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} rows, limit {{limit}}"
   }
 }

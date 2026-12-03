@@ -7,9 +7,10 @@
 """REQ-2281 HUB AND LINKS, run: a refresh builds each entity's hub and its domains' link tables on
 the serving engine -- as engine SQL into the store, or, for an embedded DuckDB store, the engine's
 SELECT streamed into the store broker's write -- and rebuilds a domain's links only when its
-sources' change signal moved (incrementally, from change signals)."""
+sources' change signal moved (incrementally, from change signals). The sources are the
+groundings of the entity's term, each with a role (amended 2026-12-01)."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2282
 
 from __future__ import annotations
 
@@ -19,19 +20,41 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from provisa.entities.build import Exclusion, SourceColumn
+from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.model import Entity
-from provisa.entities.plans import EntityPlan, TaggedColumn
+from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
 
-PARTY = Entity(name="party", rules=("trim", "lowercase"))
-CRM = TaggedColumn(
-    7, "pg", "public", SourceColumn("crm", "customers", '"src"."customers"', "email")
+PARTY = Entity(name="party")
+CRM = GroundedColumn(
+    7,
+    "pg",
+    "public",
+    Grounding(
+        "crm",
+        "customers",
+        '"src"."customers"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
-BILLING = TaggedColumn(
-    9, "pg", "public", SourceColumn("billing", "accounts", '"src"."accounts"', "email")
+BILLING = GroundedColumn(
+    9,
+    "pg",
+    "public",
+    Grounding(
+        "billing",
+        "accounts",
+        '"src"."accounts"',
+        "email",
+        "identifier",
+        "email_address",
+        key_columns=("id",),
+    ),
 )
 
 
@@ -118,7 +141,7 @@ def _run(plan, store, book, signals, at="2026-11-30 10:00:00"):
 
 
 def _hub_rows(runtime_con, ref):
-    return runtime_con.execute(f"SELECT hub_key, canonical_value, retired FROM {ref}").fetchall()
+    return runtime_con.execute(f"SELECT hub_key, display_reason, retired FROM {ref}").fetchall()
 
 
 def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
@@ -128,7 +151,7 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     result = _run(_plan(), store, book, Signals())
     assert result.newly_built is True
     hub = _hub_rows(con, store.ref(hub_table("party", 3)))
-    assert len(hub) == 1 and hub[0][1] == "bob@x.com"
+    assert len(hub) == 1 and hub[0][2] is False
     for domain in ("crm", "billing"):
         links = con.execute(
             f"SELECT entity, hub_key, score FROM {store.ref(link_table(domain))}"
@@ -137,7 +160,23 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     status = book.status("party")
     assert status.state == "built"
     assert status.refreshed_at == "2026-11-30 10:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
     assert status.domains == ("billing", "crm")
+
+
+def test_a_plans_found_values_are_resolved_into_the_hub(con):
+    # REQ-2282: an approved found value is a name observation of the refresh, of no domain.
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    plan = EntityPlan(3, PARTY, [CRM, BILLING], [], found=(("widget pro", "Widget Pro"),))
+    _run(plan, store, ScanBook(), Signals())
+    hub = con.execute(
+        f"SELECT display_name FROM {store.ref(hub_table('party', 3))} ORDER BY display_name"
+    ).fetchall()
+    assert hub == [("Widget Pro",), (None,)]
+    for domain in ("crm", "billing"):
+        raw = con.execute(f"SELECT raw_value FROM {store.ref(link_table(domain))}").fetchall()
+        assert ("Widget Pro",) not in raw
 
 
 def test_a_second_refresh_is_not_newly_built(con):
@@ -186,7 +225,7 @@ def test_a_domain_with_no_signal_is_rebuilt_every_refresh(con):
     assert crm == {"Bob@X.com", "dave@x.com"}
 
 
-def test_a_changed_exclusion_rebuilds_the_domain_though_its_signal_did_not_move(con):
+def test_an_exclusion_applies_at_the_next_refresh_though_no_signal_moved(con):
     runtime = FakeRuntime(con)
     store = _engine_store(runtime)
     book = ScanBook()
@@ -222,7 +261,23 @@ def test_a_failed_refresh_is_recorded_with_its_error(con):
 
 
 def test_an_entity_never_refreshed_has_no_status():
-    assert ScanBook().status("party").state == "never"
+    status = ScanBook().status("party")
+    assert status.state == "never" and status.built_at is None
+
+
+def test_a_failed_refresh_keeps_the_last_built_time(con):
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    _run(_plan(), store, book, Signals())
+    con.execute("DROP TABLE src.accounts")
+    with pytest.raises(duckdb.Error):
+        _run(_plan(), store, book, Signals(), at="2026-11-30 11:00:00")
+    status = book.status("party")
+    assert status.state == "failed"
+    assert status.refreshed_at == "2026-11-30 11:00:00"
+    assert status.built_at == "2026-11-30 10:00:00"
+    assert status.error is not None
 
 
 def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: Path):
@@ -233,11 +288,11 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
     store = BrokerStore(runtime, broker, reason="test")
     book = ScanBook()
     assert _run(_plan(), store, book, Signals()).newly_built is True
-    hub = broker.execute(f"SELECT hub_key, canonical_value FROM {store.ref(hub_table('party', 3))}")
-    assert [r[1] for r in hub] == ["bob@x.com"]
+    hub = broker.execute(f"SELECT hub_key, retired FROM {store.ref(hub_table('party', 3))}")
+    assert [r[1] for r in hub] == [False]
     links = broker.execute(f"SELECT raw_value, hub_key FROM {store.ref(link_table('crm'))}")
     assert links == [("Bob@X.com", hub[0][0])]
-    # The engine computed the links from the sources; only the SELECT reached it.
+    # The engine computed the observations from the sources; only the SELECT reached it.
     assert all(s.lstrip().upper().startswith("SELECT") for s in runtime.executed)
     assert store.ref(link_table("crm")).startswith('mat_store."store"."')
     assert LINK_TABLE in store.ref(link_table("crm"))
@@ -276,8 +331,7 @@ def test_a_fuzzy_entity_is_refused_by_name_on_an_engine_without_edit_distance(co
 
     runtime = FakeRuntime(con)
     runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=False))
-    fuzzy = EntityPlan(3, Entity(name="party", rules=("lowercase",), fuzzy_threshold=0.8),
-                       [CRM, BILLING], [])  # fmt: skip
+    fuzzy = EntityPlan(3, Entity(name="party", fuzzy_threshold=0.8), [CRM, BILLING], [])
     book = ScanBook()
     with pytest.raises(FuzzyMatchUnavailable, match="party.*fuzzystrmatch"):
         _run(fuzzy, _engine_store(runtime), book, Signals())
@@ -290,8 +344,7 @@ def test_a_fuzzy_entity_is_scored_on_an_engine_with_edit_distance(con):
 
     runtime = FakeRuntime(con)
     runtime.engine = SimpleNamespace(backend=_Backend(matches_fuzzy=True))
-    fuzzy = EntityPlan(3, Entity(name="party", rules=("lowercase",), fuzzy_threshold=0.8),
-                       [CRM, BILLING], [])  # fmt: skip
+    fuzzy = EntityPlan(3, Entity(name="party", fuzzy_threshold=0.8), [CRM, BILLING], [])
     book = ScanBook()
     _run(fuzzy, _engine_store(runtime), book, Signals())
     assert book.status("party").state == "built"

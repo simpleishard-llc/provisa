@@ -71,7 +71,15 @@ PAGES: dict[str, PollyPage] = {
         tags=True,
     ),
     "/relationships": PollyPage(
-        "relationships, as a list or the same ERD",
+        "relationships, as a list or the same ERD. A relationship's edit form sets its Kind "
+        "(relationship-kind: identity or association); until a steward picks one the Select "
+        "shows the suggested kind, and the detail reads it as suggested. The read view and the "
+        "edit form show the entity edges the stored kind yields (relationship-entity-edges): an "
+        "identity feeds entity resolution and yields none; an association whose ends resolve to "
+        "entities yields edges of its type (by rule, applied automatically by its score, or "
+        "accepted), or waits in the entity relationship review, or was rejected there, linking "
+        "to it (relationship-entity-edges-review); relationship-entity-edges-problem when it "
+        "cannot be read. A changed kind, once saved, re-derives the edges",
         "query parameters: view=erd, relationship=<id>, domains, objects, collapsed, layout, "
         "as /tables; discover=new (the Discover relationships dialog setting up a run) or "
         "discover=<run id> (the dialog showing that run); sqlModeling=open (the SQL modeling "
@@ -146,7 +154,14 @@ PAGES: dict[str, PollyPage] = {
         "inputs: product, contract, search, toReviewOnly, creating, editing",
         tags=True,
     ),
-    "/commands": PollyPage("commands", tags=True),
+    "/commands": PollyPage(
+        "commands. A system command (provisa.<name>, marked System) has a definition no one "
+        "edits; a holder of table_registration changes the roles it is granted to with its "
+        "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
+        "and Use default roles returns it to the roles it ships granted to",
+        "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
+        tags=True,
+    ),
     "/actions": PollyPage("redirects to /commands"),
     "/lineage": PollyPage("lineage"),
     "/admin": PollyPage("redirects to the first admin page the role may open"),
@@ -160,7 +175,25 @@ PAGES: dict[str, PollyPage] = {
         "findTerms=<scan id> (the review of that scan's drafts). Find terms (glossary-generate-menu, "
         "then glossary-find-terms-btn) "
         "reads a document by URL or file, or a registered table; find-terms-start starts the "
-        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm",
+        "scan. A term's delete is glossary-delete-btn, then glossary-delete-confirm-confirm. A term "
+        "that is an entity has term-open-entity, which opens its panel on /context/entities; "
+        "otherwise a holder of table registration in the Entities domain has term-make-entity, "
+        "which opens term-entity-form: each grounding of the term (and of every narrower term) "
+        "term-entity-grounding-<table id>.<column> with its role term-entity-role-<table id>."
+        "<column> (name, identifier, attribute, or not a source; there is no surrogate role, an "
+        "integer key column locating its table's rows is offered no role, and another integer "
+        "column is offered attribute, and identifier only when the org declares a numeric "
+        "code kind), started at its confirmed or suggested role; an identifier has its kind "
+        "term-entity-kind-<table id>.<column>, a searchable select of the org's known kinds, near "
+        "matches first, whose term-entity-kind-<table id>.<column>-create row creates the typed "
+        "kind normalized (lowercase, underscores); an attribute has its name "
+        "term-entity-attribute-name-<table id>.<column> and term-entity-survivorship-<table id>."
+        "<column>. A foreign-key column has no role, only the "
+        "read-only term-entity-references-<table id>.<column>: it references the entity via its "
+        "relationship (term-entity-no-groundings when there are none, term-entity-hidden counting "
+        "those in domains the caller cannot read); term-entity-submit makes the entity and opens "
+        "it, and a term with no text grounding (a name or identifier whose column is text) is "
+        "refused with the server's reason",
         "inputs: panel, term, termName, editing, graph, findTerms (the dialog is open)",
         tags=True,
     ),
@@ -186,8 +219,12 @@ PAGES: dict[str, PollyPage] = {
     "/admin/spark-cluster": PollyPage("the org's default Spark cluster"),
     "/context/health": PollyPage(
         "context health: the steward summary, whose bulk approval is the page's one action, and a "
-        "card per health signal (terms, documents, classification, drift, tags lost, and sync for a "
-        "holder of the Context Sync right)"
+        "card per health signal (terms, documents, classification, drift, tags lost, sync for a "
+        "holder of the Context Sync right, and for an entity steward identifier conflicts "
+        "health-vetoes, oversized blocks health-blocks: each entity's blocks past its block "
+        "size limit, never compared by fuzzy matching, with key, value and size "
+        "health-blocks-block-<n>, and entity tables without a key health-unresolvable: tables "
+        "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>)"
     ),
     "/context/sync": PollyPage(
         "context sync: the outside systems kept in step with Provisa (data catalogs, ontologies, "
@@ -211,11 +248,96 @@ PAGES: dict[str, PollyPage] = {
         "glossary-letters jumps to a letter section; terms are edited elsewhere"
     ),
     "/context/entities": PollyPage(
-        "entities: each one's definition, owner, feeding domains and tables and last scan; "
-        "entities-add opens the + Entity form for a holder of rights in the Entities domain, and "
-        "an entity's panel holds its rules, references by domain, aliases and exclusions, with "
-        "entity-edit-<name> and entity-refresh-<name>",
-        "query parameters: entity=<name> (its panel), search=<text>",
+        "entities, on four tabs (entities-tabs; each tab entities-tab-<tab>). An entity is made "
+        "from its term's panel on /context/ontology, never here; with none, entities-empty says so "
+        "and entities-empty-ontology opens the Ontology page. The Entities tab (entities-page, "
+        "entities-intro, entities-filter, entities-split): the list entities-table, one row "
+        "entity-row-<name> per entity with its definition, owner, feeding domains and tables and "
+        "its last scan entity-scan-<name>; a row opens its panel entity-detail-<name>. The panel "
+        "shows entity-read-<name> (its term entity-term-<name>, linking to the term, disclosure, "
+        "survivorship, fuzzy threshold, common-name threshold, blocking keys, block size limit, "
+        "closed, owner); entity-groundings, "
+        "each grounding entity-grounding-<table id>.<column> with its role (name, identifier, "
+        "attribute) or not a source, and entity-hidden-groundings counting those in domains the "
+        "reader cannot read; entity-canonical, the canonical setting as the ordered list "
+        "entity-canonical-list of domain.table.column groundings; entity-normalization (name rules "
+        "and rules per identifier kind); entity-references, by domain entity-references-<domain>, "
+        "with entity-hidden-references; entity-aliases-section (entity-aliases, "
+        "entity-alias-remove-<alias>, and entity-alias-form with entity-alias-submit); "
+        "entity-exclusions-section (entity-exclusions, entity-reverse-<id> opening "
+        "entity-reverse-form, whose reason is required, and entity-reverse-submit); and "
+        "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
+        "entity-edge-relationship-<id> linking to the relationship that states it (none: "
+        "entity-edges-empty). A steward of the entity has entity-refresh-<name> and "
+        "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
+        "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
+        "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
+        "which an equal name is a scored candidate, never a merge; blank: every equal name "
+        "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
+        "an identifier kind's first characters; none picked: a name's phonetic key and first "
+        "word), the canonical sources in order of precedence as picked, "
+        "entity-closed, and each grounding's role entity-edit-role-<table id>.<column> (in "
+        "entity-edit-grounding-<table id>.<column>, with an identifier's kind "
+        "entity-edit-kind-<table id>.<column>, an attribute's entity-edit-attribute-name-<table "
+        "id>.<column> and entity-edit-survivorship-<table id>.<column>, and a foreign key's "
+        "read-only entity-edit-references-<table id>.<column> in place of a role; "
+        "entity-edit-no-groundings when there are none); entity-edit-submit saves, a role change in "
+        "a domain where the steward may not create relationships going to that domain's stewards "
+        "as a request. The Relationship types tab (entity-graph, entity-graph-types): the closed "
+        "list entity-graph-types-table, optional (every association between grounded entities is "
+        "already an edge under its own name, the type Cypher serves the relationship under, with "
+        "the inverse INVERSE_OF_<NAME>; a listed type unifies several associations under one "
+        "meaning, gives an own name an inverse of its own when named as it, or marks a type "
+        "hierarchical or transitive), one row entity-graph-type-<name> with its from and to "
+        "entities, inverse, hierarchical and transitive; a type's name and inverse name are "
+        "Cypher relationship types, upper snake case verb phrases read from the from entity to "
+        "the to entity (PARENT_OF, inverse CHILD_OF), one type whose edges Cypher matches by "
+        "either name, each name unique across every type's names and inverses (the form refuses "
+        "another case, an inverse equal to the name, or a name taken); a steward of the Entities "
+        "domain has "
+        "entity-graph-type-add, opening entity-graph-type-form (entity-graph-type-name, "
+        "entity-graph-type-inverse, entity-graph-type-from, entity-graph-type-to, "
+        "entity-graph-type-hierarchical, entity-graph-type-transitive, "
+        "entity-graph-type-submit), and entity-graph-type-remove-<name>; a cycle in a "
+        "hierarchical type's edges shows entity-graph-scan-error. Edges are never declared here: "
+        "they follow from relationship kinds. The Review tab (entity-review), in relationship "
+        "discovery's layout: entity-review-pending lists the proposed unifications (association "
+        "relationships a listed type could unify, their edges following under their own names "
+        "meanwhile) and the name conflicts (an own name a type relating other entities holds: no "
+        "edges) in entity-review-table, one row entity-review-item-<id> by score, with "
+        "entity-review-thresholds (the auto threshold and the floor; a guess below the floor is "
+        "not listed). A row shows entity-review-score-<id> (its signals as the title: model "
+        "confidence, entity fit, shape fit, rows resolved, agreement), or entity-review-error-<id> "
+        "(the model gave no guess), entity-review-unscored-<id>, or entity-review-conflict-<id>; "
+        "its own name entity-review-own-<id>; entity-review-relationship-<id> links to the "
+        "relationship, and entity-review-type-<id> picks the listed type to unify it as, the guess "
+        "preselected; a conflict row has entity-review-add-type-<id> to the Relationship types "
+        "tab. A steward of the Entities domain selects rows and, in entity-review-bulk, "
+        "accepts them in one step (entity-review-accept) or rejects them with a reason "
+        "(entity-review-reason, entity-review-reject: declined, keeping their own names); nothing "
+        "waiting is entity-review-empty. "
+        "entity-review-applied lists the unifications applied automatically (entity-review-applied-<id> "
+        "in entity-review-applied-table, entity-review-applied-empty), each undone by "
+        "entity-review-undo-<id>, returning it to the review never to be applied automatically "
+        "again; entity-review-rejected lists the declined ones (entity-review-rejected-<id> in "
+        "entity-review-rejected-table, entity-review-rejected-empty), each reopened by "
+        "entity-review-reopen-<id>; entity-review-hidden counts those in domains the reader "
+        "cannot read. The Settings tab (entities-settings): the text "
+        "scanner's line text-scan-line (text-scan-status, text-scan-now for a steward, "
+        "text-scan-problem) and text-scan-settings: each type the statistical model (spaCy) "
+        "detects in prose is a built-in text entity of its own (person, organization, place, "
+        "product, group, event, work_of_art, law, language, shown as Person (from text) and so "
+        "on, served as text_<type> in the Entities domain), one row text-scan-type-<type> with "
+        "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
+        "place and product add by default) and the optional table-based entity it also resolves "
+        "against text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "text-scan-save for the org's administrators; and the review's thresholds "
+        "entity-thresholds: entity-thresholds-auto (a guess scoring at or above it is applied, "
+        "logged and undoable) and entity-thresholds-floor (below it a guess is not proposed), "
+        "saved with entity-thresholds-save by the org's administrators (entity-thresholds-saved)",
+        "query parameters: tab=<entities, types, review or settings>, entity=<name> (its panel), "
+        "search=<text>",
     ),
     "/admin/import": PollyPage("import"),
     "/admin/tags": PollyPage(

@@ -1,0 +1,41 @@
+{
+  "entityTextScan": {
+    "open": "Análisis de texto",
+    "command": "Elegir cómo se tratan los tipos de entidad que el modelo estadístico encuentra en el texto",
+    "title": "Análisis de texto",
+    "loading": "Cargando la configuración del análisis de texto...",
+    "intro": "Las columnas etiquetadas con natural_language se examinan en busca de entidades, términos del glosario y nombres de tablas y columnas. El modelo estadístico (spaCy) también encuentra en ese texto nombres de personas, organizaciones, lugares, productos y más. Cada tipo que detecta es una entidad propia, como Persona (del texto), sin nada que crear antes: añada cada nombre que encuentre como fila de esa entidad, envíe los nombres nuevos a la lista de revisión o ignore el tipo. Un tipo también puede resolverse contra una de sus entidades: una mención que coincide con una fila de esa entidad se enlaza con ella, y el resto siguen siendo filas de la entidad de texto. Las fechas, importes y números nunca se usan.",
+    "typesTitle": "Tipos de entidad",
+    "runTitle": "Dónde se ejecuta",
+    "noEntity": "Sin entidad",
+    "handlingHelp": "Añadir cada nombre encontrado, enviar los nombres nuevos a revisión o ignorar este tipo.",
+    "resolveLabel": "Resolver también contra",
+    "resolveHelp": "Una mención que coincide con una fila de esta entidad se enlaza con ella.",
+    "handling": {
+      "add": "Añadir",
+      "review": "Revisar",
+      "ignore": "Ignorar"
+    },
+    "type": {
+      "person": "Persona (del texto)",
+      "organization": "Organización (del texto)",
+      "place": "Lugar (del texto)",
+      "product": "Producto (del texto)",
+      "group": "Nacionalidad o grupo (del texto)",
+      "event": "Evento (del texto)",
+      "work_of_art": "Obra de arte (del texto)",
+      "law": "Ley (del texto)",
+      "language": "Idioma (del texto)"
+    },
+    "placementLabel": "Ubicación",
+    "placementHelp": "Dónde se ejecuta el modelo estadístico.",
+    "placement": {
+      "server": "Servidor de Provisa",
+      "remote": "Trabajador remoto emparejado"
+    },
+    "budgetLabel": "Presupuesto",
+    "budgetHelp": "Textos analizados de nuevo por ciclo.",
+    "saved": "Configuración del análisis de texto guardada",
+    "scanNow": "Analizar ahora"
+  }
+}

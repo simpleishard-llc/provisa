@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.core.source_type_descriptor import declared, types_with
 from provisa.federation.connector_base import CatalogEntry, Connector
 
@@ -436,21 +436,19 @@ class FederationEngine:  # REQ-840
 
     @property
     def code_host_types(self) -> frozenset[str]:
-        """REQ-2100: the code source types whose built hosts this engine attaches."""
-        from provisa.codesource.source import CODE_SOURCE_TYPES
-
-        return frozenset(t for t in self.scan_connectors if t in CODE_SOURCE_TYPES)
+        """REQ-2100: the code source types whose built hosts this engine attaches; REQ-2267: the
+        built-ins among them (OpenAPI, remote GraphQL, OData), attached through their sidecar."""
+        return frozenset(t for t in self.scan_connectors if t in ATTACHED_CODE_TYPES)
 
     @staticmethod
     def asks_in_place(source: Any) -> bool:
         """Whether ``source`` asks to be read in place: ``reach: "scan"`` in its federation hints
         (REQ-1867), or a code source: in built mode its image on a remote host (REQ-2100), in dev
-        mode its pgwire sidecar (REQ-2267)."""
-        from provisa.codesource.source import CODE_SOURCE_TYPES
-
+        mode its pgwire sidecar (REQ-2267) -- a built-in one (OpenAPI, remote GraphQL, OData)
+        included."""
         if (getattr(source, "federation_hints", None) or {}).get("reach") == "scan":
             return True
-        return source.type.value in CODE_SOURCE_TYPES
+        return source.type.value in ATTACHED_CODE_TYPES
 
     def connector_for(self, source_type: str) -> Connector:
         if self.computes(source_type):
@@ -765,7 +763,7 @@ def duckdb_engine_connectors() -> list[Connector]:
     return [
         DuckDBPostgresConnector(),
         # REQ-2100: a built code host, attached as the Postgres server it speaks as.
-        *(DuckDBCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+        *(DuckDBCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
         DuckDBSqliteConnector(),
         DuckDBDuckdbConnector(),  # DuckDB attaches another DuckDB database in place (core)
         DuckDBCsvConnector(),
@@ -964,7 +962,7 @@ def build_pg_engine(name: str = "postgres") -> FederationEngine:  # REQ-904
             PostgresFdwConnector(),  # postgresql
             # REQ-2100: a built code host, through postgres_fdw (probe: a directory shared for its
             # identity).
-            *(PgCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+            *(PgCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
             PgFilesConnector(),  # files (pgwire bridge, live attach — REQ-1730)
             PgSharepointConnector(),  # sharepoint (pgwire bridge, live attach — REQ-1730)
             PgSalesforceConnector(),  # salesforce (pgwire bridge, live attach — REQ-1946)
@@ -1048,7 +1046,6 @@ def build_clickhouse_engine() -> FederationEngine:  # REQ-909 OLAP partial feder
         ClickHouseSplunkConnector,
         ClickHouseSqliteConnector,
     )
-    from provisa.codesource.source import CODE_SOURCE_TYPES
     from provisa.federation.clickhouse_backend import ClickHouseBackend
     from provisa.federation.clickhouse_connectors import ClickHouseCodeHostConnector
     from provisa.federation.custom_connectors import load_custom_connectors
@@ -1060,7 +1057,7 @@ def build_clickhouse_engine() -> FederationEngine:  # REQ-909 OLAP partial feder
     return FederationEngine(
         "clickhouse",
         [
-            *(ClickHouseCodeHostConnector(t) for t in sorted(CODE_SOURCE_TYPES)),
+            *(ClickHouseCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES)),
             *_warehouse_connectors(
                 "clickhouse",
                 attach=[
@@ -1774,23 +1771,88 @@ def _landed_types() -> frozenset[str]:
     return types_with("materialize_only") | types_with("pgwire_replica")
 
 
-def live_source_types(engine_key: str) -> list[str]:
-    """Source types the given engine reads LIVE via a live-attach connector (ATTACH_*): queried in
-    place, no replica, always fresh (REQ-947). The dropdown tags these ``LIVE``; everything else
-    reachable is a Provisa-landed ``REPLICA``."""
+def _built_engine(engine_key: str) -> Any:
+    """The engine of ``engine_key`` as built from the in-memory connector registry, or None for an
+    unknown key or a URL-driven engine (sqlalchemy) that cannot build without config: it
+    contributes no attach connectors, so it reads nothing live until configured."""
     builder = _ENGINE_BUILDERS.get(engine_key)
     if builder is None:
-        return []
-    # Building reads only the in-memory connector registry; a URL-driven engine that cannot build
-    # without config contributes no attach connectors (its replica reach still applies).
+        return None
     try:
-        engine = builder()
+        return builder()
     except ValueError:
-        # A URL-driven engine (sqlalchemy) cannot build without config; it contributes no attach
-        # connectors, so its live set is empty until configured.
+        return None
+
+
+def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """The code source types the engine attaches over pgwire (REQ-2100, REQ-2267), from its
+    CodeHost connectors, read as the attach reads them: ``(live, dev_only, gated)``.
+
+    ``live``: built and dev-mode sources alike (``attaches_built`` and the identity the host
+    accepts given now, ``identity_given``); built-in types (openapi, graphql_remote, odata) are
+    always live on any engine with a CodeHost connector for them because they are always dev-mode
+    and never need the identity directory. ``dev_only``: dev-mode sources alone; a built source of
+    the type is landed (ClickHouse, ``attaches_built`` False) or refused by name
+    (``refuse_built``: a Postgres engine sharing no identity directory). ``gated``: the part of
+    ``dev_only`` that is refused for want of the identity, a subset of it. An attached code table
+    is read live unless it is landed by its own settings (codesource.attach.answered_live)."""
+    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.federation.codehost_connectors import CodeHost
+
+    hosts = {t: c for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
+    # REQ-2267: a built-in source (openapi, graphql_remote, odata) is always dev-mode and never
+    # needs an identity directory; it is live whenever the engine's CodeHost connector can attach
+    # built sources (``attaches_built``), even without ``identity_given`` (e.g. a Postgres engine
+    # whose shared directory is not yet configured). An engine that cannot attach built sources
+    # (ClickHouse) puts built-in types in dev_only, not live.
+    live = frozenset(
+        t
+        for t, c in hosts.items()
+        if c.attaches_built and (t in BUILTIN_TYPES or c.identity_given())
+    )
+    gated = frozenset(
+        t
+        for t, c in hosts.items()
+        if t not in BUILTIN_TYPES and c.attaches_built and not c.identity_given()
+    )
+    return live, frozenset(hosts) - live, gated
+
+
+def live_source_types(engine_key: str) -> list[str]:
+    """Source types the given engine reads LIVE: queried in place, no replica, always fresh
+    (REQ-947). Its type's reach read in place (ATTACH_* or SCAN, REQ-951), or a code source type
+    whose every source the engine attaches, built or in dev mode (REQ-2100, REQ-2267). The
+    dropdown tags these ``LIVE``; everything else reachable is a Provisa-landed ``REPLICA``, but
+    for the types :func:`dev_live_source_types` names."""
+    engine = _built_engine(engine_key)
+    if engine is None:
         return []
-    # LIVE = read in place with no replica (ATTACH_* or SCAN) — always fresh (REQ-951).
-    return sorted(t for t, c in engine.connectors.items() if c.reads_in_place)
+    in_place = {t for t, c in engine.connectors.items() if c.reads_in_place}
+    live, _, _ = _code_host_reach(engine)
+    return sorted(in_place | live)
+
+
+def dev_live_source_types(engine_key: str) -> list[str]:
+    """REQ-2267: code source types the given engine reads LIVE in dev mode alone, through each
+    source's pgwire sidecar; a built source of the type is landed (the engine cannot present the
+    TLS identity its host accepts, ``CodeHost.attaches_built``) or refused by name (no identity
+    directory shared, see :func:`identity_gated_source_types`)."""
+    engine = _built_engine(engine_key)
+    if engine is None:
+        return []
+    _, dev_only, _ = _code_host_reach(engine)
+    return sorted(dev_only)
+
+
+def identity_gated_source_types(engine_key: str) -> list[str]:
+    """The part of :func:`dev_live_source_types` whose built sources are refused by name for want
+    of the identity directory shared with the engine's server (a Postgres engine with
+    ``PROVISA_PG_ENGINE_FILES`` and ``PROVISA_PG_ENGINE_FILES_AT`` unset)."""
+    engine = _built_engine(engine_key)
+    if engine is None:
+        return []
+    _, _, gated = _code_host_reach(engine)
+    return sorted(gated)
 
 
 def reachable_source_types(engine_key: str) -> list[str]:
@@ -1835,10 +1897,18 @@ def _engine_reach(key: str) -> dict:
         return {
             "reachable_source_types": reachable_source_types(key),
             "live_source_types": live_source_types(key),
+            "dev_live_source_types": dev_live_source_types(key),
+            "identity_gated_source_types": identity_gated_source_types(key),
             "unavailable": None,
         }
     except ImportError as exc:
-        return {"reachable_source_types": [], "live_source_types": [], "unavailable": str(exc)}
+        return {
+            "reachable_source_types": [],
+            "live_source_types": [],
+            "dev_live_source_types": [],
+            "identity_gated_source_types": [],
+            "unavailable": str(exc),
+        }
 
 
 def engine_addressing(key: str) -> str:

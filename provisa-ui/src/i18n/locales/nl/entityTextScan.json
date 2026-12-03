@@ -1,0 +1,41 @@
+{
+  "entityTextScan": {
+    "open": "Tekstscan",
+    "command": "Kies hoe de entiteitstypen die het statistische model in tekst vindt worden behandeld",
+    "title": "Tekstscan",
+    "loading": "Instelling voor tekstscan laden...",
+    "intro": "Kolommen met de tag natural_language worden doorzocht op entiteiten, glossariumtermen en namen van tabellen en kolommen. Het statistische model (spaCy) vindt in die tekst ook namen van personen, organisaties, plaatsen, producten en meer. Elk type dat het herkent is een eigen entiteit, zoals Persoon (uit tekst), zonder dat u eerst iets hoeft te maken: voeg elke gevonden naam toe als rij van die entiteit, stuur nieuwe namen naar de beoordelingslijst of negeer het type. Een type kan ook worden vergeleken met een van uw entiteiten: een vermelding die overeenkomt met een rij van die entiteit wordt eraan gekoppeld, en de rest blijven rijen van de tekstentiteit. Datums, bedragen en getallen worden nooit gebruikt.",
+    "typesTitle": "Entiteitstypen",
+    "runTitle": "Waar het draait",
+    "noEntity": "Geen entiteit",
+    "handlingHelp": "Elke gevonden naam toevoegen, nieuwe namen ter beoordeling sturen of dit type negeren.",
+    "resolveLabel": "Ook vergelijken met",
+    "resolveHelp": "Een vermelding die overeenkomt met een rij van deze entiteit wordt eraan gekoppeld.",
+    "handling": {
+      "add": "Toevoegen",
+      "review": "Beoordelen",
+      "ignore": "Negeren"
+    },
+    "type": {
+      "person": "Persoon (uit tekst)",
+      "organization": "Organisatie (uit tekst)",
+      "place": "Plaats (uit tekst)",
+      "product": "Product (uit tekst)",
+      "group": "Nationaliteit of groep (uit tekst)",
+      "event": "Gebeurtenis (uit tekst)",
+      "work_of_art": "Kunstwerk (uit tekst)",
+      "law": "Wet (uit tekst)",
+      "language": "Taal (uit tekst)"
+    },
+    "placementLabel": "Plaatsing",
+    "placementHelp": "Waar het statistische model draait.",
+    "placement": {
+      "server": "Provisa-server",
+      "remote": "Gekoppelde externe worker"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Teksten die per cyclus opnieuw worden gescand.",
+    "saved": "Instelling voor tekstscan opgeslagen",
+    "scanNow": "Nu scannen"
+  }
+}

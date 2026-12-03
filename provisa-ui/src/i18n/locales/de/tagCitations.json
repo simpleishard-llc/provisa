@@ -3,7 +3,7 @@
     "page": "Seite {{page}}",
     "wholeDocument": "Gesamtes Dokument",
     "none": "Noch nichts zitiert",
-    "document": "Bibliotheksdokument",
+    "document": "Dokument",
     "documentPlaceholder": "Dokument auswählen",
     "section": "Abschnitt",
     "add": "Zitat hinzufügen",
@@ -16,7 +16,7 @@
     "drifted": "Text geändert",
     "driftedHelp": "Der Text des zitierten Abschnitts hat sich seit dem Zitieren geändert. Lesen Sie ihn erneut und bestätigen Sie dann das Zitat.",
     "broken": "Entfallen",
-    "brokenHelp": "Der zitierte Abschnitt oder sein Dokument ist nicht mehr in der Bibliothek.",
+    "brokenHelp": "Der zitierte Abschnitt oder sein Dokument existiert nicht mehr.",
     "needsReview": "Prüfen",
     "reviewHelp": "Ein Zitat an diesem Tag muss geprüft werden: Sein Abschnitt hat sich geändert oder ist entfallen.",
     "definitionReviewHelp": "Ein Abschnitt, der diesen Tag definiert, hat sich geändert oder ist entfallen. Prüfen Sie sein Zitat.",
@@ -25,7 +25,7 @@
     "definedBy": "Definiert durch {{title}}",
     "definedByLabel": "Definiert durch",
     "requiresCitationLabel": "Zuweisungen erfordern ein Zitat",
-    "requiresCitationDesc": "Eine Zuweisung dieses Tags ohne zitierten Bibliotheksabschnitt wird als Lücke markiert.",
+    "requiresCitationDesc": "Eine Zuweisung dieses Tags ohne zitierten Dokumentabschnitt wird als Lücke markiert.",
     "requiresCitationBadge": "Zitat erforderlich",
     "citedByTag": "Tag",
     "citedByOn": "An",
@@ -35,6 +35,6 @@
     "citationsLabel": "Zitat",
     "neededForCoverage": "Erforderlich",
     "definitionLabel": "Definitionsquelle",
-    "definitionDesc": "Das Bibliotheksdokument und der Abschnitt, die diesen Tag definieren. Ein Zitat für eine einzelne Zuweisung gehört zu dieser Zuweisung."
+    "definitionDesc": "Das Dokument und der Abschnitt, die diesen Tag definieren. Ein Zitat für eine einzelne Zuweisung gehört zu dieser Zuweisung."
   }
 }

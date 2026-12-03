@@ -14,6 +14,11 @@
     "connecting": "サーバーに接続しています…",
     "elapsed": "経過時間 {{time}}",
     "coldStart": "しばらく使われていないデモの起動には約 1 分かかります。",
-    "gaveUp": "デモは {{minutes}} 分以内に開きませんでした。しばらくしてからもう一度お試しください。"
+    "gaveUp": "デモは {{minutes}} 分以内に開きませんでした。しばらくしてからもう一度お試しください。",
+    "queuedHeadline": "現在、デモへのアクセスが集中しています。",
+    "queuedPlaceEta_one": "順番待ちの {{position}} 番目です。デモは約 {{count}} 分後に自動的に開始されます。",
+    "queuedPlaceEta_other": "順番待ちの {{position}} 番目です。デモは約 {{count}} 分後に自動的に開始されます。",
+    "queuedPlace": "順番待ちの {{position}} 番目です。デモは自動的に開始されます。",
+    "queuedKeepOpen": "このページを開いたままにしてください。操作は必要ありません。"
   }
 }

@@ -20,7 +20,7 @@ import { Select } from "../Select";
 import { Pencil, ArrowLeftRight } from "lucide-react";
 import type { Relationship, ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
-import { tableRef, type RelForm } from "./relationship-types";
+import { kindLabel, tableRef, type RelForm } from "./relationship-types";
 import { domainToSqlName } from "../../naming";
 import { RelationshipRead } from "./RelationshipRead";
 import { JunctionPanel } from "./JunctionPanel";
@@ -32,6 +32,7 @@ import { Tip } from "../Tip";
 import { RelationshipQueryLinks } from "./RelationshipQueryLinks";
 import { relationshipQueryRef } from "./relationshipQueries";
 import { useRelationshipSurfaces } from "./useRelationshipSurfaces";
+import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
 
 interface RelationshipDetailProps {
   rel: Relationship;
@@ -412,6 +413,35 @@ export function RelationshipDetail({
               </>
             )}
           </FormLayout>
+          {/* REQ-2371: the steward's pick confirms the kind; until one is picked the Select shows
+              the suggested kind, and a save keeps it as suggested. */}
+          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#identity-and-association-relationships">
+            <Select
+              label={t("relationshipRow.relationKind")}
+              data={[
+                { value: "identity", label: t("relationshipRow.relationKindIdentity") },
+                { value: "association", label: t("relationshipRow.relationKindAssociation") },
+              ]}
+              value={editingRel.relationKind || null}
+              placeholder={
+                r.relationKindConfirmed
+                  ? undefined
+                  : t("relationshipRow.relationKindSuggested", {
+                      kind: kindLabel(t, r.relationKind),
+                    })
+              }
+              onChange={(v) =>
+                setEditingRel({ ...editingRel, relationKind: (v ?? "") as RelForm["relationKind"] })
+              }
+              allowDeselect={false}
+              data-testid="relationship-kind"
+            />
+          </FormField>
+          {/* REQ-2281 (amended 2026-12-01): the entity edges the stored kind yields, re-derived
+              when a changed kind is saved. */}
+          {editingRel.targetType === "table" && r.id && (
+            <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />
+          )}
           {editingRel.targetType === "table" && (
             <FormField size="medium">
               <Select

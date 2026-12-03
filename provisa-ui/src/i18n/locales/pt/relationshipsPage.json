@@ -12,6 +12,7 @@
     "suggestWithAi": "Sugerir com IA",
     "clearRejections": "Limpar rejeições",
     "clearedRejections": "{{count}} rejeição limpa.",
+    "clearedRejections_many": "{{count}} de rejeições limpas.",
     "clearedRejections_other": "{{count}} rejeições limpas.",
     "domain": "Domínio",
     "source": "Origem",

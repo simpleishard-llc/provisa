@@ -20,6 +20,7 @@
     "noStores": "Aún no hay almacenes.",
     "notSaved": "Sin guardar",
     "heldStores_one": "{{count}} almacén aún no está guardado. Se guarda con la primera región.",
+    "heldStores_many": "{{count}} de almacenes aún no están guardados. Se guardan con la primera región.",
     "heldStores_other": "{{count}} almacenes aún no están guardados. Se guardan con la primera región.",
     "edit": "Editar",
     "remove": "Quitar",

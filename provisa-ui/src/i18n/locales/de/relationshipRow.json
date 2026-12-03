@@ -41,6 +41,11 @@
     "parameterNotFed": "Nicht übergeben",
     "sameEntity": "Dieselbe Entität",
     "sameEntityHint": "Die verbundenen Zeilen sind dasselbe Ding: ein Begriff verankert beide Tabellen, 1:1 über Schlüssel",
+    "relationKind": "Art",
+    "relationKindIdentity": "Identität",
+    "relationKindAssociation": "Assoziation",
+    "relationKindSuggested": "Vorgeschlagen: {{kind}}",
+    "relationKindHint": "Identität: Die Quellspalte benennt dasselbe wie die Zielspalte. Assoziation: Sie verbindet zwei verschiedene Dinge. Eine Auswahl bestätigt sie.",
     "cardinalityOneToOne": "1:1",
     "resolverNote": "Teil des Code-Resolvers {{resolver}}. Seine Treffer-Sicht und seine drei Beziehungen werden gemeinsam geändert und stillgelegt.",
     "changeResolver": "Code-Resolver ändern",
@@ -67,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "{{name}} in Cypher zählen",

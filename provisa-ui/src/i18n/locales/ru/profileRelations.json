@@ -11,6 +11,8 @@
     "legendRatio": "категория объясняет число",
     "legendDependence": "зависит от (стрелка указывает на зависимый столбец)",
     "tipLinks_one": "Связей: {{count}}",
+    "tipLinks_few": "Связей: {{count}}",
+    "tipLinks_many": "Связей: {{count}}",
     "tipLinks_other": "Связей: {{count}}",
     "columns": "Столбцы",
     "noLinks": "Нет связей такой силы.",

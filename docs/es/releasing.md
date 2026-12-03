@@ -66,7 +66,16 @@ La versión del cliente de Python se convierte automáticamente al formato PEP 4
 
 ## Configuración de publicación en PyPI (una sola vez) {: #pypi-publishing-setup-one-time }
 
-Los jobs `publish-pypi` (`provisa-client`) y `publish-provisa-pypi` (`provisa`) de `.github/workflows/build-dmg.yml` publican con la publicación de confianza de PyPI: el token OIDC de GitHub del job (`id-token: write`) lo autentica, y no se lee ningún token de API. Registre este repositorio y `build-dmg.yml` como publicador de confianza de cada proyecto en pypi.org (**Your projects → Manage → Publishing**). Las publicaciones se ejecutan entonces automáticamente en cada etiqueta.
+Todos los paquetes de Python de una versión van a PyPI con la publicación de confianza (trusted publishing): el token OIDC de GitHub del job (`id-token: write`) lo autentica, y no se lee ningún token de API. Cada proyecto nombra en pypi.org el workflow que lo sube como publicador de confianza (**Your projects → Manage → Publishing**):
+
+| Proyecto | Workflow | Job | Entorno |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | cualquiera |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, después de `publish-pypi` (fija `provisa-notebook`) | cualquiera |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | cualquiera |
+
+Los dos jobs de `build-dmg.yml` se ejecutan en el entorno de GitHub `pypi`: PyPI permite un publicador pendiente por repositorio, workflow y entorno, y un token de ese entorno satisface los publicadores pendientes registrados con el entorno `pypi` o con cualquier entorno. Un proyecto que aún no está en PyPI recibe un publicador pendiente con el mismo workflow. Las subidas se ejecutan solo en una versión (una ejecución iniciada en su etiqueta con `publish` marcado), después de que cada tramo haya compilado, y la versión deja de ser borrador solo cuando tienen éxito. PyPI rechaza un token de publicador de confianza emitido a un workflow reutilizable, así que cada subida es un job del workflow de nivel superior, nunca de un tramo `release-*.yml`.
 
 ## Firma y cadena de suministro {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ Lo que lleva cada artefacto de release, tal como lo construyen los workflows de 
 
 | Artefacto | Firma |
 | -------- | --------- |
-| `provisa` y `provisa-client` en PyPI | Atestación PEP 740 firmada con Sigstore por archivo (`attestations: true`), verificable en pypi.org |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` en PyPI | Atestación PEP 740 firmada con Sigstore por archivo (`attestations: true`), verificable en pypi.org |
 | `provisa-pg-ext`, `provisa-duckdb-ext` en PyPI | Atestación PEP 740 firmada con Sigstore por archivo |
 | `.jar` del controlador JDBC | Atestación de procedencia de compilación de Sigstore (`actions/attest-build-provenance`) |
 | Instaladores `.dmg` de macOS | Firma de código con Developer ID y notarización de Apple |
 | Instaladores `.exe` de Windows | Sin firmar |
 | `.AppImage` de Linux | Sin firmar |
 
-La instalación firmada en cualquier SO es `pip install provisa`: el paquete de PyPI con atestación de Sigstore. Un revisor que necesite un artefacto firmado en Linux o Windows instala con pip. La compilación de Windows firma con Authenticode cuando hay un certificado de firma de código configurado (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, leídos por `packaging/windows/build-sfx.ps1`); no hay ninguno configurado, por lo que se distribuye sin firmar.
+Instale el servidor con `pip install provisa`; en Linux añada `--extra-index-url https://download.pytorch.org/whl/cpu` para el torch solo de CPU. Cada wheel también se adjunta a la versión de GitHub para los instaladores. La compilación de Windows firma con Authenticode cuando hay un certificado de firma de código configurado (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, leídos por `packaging/windows/build-sfx.ps1`); no hay ninguno configurado, por lo que se distribuye sin firmar.
 
 Dependencias y puertas de CVE:
 

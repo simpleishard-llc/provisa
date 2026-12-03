@@ -8,9 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-11-30): the Entities page's entity graph -- the relationship types and
-// the edge declarations, each with its add form open -- lays out at 1280 and 1900 wide with
-// nothing pushing the page wider than the window. The lists are the routes' answers.
+// REQ-2281 (amended 2026-12-01): the Entities page's Relationship types tab -- the closed list of
+// edge types, with its add form open -- lays out at 1280 and 1900 wide with nothing pushing the
+// page wider than the window, and declares no edges. The list is the route's answer.
 
 import { test, expect } from "./coverage";
 
@@ -28,20 +28,20 @@ const TYPES = {
   scan: SCAN,
   types: [
     {
-      name: "parent_of",
+      name: "PARENT_OF",
       from_entity: "lei",
       to_entity: "lei",
-      inverse_name: "child_of",
+      inverse_name: "CHILD_OF",
       hierarchical: true,
       transitive: true,
       description: null,
       cypher_type: "PARENT_OF",
     },
     {
-      name: "employs",
+      name: "EMPLOYS",
       from_entity: "company",
       to_entity: "person",
-      inverse_name: "employed_by",
+      inverse_name: "EMPLOYED_BY",
       hierarchical: false,
       transitive: false,
       description: null,
@@ -50,44 +50,8 @@ const TYPES = {
   ],
 };
 
-const DECLARATIONS = {
-  hidden_count: 1,
-  tables: [
-    {
-      id: 21,
-      domain_id: "gleif",
-      table_name: "level2",
-      columns: [
-        { name: "child", data_type: "varchar" },
-        { name: "kind", data_type: "varchar" },
-        { name: "parent", data_type: "varchar" },
-      ],
-    },
-  ],
-  declarations: [
-    {
-      id: 4,
-      table_id: 21,
-      table_name: "level2",
-      domain_id: "gleif",
-      from_column: "parent",
-      to_column: "child",
-      edge_type: null,
-      kind_column: "kind",
-      kind_map: {
-        IS_DIRECTLY_CONSOLIDATED_BY: "parent_of",
-        IS_ULTIMATELY_CONSOLIDATED_BY: "parent_of",
-      },
-      valid_from_column: null,
-      valid_to_column: null,
-      declared_by: "steward@acme",
-      can_withdraw: true,
-    },
-  ],
-};
-
 for (const width of [1280, 1900]) {
-  test(`the entity graph lays out at ${width}px`, async ({ page }, testInfo) => {
+  test(`the Relationship types tab lays out at ${width}px`, async ({ page }, testInfo) => {
     await page.route(
       (url) => url.pathname === "/admin/entities",
       (route) => route.fulfill({ json: { can_create: true, entities: [] } }),
@@ -96,22 +60,14 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entity-graph/types",
       (route) => route.fulfill({ json: TYPES }),
     );
-    await page.route(
-      (url) => url.pathname === "/admin/entity-graph/declarations",
-      (route) => route.fulfill({ json: DECLARATIONS }),
-    );
     await page.setViewportSize({ width, height: 1100 });
-    await page.goto("/context/entities");
-    await expect(page.getByTestId("entity-graph-type-parent_of")).toBeVisible({
+    await page.goto("/context/entities?tab=types");
+    await expect(page.getByTestId("entity-graph-type-PARENT_OF")).toBeVisible({
       timeout: 90_000,
     });
-    await expect(page.getByTestId("entity-graph-declaration-4")).toBeVisible();
     await page.getByTestId("entity-graph-type-add").click();
     await expect(page.getByTestId("entity-graph-type-form")).toBeVisible();
-    await page.getByTestId("entity-graph-type-add").click();
-    await page.getByTestId("entity-graph-declaration-add").click();
-    await expect(page.getByTestId("entity-graph-declaration-form")).toBeVisible();
-    await page.getByTestId("entity-graph-declarations").scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("entity-graph-declarations")).toHaveCount(0);
     await testInfo.attach(`entity-graph-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",

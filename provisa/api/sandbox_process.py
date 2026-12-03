@@ -120,6 +120,19 @@ async def start(org_id: str) -> int:
     return int(answer.json()["port"])
 
 
+async def queue_place(org_id: str) -> dict[str, int | None] | None:
+    """``org_id``'s process's place in the supervisor's start queue (``position``,
+    ``estimated_seconds``) while it waits to start; None when it is starting, ready, or not yet
+    asked for (the supervisor holds no process for it). Starts nothing."""
+    async with _supervisor_client() as client:
+        answer = await client.get(f"/children/{org_id}")
+    if answer.status_code == 404 and answer.json().get("code") == "sandbox.no_process":
+        return None
+    if answer.status_code != 200:
+        raise _refusal(f"the sandbox supervisor, asked for {org_id}'s process,", answer)
+    return answer.json()["queued"]
+
+
 async def stop(org_id: str) -> None:
     """Ask the supervisor to stop ``org_id``'s own process, if it has one."""
     async with _supervisor_client() as client:

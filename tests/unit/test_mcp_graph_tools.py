@@ -14,6 +14,8 @@ draws them with; generate_explore_queries answers the six query surfaces under t
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 import json
 import os
 from types import SimpleNamespace
@@ -350,7 +352,9 @@ async def test_generate_explore_queries_answers_all_nine_surfaces_under_the_call
         patch("provisa.llm.client.ProvisaLLMClient"),
         patch("provisa.nl.runner.run_nl_job", fake_run_nl_job),
     ):
-        result = await tools.generate_explore_queries(state, "analyst", "orders by region")
+        result = await search_commands.generate_explore_queries(
+            state, "analyst", "orders by region"
+        )
 
     assert sorted(_TARGETS) == ["cypher", "graphql", "grpc", "jsonapi", "openapi", "sql"]
     # REQ-2114: the six the NL pipeline builds, and the three built on its SQL and question.
@@ -362,4 +366,4 @@ async def test_generate_explore_queries_answers_all_nine_surfaces_under_the_call
     assert store.job is not None
     assert seen["role"] == "analyst" and store.job.role == "analyst"
     with pytest.raises(PermissionError):
-        await tools.generate_explore_queries(state, "nobody", "orders by region")
+        await search_commands.generate_explore_queries(state, "nobody", "orders by region")

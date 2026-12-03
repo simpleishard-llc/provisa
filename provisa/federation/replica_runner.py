@@ -46,6 +46,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from provisa.core import process_mode, request_deadline
+from provisa.core.http_failure import connection_refused
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation import replica_state as build_state
 from provisa.federation.data_replicator import (
@@ -110,9 +111,24 @@ def _log_failure(
     error differs from the one before, is an error with its traceback. A repeat of the same
     error says so in one line -- the table, how many in a row, when it is tried next: a source
     that stays down is retried for as long as its table is registered, and a traceback each
-    time buries the one that says why."""
+    time buries the one that says why.
+
+    A source that refused the connection is one line at WARNING every time, first included:
+    nothing listens at its address -- a source that is down, an outage the retry is for -- and
+    the traceback of a refused connect says nothing the line does not."""
     name = ".".join(key)
     again = retry.next_attempt_at(failed_at, failure.attempts).isoformat(timespec="seconds")
+    if connection_refused(exc):
+        log.warning(
+            "replica build of %s failed: source %s refused the connection (%s); "
+            "%d failure(s) in a row; next attempt at %s",
+            name,
+            key[0],
+            _named(exc),
+            failure.attempts,
+            again,
+        )
+        return
     if failure.repeat:
         log.warning(
             "replica build of %s failed again (%d in a row): %s; next attempt at %s",

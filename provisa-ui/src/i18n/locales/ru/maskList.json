@@ -32,6 +32,8 @@
     "appliesNone": "Ни одна запись не применяется: полностью замаскировано",
     "none": "Нет",
     "entries_one": "Записей: {{count}}",
+    "entries_few": "Записей: {{count}}",
+    "entries_many": "Записей: {{count}}",
     "entries_other": "Записей: {{count}}",
     "entryLine": "{{n}}. {{to}}: {{mask}}",
     "regexLabel": "regex {{pattern}} → {{replace}}",

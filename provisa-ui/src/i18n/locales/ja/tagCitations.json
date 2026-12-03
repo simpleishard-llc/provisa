@@ -3,7 +3,7 @@
     "page": "{{page}} ページ",
     "wholeDocument": "文書全体",
     "none": "まだ何も引用されていません",
-    "document": "ライブラリ文書",
+    "document": "ドキュメント",
     "documentPlaceholder": "文書を選択",
     "section": "セクション",
     "add": "引用を追加",
@@ -16,7 +16,7 @@
     "drifted": "テキスト変更あり",
     "driftedHelp": "引用したセクションのテキストは、引用後に変更されました。もう一度読んでから、引用を確認してください。",
     "broken": "なし",
-    "brokenHelp": "引用したセクション、またはその文書がライブラリにありません。",
+    "brokenHelp": "引用したセクション、またはその文書は存在しません。",
     "needsReview": "要レビュー",
     "reviewHelp": "このタグの引用にレビューが必要です。セクションが変更されたか、なくなっています。",
     "definitionReviewHelp": "このタグを定義するセクションが変更されたか、なくなっています。その引用をレビューしてください。",
@@ -25,7 +25,7 @@
     "definedBy": "定義元: {{title}}",
     "definedByLabel": "定義元",
     "requiresCitationLabel": "割り当てに引用を必須にする",
-    "requiresCitationDesc": "ライブラリのセクションを引用していないこのタグの割り当ては、不足として表示されます。",
+    "requiresCitationDesc": "文書のセクションを引用していないこのタグの割り当ては、不足として表示されます。",
     "requiresCitationBadge": "引用必須",
     "citedByTag": "タグ",
     "citedByOn": "対象",
@@ -35,6 +35,6 @@
     "citationsLabel": "引用",
     "neededForCoverage": "必須",
     "definitionLabel": "定義の出典",
-    "definitionDesc": "このタグを定義するライブラリ文書とセクション。1 つの割り当てに対する引用は、その割り当てに付けます。"
+    "definitionDesc": "このタグを定義する文書とセクション。1 つの割り当てに対する引用は、その割り当てに付けます。"
   }
 }

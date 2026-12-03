@@ -694,6 +694,8 @@ async def _load_openapi_specs() -> None:
                 from urllib.parse import urljoin
 
                 _base_url = urljoin(_resolved_path, _base_url)
+            from provisa.api_source.openapi_endpoint import TABLE_SPECS_KEY
+
             state.openapi_specs[_row["id"]] = {
                 "spec_path": _row["path"],
                 "spec": _spec,
@@ -701,6 +703,9 @@ async def _load_openapi_specs() -> None:
                 "domain_id": "",
                 "cache_ttl": 300,
                 "setup": _row["brand_setup"],  # REQ-2265: what a brand's setup was given
+                # REQ-2100: what each registered table is read by, kept on the source's row; a source
+                # with no mapping, or no table registered, keeps none (held_key_fetches reads it so).
+                TABLE_SPECS_KEY: (_row["mapping"] or {}).get(TABLE_SPECS_KEY),
             }
 
 
@@ -1220,6 +1225,25 @@ def _apply_brand_table_spec(table: dict, brand, namespace: str) -> bool:
     return True
 
 
+def _lacks_cursor_type(table: dict) -> bool:
+    """A connection table whose stored page arguments predate ``cursor_type``."""
+    return bool(table.get("rows_path")) and not (table.get("pagination") or {}).get("cursor_type")
+
+
+def _give_cursor_types(tables: list[dict], schema: dict) -> None:
+    """Fill ``pagination.cursor_type`` of each connection table lacking it from ``schema``."""
+    from provisa.graphql_remote.mapper import cursor_type_in_schema
+
+    for table in tables:
+        if _lacks_cursor_type(table):
+            table["pagination"] = {
+                **(table.get("pagination") or {}),
+                "cursor_type": cursor_type_in_schema(
+                    schema, table["field_name"], table["rows_path"]
+                ),
+            }
+
+
 async def _load_graphql_remote_sources_from_db() -> None:
     """Load persisted graphql_remote sources from DB into state.graphql_remote_sources."""
     from provisa.api.app import state
@@ -1334,9 +1358,18 @@ async def _load_graphql_remote_sources_from_db() -> None:
                         )
                         continue
                     tables.append(table)
+                schema = None
+                if brand is None and any(_lacks_cursor_type(t) for t in tables):
+                    # Tables registered before ``pagination.cursor_type`` existed: it is the
+                    # `after` type the source's own schema states for their field.
+                    from provisa.graphql_remote.introspect import introspect_schema
+
+                    schema = await introspect_schema(url, await _graphql_remote_auth(state, src))
+                    _give_cursor_types(tables, schema)
                 if not hasattr(state, "graphql_remote_sources"):
                     state.graphql_remote_sources = {}
                 state.graphql_remote_sources[source_id] = {
+                    **({"schema": schema} if schema is not None else {}),
                     "source_id": source_id,
                     "url": url,
                     "namespace": namespace,
@@ -1790,10 +1823,16 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
         }
         for r in fn_rows
     ]
-    # REQ-2168: the commands Provisa ships (the APOC set), beside the registered ones.
-    from provisa.core.builtin_commands import declared as _builtin_commands
+    # REQ-2168: the commands Provisa ships (the APOC set), beside the registered ones. REQ-1008
+    # (amended 2026-12-02): each granted as its org's override row says, else as shipped; an
+    # override row is a grant, never a command of its own.
+    from provisa.core import builtin_commands as _builtins
 
-    tracked_functions = [*_builtin_commands(), *tracked_functions]
+    grants = _builtins.grants_of(tracked_functions)
+    tracked_functions = [
+        *_builtins.effective(grants),
+        *(f for f in tracked_functions if f["impl_kind"] != _builtins.SYSTEM_GRANT),
+    ]
     # REQ-1942: the commands backed by a source bound to a synthetic store are not defined in a Test
     # (synthetic) environment -- omitted here, the one place every surface's commands come from,
     # and kept by name so a call to one is refused saying why (action_exec.invoke_command).

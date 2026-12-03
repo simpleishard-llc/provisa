@@ -12,9 +12,10 @@
 
 A reader sees a domain's links only by reading that domain's link table, and the masks, row rules
 and column visibility of an input column apply to the links drawn from it. At schema build each
-role's rules on the link table are derived from its inputs (the tagged columns of the domain):
+role's rules on the link table are derived from its inputs (the grounded columns of the domain):
 
-* an input column the role is not served removes the links with that ``source_ref``;
+* an input column (a grounded column) the role is not served removes the links with that
+  ``source_ref``;
 * a row rule on an input table admits a link of that ``source_ref`` only when its ``raw_value``
   is the column's value on a row the rule admits (a semi-join on the input);
 * a mask on an input column masks ``raw_value`` on the links with that ``source_ref``
@@ -47,7 +48,7 @@ _RAW = "raw_value"
 
 @dataclass(frozen=True)
 class LinkInput:
-    """A tagged column a domain's link table draws on."""
+    """A grounded column a domain's link table draws on."""
 
     link_table_id: int
     table_id: int
@@ -108,7 +109,7 @@ class EdgeInput:
 
 
 def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> list[EdgeInput]:
-    """The inputs of each served edge table: every declaration (``graph_store.list_declarations``
+    """The inputs of each served edge table: every stating relationship (``edge_derivation.stating_relationships``
     rows) of a domain in ``served_domains``."""
     from provisa.entities.served import edge_table_id
 
@@ -117,7 +118,7 @@ def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> 
     for d in declarations:
         if d["domain_id"] not in domains:
             continue
-        columns = (d["from_column"], d["to_column"])
+        columns = (d["source_column"],)
         if d["kind_column"] is not None:
             columns = (*columns, d["kind_column"])
         out.append(
@@ -134,8 +135,8 @@ def edge_inputs(declarations: Iterable[dict], served_domains: Iterable[str]) -> 
 
 
 def link_inputs(declared: Iterable[dict], served_domains: Iterable[str]) -> list[LinkInput]:
-    """The inputs of each served link table: every ``declared`` column (``store.declared_columns``
-    rows) of a domain in ``served_domains``, once."""
+    """The inputs of each served link table: every ``declared`` grounding
+    (``groundings.entity_sources`` rows) of a domain in ``served_domains``, once."""
     domains = set(served_domains)
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
@@ -158,10 +159,14 @@ def _served(tables: Mapping[int, dict], inp: Any, role_id: str) -> bool:
     table = tables.get(inp.table_id)
     if table is None:
         return False  # not served by this build: its links are no role's
+    from provisa.security.rights import column_served
+
+    # The link table's own domain is reached where the link table is served; here the input's
+    # columns are judged by their grants alone, by the one column rule (REQ-2152).
     visible = {
         c["column_name"]
         for c in table.get("columns") or []
-        if role_id in (c.get("visible_to") or ())
+        if column_served({"id": role_id}, table["domain_id"], c, reaches=True)
     }
     return set(inp.columns) <= visible
 

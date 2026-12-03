@@ -29,6 +29,16 @@
     "syncRunOk_one": "上次同步：已發布 {{count}} 項",
     "syncRunOk_other": "上次同步：已發布 {{count}} 項",
     "syncRunFailed_one": "上次同步：{{count}} 項失敗",
-    "syncRunFailed_other": "上次同步：{{count}} 項失敗"
+    "syncRunFailed_other": "上次同步：{{count}} 項失敗",
+    "vetoesTitle": "識別碼衝突",
+    "vetoesCount": "保持分開的行對",
+    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
+    "unresolvableTitle": "沒有鍵的實體表",
+    "unresolvableCount": "無法定位其列的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵",
+    "blocksTitle": "過大的分塊",
+    "blocksCount": "從未比較的分塊",
+    "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
+    "blocksSize": "{{size}} 行，上限 {{limit}}"
   }
 }

@@ -18,7 +18,7 @@ import { renderWithProviders } from "../../test-utils/render";
 import { NavBar } from "../NavBar";
 
 // REQ-2277: unordered, business and internal domains mixed, as /data/domains answers them.
-const DOMAINS = ["ops", "pet-store", "meta", "hr", "ontology", "finance"];
+const DOMAINS = ["ops", "pet-store", "meta", "hr", "entities", "ontology", "finance"];
 vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({
     domains: DOMAINS,
@@ -89,7 +89,7 @@ describe("the navbar's domain selector", () => {
   it("lists the business domains alphabetically, then the system domains under a System label", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/graph"] });
     const trigger = screen.getByTestId("navbar-domain-trigger");
-    expect(trigger).toHaveTextContent("Domains (2/6)");
+    expect(trigger).toHaveTextContent("Domains (2/7)");
 
     await userEvent.click(trigger);
     // Mantine keeps the dropdown display:none in jsdom (no layout), so find it by its contents.
@@ -110,11 +110,12 @@ describe("the navbar's domain selector", () => {
       "navbar-domain-item-pet-store",
       "navbar-domain-system-divider",
       "navbar-domain-system-label",
+      "navbar-domain-item-entities",
       "navbar-domain-item-meta",
       "navbar-domain-item-ontology",
       "navbar-domain-item-ops",
     ]);
     expect(within(menu).getByTestId("navbar-domain-system-label")).toHaveTextContent("System");
-    expect(trigger).toHaveTextContent("Domains (2/6)");
+    expect(trigger).toHaveTextContent("Domains (2/7)");
   });
 });

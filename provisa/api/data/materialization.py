@@ -1805,9 +1805,12 @@ async def _mat_api_ep_table(
 
     # Priority 3: cache miss — the fills in the store, then REST
     rows = await _mat_fetch_rows_from_fills(ep, col_names, _META_COLS, state, args)
-    fetched = not rows  # the rows are a live fetch's, not the fills'
+    # REQ-2100: a fill fresh within the TTL that holds no row is the remote's answer of none (a
+    # key its batch answered nothing for), never a cue to call again.
+    answered = bool(rows) or _fill_is_fresh(state, ep, api_source, args)
+    fetched = not answered  # the rows are a live fetch's, not the fills'
 
-    if not rows:
+    if not answered:
         missing = _missing_path_params(ep, args)
         if missing:
             # REQ-1986: never called without it, and never answered as if it held no row.
@@ -1933,6 +1936,63 @@ def would_materialize_optimize(exec_sql: str, state, *, table_ids: Iterable[int]
     return False
 
 
+def _fill_is_fresh(state, ep, api_source, args: dict) -> bool:
+    """Whether this process holds ``ep``'s fill of ``args`` within its TTL (fill_cache)."""
+    from provisa.api_source import fill_cache
+
+    return fill_cache.is_mem_fresh(fill_cache.fill_table(state, ep, api_source), args)
+
+
+def _key_fetch_of(state, ep, args: dict) -> dict | None:
+    """The key fetch (REQ-2100, openapi_endpoint.table_key_fetches) a read of OpenAPI table
+    ``ep`` given ``args`` alone is one key of: the read gives exactly the fetch's input. None for
+    a read with other arguments, and for a table of no OpenAPI source or with no such fetch."""
+    from provisa.api_source.openapi_endpoint import held_key_fetches
+
+    if len(args) != 1 or ep.source_id not in state.openapi_specs:
+        return None
+    [given] = args
+    fetches = held_key_fetches(state, ep.source_id, ep.table_name).values()
+    return next((f for f in fetches if f["input"] == given), None)
+
+
+async def _fill_bound_reads_by_keys(
+    state,
+    read_args: dict | None,
+    endpoints: dict,
+    registrations: dict,
+    *,
+    skip: set,
+) -> None:
+    """REQ-2100: an OpenAPI table the statement reads once per key of a join (``read_args``,
+    nf_extractor.bind_parameters), each read giving only the parameter its key fetch takes, is
+    fetched a batch of keys a call -- at most one page, or the parameter's maxItems -- and each
+    key's answer kept as that read's own fill (fill_cache.fill_by_keys), so each read is then
+    answered from its fill without a call of its own. ``skip``: tables answered another way."""
+    from provisa.api_source import fill_cache
+
+    grouped: dict[str, tuple[Any, dict, list]] = {}
+    for table, given in (read_args or {}).values():
+        ep = endpoints.get(table)
+        if ep is None or table in skip:
+            continue
+        args = fill_cache.endpoint_args(ep, given)
+        fetch = _key_fetch_of(state, ep, args)
+        if fetch is None:
+            continue
+        held = grouped.setdefault(table, (ep, fetch, []))
+        if held[1] is not fetch:
+            continue  # another parameter of the table: its reads are made one by one
+        held[2].append(args[fetch["input"]])
+    for table, (ep, fetch, values) in grouped.items():
+        if len(values) < 2:
+            continue  # one key is one call either way
+        ttl = landing_ttl(registrations[_sql_name(table)], state, endpoint_ttl=ep.ttl)
+        await fill_cache.fill_by_keys(
+            state, ep, state.api_sources.get(ep.source_id), fetch, values, ttl
+        )
+
+
 async def _materialize_api_to_engine_cache(
     exec_sql: str,
     state,
@@ -2009,6 +2069,14 @@ async def _materialize_api_to_engine_cache(
     registrations = _registrations(state, table_ids)
     pipelines = _pipeline_tables(state, table_ids)
     attached_tables = _unlanded_code_tables(state, table_ids, exec_sql)
+    # REQ-2100: a table read one call per key of a join is fetched a batch of keys a call first.
+    await _fill_bound_reads_by_keys(
+        state,
+        read_args,
+        endpoints,
+        registrations,
+        skip=_row_materialize_table_names | set(hot.entries) | set(pipelines),
+    )
     statement_args = nf_args
     for tn in table_names:
         # A read named for itself is its table's, under its own arguments; its rows are put in

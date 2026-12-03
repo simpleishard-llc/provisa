@@ -248,6 +248,21 @@
        }
       },
       {
+       "name": "m__librarySections",
+       "type": {
+        "kind": "LIST",
+        "name": null,
+        "ofType": {
+         "kind": "NON_NULL",
+         "name": null,
+         "ofType": {
+          "kind": "OBJECT",
+          "name": "M__LibrarySections"
+         }
+        }
+       }
+      },
+      {
        "name": "m__listedNames",
        "type": {
         "kind": "LIST",
@@ -1318,7 +1333,7 @@
        "name": "objectFields",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -1866,7 +1881,7 @@
        "name": "customProperties",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2110,7 +2125,7 @@
        "name": "arguments",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2166,7 +2181,7 @@
        "name": "returnSchema",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2479,7 +2494,7 @@
        "name": "why",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2534,7 +2549,7 @@
        "name": "capabilities",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2701,7 +2716,7 @@
        "name": "arguments",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -2736,7 +2751,7 @@
        "name": "inlineReturnType",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -3486,6 +3501,21 @@
        }
       },
       {
+       "name": "sections",
+       "type": {
+        "kind": "LIST",
+        "name": null,
+        "ofType": {
+         "kind": "NON_NULL",
+         "name": null,
+         "ofType": {
+          "kind": "OBJECT",
+          "name": "M__LibrarySections"
+         }
+        }
+       }
+      },
+      {
        "name": "citations",
        "type": {
         "kind": "LIST",
@@ -3978,6 +4008,96 @@
       }
      ],
      "name": "M__TagInstances"
+    },
+    {
+     "fields": [
+      {
+       "name": "body",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "contentSha256",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "documentId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Int"
+       }
+      },
+      {
+       "name": "heading",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "id",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "ordinal",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Int"
+       }
+      },
+      {
+       "name": "page",
+       "type": {
+        "kind": "SCALAR",
+        "name": "Int"
+       }
+      },
+      {
+       "name": "readDocumentDomains",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
+       "name": "_name_",
+       "type": {
+        "kind": "NON_NULL",
+        "name": null,
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "String"
+        }
+       }
+      },
+      {
+       "name": "_domain_",
+       "type": {
+        "kind": "NON_NULL",
+        "name": null,
+        "ofType": {
+         "kind": "SCALAR",
+         "name": "String"
+        }
+       }
+      },
+      {
+       "name": "document",
+       "type": {
+        "kind": "OBJECT",
+        "name": "M__LibraryDocuments"
+       }
+      }
+     ],
+     "name": "M__LibrarySections"
     },
     {
      "fields": [
@@ -5306,7 +5426,7 @@
        "name": "parameters",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -5813,14 +5933,14 @@
        "name": "tableId",
        "type": {
         "kind": "SCALAR",
-        "name": "Int"
+        "name": "BigInt"
        }
       },
       {
        "name": "warnings",
        "type": {
         "kind": "SCALAR",
-        "name": "String"
+        "name": "JSON"
        }
       },
       {
@@ -6277,6 +6397,11 @@
    "domain_id": "meta",
    "graphql_field": "m__libraryDocuments",
    "table_name": "library_documents"
+  },
+  {
+   "domain_id": "meta",
+   "graphql_field": "m__librarySections",
+   "table_name": "library_sections"
   },
   {
    "domain_id": "meta",

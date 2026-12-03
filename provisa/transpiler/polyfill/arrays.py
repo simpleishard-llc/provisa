@@ -185,7 +185,7 @@ _DIMENSION_LENGTH: dict[str, str] = {
     "duckdb": r"CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) > 0 THEN "
     r"length(regexp_extract(typeof($a), '(\[\])+$')) // 2 END AS INTEGER) "
     r"THEN json_array_length(to_json($a), '$' || "
-    r"repeat('[0]', CAST($d - 1 AS INTEGER))) END AS INTEGER)",
+    r"repeat('[0]', CASE WHEN $d >= 1 AND $d <= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER)",
     **_on_trino(
         r"CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN cardinality($a) > 0 "
         r"THEN length(regexp_extract(typeof($a), '^(array\()+')) / 6 END AS INTEGER) "
@@ -496,11 +496,11 @@ GENERATE_SUBSCRIPTS = Feature(
                     "duckdb": r"unnest(CASE WHEN $reverse THEN range(CAST(CASE WHEN $d BETWEEN 1 "
                     r"AND CAST(CASE WHEN len($a) > 0 THEN length(regexp_extract(typeof($a), "
                     r"'(\[\])+$')) // 2 END AS INTEGER) THEN json_array_length(to_json($a), '$' "
-                    r"|| repeat('[0]', CAST($d - 1 AS INTEGER))) END AS INTEGER), 0, -1) "
+                    r"|| repeat('[0]', CASE WHEN $d >= 1 AND $d <= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER), 0, -1) "
                     r"ELSE range(1, CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) > 0 "
                     r"THEN length(regexp_extract(typeof($a), '(\[\])+$')) // 2 END AS INTEGER) "
                     r"THEN json_array_length(to_json($a), '$' || "
-                    r"repeat('[0]', CAST($d - 1 AS INTEGER))) END AS INTEGER) + 1) END)",
+                    r"repeat('[0]', CASE WHEN $d >= 1 AND $d <= 6 THEN $d - 1 ELSE 0 END)) END AS INTEGER) + 1) END)",
                     **_no_form_on("generate_subscripts", (*_TRINO, "clickhouse")),
                 },
             ),

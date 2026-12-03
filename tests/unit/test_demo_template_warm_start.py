@@ -134,7 +134,7 @@ def test_the_ddl_fingerprint_changes_with_a_column_and_with_schema_sql():
     changed = {
         **sources,
         "core/schema.sql": sources["core/schema.sql"]
-        + b"\nALTER TABLE sources ADD COLUMN IF NOT EXISTS a_column_added_since TEXT;\n",
+        + "\nALTER TABLE sources ADD COLUMN IF NOT EXISTS a_column_added_since TEXT;\n",
     }
     assert schema_org.fingerprint_of(copy, changed) != base
     copy.tables["calendars"].append_column(Column("a_column_added_since", Text))
@@ -142,16 +142,77 @@ def test_the_ddl_fingerprint_changes_with_a_column_and_with_schema_sql():
     assert schema_org.ddl_fingerprint() == schema_org.ddl_fingerprint()
 
 
+def test_the_ddl_fingerprint_reads_no_code_but_the_declared_ddl(monkeypatch):
+    """A patch to code that declares no org-schema DDL keeps every template: the fingerprint
+    reads the declared .sql scripts and the declared statements and tables, never a module's
+    source. Every module was a template's shape (core/db.py, federation/*), so nearly every
+    patch rebuilt every template."""
+    from provisa.core import schema_org
+
+    schema_org.ddl_sources()  # every declaring module imported before the reads are watched
+    read: list[str] = []
+    for method in ("read_bytes", "read_text"):
+        real = getattr(Path, method)
+
+        def watched(self, *args, _real=real, **kwargs):
+            read.append(str(self))
+            return _real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, method, watched)
+    schema_org.ddl_sources()
+    package = Path(schema_org.__file__).resolve().parents[1]
+    scripts = {str(package / p) for p in schema_org.ORG_SCHEMA_DDL_SOURCES if p.endswith(".sql")}
+    assert read and set(read) <= scripts
+    assert not any(p.startswith("federation/") for p in schema_org.ORG_SCHEMA_DDL_SOURCES)
+    assert "core/db.py" not in schema_org.ORG_SCHEMA_DDL_SOURCES
+
+
+@pytest.mark.parametrize(
+    "module, name, change",
+    [
+        # A column of a table a module declares.
+        (
+            "provisa.grpc.field_numbering",
+            "FIELD_NUMBERS_SCHEMA_SQL",
+            lambda sql: sql.replace("removed BOOLEAN", "retired BOOLEAN"),
+        ),
+        (
+            "provisa.audit.query_log",
+            "AUDIT_SCHEMA_SQL",
+            lambda sql: sql.replace("stage TEXT", "stage TEXT, a_column_added_since TEXT"),
+        ),
+        # A table config_stamp triggers (cloud: relation "config_stamp" does not exist in a sandbox
+        # opened from a template built before it).
+        (
+            "provisa.core.config_stamp",
+            "TENANT_TABLES",
+            lambda tables: {**tables, "a_table_added_since": "model"},
+        ),
+    ],
+    ids=["grpc-column", "audit-column", "stamped-table"],
+)
+def test_the_ddl_fingerprint_changes_with_a_declared_definition(monkeypatch, module, name, change):
+    import importlib
+
+    from provisa.core import schema_org
+
+    copy = _metadata_copy()
+    base = schema_org.fingerprint_of(copy, schema_org.ddl_sources())
+    target = importlib.import_module(module)
+    monkeypatch.setattr(target, name, change(getattr(target, name)))
+    assert schema_org.fingerprint_of(copy, schema_org.ddl_sources()) != base
+
+
 @pytest.mark.parametrize(
     "path, before, after",
     [
-        # config_stamp's trigger function and its triggers (cloud: relation "config_stamp" does not
-        # exist in a sandbox opened from a template built before it).
-        ("core/config_stamp.py", b"CREATE OR REPLACE FUNCTION", b"CREATE OR REPLACE FUNCTION x_"),
-        ("core/config_stamp.py", b"CREATE TRIGGER", b"CREATE CONSTRAINT TRIGGER"),
-        ("core/env_changes.py", b"CreateTable(", b"CreateIndex("),
+        # config_stamp's trigger function and its triggers.
+        ("core/config_stamp.py", "CREATE OR REPLACE FUNCTION", "CREATE OR REPLACE FUNCTION x_"),
+        ("core/config_stamp.py", "CREATE TRIGGER", "CREATE CONSTRAINT TRIGGER"),
+        ("core/env_changes.py", "CREATE TABLE", "CREATE UNLOGGED TABLE"),
+        ("profiler/schema.py", "CREATE TABLE", "CREATE UNLOGGED TABLE"),
     ],
-    ids=["function", "trigger", "env-changes-table"],
+    ids=["function", "trigger", "env-changes-table", "profile-table"],
 )
 def test_the_ddl_fingerprint_changes_with_a_trigger_function_or_table(path, before, after):
     from provisa.core import schema_org
@@ -167,28 +228,14 @@ def test_the_ddl_fingerprint_changes_with_a_trigger_function_or_table(path, befo
     [
         # CLOUD-TPL: every landing that touched one of these texts reset every demo template on the
         # next cloud patch, though what PostgreSQL is sent was the same: a SQL comment, ...
-        (
-            "core/schema.sql",
-            b"CREATE TABLE IF NOT EXISTS",
-            b"-- a note\nCREATE TABLE IF NOT EXISTS",
-        ),
+        ("core/schema.sql", "CREATE TABLE IF NOT EXISTS", "-- a note\nCREATE TABLE IF NOT EXISTS"),
         # ... SQL laid out on other lines, ...
-        ("core/schema.sql", b"CREATE TABLE IF NOT EXISTS", b"CREATE TABLE\n    IF NOT EXISTS"),
-        # ... a Python comment, a docstring, or a module reformatted ...
-        ("core/config_stamp.py", b"CREATE OR REPLACE FUNCTION", b"CREATE OR REPLACE   FUNCTION"),
-        ("core/env_changes.py", b'"""', b'"""A docstring reworded. '),
-        ("core/env_changes.py", b"\nfrom ", b"\n# a comment\nfrom "),
-        # ... and a SQL comment inside a Python string.
-        ("audit/query_log.py", b"CREATE TABLE", b"CREATE TABLE /* a note */"),
+        ("core/schema.sql", "CREATE TABLE IF NOT EXISTS", "CREATE TABLE\n    IF NOT EXISTS"),
+        ("core/config_stamp.py", "CREATE OR REPLACE FUNCTION", "CREATE OR REPLACE   FUNCTION"),
+        # ... and a SQL comment inside a module's statement.
+        ("audit/query_log.py", "CREATE TABLE", "CREATE TABLE /* a note */"),
     ],
-    ids=[
-        "sql-comment",
-        "sql-layout",
-        "sql-in-python-layout",
-        "docstring",
-        "python-comment",
-        "sql-comment-in-python",
-    ],
+    ids=["sql-comment", "sql-layout", "sql-in-python-layout", "sql-comment-in-python"],
 )
 def test_the_ddl_fingerprint_keeps_an_unchanged_shape(path, before, after):
     from provisa.core import schema_org
@@ -227,6 +274,17 @@ _DDL = re.compile(
 )
 _NOT_ORG_SCHEMA_DDL = {
     "core/schema_org.py": "this metadata, compiled by the fingerprint itself",
+    "core/db.py": "runs schema.sql and this metadata (both declared) and names the org's schemas",
+    "core/env_copy.py": "an environment's copy (LIKE) of another's result tables, declared there",
+    "live/watermark.py": "names CREATE TABLE in a docstring; live_query_state is this metadata's",
+    "mv/schema.sql": "a documentation copy of schema.sql's view tables; never run",
+    "profiler/carry.py": "a bundle's profile runs, in profiler/schema.py's declared tables (data)",
+    "fakes/pg_functions.py": "functions every pg engine start makes again (CREATE OR REPLACE)",
+    "transpiler/metadata_server_forms.py": "provisa_raise, made again by every runtime build "
+    "(startup_seed) and pg engine start (CREATE OR REPLACE)",
+    "federation/materialize_exec.py": "replicas landed in the materialization store (data)",
+    "federation/query_residency.py": "a row-level replica's cache in the materialization store (data)",
+    "federation/row_filter.py": "a row-level replica's filter record beside it (data)",
     "api/_meta_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/_ontology_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
     "api/_ontology_quality_views.py": "built-in views every runtime build makes again (startup_seed._seed_view)",
@@ -264,6 +322,8 @@ _NOT_ORG_SCHEMA_DDL = {
     "hive/fetch.py": "names CREATE TABLE in a comment",
     "mv/refresh.py": "a materialized view's target (data)",
     "mv/bitemporal.py": "a materialized view's target (data)",
+    "entities/build.py": "an entity's hub and link tables in the materialization store (data)",
+    "entities/text/mentions.py": "mentions in a domain's link table in the materialization store (data)",
     "pgwire/catalog_constraints.py": "pgwire's in-process catalog",
     "pgwire/catalog_pg17.py": "pgwire's in-process catalog",
     "pgwire/catalog_pg17_procs.py": "pgwire's in-process catalog",
@@ -300,6 +360,7 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
     "reference_library/store.py": "a held passage dimension's vector index (data)",
+    "vector/text_embedding.py": "text embedding companion table in the materialization store (data)",
 }
 
 
@@ -316,6 +377,10 @@ def test_every_module_running_ddl_is_classed_for_the_fingerprint():
     assert not listed & set(_NOT_ORG_SCHEMA_DDL)
     assert found - listed - set(_NOT_ORG_SCHEMA_DDL) == set(), "class each new source of DDL"
     assert listed <= found, "a listed source that runs no DDL"
+    assert set(_NOT_ORG_SCHEMA_DDL) <= found, "a classed module that runs no DDL"
+    # A listed module declares what it creates: the fingerprint reads that, not its source.
+    for path in listed:
+        assert schema_org.declared_ddl(path).strip(), f"{path} declares no DDL"
 
 
 @pytest.mark.parametrize(

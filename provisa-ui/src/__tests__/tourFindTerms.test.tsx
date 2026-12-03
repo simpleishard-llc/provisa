@@ -38,8 +38,6 @@ const library = vi.hoisted(() => ({
   setLibraryDomains: vi.fn(),
   keepLibraryDocument: vi.fn(),
   refreshLibraryDocument: vi.fn(),
-  reembedLibraryDocument: vi.fn(),
-  reembedLibrary: vi.fn(),
   uploadLibraryVersion: vi.fn(),
   removeLibraryDocument: vi.fn(),
 }));
@@ -276,8 +274,6 @@ describe("a library step", () => {
         index_total: null,
         terms_note: null,
         domains: ["bank"],
-        embedding_model: "sentence-transformers/all-MiniLM-L6-v2",
-        needs_reembedding: false,
         passages: 6,
         added_by: "org_admin",
         added_at: "2026-11-03T09:00:00Z",

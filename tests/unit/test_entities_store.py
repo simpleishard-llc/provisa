@@ -5,9 +5,12 @@
 # found in the LICENSE file in the root directory of this source tree.
 
 """REQ-2281 ENTITIES DOMAIN and the entity model: the Entities domain exists in every org and is
-an ordinary domain held by ordinary rights; an entity is created from a glossary term and shares
-its name and definition; its normalization rules, aliases, exclusions and disclosure setting are
-its own. A real control plane (embedded PostgreSQL) through the entities store."""
+an ordinary domain held by ordinary rights; an entity is created from a glossary term with a name
+or identifier grounding and shares its name and definition; its sources are its term's groundings
+(and those of every term that is a kind of it), each with a confirmed role; the last name or
+identifier grounding of an entity's term cannot be removed; its normalization rules, canonical
+sources, aliases, exclusions and disclosure setting are its own. A real control plane (embedded
+PostgreSQL) through the entities store."""
 
 # Requirements: REQ-2281
 
@@ -21,10 +24,9 @@ from sqlalchemy import select
 from provisa.core import domain_policy
 from provisa.core.db import SEEDED_DOMAIN_IDS
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.repositories import tag as tag_repo
 from provisa.core.schema_org import domains
-from provisa.entities import store
-from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities import groundings, store
+from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
 from provisa.entities.normalize import UnknownRule
 from provisa.security.rights import SYSTEM_DOMAINS
 
@@ -39,6 +41,65 @@ async def _term(conn, name: str, definition: str | None = "A party to a contract
     return await glossary_repo.create_abstract_term(
         conn, name, definition=definition, domains={ENTITIES_DOMAIN_ID}
     )
+
+
+async def _table(conn, table: str = "customers", columns=(("email", "varchar"),), **keys) -> int:
+    """A registered table of domain crm with ``columns`` (name, type)."""
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import registered_tables, sources, table_columns
+
+    if (await conn.execute_core(select(sources.c.id).where(sources.c.id == "pg"))).first() is None:
+        await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
+    if (await conn.execute_core(select(domains.c.id).where(domains.c.id == "crm"))).first() is None:
+        await conn.execute_core(insert(domains).values(id="crm"))
+    table_id = await conn.insert_returning(
+        registered_tables,
+        {"source_id": "pg", "domain_id": "crm", "schema_name": "public", "table_name": table},
+        returning="id",
+    )
+    for name, data_type in columns:
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=table_id,
+                column_name=name,
+                data_type=data_type,
+                is_primary_key=keys.get(name) == "primary",
+            )
+        )
+    return table_id
+
+
+async def _ground(conn, term_id: int, table_id: int, column: str) -> None:
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import glossary_term_refs
+
+    await conn.execute_core(
+        insert(glossary_term_refs).values(term_id=term_id, table_id=table_id, column_name=column)
+    )
+
+
+async def _entity_term(
+    conn, name: str = "party", role: str = "name", key_space=None, survivorship=None
+) -> int:
+    """A term grounded to customers.email in ``role``: what an entity is created from. The table
+    declares its key, which locates its rows (REQ-2281 amended 2026-12-02)."""
+    term_id = await _term(conn, name)
+    table_id = await _table(
+        conn, f"{name}_customers", (("id", "integer"), ("email", "varchar")), id="primary"
+    )
+    await _ground(conn, term_id, table_id, "email")
+    await groundings.confirm_role(
+        conn,
+        table_id,
+        "email",
+        role=role,
+        key_space=key_space,
+        survivorship=survivorship,
+        by="steward",
+    )
+    return term_id
 
 
 def test_the_entities_domain_is_seeded_and_kept():
@@ -65,11 +126,14 @@ async def test_a_fresh_org_holds_the_entities_domain(control_plane):
 @pytest.mark.asyncio
 async def test_an_entity_shares_its_terms_name_and_definition(control_plane):
     async with _conn(control_plane) as conn:
-        term_id = await _term(conn, "party")
+        term_id = await _entity_term(conn)
         await store.create_entity(
             conn,
             term_id,
-            rules=["lowercase", "trim"],
+            normalization={
+                "name": ["fold_name", "trim"],
+                "identifier": {"tax_id": ["digits_only"]},
+            },
             disclosure="count",
             by="steward",
         )
@@ -78,23 +142,58 @@ async def test_an_entity_shares_its_terms_name_and_definition(control_plane):
     assert entity["name"] == "party"
     assert entity["term_id"] == term_id
     assert entity["definition"] == "A party to a contract"
-    assert entity["rules"] == ["trim", "lowercase"]
+    assert entity["normalization"] == {
+        "name": ["trim", "fold_name"],
+        "identifier": {"tax_id": ["digits_only"]},
+    }
+    assert (entity["canonical"], entity["closed"]) == ([], False)
     assert entity["disclosure"] == "count"
     assert entity["created_by"] == "steward"
 
 
 @pytest.mark.asyncio
-async def test_creating_an_entity_makes_its_tag_value_assignable(control_plane):
+async def test_a_term_with_no_name_or_identifier_grounding_is_refused_by_name(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(conn, await _term(conn, "party"), by="steward")
-        values = {p["value"] for p in await tag_repo.list_param_values(conn, "entity")}
-    assert "party" in values
+        bare = await _term(conn, "vessel")
+        with pytest.raises(EntityRefused) as refused:
+            await store.create_entity(conn, bare, by="steward")
+        assert refused.value.code == "entity.term_without_name_or_identifier"
+        assert refused.value.params["term"] == "vessel"
+        # An attribute is no entity value, and there is no surrogate role (REQ-2281 amended
+        # 2026-12-02): confirming one is refused by name.
+        with pytest.raises(EntityRefused) as refused:
+            await _entity_term(conn, "cargo", role="surrogate")
+        assert refused.value.code == "entity.no_surrogate"
+        carried = await _entity_term(
+            conn, "freight", role="attribute", key_space="email", survivorship="most_complete"
+        )
+        with pytest.raises(EntityRefused) as refused:
+            await store.create_entity(conn, carried, by="steward")
+        assert refused.value.code == "entity.term_without_name_or_identifier"
+        # An unconfirmed grounding is no source either.
+        unconfirmed = await _term(conn, "port")
+        await _ground(conn, unconfirmed, await _table(conn, "ports"), "email")
+        with pytest.raises(EntityRefused):
+            await store.create_entity(conn, unconfirmed, by="steward")
+
+
+@pytest.mark.asyncio
+async def test_creating_an_entity_adds_no_tag_value(control_plane):
+    # REQ-2281 (amended 2026-12-01): the entity:<name> column tag no longer declares sources, so
+    # an entity adds nothing to its closed value list.
+    from provisa.core.repositories import tag as tag_repo
+
+    async with _conn(control_plane) as conn:
+        before = {p["value"] for p in await tag_repo.list_param_values(conn, "entity")}
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        after = {p["value"] for p in await tag_repo.list_param_values(conn, "entity")}
+    assert after == before
 
 
 @pytest.mark.asyncio
 async def test_entity_names_are_org_wide(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(conn, await _term(conn, "party"), by="steward")
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
         other = await glossary_repo.create_abstract_term(
             conn, "party", definition="A celebration", domains={"meta"}
         )
@@ -106,7 +205,7 @@ async def test_entity_names_are_org_wide(control_plane):
 @pytest.mark.asyncio
 async def test_a_term_is_one_entity_at_most(control_plane):
     async with _conn(control_plane) as conn:
-        term_id = await _term(conn, "party")
+        term_id = await _entity_term(conn)
         await store.create_entity(conn, term_id, by="steward")
         with pytest.raises(EntityRefused) as refused:
             await store.create_entity(conn, term_id, by="steward")
@@ -124,9 +223,16 @@ async def test_an_entity_needs_a_term_that_exists(control_plane):
 @pytest.mark.asyncio
 async def test_an_unknown_rule_or_disclosure_is_refused(control_plane):
     async with _conn(control_plane) as conn:
-        term_id = await _term(conn, "party")
+        term_id = await _entity_term(conn)
         with pytest.raises(UnknownRule):
-            await store.create_entity(conn, term_id, rules=["soundex"], by="steward")
+            await store.create_entity(
+                conn, term_id, normalization={"name": ["soundex"]}, by="steward"
+            )
+        with pytest.raises(UnknownRule) as conflicting:
+            await store.create_entity(
+                conn, term_id, normalization={"name": ["lowercase", "uppercase"]}, by="steward"
+            )
+        assert conflicting.value.code == "entity.conflicting_rules"
         with pytest.raises(EntityRefused) as refused:
             await store.create_entity(conn, term_id, disclosure="sometimes", by="steward")
     assert refused.value.code == "entity.bad_disclosure"
@@ -135,33 +241,33 @@ async def test_an_unknown_rule_or_disclosure_is_refused(control_plane):
 @pytest.mark.asyncio
 async def test_settings_change_after_creation(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(conn, await _term(conn, "party"), by="steward")
-        await store.update_entity(conn, "party", rules=["lowercase"], disclosure="hidden")
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        await store.update_entity(
+            conn, "party", normalization={"name": ["lowercase"]}, disclosure="hidden"
+        )
         entity = await store.get_entity(conn, "party")
     assert entity is not None
-    assert entity["rules"] == ["lowercase"]
+    assert entity["normalization"] == {"name": ["lowercase"], "identifier": {}}
     assert entity["disclosure"] == "hidden"
 
 
 @pytest.mark.asyncio
-async def test_aliases_and_negative_aliases_are_stored_normalized(control_plane):
+async def test_aliases_and_negative_aliases_are_stored_normalized_as_names(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(
-            conn, await _term(conn, "party"), rules=["trim", "lowercase"], by="steward"
-        )
-        await store.add_alias(conn, "party", " BOB@x.com", canonical="Robert@X.com", by="s")
-        await store.add_negative_alias(conn, "party", "NOREPLY@x.com", reason="system", by="s")
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        await store.add_alias(conn, "party", " Alphabet Inc.", canonical="GOOGLE LLC", by="s")
+        await store.add_negative_alias(conn, "party", "Unknown, Ltd", reason="placeholder", by="s")
         aliases = await store.aliases(conn, "party")
     assert {(a["alias"], a["canonical"], a["negative"]) for a in aliases} == {
-        ("bob@x.com", "robert@x.com", False),
-        ("noreply@x.com", None, True),
+        ("alphabet", "google", False),
+        ("unknown", None, True),
     }
 
 
 @pytest.mark.asyncio
 async def test_exclusions_need_a_reason_are_reversible_and_never_deleted(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(conn, await _term(conn, "party"), by="steward")
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
         with pytest.raises(EntityRefused) as refused:
             await store.exclude(conn, "party", "k1", reason="  ", by="steward")
         assert refused.value.code == "entity.reason_required"
@@ -188,7 +294,7 @@ async def test_exclusions_need_a_reason_are_reversible_and_never_deleted(control
 @pytest.mark.asyncio
 async def test_column_rules_add_formatting_only(control_plane):
     async with _conn(control_plane) as conn:
-        await store.create_entity(conn, await _term(conn, "party"), by="steward")
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
         with pytest.raises(UnknownRule):
             await store.set_column_rules(conn, "customers", "email", ["lowercase"])
         await store.set_column_rules(conn, "customers", "email", ["strip_punctuation"])
@@ -196,42 +302,16 @@ async def test_column_rules_add_formatting_only(control_plane):
 
 
 @pytest.mark.asyncio
-async def test_a_build_reads_each_entity_with_its_sources_rules_and_active_exclusions(
+async def test_a_build_reads_each_entity_with_its_groundings_rules_and_active_exclusions(
     control_plane,
 ):
-    from sqlalchemy import insert
-
-    from provisa.core.schema_org import registered_tables, sources, tag_assignments
-    from provisa.entities.build import Exclusion, SourceColumn
+    from provisa.entities.build import Exclusion, Grounding
     from provisa.entities.plans import load_plans
 
     async with _conn(control_plane) as conn:
-        await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
-        await conn.execute_core(insert(domains).values(id="crm"))
-        await conn.execute_core(
-            insert(registered_tables).values(
-                source_id="pg", domain_id="crm", schema_name="public", table_name="customers"
-            )
-        )
-        table_id = (
-            await conn.execute_core(
-                select(registered_tables.c.id).where(registered_tables.c.table_name == "customers")
-            )
-        ).scalar_one()
-        await conn.execute_core(
-            insert(tag_assignments).values(
-                tag_id="entity:party",
-                base_tag_id="entity",
-                object_type="column",
-                table_id=table_id,
-                column_name="email",
-                object_key=f"column:{table_id}:email",
-            )
-        )
-        await store.create_entity(
-            conn, await _term(conn, "party"), rules=["lowercase"], by="steward"
-        )
-        await store.set_column_rules(conn, "customers", "email", ["trim"])
+        term_id = await _entity_term(conn, role="identifier", key_space="email_address")
+        await store.create_entity(conn, term_id, by="steward")
+        await store.set_column_rules(conn, "party_customers", "email", ["trim"])
         kept = await store.exclude(conn, "party", "k1", reason="wrong", by="s")
         gone = await store.exclude(conn, "party", "k2", reason="wrong", by="s")
         await store.reverse_exclusion(conn, gone, reason="right after all", by="s")
@@ -242,15 +322,22 @@ async def test_a_build_reads_each_entity_with_its_sources_rules_and_active_exclu
 
         [plan] = await load_plans(conn, _ref)
     assert plan.entity.name == "party"
-    assert plan.entity.rules == ("lowercase",)
-    assert plan.sources == [
-        SourceColumn("crm", "customers", "pg.public.customers", "email", ("trim",))
+    assert plan.groundings == [
+        Grounding(
+            "crm",
+            "party_customers",
+            "pg.public.party_customers",
+            "email",
+            "identifier",
+            "email_address",
+            ("trim",),
+            key_columns=("id",),
+        )
     ]
-    assert [(t.table_id, t.source_id, t.schema_name) for t in plan.tagged] == [
-        (table_id, "pg", "public")
-    ]
+    assert [(g.source_id, g.schema_name) for g in plan.grounded] == [("pg", "public")]
     assert plan.exclusions == [Exclusion(hub_key="k1")]
     assert plan.domains == {"crm"}
+    assert plan.broader == ()
 
 
 @pytest.mark.asyncio
@@ -258,7 +345,7 @@ async def test_fuzzy_matching_and_most_recent_survivorship_are_stored(control_pl
     async with _conn(control_plane) as conn:
         await store.create_entity(
             conn,
-            await _term(conn, "party"),
+            await _entity_term(conn),
             survivorship="most_recent",
             fuzzy_threshold=0.85,
             by="steward",
@@ -270,9 +357,67 @@ async def test_fuzzy_matching_and_most_recent_survivorship_are_stored(control_pl
 
 
 @pytest.mark.asyncio
+async def test_the_name_frequency_threshold_is_stored_and_cleared(control_plane):
+    # REQ-2372: the entity's threshold, read by the build.
+    async with _conn(control_plane) as conn:
+        await store.create_entity(
+            conn, await _entity_term(conn), name_frequency_threshold=0.02, by="steward"
+        )
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold == 0.02
+        await store.update_entity(conn, "party", name_frequency_threshold=0.05)
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold == 0.05
+        await store.update_entity(conn, "party", no_name_frequency=True)
+        assert (await store.entity_for_build(conn, "party")).name_frequency_threshold is None
+
+
+@pytest.mark.asyncio
+async def test_a_name_frequency_threshold_outside_zero_and_one_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        for bad in (0.0, 1.0, 1.5):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, name_frequency_threshold=bad, by="steward")
+            assert refused.value.code == "entity.bad_name_frequency_threshold"
+
+
+@pytest.mark.asyncio
+async def test_the_blocking_keys_and_block_size_limit_are_stored_and_reset(control_plane):
+    # REQ-2374: none declared is the roles' defaults; the limit is the design's until set.
+    async with _conn(control_plane) as conn:
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (None, DEFAULT_BLOCK_SIZE_LIMIT)
+        await store.update_entity(
+            conn, "party", blocking_keys=["first_token", "prefix:4"], block_size_limit=250
+        )
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (("first_token", "prefix:4"), 250)
+        await store.update_entity(conn, "party", default_blocking=True)
+        built = await store.entity_for_build(conn, "party")
+        assert (built.blocking_keys, built.block_size_limit) == (None, 250)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_blocking_key_or_a_bad_limit_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        for keys, code in (
+            (["soundex"], "entity.bad_blocking_key"),
+            ([], "entity.no_blocking_keys"),
+        ):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, blocking_keys=keys, by="steward")
+            assert refused.value.code == code
+        for bad in (0, 1, True):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, block_size_limit=bad, by="steward")
+            assert refused.value.code == "entity.bad_block_size_limit"
+
+
+@pytest.mark.asyncio
 async def test_a_fuzzy_threshold_outside_zero_and_one_is_refused(control_plane):
     async with _conn(control_plane) as conn:
-        term_id = await _term(conn, "party")
+        term_id = await _entity_term(conn)
         for bad in (0.0, 1.0, 1.5):
             with pytest.raises(EntityRefused) as refused:
                 await store.create_entity(conn, term_id, fuzzy_threshold=bad, by="steward")
@@ -283,7 +428,7 @@ async def test_a_fuzzy_threshold_outside_zero_and_one_is_refused(control_plane):
 async def test_a_term_that_is_an_entity_cannot_be_renamed(control_plane):
     # REQ-2281 (amended 2026-11-30): the refusal names the entity.
     async with _conn(control_plane) as conn:
-        term_id = await _term(conn, "party")
+        term_id = await _entity_term(conn)
         await store.create_entity(conn, term_id, by="steward")
         with pytest.raises(glossary_repo.TermIsEntity) as refused:
             await glossary_repo.rename_term(conn, term_id, "counterparty")
@@ -292,3 +437,410 @@ async def test_a_term_that_is_an_entity_cannot_be_renamed(control_plane):
         assert "party" in str(refused.value)
         other = await _term(conn, "vessel")
         assert await glossary_repo.rename_term(conn, other, "ship") is True
+
+
+# -- groundings and their roles (REQ-2281, amended 2026-12-01) -------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_entity(
+    control_plane,
+):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        [only] = await groundings.term_groundings(conn, [term_id])
+        for attempt in (
+            groundings.remove_role(conn, only["table_id"], "email"),
+            groundings.refuse_last_grounding(conn, only["table_id"], "email"),
+            groundings.confirm_role(
+                conn,
+                only["table_id"],
+                "email",
+                role="attribute",
+                key_space="email",
+                survivorship="most_complete",
+                by="s",
+            ),
+        ):
+            with pytest.raises(EntityRefused) as refused:
+                await attempt
+            assert refused.value.code == "entity.last_grounding"
+            assert refused.value.params["entity"] == "party"
+        # A second name grounding: the first may go.
+        other = await _table(conn, "vendors", (("vname", "varchar"),))
+        await _ground(conn, term_id, other, "vname")
+        await groundings.confirm_role(conn, other, "vname", role="name", key_space=None, by="s")
+        assert await groundings.remove_role(conn, only["table_id"], "email") is True
+
+
+@pytest.mark.asyncio
+async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
+    # REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the roles are name,
+    # identifier and attribute. The surrogate role is refused by name, and an integer key column
+    # is never a grounding, whatever the role; an identifier names its kind, normalized.
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        table_id = await _table(
+            conn, "customers", (("id", "integer"), ("tier", "varchar")), id="primary"
+        )
+        await _ground(conn, term_id, table_id, "id")
+        await _ground(conn, term_id, table_id, "tier")
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "id", role="surrogate", key_space=None, by="s"
+            )
+        assert refused.value.code == "entity.no_surrogate"
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn,
+                table_id,
+                "id",
+                role="attribute",
+                key_space="id",
+                survivorship="most_complete",
+                by="s",
+            )
+        assert (refused.value.code, refused.value.params) == (
+            "entity.integer_key",
+            {"column": "id"},
+        )
+        for bad, code in (
+            ({"role": "label", "key_space": None}, "entity.bad_role"),
+            ({"role": "surrogate", "key_space": None}, "entity.no_surrogate"),
+            ({"role": "name", "key_space": "x"}, "entity.bad_key_space"),
+            ({"role": "identifier", "key_space": None}, "entity.identifier_without_kind"),
+            ({"role": "identifier", "key_space": "Tax ID"}, "entity.bad_identifier_kind"),
+            ({"role": "attribute", "key_space": "tier"}, "entity.bad_attribute_rule"),
+        ):
+            with pytest.raises(EntityRefused) as refused:
+                await groundings.confirm_role(conn, table_id, "tier", **bad, by="s")
+            assert refused.value.code == code
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "nope", role="name", key_space=None, by="s"
+            )
+        assert refused.value.code == "entity.not_grounded"
+        rows = {g["column_name"]: g for g in await groundings.term_groundings(conn, [term_id])}
+    assert rows["id"]["role"] is None
+    assert rows["tier"]["role"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_stored_surrogate_grounding_is_read_as_unconfirmed_and_feeds_no_build(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-02): V1 adds no migration, so a grounding stored with the retired
+    # surrogate role before the amendment stays in the store; it is read as unconfirmed, so it is
+    # no source and no build reads it.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import entity_groundings
+
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        table_id = await _table(
+            conn, "ledger", (("id", "integer"), ("party_ref", "varchar")), id="primary"
+        )
+        await _ground(conn, term_id, table_id, "party_ref")
+        await conn.execute_core(
+            insert(entity_groundings).values(
+                table_id=table_id,
+                column_name="party_ref",
+                term_id=term_id,
+                role="surrogate",
+                key_space=None,
+            )
+        )
+        rows = {g["column_name"]: g for g in await groundings.term_groundings(conn, [term_id])}
+        sources = {
+            (s["table_name"], s["column_name"]) for s in await groundings.entity_sources(conn)
+        }
+    assert (rows["party_ref"]["role"], rows["party_ref"]["key_space"]) == (None, None)
+    assert sources == {("party_customers", "email")}
+
+
+@pytest.mark.asyncio
+async def test_an_integer_column_is_an_attribute_or_numeric_kind_identifier(control_plane):
+    # REQ-2281 (amended 2026-12-02): an integer column that is not its table's key grounds as an
+    # attribute, and as an identifier only of a declared numeric code kind (us_ssn: families text
+    # and numeric); never as a name.
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        table_id = await _table(conn, "people", (("ssn", "integer"), ("mail", "varchar")))
+        await _ground(conn, term_id, table_id, "ssn")
+        await _ground(conn, term_id, table_id, "mail")
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "ssn", role="name", key_space=None, by="s"
+            )
+        assert refused.value.code == "entity.integer_name"
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "ssn", role="identifier", key_space="email_address", by="s"
+            )
+        assert refused.value.code == "entity.integer_identifier_kind"
+        await groundings.confirm_role(
+            conn, table_id, "ssn", role="identifier", key_space="us_ssn", by="s"
+        )
+        # An identifier on an integer column is no text grounding: the term is no entity yet.
+        with pytest.raises(EntityRefused) as refused:
+            await store.create_entity(conn, term_id, by="steward")
+        assert refused.value.code == "entity.term_without_name_or_identifier"
+        await groundings.confirm_role(
+            conn, table_id, "mail", role="identifier", key_space="email_address", by="s"
+        )
+        assert await store.create_entity(conn, term_id, by="steward") == "party"
+        # The text identifier is now the entity's last text grounding.
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.remove_role(conn, table_id, "mail")
+        assert refused.value.code == "entity.last_grounding"
+
+
+async def _relationship(conn, rid, source, target, kind) -> None:
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import relationships
+
+    await conn.execute_core(
+        insert(relationships).values(
+            id=rid,
+            source_table_id=source[0],
+            source_column=source[1],
+            target_table_id=target[0],
+            target_column=target[1],
+            cardinality="many-to-one",
+            relation_kind=kind,
+            relation_kind_confirmed=True,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_rows_are_located_by_their_tables_key_and_joined_by_identity_relationships(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-02): each source row is located by its table's key, declared or
+    # inferred; an identity relationship joins two source tables' rows (a row locator, in the
+    # space of the least column it joins), and a table no identity relationship joins to another
+    # source has none.
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        crm = await _table(
+            conn, "crm_customers", (("id", "integer"), ("name", "varchar")), id="primary"
+        )
+        erp = await _table(
+            conn, "erp_customers", (("cust_id", "integer"), ("name", "varchar")), cust_id="primary"
+        )
+        web = await _table(
+            conn, "web_users", (("uid", "integer"), ("name", "varchar")), uid="primary"
+        )
+        for table_id in (crm, erp, web):
+            await _ground(conn, term_id, table_id, "name")
+            await groundings.confirm_role(
+                conn, table_id, "name", role="name", key_space=None, by="s"
+            )
+        await _relationship(conn, "erp-crm", (erp, "cust_id"), (crm, "id"), "identity")
+        await store.create_entity(conn, term_id, by="steward")
+        located = {
+            s["table_name"]: (s["key_columns"], s["locators"])
+            for s in await groundings.entity_sources(conn, "party")
+        }
+    assert located == {
+        "crm_customers": (("id",), (("id", "crm_customers.id"),)),
+        "erp_customers": (("cust_id",), (("cust_id", "crm_customers.id"),)),
+        "web_users": (("uid",), ()),
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_table_with_no_key_is_unresolvable_and_no_source(control_plane):
+    # REQ-2281 (amended 2026-12-02): a table with no key, declared or inferred, is reported as
+    # unresolvable (Context Health) and feeds no build.
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        loose = await _table(conn, "contacts", (("full_name", "varchar"),))
+        await _ground(conn, term_id, loose, "full_name")
+        await groundings.confirm_role(conn, loose, "full_name", role="name", key_space=None, by="s")
+        sources = {
+            (s["table_name"], s["column_name"]) for s in await groundings.entity_sources(conn)
+        }
+        unresolvable = await groundings.unresolvable_tables(conn)
+    assert sources == {("party_customers", "email")}
+    assert unresolvable == [
+        {
+            "entity": "party",
+            "table_id": loose,
+            "table_name": "contacts",
+            "domain_id": "crm",
+            "columns": ["full_name"],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_association(
+    control_plane,
+):
+    # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the party, only
+    # customer_id; the association orders.customer_id -> customers.id (customers' key, no
+    # grounding) makes it reference the party's hub row, never merge. The foreign-key column is
+    # no source and takes no role.
+    async with _conn(control_plane) as conn:
+        term_id = await _term(conn, "party")
+        customers = await _table(
+            conn, "customers", (("id", "integer"), ("name", "varchar")), id="primary"
+        )
+        orders = await _table(
+            conn,
+            "orders",
+            (("order_id", "integer"), ("customer_id", "integer")),
+            order_id="primary",
+        )
+        await _ground(conn, term_id, customers, "name")
+        await _ground(conn, term_id, orders, "customer_id")
+        await groundings.confirm_role(conn, customers, "name", role="name", key_space=None, by="s")
+        await _relationship(
+            conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "association"
+        )
+        await store.create_entity(conn, term_id, by="steward")
+        sources = {
+            (s["table_name"], s["column_name"]) for s in await groundings.entity_sources(conn)
+        }
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn,
+                orders,
+                "customer_id",
+                role="attribute",
+                key_space="customer_id",
+                survivorship="most_complete",
+                by="s",
+            )
+        rows = await groundings.term_groundings(conn, [term_id])
+        fks = await groundings.foreign_keys(conn, rows)
+    assert sources == {("customers", "name")}
+    assert refused.value.code == "entity.foreign_key"
+    assert refused.value.params["relationship"] == "orders-customers"
+    assert fks == {
+        (orders, "customer_id"): {
+            "relationship": "orders-customers",
+            "table_name": "customers",
+            "column_name": "id",
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_kind_an_entity_has_no_rules_for_is_refused(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        table_id = await _table(conn, "filings", (("tax", "varchar"),))
+        await _ground(conn, term_id, table_id, "tax")
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "tax", role="identifier", key_space="tax_id", by="s"
+            )
+        assert refused.value.code == "entity.identifier_kind_without_rules"
+        await store.update_entity(
+            conn, "party", normalization={"identifier": {"tax_id": ["digits_only"]}}
+        )
+        await groundings.confirm_role(
+            conn, table_id, "tax", role="identifier", key_space="tax_id", by="s"
+        )
+
+
+def test_a_role_is_suggested_from_the_column():
+    row = {"table_name": "customers", "column_name": "id", "data_type": "integer"}
+    # REQ-2281 (amended 2026-12-02): an integer key column -- declared, inferred, unique or named
+    # an id -- is suggested nothing: it only locates its table's rows.
+    assert groundings.suggest({**row, "is_primary_key": True}, None) is None
+    assert groundings.suggest(row, None, key=True) is None
+    assert groundings.suggest(row, None, key_rank=1) is None
+    assert groundings.suggest({**row, "column_name": "customer_id"}, None) is None
+    # A unique text name is a name: uniqueness makes no surrogate.
+    assert groundings.suggest(
+        {**row, "column_name": "legal_name", "data_type": "varchar", "is_alternate_key": True},
+        None,
+    ) == {"role": "name", "key_space": None}
+    assert groundings.suggest(
+        {**row, "column_name": "name", "data_type": "varchar"}, None, key_rank=7, key=True
+    ) == {"role": "name", "key_space": None}
+    # An integer code is no identifier of an unnamed kind.
+    assert groundings.suggest({**row, "column_name": "customer_code"}, None)["role"] == (
+        "attribute"
+    )
+    assert groundings.suggest(
+        {**row, "column_name": "customer_code", "data_type": "varchar"}, None
+    ) == {"role": "identifier", "key_space": None}
+    email = {**row, "column_name": "email", "data_type": "varchar"}
+    assert groundings.suggest(email, "email_address") == {
+        "role": "identifier",
+        "key_space": "email_address",
+    }
+    assert groundings.suggest(email, None) == {"role": "name", "key_space": None}
+    assert groundings.suggest({**row, "column_name": "revenue", "data_type": "numeric"}, None) == {
+        "role": "attribute",
+        "key_space": "revenue",
+        "survivorship": "most_complete",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_narrower_terms_groundings_are_sources_of_the_broader_entity(control_plane):
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import glossary_term_edges
+    from provisa.entities.plans import load_plans
+
+    async with _conn(control_plane) as conn:
+        party = await _entity_term(conn, "party")
+        customer = await _entity_term(conn, "customer")
+        # customer is a kind of party.
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=customer, to_term_id=party, rel_type="KIND_OF"
+            )
+        )
+        await store.create_entity(conn, party, by="steward")
+        await store.create_entity(conn, customer, by="steward")
+        fed = {s["entity"]: set() for s in await groundings.entity_sources(conn)}
+        for s in await groundings.entity_sources(conn):
+            fed[s["entity"]].add((s["table_name"], s["term_id"]))
+        assert await groundings.entities_fed_by_term(conn, customer) == ["customer", "party"]
+
+        async def _ref(c: dict) -> str:
+            return c["table_name"]
+
+        plans = {p.entity.name: p for p in await load_plans(conn, _ref)}
+    # Each grounding keeps its role and names the term it grounds.
+    assert fed == {
+        "party": {("party_customers", party), ("customer_customers", customer)},
+        "customer": {("customer_customers", customer)},
+    }
+    assert plans["customer"].broader == ("party",)
+    assert plans["party"].broader == ()
+
+
+@pytest.mark.asyncio
+async def test_canonical_sources_are_name_or_identifier_sources_in_precedence(control_plane):
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        await store.create_entity(conn, term_id, by="steward")
+        [g] = await groundings.term_groundings(conn, [term_id])
+        with pytest.raises(EntityRefused) as refused:
+            await store.update_entity(conn, "party", closed=True)
+        assert refused.value.code == "entity.closed_without_canonical"
+        with pytest.raises(EntityRefused) as refused:
+            await store.update_entity(
+                conn, "party", canonical=[{"table_id": g["table_id"], "column_name": "nope"}]
+            )
+        assert refused.value.code == "entity.canonical_not_source"
+        listed = [{"table_id": g["table_id"], "column_name": "email"}]
+        await store.update_entity(conn, "party", canonical=listed, closed=True)
+        built = await store.entity_for_build(conn, "party")
+    assert built.canonical == ("party_customers.email",)
+    assert built.closed is True

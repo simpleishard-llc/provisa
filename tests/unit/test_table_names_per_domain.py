@@ -216,6 +216,7 @@ async def _plane(control_plane, monkeypatch, *, ruled: bool) -> tuple[Database, 
             )
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id="orders_customers",
                 source_table_id=ids["orders"],
                 target_table_id=ids["customers"],

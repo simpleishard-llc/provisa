@@ -39,6 +39,7 @@ from provisa.core.schema_org import (
     reference_documents,
 )
 from provisa.reference_library import library, retrieve, store, terms
+from tests.unit.library_sections_double import caller_library
 from provisa.term_finding import model as term_model
 
 SCHEMA = "org_default"
@@ -143,7 +144,8 @@ async def test_the_background_job_reads_indexes_and_makes_the_document_ready(api
     assert ready["index_error"] is None
     assert ready["title"] == "Client policy"
     assert ready["passages"] == 1
-    assert ready["embedding_model"] == "test-embed"
+    # REQ-2282: its sections are searched by their domains' companion embeddings
+    assert "embedding_model" not in ready
     assert [p["section"] for p in ready["passage_list"]] == ["Client policy"]
 
 
@@ -193,21 +195,22 @@ async def test_a_url_document_is_fetched_by_the_job_not_the_request(api, monkeyp
     assert (ready["index_status"], ready["title"]) == ("ready", "Client policy")
 
 
+async def _unreadable(content: library.Content) -> Any:
+    raise library.LibraryRefused(f"{content.name!r} could not be read")
+
+
 async def test_a_failed_document_says_why_and_a_retry_indexes_it(api, monkeypatch):
     added = await router.add_document(_upload("policy.md", POLICY, domains=["sales"]), _request())
 
-    async def no_model():
-        raise ApiError(409, "reference_library.no_vector_model", "no vector model is enabled")
-
-    good = router._embedder
-    monkeypatch.setattr(router, "_embedder", no_model)
+    good = library._read
+    monkeypatch.setattr(library, "_read", _unreadable)
     await _run_jobs(api)
 
     failed = await router.get_document(added["id"], _request())
     assert failed["index_status"] == "failed"
-    assert failed["index_error"] == "no vector model is enabled"
+    assert failed["index_error"] == "'policy.md' could not be read"
 
-    monkeypatch.setattr(router, "_embedder", good)
+    monkeypatch.setattr(library, "_read", good)
     retried = await router.retry_document(added["id"], _request())
     assert (retried["index_status"], retried["index_error"]) == ("indexing", None)
     await _run_jobs(api)
@@ -243,8 +246,7 @@ async def test_a_url_serving_a_document_already_held_fails_naming_it(api, monkey
     assert f"as document {first['id']}" in failed["index_error"]
 
 
-async def test_progress_is_recorded_batch_by_batch(api, monkeypatch):
-    monkeypatch.setattr(library, "EMBED_BATCH", 1)
+async def test_progress_is_recorded_step_by_step(api, monkeypatch):
     seen: list[tuple[str | None, int | None, int | None]] = []
     record = store.record_index_progress
 
@@ -257,8 +259,7 @@ async def test_progress_is_recorded_batch_by_batch(api, monkeypatch):
     await router.add_document(_upload("rules.md", long, domains=["*"]), _request())
     await _run_jobs(api)
 
-    assert seen[0] == ("reading", None, None)
-    assert seen[-1] == ("indexing", 2, 2)
+    assert seen == [("reading", None, None), ("indexing", None, None)]
 
 
 async def test_removing_a_document_while_it_indexes_stops_the_job_quietly(api, monkeypatch):
@@ -304,12 +305,16 @@ async def test_the_scan_watch_also_gives_up_on_left_behind_indexing(api):
     assert "restarted" in failed["index_error"]
 
 
-async def test_a_document_in_flight_is_not_drawn_on_nor_named_as_stale(api):
+async def _retrieve(conn, question: str) -> list[retrieve.Citation]:
+    held = await caller_library(conn, None, EMBEDDER)
+    return await retrieve.retrieve(conn, question, held, EMBEDDER)
+
+
+async def test_a_document_in_flight_is_not_drawn_on(api):
     await router.add_document(_upload("policy.md", POLICY, domains=["*"]), _request())
 
     async with api.db.acquire() as conn:
-        assert await retrieve.retrieve(conn, "What is a client?", None, EMBEDDER) == []
-        assert await library.needing_re_embedding(conn, EMBEDDER) == []
+        assert await _retrieve(conn, "What is a client?") == []
 
 
 async def test_a_document_is_drawn_on_once_ready(api):
@@ -317,17 +322,16 @@ async def test_a_document_is_drawn_on_once_ready(api):
     await _run_jobs(api)
 
     async with api.db.acquire() as conn:
-        found = await retrieve.retrieve(conn, "What is a client?", None, EMBEDDER)
+        found = await _retrieve(conn, "What is a client?")
     assert [c.document_id for c in found] == [added["id"]]
 
 
-async def test_a_document_still_indexing_cannot_be_refreshed_replaced_or_re_embedded(api):
+async def test_a_document_still_indexing_cannot_be_refreshed_or_replaced(api):
     added = await router.add_document(_upload("policy.md", POLICY, domains=["*"]), _request())
 
     for call in (
         router.refresh_document(added["id"], _request()),
         router.upload_version(added["id"], _upload("v2.md", b"# Two\n\nText."), _request()),
-        router.reembed_document(added["id"], _request()),
     ):
         with pytest.raises(ApiError) as refused:
             await call
@@ -367,10 +371,7 @@ async def test_a_failed_document_finds_no_terms(api, monkeypatch):
 
     monkeypatch.setattr(finding, "find_terms_in", find_terms_in)
 
-    async def no_model():
-        raise ApiError(409, "reference_library.no_vector_model", "no vector model")
-
-    monkeypatch.setattr(router, "_embedder", no_model)
+    monkeypatch.setattr(library, "_read", _unreadable)
     await router.add_document(_upload("policy.md", POLICY, domains=["*"]), _request())
     await _run_jobs(api)
 
@@ -556,7 +557,6 @@ async def test_a_document_written_before_the_column_counts_as_ready(api):
                 media_type="text/plain",
                 content_sha256="old",
                 status="kept",
-                embedding_model="test-embed",
             )
             .returning(reference_documents.c.id)
         )

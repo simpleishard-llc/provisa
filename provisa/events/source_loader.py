@@ -527,6 +527,65 @@ def make_openapi_loader(state: Any) -> AdapterLoader:
     return _load
 
 
+def make_openapi_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865, REQ-2100
+    """The ``load_keys`` counterpart to :func:`make_openapi_loader`: the rows of a list of keys
+    through the operation the table's rows are fetched by for its key (``openapi.by_keys``, kept
+    with the table at its registration and held with the source's spec) -- its own operation
+    taking the list, another GET of its row type, or a batch POST --, a batch at a time, a batch
+    at most what the operation bounds (its page size, the parameter's maxItems). Each answer is
+    matched to its keys by its rows' key values, never by position. A table is row-materialized
+    only where its spec has such an operation (refused on save otherwise), so a table without one
+    is a defect here, raised by name; an answer cut at its paging's max_pages fails the read, as a
+    whole-table read does. The registration is looked up in state at each read."""
+
+    async def _load(
+        source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+    ) -> list[dict]:
+        from provisa.api_source.fill_cache import fetch
+        from provisa.api_source.openapi_endpoint import (
+            batch_endpoint,
+            held_key_fetches,
+            keys_given,
+        )
+        from provisa.api_source.replica_read import PageLimitReached
+        from provisa.openapi.by_keys import by_key
+
+        if not keys:
+            return []
+        endpoint = state.api_endpoints.get((source.id, table.table_name))
+        api_source = state.api_sources.get(source.id)
+        if endpoint is None or api_source is None:
+            raise UnsupportedSourceFetch(
+                f"openapi source {source.id!r} table {table.table_name!r}: no registered endpoint "
+                f"or api-source config to fetch from"
+            )
+        (key,) = pk_columns
+        key_fetch = held_key_fetches(state, source.id, table.table_name).get(key)
+        if key_fetch is None:
+            raise UnsupportedSourceFetch(
+                f"openapi source {source.id!r} table {table.table_name!r}: its spec has no "
+                f"operation returning its rows for a list of {key!r}"
+            )
+        values = list(dict.fromkeys(k[0] for k in keys))
+        size = key_fetch["batch"] or len(values)  # None: the operation bounds no batch
+        call = batch_endpoint(endpoint, key_fetch)
+        registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
+        rows: list[dict] = []
+        for start in range(0, len(values), size):
+            batch = values[start : start + size]
+            answered, cut = await fetch(call, api_source, keys_given(key_fetch, batch))
+            if cut is not None:
+                raise PageLimitReached(f"{source.id}.{table.table_name}", cut.max_pages, cut.rows)
+            found = by_key(answered, key_fetch["key"])
+            for value in batch:
+                rows.extend(
+                    {name: row.get(name) for name in registered} for row in found.get(value, [])
+                )
+        return rows
+
+    return _load
+
+
 def make_neo4j_keyed_loader(state: Any) -> AdapterKeyedLoader:
     """Build the neo4j keyed row-fetch (REQ-1865): wrap the table's registered ``query_template``
     with a ``WHERE <projected_pk_property> IN $keys`` filter (single-column PK only --
@@ -1799,27 +1858,9 @@ def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # R
     :class:`UnsupportedSourceFetch`."""
 
     async def _load(source: Any, table: Any) -> list[dict]:
-        from provisa.compiler.naming import apply_sql_name
         from provisa.grpc_remote.executor import channel_for, execute_query
-        from provisa.grpc_remote.mapper import query_table_name
 
-        reg = grpc_sources.get(source.id) or {}
-        namespace = reg.get("namespace", "")
-        names = {table.table_name, apply_sql_name(table.table_name)}
-        query = next(
-            (
-                q
-                for q in reg.get("queries") or []
-                if {query_table_name(namespace, q), apply_sql_name(query_table_name(namespace, q))}
-                & names
-            ),
-            None,
-        )
-        if query is None:
-            raise UnsupportedSourceFetch(
-                f"grpc_remote source {source.id!r} table {table.table_name!r}: no query method of "
-                "the source registers as it"
-            )
+        reg, query = _grpc_remote_query(grpc_sources, source, table)
         rows = await execute_query(
             channel_for(reg),
             query.full_method_path,
@@ -1831,6 +1872,72 @@ def make_grpc_remote_loader(grpc_sources: dict[str, Any]) -> AdapterLoader:  # R
         )
         registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
         return [{name: row.get(name) for name in registered} for row in rows]
+
+    return _load
+
+
+def _grpc_remote_query(grpc_sources: dict[str, Any], source: Any, table: Any) -> tuple[dict, Any]:
+    """``table``'s source registration in ``grpc_sources`` and the query method it registers as
+    (by its registered name or the SQL name the naming convention gives it). A table no query
+    method of the source registers as raises :class:`UnsupportedSourceFetch`."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.grpc_remote.mapper import query_table_name
+
+    reg = grpc_sources.get(source.id)
+    if reg is None:
+        raise UnsupportedSourceFetch(
+            f"grpc_remote source {source.id!r} table {table.table_name!r}: the source is not "
+            "registered in this process"
+        )
+    namespace = reg.get("namespace", "")
+    names = {table.table_name, apply_sql_name(table.table_name)}
+    for q in reg.get("queries") or []:
+        registered = query_table_name(namespace, q)
+        if {registered, apply_sql_name(registered)} & names:
+            return reg, q
+    raise UnsupportedSourceFetch(
+        f"grpc_remote source {source.id!r} table {table.table_name!r}: no query method of "
+        "the source registers as it"
+    )
+
+
+def make_grpc_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865, REQ-2100
+    """The ``load_keys`` counterpart to :func:`make_grpc_remote_loader`: the rows of a list of
+    keys through the method the table's query is fetched by for its key
+    (``grpc_remote.by_keys``) -- a BatchGet, or a List with a repeated filter on the key --, a
+    batch at a time, a batch at most one page (the table's page size, REQ-318). Each answer is
+    matched to its keys by its rows' key values. A table is row-materialized only where its proto
+    has such a method (refused at registration otherwise), so a table without one is a defect
+    here, raised by name. The registration is looked up in state at each read."""
+    from provisa.grpc_remote.by_keys import PAGE_SIZE, batches, rows_by_key
+
+    async def _load(
+        source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
+    ) -> list[dict]:
+        from provisa.grpc_remote.executor import channel_for, execute_by_keys
+
+        if not keys:
+            return []
+        reg, query = _grpc_remote_query(state.grpc_remote_sources, source, table)
+        (key,) = pk_columns
+        fetch = query.by_keys.get(key)
+        if fetch is None:
+            raise UnsupportedSourceFetch(
+                f"grpc_remote source {source.id!r} table {table.table_name!r}: its proto has no "
+                f"method returning its rows for a list of {key!r}"
+            )
+        pagination = getattr(table, "pagination", None)
+        # REQ-318: a table that states no paging of its own is read at the one paging
+        # representation's page size (by_keys.PAGE_SIZE).
+        page = PAGE_SIZE if pagination is None else pagination.page_size
+        values = list(dict.fromkeys(k[0] for k in keys))
+        registered = [c.name for c in table.columns if not c.name.startswith("_nf_")]
+        rows: list[dict] = []
+        for batch in batches(values, page):
+            answered = await execute_by_keys(channel_for(reg), reg["pb2"], fetch, batch)
+            for matched in rows_by_key(batch, answered, key).values():
+                rows.extend({name: row.get(name) for name in registered} for row in matched)
+        return rows
 
     return _load
 
@@ -1873,6 +1980,7 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
         "field_name": tbl.get("field_name") or tbl["name"],
         "columns": [column_selection(c) for c in columns],
         "rows_path": tbl.get("rows_path"),
+        "pagination": tbl.get("pagination"),
         "error_policy": reg.get("error_policy") or NO_POLICY,
         # REQ-2061: the table's fixed arguments, sent on every read of it.
         "variables": dict(tbl.get("arguments") or {}) or None,
@@ -1887,11 +1995,12 @@ def _graphql_remote_request(gql_sources: dict[str, Any], source: Any, table: Any
 def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1865
     """The ``load_keys`` counterpart to :func:`make_graphql_remote_loader`: the rows of a list of
     keys in one request, through the field the table's spec names for its key
-    (``graphql_remote.by_keys``) -- ``where: {<key>: {_in: [...]}}`` on the table's own field, or
-    a field taking the list of IDs. A table is row-materialized only where it has such a field
+    (``graphql_remote.by_keys``) -- a filter on the table's own field (``where: {<key>: {_in:
+    [...]}}``, ``filter: {<key>: {in: [...]}}``), a field taking the list of keys, or
+    federation's ``_entities``. A table is row-materialized only where it has such a field
     (refused at registration otherwise), so a table without one is a defect here, raised by
     name. The registration is looked up in state at each read."""
-    from provisa.graphql_remote.by_keys import BY_KEYS, WHERE_IN
+    from provisa.graphql_remote.by_keys import BY_KEYS, key_request, keyed_rows, reads_own_field
 
     async def _load(
         source: Any, table: Any, pk_columns: list[str], keys: list[tuple[Any, ...]]
@@ -1911,22 +2020,16 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                 f"schema has no field returning its rows for a list of {key!r}"
             )
         values = [k[0] for k in keys]
-        columns = request["columns"]
-        if fetch["style"] == WHERE_IN:
+        given, columns = key_request(fetch, values, request["columns"])
+        if reads_own_field(fetch):
             # The table's own field, with its fixed arguments and the filter on the key.
-            variables = {
-                **(request["variables"] or {}),
-                fetch["arg"]: {fetch["key"]: {"_in": values}},
-            }
+            variables = {**(request["variables"] or {}), **given}
             fixed = [a for a in request["required_args"] or [] if a["name"] in variables]
             rows_path = request["rows_path"]
         else:
-            variables = {fetch["arg"]: values}
+            variables = given
             fixed = []
             rows_path = None
-            if fetch["on"] is not None:
-                # The field returns an interface or union: the table's fields are its type's.
-                columns = [f"... on {fetch['on']} {{ {' '.join(columns)} }}"]
         answer = await call_field(
             source.id,
             table.table_name,
@@ -1940,14 +2043,15 @@ def make_graphql_remote_keyed_loader(state: Any) -> AdapterKeyedLoader:  # REQ-1
                     {"name": fetch["arg"], "gql_type": fetch["arg_type"]},
                 ],
                 "rows_path": rows_path,
+                "pagination": request["pagination"] if rows_path else None,
                 # A connection is read at the page size its registration priced.
                 "limit": state.config.graphql_remote.max_list_items if rows_path else None,
                 "error_policy": request["error_policy"],
             },
             variables,
         )
-        # A list of IDs answers null for an ID it does not know.
-        return [row for row in answer.rows if row is not None]
+        # A list of keys answers null for a key it does not know.
+        return keyed_rows(answer.rows, key)
 
     return _load
 
@@ -1972,7 +2076,7 @@ def make_graphql_remote_loader(
     def _pages(source: Any, table: Any) -> Any:
         """A connection table's whole collection, page by page; a read reaching max_rows with
         more to read fails by name (``replication.row_limit_reached``)."""
-        from provisa.graphql_remote.executor import whole_connection
+        from provisa.graphql_remote.executor import connection_cursor_type, whole_connection
 
         from provisa.core.org_settings import graphql_remote_max_rows
         from provisa.core.paging import connection_max_rows
@@ -1991,6 +2095,7 @@ def make_graphql_remote_loader(
             error_policy=request["error_policy"],
             variables=request["variables"],
             required_args=request["required_args"],
+            cursor_type=connection_cursor_type(request["pagination"], request["field_name"]),
         )
 
     async def _load(source: Any, table: Any) -> list[dict]:

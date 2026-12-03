@@ -26,7 +26,7 @@ from fastapi import FastAPI, UploadFile
 from pydantic import BaseModel
 
 from provisa.api.mcp import admin_api
-from provisa.api.mcp.tools import science_surfaces
+from provisa.api.search_commands import science_surfaces
 
 pytestmark = pytest.mark.unit
 

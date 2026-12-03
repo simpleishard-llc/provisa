@@ -9,7 +9,10 @@
 # permission from the copyright holder.
 
 """The commands Provisa ships (REQ-2168): the APOC set, declared in ``apoc_commands.yaml`` on the
-command-binding mechanism, and the built-in implementations a ``builtin`` command names.
+command-binding mechanism; the system commands behind the MCP tools, named ``provisa.<name>`` and
+declared in ``system_commands.yaml`` (REQ-1008, amended 2026-12-02); and the built-in
+implementations a ``builtin`` command names. Every command shipped here is a system command: its
+definition is Provisa's and cannot be edited, and it is granted to roles as any command is.
 
 Unlike a ``python`` command, which runs a deployment's own code and is host code
 (core/host_code.py), a built-in runs only what this registry names: code that ships with Provisa.
@@ -31,11 +34,81 @@ _REGISTRY: dict[str, str] = {
     "apoc.meta.data": "provisa.bolt.apoc_meta:meta_data",
     "apoc.meta.schema": "provisa.bolt.apoc_meta:meta_schema",
     "apoc.schema.nodes": "provisa.bolt.apoc_meta:schema_nodes",
+    # REQ-2282: prose searched by meaning and keyword, read as the caller.
+    "provisa.search_text": "provisa.vector.text_runtime:search_text_command",
+    # REQ-1008 (amended 2026-12-02): the system commands behind the MCP tools, each run as the caller.
+    "provisa.list_metrics": "provisa.api.metric_commands:list_metrics",
+    "provisa.query_metric": "provisa.api.metric_commands:query_metric",
+    # The catalog reads, each run as the caller.
+    "provisa.list_schemas": "provisa.api.catalog_commands:list_schemas_command",
+    "provisa.list_tables": "provisa.api.catalog_commands:list_tables_command",
+    "provisa.describe_table": "provisa.api.catalog_commands:describe_table_command",
+    "provisa.list_commands": "provisa.api.catalog_commands:list_commands_command",
+    "provisa.describe_role": "provisa.api.catalog_commands:describe_role_command",
+    "provisa.graphql_field_names": "provisa.api.catalog_commands:graphql_field_names_command",
+    "provisa.cypher_field_names": "provisa.api.catalog_commands:cypher_field_names_command",
+    # REQ-2090: statistics over a SQL result, its reads run as the caller.
+    "provisa.describe": "provisa.api.stats_commands:describe",
+    "provisa.correlate": "provisa.api.stats_commands:correlate",
+    "provisa.regress": "provisa.api.stats_commands:regress",
+    "provisa.compare": "provisa.api.stats_commands:compare",
+    "provisa.forecast": "provisa.api.stats_commands:forecast",
+    "provisa.search_catalog": "provisa.api.search_commands:search_catalog_command",
+    "provisa.search_terms": "provisa.api.search_commands:search_terms_command",
+    "provisa.search_reference_library": (
+        "provisa.api.search_commands:search_reference_library_command"
+    ),
+    "provisa.generate_explore_queries": (
+        "provisa.api.search_commands:generate_explore_queries_command"
+    ),
+    # The data changes, each run as the caller under the caller's rights.
+    "provisa.refresh_mv": "provisa.api.data_change_commands:refresh_mv_command",
+    "provisa.graph_clear": "provisa.api.data_change_commands:graph_clear",
+    "provisa.profiler_run": "provisa.api.data_change_commands:profiler_run",
+    "provisa.profile_table": "provisa.api.data_change_commands:profile_table",
+    "provisa.synthetic_generate": "provisa.api.data_change_commands:synthetic_generate",
+    "provisa.synthetic_drop": "provisa.api.data_change_commands:synthetic_drop",
+    "provisa.environment_generate_model": (
+        "provisa.api.data_change_commands:environment_generate_model"
+    ),
+    "provisa.environment_recopy_sources": (
+        "provisa.api.data_change_commands:environment_recopy_sources"
+    ),
+    "provisa.environment_reset_mutations": (
+        "provisa.api.data_change_commands:environment_reset_mutations"
+    ),
 }
+
+# The files the shipped commands are declared in, beside this module.
+_FILES = ("apoc_commands.yaml", "system_commands.yaml")
+
+# REQ-1008 (amended 2026-12-02): an org's grant of a system command is a tracked_functions row of
+# this impl_kind, named as the command it grants and holding only the roles it is granted to
+# (visible_to). The definition stays the shipped one; the row only replaces the shipped grant.
+SYSTEM_GRANT = "system_grant"
 
 
 class BuiltinRefused(ValueError):
     """A ``builtin`` command whose binding names no built-in."""
+
+
+class SystemCommandReadOnly(ValueError):
+    """A change to a system command's definition: it is Provisa's, never edited (REQ-1008)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"{name!r} is a system command: its definition cannot be edited; only the roles it "
+            "is granted to can be changed"
+        )
+        self.name = name
+
+
+class NotASystemCommand(ValueError):
+    """A grant override naming a command Provisa does not ship."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name!r} is not a system command")
+        self.name = name
 
 
 def check(command: str, binding: dict) -> None:
@@ -61,11 +134,22 @@ def _declared() -> tuple[dict, ...]:
 
     from provisa.core.models import Function
 
-    text = resources.files("provisa.core").joinpath("apoc_commands.yaml").read_text()
-    functions = [Function.model_validate(f) for f in yaml.safe_load(text)["functions"]]
+    functions = [
+        Function.model_validate(f)
+        for name in _FILES
+        for f in yaml.safe_load(resources.files("provisa.core").joinpath(name).read_text())[
+            "functions"
+        ]
+    ]
     return tuple(
-        {**f.model_dump(), "arguments": [a.stored() for a in f.arguments]} for f in functions
+        {**f.model_dump(), "arguments": [a.stored() for a in f.arguments], "system": True}
+        for f in functions
     )
+
+
+def is_system(command: dict) -> bool:
+    """Whether ``command`` is one Provisa ships: listed marked system, its definition not editable."""
+    return bool(command.get("system"))
 
 
 def declared() -> list[dict]:
@@ -83,3 +167,32 @@ def declared() -> list[dict]:
         }
         for f in _declared()
     ]
+
+
+def shipped(name: str) -> dict | None:
+    """The shipped command ``name`` as :func:`declared` reads it, or None when Provisa ships none
+    of that name."""
+    return next((f for f in declared() if f["name"] == name), None)
+
+
+def require_system(name: str) -> dict:
+    """The shipped command ``name``; :class:`NotASystemCommand` when there is none."""
+    command = shipped(name)
+    if command is None:
+        raise NotASystemCommand(name)
+    return command
+
+
+def grants_of(rows: list[dict]) -> dict[str, list[str]]:
+    """The grant overrides among stored ``rows``: each system command's name to its roles."""
+    return {r["name"]: list(r["visible_to"]) for r in rows if r["impl_kind"] == SYSTEM_GRANT}
+
+
+def effective(grants: dict[str, list[str]]) -> list[dict]:
+    """The shipped commands, each granted as its org's override says where one is stored, else
+    as shipped (REQ-1008, amended 2026-12-02)."""
+    out = declared()
+    for command in out:
+        if command["name"] in grants:
+            command["visible_to"] = list(grants[command["name"]])
+    return out

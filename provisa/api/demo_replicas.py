@@ -213,9 +213,9 @@ async def _served_end_offsets(bootstrap: str, topic: str, security: Any) -> dict
     import logging
     import time
 
-    from aiokafka.errors import KafkaConnectionError  # type: ignore[import-untyped]
-
     from provisa.kafka import landed_offsets
+
+    KafkaConnectionError = landed_offsets.connection_error()
 
     deadline = time.monotonic() + KAFKA_SERVED_WAIT_S
     while True:
@@ -267,12 +267,23 @@ def _refreshes_path(demo_directory: Path) -> Path:
 
 def land_refreshes(demo_directory: Path, org_id: str) -> int:
     """Land the demo's carried refresh records (REQ-862) as ``org_id``'s, where its views' history
-    has just been copied; how many. A bundle built before they were carried has none."""
+    has just been copied; how many. A bundle built before they were carried has none. A demo in
+    regions carries them in each region's seed (demo_region_seed.land_refreshes)."""
+    from provisa.api import demo_region_seed
+
+    if demo_region_seed.regional():
+        return demo_region_seed.land_refreshes(demo_directory, org_id)
+    return land_refresh_file(_refreshes_path(demo_directory), org_id)
+
+
+def land_refresh_file(path: Path, org_id: str) -> int:
+    """Land the refresh records carried in ``path`` as ``org_id``'s in this process's telemetry
+    folder, which its ops view reads (REQ-862); how many. A bundle built before they were carried
+    has no such file, and lands none."""
     import pyarrow.parquet as pq
 
     from provisa.observability import native_traces
 
-    path = _refreshes_path(demo_directory)
     if not path.exists():
         return 0
     rows = pq.read_table(path).cast(native_traces.TRACES_SCHEMA).to_pylist()
@@ -389,12 +400,12 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         await replica_state.record_copied(conn, copied)
 
 
-async def copy_views_to_sandbox(
-    template_org: str, org_id: str, tables: list[str], demo_directory: Path
-) -> None:
+async def copy_views_to_sandbox(template_org: str, org_id: str, tables: list[str]) -> None:
     """The template's bitemporal views' append logs (``tables``), into a sandbox's own store: the
     sandbox keeps their history, and its first refresh over the demo's unchanged sources appends
-    nothing (REQ-1162). The refreshes that built it are landed as the sandbox's (REQ-862)."""
+    nothing (REQ-1162). The refreshes that built it are landed by the process that serves the
+    sandbox (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its
+    template's, whose telemetry folder the sandbox's own process never reads (REQ-862)."""
     from provisa.api import demo_region_seed
     from provisa.federation.materialize_broker import copy_schema
 
@@ -409,7 +420,6 @@ async def copy_views_to_sandbox(
         _views_schema(org_id),
         tables,
     )
-    await asyncio.to_thread(land_refreshes, demo_directory, org_id)
 
 
 def built_view_tables(config: Any) -> list[str]:
@@ -594,24 +604,28 @@ def export_views(org_id: str, demo_directory: Path, tables: list[str]) -> None:
     if missing:
         raise RuntimeError(f"these bitemporal views were never built: {', '.join(missing)}")
     # REQ-862: and the records of the refreshes that built them, landed by this process's run.
+    from provisa.observability import native_traces
+
+    refreshes = write_refreshes(native_traces.traces_dir(), copied, _refreshes_path(demo_directory))
+    record.write_text(
+        json.dumps({"schema": _VIEWS_SCHEMA, "tables": copied, "refreshes": refreshes}, indent=2)
+        + "\n"
+    )
+
+
+def write_refreshes(traces: str, tables: list[str], path: Path) -> int:
+    """Write the refresh records landed under ``traces`` of the views whose append logs are
+    ``tables`` to ``path``, replacing what it held (REQ-862): none, no file. How many."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from provisa.observability import native_traces
 
-    refreshes = native_traces.refresh_records(
-        native_traces.traces_dir(), [view_mv_id(t) for t in copied]
-    )
-    path = _refreshes_path(demo_directory)
+    refreshes = native_traces.refresh_records(traces, [view_mv_id(t) for t in tables])
     path.unlink(missing_ok=True)
     if refreshes:
         pq.write_table(pa.Table.from_pylist(refreshes, schema=native_traces.TRACES_SCHEMA), path)
-    record.write_text(
-        json.dumps(
-            {"schema": _VIEWS_SCHEMA, "tables": copied, "refreshes": len(refreshes)}, indent=2
-        )
-        + "\n"
-    )
+    return len(refreshes)
 
 
 def adopt_views(template_org: str, demo_directory: Path) -> bool:

@@ -41,6 +41,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          args: ["-c", "max_connections={{ .Values.postgresql.maxConnections }}"]
           ports:
             - containerPort: 5432
           env:
@@ -62,6 +63,8 @@ spec:
               mountPath: /var/lib/postgresql/data
             - name: init-sql
               mountPath: /docker-entrypoint-initdb.d
+            - name: dshm
+              mountPath: /dev/shm
           resources:
             requests:
               cpu: 250m
@@ -80,6 +83,10 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 15
       volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ add 64 (mul 2 (int .Values.postgresql.maxConnections)) }}Mi
         - name: init-sql
           configMap:
             name: {{ .Release.Name }}-init-sql
@@ -115,11 +122,11 @@ metadata:
   name: {{ .Release.Name }}-init-sql
 data:
   init.sql: |
-    -- Pre-create org_default schema so asyncpg pool setup can SET search_path
-    -- before provisa's init_schema runs on first startup.
-    CREATE SCHEMA IF NOT EXISTS org_default;
-    CREATE SCHEMA IF NOT EXISTS org_default_mv_cache;
-    ALTER USER provisa SET search_path TO org_default, public;
+    -- Pre-create the app's org schema (org_<ORG_ID>, from the same value the app reads) so
+    -- asyncpg pool setup can SET search_path before provisa's init_schema runs on first startup.
+    CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }};
+    CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }}_mv_cache;
+    ALTER USER provisa SET search_path TO org_{{ .Values.provisa.env.ORG_ID }}, public;
 
     CREATE TABLE IF NOT EXISTS customers (
         id SERIAL PRIMARY KEY,

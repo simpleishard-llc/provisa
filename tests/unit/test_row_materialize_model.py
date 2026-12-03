@@ -130,8 +130,6 @@ def test_config_loader_rejects_query_template_on_non_neo4j_source():
 @pytest.mark.parametrize(
     ("source_type", "why"),
     [
-        ("openapi", "filtered by its own parameters"),
-        ("grpc_remote", "filtered by its own parameters"),
         ("govdata", "read live on every request"),
     ],
 )

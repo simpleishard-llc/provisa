@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Nombre",
+      "identifier": "Identificador",
+      "attribute": "Atributo"
+    },
+    "none": "No es fuente",
+    "noSuggestion": "ningún rol",
+    "keyLocates": "Una clave entera de su tabla: localiza las filas de la tabla y nunca es un anclaje.",
+    "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
+    "typeUnknown": "tipo desconocido",
+    "kindLabel": "Tipo de identificador",
+    "kindPlaceholder": "Elija o escriba un tipo",
+    "kindHelp": "Los valores de un tipo, como lei o email_address, coinciden exactamente entre orígenes. Una columna de enteros solo admite un tipo de código numérico.",
+    "kindNone": "Ningún tipo conocido coincide",
+    "createKind": "Crear el tipo {{kind}}",
+    "attributeLabel": "Nombre del atributo",
+    "attributeHelp": "El nombre con el que la fila del hub lleva este valor.",
+    "survivorshipLabel": "Elegido por",
+    "references": "Hace referencia a {{entity}} mediante {{relationship}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
+    "noGroundings": "El término no está anclado en ninguna columna que pueda leer."
+  }
+}

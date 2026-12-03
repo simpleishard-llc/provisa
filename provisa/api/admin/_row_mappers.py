@@ -186,7 +186,7 @@ def _domain_from_row(
     those naming it or a domain above it (``entitlements.owners.holders``); ``field`` what its
     Steward field names, people and roles as entered (``entitlements.owners.fields_of``). The
     caller reads each for every domain at once."""
-    from provisa.core.domain_policy import system_domain_ids
+    from provisa.core.domain_policy import is_system_like_domain
 
     return DomainType(
         id=row["id"],
@@ -196,7 +196,7 @@ def _domain_from_row(
         parent_domain_id=row["parent_domain_id"],  # REQ-1363
         stewards=list(stewards),  # REQ-609, REQ-2219
         effective_stewards=list(effective_stewards),
-        is_system=row["id"] in system_domain_ids(),
+        is_system=is_system_like_domain(row["id"]),  # REQ-2281
     )
 
 
@@ -302,6 +302,8 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
         refresh_interval=row.get("refresh_interval", 300),
         target_function_name=row.get("target_function_name"),
         function_arg=row.get("function_arg"),
+        relation_kind=row["relation_kind"],  # REQ-2371
+        relation_kind_confirmed=row["relation_kind_confirmed"],
         alias=alias,
         graphql_alias=graphql_alias,
         computed_cypher_alias=computed_cypher_alias,

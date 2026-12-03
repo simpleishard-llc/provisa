@@ -25,7 +25,13 @@ from scripts.mcp_tool_size import estimate_tokens, mcp_tool_sizes
 # Raised from 48_000 deliberately (REQ-2147, amended 2026-11-25): the four classification-kind
 # tools (list, create, change, delete) bring the measured size to 50,535 chars; a custom kind's
 # pattern, check, ignore, threshold, mask and term are each a field a model must fill.
-BUDGET_CHARS = 51_000
+# Raised from 51_000 deliberately (REQ-2281, amended 2026-12-01): the seven entity tools (list,
+# describe, resolve, references, neighbors, and the exclusion and grounding requests) add 3,072
+# chars, bringing the measured size to 53,607 chars.
+# Raised from 54_000 deliberately (REQ-2282, amended 2026-12-02): search_text adds 744 chars (the
+# list was 53,969, its question, domains, tables and k, and when to use it over search_catalog and
+# search_reference_library), bringing the measured size to 54,713 chars.
+BUDGET_CHARS = 55_000
 
 
 async def test_tool_definitions_fit_the_budget(monkeypatch):

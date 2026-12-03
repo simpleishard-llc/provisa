@@ -772,7 +772,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 headers = list(message.get("headers", []))
                 if not any(name.lower() == b"www-authenticate" for name, _ in headers):
                     headers.extend(
-                        (b"www-authenticate", f'{scheme} realm="provisa"'.encode())
+                        (b"www-authenticate", f'{scheme} realm="Provisa"'.encode())
                         for scheme in schemes
                     )
                     message = {**message, "headers": headers}

@@ -1,0 +1,41 @@
+{
+  "entityTextScan": {
+    "open": "Textscan",
+    "command": "Festlegen, wie die vom statistischen Modell in Texten gefundenen Entitätstypen behandelt werden",
+    "title": "Textscan",
+    "loading": "Textscan-Einstellung wird geladen...",
+    "intro": "Mit natural_language getaggte Spalten werden nach Entitäten, Glossarbegriffen sowie Tabellen- und Spaltennamen durchsucht. Das statistische Modell (spaCy) findet in diesem Fließtext außerdem Namen von Personen, Organisationen, Orten, Produkten und mehr. Jeder erkannte Typ ist eine eigene Entität, etwa Person (aus Text), die nicht erst angelegt werden muss: Jeden gefundenen Namen als Zeile dieser Entität hinzufügen, neue Namen an die Prüfliste senden oder den Typ ignorieren. Ein Typ kann zusätzlich mit einer Ihrer Entitäten abgeglichen werden: Eine Erwähnung, die einer Zeile dieser Entität entspricht, wird mit ihr verknüpft, die übrigen bleiben Zeilen der Textentität. Datumsangaben, Beträge und Zahlen werden nie verwendet.",
+    "typesTitle": "Entitätstypen",
+    "runTitle": "Ausführungsort",
+    "noEntity": "Keine Entität",
+    "handlingHelp": "Jeden gefundenen Namen hinzufügen, neue Namen zur Prüfung senden oder diesen Typ ignorieren.",
+    "resolveLabel": "Zusätzlich abgleichen mit",
+    "resolveHelp": "Eine Erwähnung, die einer Zeile dieser Entität entspricht, wird mit ihr verknüpft.",
+    "handling": {
+      "add": "Hinzufügen",
+      "review": "Prüfen",
+      "ignore": "Ignorieren"
+    },
+    "type": {
+      "person": "Person (aus Text)",
+      "organization": "Organisation (aus Text)",
+      "place": "Ort (aus Text)",
+      "product": "Produkt (aus Text)",
+      "group": "Nationalität oder Gruppe (aus Text)",
+      "event": "Ereignis (aus Text)",
+      "work_of_art": "Kunstwerk (aus Text)",
+      "law": "Gesetz (aus Text)",
+      "language": "Sprache (aus Text)"
+    },
+    "placementLabel": "Platzierung",
+    "placementHelp": "Wo das statistische Modell läuft.",
+    "placement": {
+      "server": "Provisa-Server",
+      "remote": "Gekoppelter Remote-Worker"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Pro Zyklus neu gescannte Texte.",
+    "saved": "Textscan-Einstellung gespeichert",
+    "scanNow": "Jetzt scannen"
+  }
+}

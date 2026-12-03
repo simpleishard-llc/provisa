@@ -2,12 +2,37 @@
 
 La commande `provisa` est le point d'entrée unique du niveau embarqué installé par pip. Elle démarre le runtime, gère les licences, déclenche la publication des métadonnées, déploie les modèles et pilote la bannière de maintenance. Vous n'avez besoin ni de Docker, ni de Node, ni de services externes.
 
-Installez-la avec l'extra `embedded`, qui apporte également les extensions DuckDB hors ligne
+Provisa est sur PyPI. Installez-le avec l'extra `embedded`, qui apporte aussi les extensions DuckDB hors ligne
 et le plan de contrôle PostgreSQL embarqué :
 
 ```bash
 pip install 'provisa[embedded]'
 ```
+
+Sous Linux, ajoutez aussi l'index CPU de PyTorch :
+
+```bash
+pip install 'provisa[embedded]' \
+  --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+Avec uv ou Poetry, ajoutez `provisa[embedded]` comme n'importe quel autre paquet PyPI (`uv add 'provisa[embedded]'`,
+`poetry add 'provisa[embedded]'`). Sous Linux, prenez torch sur l'index CPU de PyTorch. Avec uv, ajoutez
+`torch` aussi comme dépendance directe, car uv n'applique une source qu'à une dépendance directe :
+
+```toml
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+```
+
+L'extra apporte la bibliothèque d'embeddings du modèle d'embeddings par défaut (sentence-transformers sur un PyTorch réservé au CPU), comme le fait chaque installeur. La roue PyTorch Linux de PyPI est la version CUDA, qui entraîne environ 2,5 Go de bibliothèques GPU que Provisa ne charge jamais ; l'index CPU les écarte. Les roues macOS et Windows sur PyPI sont déjà réservées au CPU, la commande simple suffit donc.
+
+La bibliothèque d'embeddings ajoute environ 700 Mo à l'installation, surtout PyTorch. Le modèle par défaut (environ 180 Mo) est téléchargé depuis le hub Hugging Face à sa première utilisation. Derrière un pare-feu, orientez ce téléchargement vers un miroir avec le paramètre `embedding.hub_endpoint` ; voir [Runtime Settings](admin.md#runtime-settings).
 
 **Exigences de plateforme.** `provisa run` requiert Python 3.12 et une plateforme disposant d'une roue (wheel)
 pgserver : linux x86_64, macOS ou Windows x86_64. Linux aarch64 n'a ni roue pgserver ni distribution

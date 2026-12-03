@@ -20,6 +20,7 @@
     "empty": "אין עדיין מונחים מאושרים.",
     "noMatch": "אין מונחים תואמים.",
     "count_one": "מונחים: {{count}}",
+    "count_two": "מונחים: {{count}}",
     "count_other": "מונחים: {{count}}"
   }
 }

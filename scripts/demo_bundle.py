@@ -713,9 +713,7 @@ def _set_up(
                     env={
                         **common,
                         **protocols[-1],
-                        "PROVISA_TELEMETRY_DIR": str(
-                            work / f"setup-telemetry{'-' + node.region if node.region else ''}"
-                        ),
+                        "PROVISA_TELEMETRY_DIR": str(_setup_telemetry(work, node.region)),
                         **node.env,
                     },
                 )
@@ -1211,29 +1209,39 @@ def _prefetch_connector_bundles(demo: Path) -> None:
         BUNDLE_CONNECTOR,
         BundleResolver,
         bundle_spec_for,
-        download_release_asset,
     )
+    from provisa.runtime_deps.maven_bundles import download_maven_bundle
 
     raw = read_config_with_includes(demo / "config.yaml")
     types = {str(source["type"]) for source in raw.get("sources") or []}
     # A build is where a bundle is fetched (REQ-294): the one resolver that is given a downloader.
-    resolver = BundleResolver(downloader=download_release_asset)
+    resolver = BundleResolver(downloader=download_maven_bundle)
     for source_type in sorted(types & set(BUNDLE_CONNECTOR)):
         spec = bundle_spec_for(source_type)
         print(f"connector bundle {spec.artifact_name} {spec.version}: {resolver.resolve(spec)}")
 
 
-def _carry_region_views(regional: "_RegionStores", demo: Path) -> None:
+def _setup_telemetry(work: Path, region: str | None) -> Path:
+    """Where the setup server of ``region`` -- the one setup server of a demo in no regions --
+    lands its trace records, its refresh records among them (REQ-862)."""
+    return work / f"setup-telemetry{'-' + region if region else ''}"
+
+
+def _carry_region_views(regional: "_RegionStores", demo: Path, work: Path) -> None:
     """REQ-1162, REQ-2068: a regions demo's bitemporal views' history, as its setup built it in each
     region's store, carried in that region's seed (demo_region_seed.carry_setup_history) -- which
-    its template lands with the rest of the region's views. Read from the stores themselves: the
-    demo's config is not parsed here (its secrets are its nodes', not this process's)."""
+    its template lands with the rest of the region's views -- with the records of the refreshes
+    that built it, from each region's setup server's telemetry folder (REQ-862). Read from the
+    stores themselves: the demo's config is not parsed here (its secrets are its nodes', not this
+    process's)."""
     from provisa.api.demo_region_seed import carry_setup_history
 
     carried = carry_setup_history(
         _SETUP_ORG,
         demo,
         {r: regional.env[f"PROVISA_DEMO_{r.upper()}_PG_URL"] for r in regional.regions},
+        # The traces folder within each (native_traces.traces_dir under PROVISA_TELEMETRY_DIR).
+        {r: str(_setup_telemetry(work, r) / "parquet" / "traces") for r in regional.regions},
     )
     for region, tables in carried.items():
         if tables:
@@ -1277,7 +1285,7 @@ def _export_views(work: Path, demo: Path, stores: Stores) -> None:
             **os.environ,
             "PROVISA_DATA_DIR": str(work / "setup-data"),
             # REQ-862: where the setup server landed its refresh records.
-            "PROVISA_TELEMETRY_DIR": str(work / "setup-telemetry"),
+            "PROVISA_TELEMETRY_DIR": str(_setup_telemetry(work, None)),
         },
         check=True,
     )
@@ -1327,7 +1335,7 @@ def build(args: argparse.Namespace) -> int:
             if regional is not None or _replicates(demo, stores):
                 _seed(work, demo, stores, args.timeout, regional)
                 if regional is not None and set_up:
-                    _carry_region_views(regional, demo)
+                    _carry_region_views(regional, demo, work)
                 _refuse_empty_replicas(demo)
             dumped = stores.dump()
         finally:

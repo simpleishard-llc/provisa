@@ -14,7 +14,9 @@ import type { Relationship } from "../../types/admin";
 import { domainToSqlName } from "../../naming";
 import { DetailFields } from "../detail/DetailFields";
 import { FkBadge } from "./FkBadge";
+import { kindReading } from "./relationship-types";
 import { EntityLink } from "../EntityLink";
+import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
 
 /** A heading over a group of the read view's fields, as the form heads its own. */
 function ReadHeading({ children }: { children: string }) {
@@ -141,12 +143,19 @@ export function RelationshipRead({
           { label: t("relationshipRow.materializeCheckbox"), value: yesNo(r.materialize) },
           { label: t("relationshipRow.excludeFromCypher"), value: yesNo(r.disableCypher) },
           { label: t("relationshipRow.sameEntity"), value: yesNo(r.sameEntity) },
+          { label: t("relationshipRow.relationKind"), value: kindReading(t, r) },
           {
             label: t("relationshipRow.refreshIntervalSeconds"),
             value: r.materialize ? or(r.refreshInterval) : none,
           },
         ]}
       />
+      {!isFunction && (
+        <>
+          <ReadHeading>{t("entityGraph.relationshipEdges.title")}</ReadHeading>
+          <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />
+        </>
+      )}
       {r.parameters.length > 0 && (
         <>
           <ReadHeading>{t("relationshipRow.parametersFed")}</ReadHeading>

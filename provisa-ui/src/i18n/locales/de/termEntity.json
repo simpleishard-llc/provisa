@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Entität erstellen",
+    "makeTip": "{{name}} zu einer Entität machen",
+    "makeTitle": "{{name}} zu einer Entität machen",
+    "open": "Entität {{name}} öffnen",
+    "intro": "Bestätigen Sie die Rolle jeder Spalte, in der der Begriff verankert ist. Jede Verankerung mit Rolle wird zur Quelle; mindestens ein Name oder eine Kennung ist nötig.",
+    "loading": "Verankerungen des Begriffs werden geladen...",
+    "hidden": "Verankerungen in Domänen, die Sie nicht lesen können: {{count}}"
+  }
+}

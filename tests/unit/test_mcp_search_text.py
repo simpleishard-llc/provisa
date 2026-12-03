@@ -1,0 +1,542 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4326c787-eed6-4d0d-87ef-72feedc08f5f
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2282, REQ-427: search_text, the built-in table function behind the MCP and Polly tool.
+
+The companion vectors are read as the system; every row is read back as the caller, so a row the
+caller's row rules hide drops out. A column read masked is not ranked by meaning; a table with no
+key is listed as not searched. A hit carries the entity mentions its domain's link table records
+for its text, read as the caller. The function answers in SQL (``SELECT * FROM provisa.search_text(...)``)
+and through the MCP tool, which calls it.
+
+Each caller's governed reads run on an in-memory DuckDB holding only the rows that caller may
+read; the model is stubbed.
+"""
+
+# Requirements: REQ-427, REQ-2282
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import duckdb
+import pytest
+
+from provisa.transpiler.transpile import transpile
+from provisa.vector.text_embedding import Companion, declare, refresh
+from provisa.vector.text_search import KEYWORD_WEIGHT, LinkRef, NotSearched, SearchColumn, search
+
+NOW = "2026-12-02 12:00:00"
+
+NOTES = {
+    "1": "the shipment arrived late and the customer was upset",
+    "2": "ordered two widget pro units for the warehouse",
+    "3": "confidential: late payment from the board member",
+}
+# Each text's stub vector: what it is about, on axes (delay, product, finance).
+MEANING = {
+    NOTES["1"]: [1.0, 0.0, 0.1],
+    NOTES["2"]: [0.0, 1.0, 0.0],
+    NOTES["3"]: [0.9, 0.0, 0.9],
+}
+QUESTION = "which deliveries were delayed"
+QUESTION_VECTOR = [1.0, 0.0, 0.2]
+
+
+class DuckStore:
+    def __init__(self) -> None:
+        self.db = duckdb.connect()
+
+    def ref(self, schema_name: str, table_name: str) -> str:
+        return f'"{schema_name}"."{table_name}"'
+
+    def schema_ref(self, schema_name: str) -> str:
+        return f'"{schema_name}"'
+
+    async def run(self, pg_sql: str) -> None:
+        self.db.execute(transpile(pg_sql, "duckdb", generated=False))
+
+    async def read(self, pg_sql: str) -> list[tuple]:
+        return self.db.execute(transpile(pg_sql, "duckdb", generated=False)).fetchall()
+
+
+async def _stub_embed(texts: list[str]) -> list[list[float]]:
+    return [MEANING[t] for t in texts]
+
+
+COMPANION = Companion(7, "sales", "notes", "body")
+
+
+async def _store() -> DuckStore:
+    from provisa.vector.text_embedding import KeyedText
+
+    store = DuckStore()
+    await declare(store, COMPANION)
+    await refresh(
+        store,
+        COMPANION,
+        [KeyedText(k, t, f"h{k}") for k, t in NOTES.items()],
+        "m",
+        3,
+        _stub_embed,
+        now=NOW,
+    )
+    return store
+
+
+def _caller(visible: set[str], *, links: list[tuple] = ()) -> tuple[list[str], object]:
+    """A caller's governed reads: a DuckDB holding the note rows in ``visible`` and the link table
+    rows ``links``; the statements it was sent."""
+    db = duckdb.connect()
+    db.execute('CREATE SCHEMA "sales"')
+    db.execute('CREATE TABLE "sales"."notes" ("id" INTEGER, "body" TEXT)')
+    for k in sorted(visible):
+        db.execute('INSERT INTO "sales"."notes" VALUES (?, ?)', [int(k), NOTES[k]])
+    db.execute(
+        'CREATE TABLE "sales"."entity_links" (source_table TEXT, source_column TEXT, '
+        "raw_value TEXT, entity TEXT, hub_key TEXT, norm_value TEXT, score DOUBLE)"
+    )
+    for row in links:
+        db.execute('INSERT INTO "sales"."entity_links" VALUES (?, ?, ?, ?, ?, ?, ?)', list(row))
+    sent: list[str] = []
+
+    async def read(sql: str) -> list[tuple]:
+        sent.append(sql)
+        return db.execute(transpile(sql, "duckdb", generated=False)).fetchall()
+
+    return sent, read
+
+
+LINK = LinkRef(
+    ref='"sales"."entity_links"',
+    source_table='"source_table"',
+    source_column='"source_column"',
+    raw_value='"raw_value"',
+    entity='"entity"',
+    hub_key='"hub_key"',
+    norm_value='"norm_value"',
+    score='"score"',
+)
+
+
+def _column(state: str = "plain", link: LinkRef | None = None) -> SearchColumn:
+    return SearchColumn(
+        companion=COMPANION,
+        domain="sales",
+        table="notes",
+        column="body",
+        table_ref='"sales"."notes"',
+        column_sql='"body"',
+        key_sql=('"id"',),
+        state=state,  # type: ignore[arg-type]
+        link=link,
+    )
+
+
+async def _search(read, columns, k=3, skipped=()):
+    return await search(
+        QUESTION,
+        columns,
+        list(skipped),
+        k,
+        store=await _store(),
+        model_id="m",
+        question_vector=QUESTION_VECTOR,
+        read=read,
+    )
+
+
+class TestGovernedSearch:
+    async def test_the_nearest_rows_by_meaning_come_first(self):
+        _, read = _caller({"1", "2", "3"})
+        found = await _search(read, [_column()])
+        keys = [h["row_key"] for h in found["hits"]]
+        assert keys[0] == "1"
+        assert keys.index("3") < keys.index("2")
+        hit = found["hits"][0]
+        assert {k: hit[k] for k in ("domain", "table", "column", "row_key")} == {
+            "domain": "sales",
+            "table": "notes",
+            "column": "body",
+            "row_key": "1",
+        }
+        assert hit["snippet"] == NOTES["1"]
+        assert hit["ranked_by"] == ["meaning", "keyword"]
+        assert hit["score"] > 0
+
+    async def test_a_restricted_role_sees_no_hidden_row(self):
+        # Row 3 is near the question, but the caller's row rules hide it.
+        sent, read = _caller({"1", "2"})
+        found = await _search(read, [_column()])
+        assert "3" not in {h["row_key"] for h in found["hits"]}
+        assert all("confidential" not in h["snippet"] for h in found["hits"])
+        # Every row came back through the caller's read, by key.
+        assert any('CAST("id" AS TEXT) IN (' in s for s in sent)
+
+    async def test_a_keyword_hit_is_found_where_meaning_is_far(self):
+        _, read = _caller({"1", "2", "3"})
+        found = await search(
+            "widget pro",
+            [_column()],
+            [],
+            3,
+            store=await _store(),
+            model_id="m",
+            question_vector=QUESTION_VECTOR,
+            read=read,
+        )
+        # The question's vector is far from note 2; its words find it all the same.
+        by_key = {h["row_key"]: h for h in found["hits"]}
+        assert by_key["2"]["score"] == KEYWORD_WEIGHT
+
+    async def test_a_faked_column_is_not_ranked_by_meaning(self):
+        sent, read = _caller({"1", "2", "3"})
+        found = await _search(read, [_column("faked")])
+        # No word of the question is in any note: nothing is found by keyword, and nothing by
+        # meaning, whose vectors are of the real text.
+        assert found["hits"] == []
+        assert not any("IN (" in s for s in sent)
+
+    async def test_a_faked_column_is_searched_by_keyword(self):
+        _, read = _caller({"1", "2", "3"})
+        found = await search(
+            "late payment",
+            [_column("faked")],
+            [],
+            3,
+            store=await _store(),
+            model_id="m",
+            question_vector=QUESTION_VECTOR,
+            read=read,
+        )
+        assert [h["ranked_by"] for h in found["hits"]] == [["keyword"], ["keyword"]]
+        assert found["hits"][0]["row_key"] == "3"
+
+    async def test_the_columns_not_searched_are_listed_with_why(self):
+        _, read = _caller({"1"})
+        skipped = [NotSearched("hr", "reviews", "comment", "no key")]
+        found = await _search(read, [], skipped=skipped)
+        assert found == {
+            "hits": [],
+            "not_searched": [
+                {"domain": "hr", "table": "reviews", "column": "comment", "reason": "no key"}
+            ],
+        }
+
+
+class TestMentions:
+    async def test_a_hit_carries_the_mentions_found_in_its_text(self):
+        links = [
+            ("notes", "body", NOTES["2"], "text:entity:product", "p-7", "widget pro", 0.92),
+            ("notes", "body", NOTES["1"], "text:term", "t-3", "shipment", 0.6),
+            ("other", "body", NOTES["2"], "text:entity:product", "p-9", "x", 0.9),
+        ]
+        _, read = _caller({"1", "2", "3"}, links=links)
+        found = await _search(read, [_column(link=LINK)])
+        by_key = {h["row_key"]: h for h in found["hits"]}
+        assert by_key["2"]["mentions"] == [
+            {"entity": "text:entity:product", "key": "p-7", "name": "widget pro", "score": 0.92}
+        ]
+        assert [m["key"] for m in by_key["1"]["mentions"]] == ["t-3"]
+        assert by_key["3"]["mentions"] == []
+
+    async def test_a_caller_who_cannot_read_the_link_table_sees_no_mention(self):
+        links = [("notes", "body", NOTES["2"], "text:entity:product", "p-7", "widget pro", 0.9)]
+        _, read = _caller({"1", "2", "3"}, links=links)
+        found = await _search(read, [_column(link=None)])
+        assert all(h["mentions"] == [] for h in found["hits"])
+
+
+# -- the caller's columns: which are searched (search_as) -----------------------------------------
+
+
+def _target(table_id, table_name, column="body"):
+    return SimpleNamespace(
+        table_id=table_id,
+        domain_id="sales",
+        table_name=table_name,
+        column_name=column,
+        source_id="s",
+        schema_name="public",
+        sections=False,
+    )
+
+
+def _meta(table_id, name):
+    return SimpleNamespace(table_id=table_id, domain_id="sales", display_name=name, field_name=name)
+
+
+class _Pool:
+    def acquire(self):
+        class Ctx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return Ctx()
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    """search_as over three tagged columns: notes.body (plain, keyed), reviews.comment (no
+    key), memos.text (read masked), and hidden.body (a table the caller does not read)."""
+    from provisa.api.mcp import column_state as column_state_mod
+    from provisa.api import catalog_commands
+    from provisa.api.mcp import tools
+    from provisa.entities.text import scope
+    from provisa.pgwire import _pipeline
+    from provisa.vector import providers, text_runtime
+
+    targets = [
+        _target(7, "notes"),
+        _target(8, "reviews", "comment"),
+        _target(9, "memos", "text"),
+        _target(10, "hidden"),
+    ]
+
+    async def load_targets(_conn):
+        return targets
+
+    async def declared_keys(_conn, _ids):
+        return {7: ["id"], 9: ["id"], 10: ["id"]}
+
+    states = {(9, "text"): "masked"}
+    monkeypatch.setattr(scope, "load_targets", load_targets)
+    monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
+    monkeypatch.setattr(
+        column_state_mod, "column_state", lambda gov, tid, col: states.get((tid, col), "plain")
+    )
+    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
+
+    async def model(state, *, purpose):
+        return SimpleNamespace(id="m", provider="stub", dimensions=3)
+
+    monkeypatch.setattr(tools, "resolve_embedding_model", model)
+
+    class Provider:
+        async def embed(self, texts, _model):
+            return [QUESTION_VECTOR for _ in texts]
+
+    monkeypatch.setattr(providers, "get_provider", lambda name: Provider())
+    store_holder = {}
+
+    def companion_store(state):
+        return store_holder["store"]
+
+    monkeypatch.setattr(text_runtime, "companion_store", companion_store)
+    sent, read = _caller({"1", "2"})
+
+    async def execute_sql_batch(sql, role, state, buffered):
+        assert role == "analyst" and buffered
+        return SimpleNamespace(rows=await read(sql))
+
+    monkeypatch.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
+    ctx = SimpleNamespace(
+        tables={1: _meta(7, "notes"), 2: _meta(8, "reviews"), 3: _meta(9, "memos")},
+        physical_to_sql={
+            (7, "body"): "body",
+            (7, "id"): "id",
+            (8, "comment"): "comment",
+            (9, "text"): "text",
+            (9, "id"): "id",
+        },
+    )
+    state = SimpleNamespace(model_db=_Pool(), contexts={"analyst": ctx})
+    return state, store_holder, sent
+
+
+class TestCallerColumns:
+    async def test_keyless_and_masked_are_listed_and_hidden_is_never_named(self, runtime):
+        from provisa.vector.text_runtime import KEYLESS, MASKED, search_as
+
+        state, holder, _ = runtime
+        holder["store"] = await _store()
+        found = await search_as(state, "analyst", QUESTION, k=3)
+        assert found["not_searched"] == [
+            {"domain": "sales", "table": "reviews", "column": "comment", "reason": KEYLESS},
+            {"domain": "sales", "table": "memos", "column": "text", "reason": MASKED},
+        ]
+        assert "hidden" not in json.dumps(found)
+        assert [h["row_key"] for h in found["hits"]][0] == "1"
+        assert "3" not in {h["row_key"] for h in found["hits"]}
+
+    async def test_tables_narrow_the_search(self, runtime):
+        from provisa.vector.text_runtime import search_as
+
+        state, holder, sent = runtime
+        holder["store"] = await _store()
+        found = await search_as(
+            state, "analyst", QUESTION, tables=frozenset({"sales.reviews"}), k=3
+        )
+        assert found["hits"] == [] and [n["table"] for n in found["not_searched"]] == ["reviews"]
+        assert sent == []
+
+
+# -- the built-in table function, in SQL and through the MCP tool ---------------------------------
+
+
+@pytest.fixture
+def command_state(monkeypatch):
+    from provisa.core.builtin_commands import declared
+    from provisa.vector import text_runtime
+
+    calls = []
+
+    async def search_as(state, role, question, *, domains, tables, k):
+        calls.append(
+            {"role": role, "question": question, "domains": domains, "tables": tables, "k": k}
+        )
+        return {
+            "hits": [
+                {
+                    "domain": "sales",
+                    "table": "notes",
+                    "column": "body",
+                    "row_key": "1",
+                    "snippet": NOTES["1"],
+                    "score": 0.9,
+                    "ranked_by": ["meaning", "keyword"],
+                    "mentions": [{"entity": "text:term", "key": "t-3", "name": "x", "score": 0.6}],
+                }
+            ],
+            "not_searched": [
+                {"domain": "sales", "table": "reviews", "column": "comment", "reason": "no key"}
+            ],
+        }
+
+    monkeypatch.setattr(text_runtime, "search_as", search_as)
+    fn = next(f for f in declared() if f["name"] == "provisa.search_text")
+    fn["visible_to"] = ["analyst"]
+    state = SimpleNamespace(
+        tracked_functions={"provisa.search_text": fn},
+        tracked_webhooks={},
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "capabilities": ["catalog_read"],
+                "domain_access": ["sales", "meta"],
+            },
+            "outsider": {
+                "id": "outsider",
+                "capabilities": ["catalog_read"],
+                "domain_access": ["sales"],
+            },
+        },
+    )
+    return state, calls
+
+
+class TestTableFunction:
+    async def test_it_answers_in_sql_as_the_caller(self, command_state):
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+        state, calls = command_state
+        result = await maybe_invoke_registered_function(
+            "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')",
+            "analyst",
+            state,
+        )
+        assert calls == [
+            {
+                "role": "analyst",
+                "question": "late deliveries",
+                "domains": frozenset({"sales"}),
+                "tables": frozenset({"notes", "sales.memos"}),
+                "k": 3,
+            }
+        ]
+        assert result.column_names == [
+            "domain",
+            "table",
+            "column",
+            "row_key",
+            "snippet",
+            "score",
+            "ranked_by",
+            "mentions",
+            "not_searched",
+        ]
+        hit, skipped = result.rows
+        assert hit[3] == "1" and hit[6] == "meaning+keyword" and hit[8] is None
+        assert json.loads(hit[7])[0]["key"] == "t-3"
+        assert skipped[:3] == ("sales", "reviews", "comment") and skipped[8] == "no key"
+
+    async def test_its_trailing_arguments_take_their_defaults(self, command_state):
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+        state, calls = command_state
+        await maybe_invoke_registered_function(
+            "SELECT * FROM provisa.search_text('q')", "analyst", state
+        )
+        assert calls[0]["k"] == 10 and calls[0]["domains"] is None and calls[0]["tables"] is None
+
+    async def test_a_role_that_does_not_reach_it_reads_no_such_function(self, command_state):
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+        state, calls = command_state
+        assert (
+            await maybe_invoke_registered_function(
+                "SELECT * FROM provisa.search_text('q')", "outsider", state
+            )
+            is None
+        )
+        assert calls == []
+
+    async def test_the_bare_name_is_no_function(self, command_state):
+        from provisa.pgwire.function_call import maybe_invoke_registered_function
+
+        state, calls = command_state
+        assert (
+            await maybe_invoke_registered_function(
+                "SELECT * FROM search_text('q')", "analyst", state
+            )
+            is None
+        )
+        assert calls == []
+
+    async def test_the_mcp_tool_calls_the_function(self, command_state):
+        from provisa.api.mcp.chat import _dispatch_tool
+
+        state, calls = command_state
+        # REQ-1008: Polly's tool, as the MCP server's, only calls provisa.search_text.
+        found = await _dispatch_tool(
+            state,
+            "analyst",
+            "search_text",
+            {"question": "late", "domains": ["sales"], "k": 2},
+            scope=None,
+        )
+        assert calls[0]["k"] == 2 and calls[0]["domains"] == frozenset({"sales"})
+        assert found["hits"][0]["mentions"][0]["key"] == "t-3"
+        assert found["hits"][0]["ranked_by"] == "meaning+keyword"
+        assert found["not_searched"] == [
+            {"domain": "sales", "table": "reviews", "column": "comment", "reason": "no key"}
+        ]
+
+
+class TestToolSurfaces:
+    def test_polly_and_the_mcp_server_offer_it_and_say_when(self):
+        from provisa.api.mcp.chat import _TOOLS as TOOLS
+        from provisa.api.mcp.tool_groups import GROUP_OF
+
+        spec = next(t for t in TOOLS if t["name"] == "search_text")
+        assert "search_catalog" in spec["description"]
+        assert "search_reference_library" in spec["description"]
+        assert spec["input_schema"]["required"] == ["question"]
+        assert GROUP_OF["search_text"] == "find"
+
+    async def test_the_mcp_server_lists_it(self):
+        from provisa.api.mcp.server import build_mcp_server
+
+        names = {t.name for t in await build_mcp_server(SimpleNamespace()).list_tools()}
+        assert {"search_text", "search_reference_library", "search_catalog"} <= names

@@ -42,6 +42,8 @@ const direct: Relationship = {
   autoSuggested: false,
   disableCypher: false,
   sameEntity: false,
+  relationKind: "identity",
+  relationKindConfirmed: false,
   withdrawn: false,
   parameters: [],
   viaTableId: null,

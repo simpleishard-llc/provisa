@@ -32,6 +32,7 @@
     "appliesNone": "אף רשומה לא חלה: ממוסך לחלוטין",
     "none": "ללא",
     "entries_one": "רשומה {{count}}",
+    "entries_two": "{{count}} רשומות",
     "entries_other": "{{count}} רשומות",
     "entryLine": "{{n}}. {{to}}: {{mask}}",
     "regexLabel": "regex {{pattern}} ← {{replace}}",

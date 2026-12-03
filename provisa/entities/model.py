@@ -10,47 +10,67 @@
 
 """REQ-2281: what an entity is, and the names every part of the feature shares.
 
-An entity is a glossary term the Entities domain has made a shared key: records across sources
-that carry the same normalized value of a column tagged ``entity:<name>`` are the same thing. Its
-hub (one row per resolved instance, a stable key) is a governed table of the Entities domain; each
-source domain's link table maps that domain's values to hub keys with a score.
+An entity is a glossary term the Entities domain has made a shared key. Its value sources are its
+term's groundings and those of every term that is a kind of it, each with a role (amended
+2026-12-01): a name (text, equal normalized names resolve to one hub row at a lower score than an
+identifier, weighted by how common the name is (REQ-2372), fuzzy matches are scored candidates),
+an identifier (a code of a kind such as an LEI or an email, matched exactly across sources; amended
+2026-12-02, the kind is one of the org's known kinds, and an integer column is one only of a
+declared numeric code kind), or an attribute (carried for survivorship). There is no surrogate
+role (amended 2026-12-02): each row is located by its table's key, declared or inferred
+(REQ-2141), a table with no key is unresolvable, a row with no name or identifier of its own
+reaches a hub row only through relationships, and integer key columns are never groundings. An entity needs a text grounding: a name or
+identifier whose column is text. Its hub (one row per resolved instance, a stable key) is a
+governed table of the Entities domain; each source domain's link table maps that
+domain's rows to hub keys with a score.
 """
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2374
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
+from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
+    "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
-    "ENTITY_TAG",
+    "MATCHED_ROLES",
+    "RETIRED_ROLE",
+    "ROLES",
     "SURVIVORSHIP",
     "Entity",
     "EntityRefused",
-    "entity_tag_id",
 ]
-
-#: The system tag that declares a column a source of an entity (``entity:<name>``).
-ENTITY_TAG = "entity"
 
 #: REQ-2281 GOVERNANCE: how references in domains a reader cannot read are shown: as a count with
 #: no names or values, or not at all.
 DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 
-#: REQ-2281: how the hub's canonical value is chosen among the values that resolve to one key: the
-#: value from a record of the entity (a table whose tagged column is unique) first, the most
-#: complete (longest) value, or the most recent: the value whose rows were dated last, where a
-#: source declares the column that dates its rows (amended 2026-11-30); a value from a source that
-#: declares none ranks after every dated one.
-SURVIVORSHIP: frozenset[str] = frozenset({"preferred_source", "most_complete", "most_recent"})
+#: REQ-2281 (amended 2026-12-01): how a hub row's display name is chosen where no canonical source
+#: links to it, and an attribute's value: the most complete (longest) value, or the most recent --
+#: the value whose rows were dated last, where a source declares the column that dates its rows; a
+#: value from a source that declares none ranks after every dated one.
+SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
+
+#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
+ROLES: tuple[str, ...] = ("name", "identifier", "attribute")
+#: REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the retired role. A
+#: grounding stored with it before the amendment is read as unconfirmed and feeds nothing
+#: (:func:`provisa.entities.groundings.term_groundings`); confirming it is refused by name.
+RETIRED_ROLE = "surrogate"
+#: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
+#: one of them whose column is text (amended 2026-12-02).
+MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 
 
-def entity_tag_id(name: str) -> str:
-    return f"{ENTITY_TAG}:{name}"
+#: REQ-2374: the most rows a block may hold and still be compared, where an entity states no limit
+#: of its own; a block past its entity's limit is reported, never compared whole.
+DEFAULT_BLOCK_SIZE_LIMIT = 1000
 
 
 class EntityRefused(ValueError):
@@ -64,16 +84,61 @@ class EntityRefused(ValueError):
 
 @dataclass(frozen=True)
 class Entity:
-    """An entity as a build reads it: its name, its rules in canonical order, its aliases
-    (normalized alias -> normalized canonical value), its negative aliases, its disclosure, its
-    survivorship rule and its fuzzy-matching threshold."""
+    """An entity as a build reads it: its name, its normalization rules per role and identifier
+    kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
+    its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
+    threshold, its canonical sources
+    (``<table>.<column>`` in precedence), whether it is closed, and its blocking keys and block
+    size limit."""
 
     name: str
-    rules: tuple[str, ...] = ()
+    #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
+    #: (normalize.NAME_RULES), and an entity may declare its own.
+    name_rules: tuple[str, ...] = NAME_RULES
+    #: The rules the entity declares per identifier kind.
+    identifier_rules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     negative_aliases: frozenset[str] = frozenset()
     disclosure: str = "count"
-    survivorship: str = "preferred_source"
-    #: REQ-2281 MATCHING: the similarity at or above which a value is also written as a scored
-    #: candidate of another hub entity; None: no fuzzy matching. A candidate never merges.
+    survivorship: str = "most_complete"
+    #: REQ-2281 MATCHING: the similarity at or above which a name is also written as a scored
+    #: candidate of another hub row; None: no fuzzy matching. A candidate never merges.
     fuzzy_threshold: float | None = None
+    #: REQ-2372: the frequency (share of the entity's name rows) above which an exact name
+    #: agreement is a scored candidate instead of a merge; None: every equal name merges, scored by
+    #: its frequency (:mod:`provisa.entities.weights`).
+    name_frequency_threshold: float | None = None
+    canonical: tuple[str, ...] = ()
+    closed: bool = False
+    #: REQ-2374: the keys fuzzy matching blocks by (:mod:`provisa.entities.blocking`); None: the
+    #: defaults of the roles of the entity's groundings.
+    blocking_keys: tuple[str, ...] | None = None
+    #: REQ-2374: the most rows a block may hold and still be compared.
+    block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
+
+    def identifier_kind_rules(self, kind: str) -> tuple[str, ...] | None:
+        """The rules identifiers of ``kind`` are normalized by: the entity's, else the ones the
+        requirement states for the kind; None when neither names the kind."""
+        if kind in self.identifier_rules:
+            return tuple(self.identifier_rules[kind])
+        return IDENTIFIER_KIND_RULES.get(kind)
+
+    def rules_for(self, role: str, key_space: str | None) -> tuple[str, ...]:
+        """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
+        An attribute is not compared, so it takes none. An identifier kind without rules is
+        refused by name."""
+        if role == "name":
+            return self.name_rules
+        if role == "identifier":
+            assert key_space is not None
+            rules = self.identifier_kind_rules(key_space)
+            if rules is None:
+                raise EntityRefused(
+                    f"Entity {self.name!r} declares no normalization rules for identifiers of "
+                    f"kind {key_space!r}",
+                    "entity.identifier_kind_without_rules",
+                    entity=self.name,
+                    kind=key_space,
+                )
+            return rules
+        return ()

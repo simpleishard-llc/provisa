@@ -29,6 +29,20 @@
     "syncRunOk_one": "Última sincronização: {{count}} item publicado",
     "syncRunOk_other": "Última sincronização: {{count}} itens publicados",
     "syncRunFailed_one": "Última sincronização: {{count}} falha",
-    "syncRunFailed_other": "Última sincronização: {{count}} falhas"
+    "syncRunFailed_other": "Última sincronização: {{count}} falhas",
+    "vetoesTitle": "Conflitos de identificadores",
+    "vetoesCount": "Pares de linhas mantidos separados",
+    "vetoesPair": "{{entity}} em {{domain}}: {{kind}} diferentes",
+    "unresolvableTitle": "Tabelas de entidades sem chave",
+    "unresolvableCount": "Tabelas cujas linhas não podem ser localizadas",
+    "unresolvableTable": "{{entity}} em {{domain}}: {{table}} ({{columns}}) não tem chave",
+    "blocksTitle": "Blocos grandes demais",
+    "blocksCount": "Blocos nunca comparados",
+    "blocksBlock": "{{entity}} em {{domain}}: {{key}} = {{value}}",
+    "blocksSize": "{{size}} linhas, limite {{limit}}",
+    "documentsReviews_many": "{{count}} de revisões",
+    "syncWaiting_many": "{{count}} de diferenças aguardando",
+    "syncRunOk_many": "Última sincronização: {{count}} de itens publicados",
+    "syncRunFailed_many": "Última sincronização: {{count}} de falhas"
   }
 }

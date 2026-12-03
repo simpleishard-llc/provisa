@@ -14,6 +14,12 @@
     "connecting": "Conectando con el servidor…",
     "elapsed": "{{time}} hasta ahora",
     "coldStart": "Una demostración inactiva tarda alrededor de un minuto en iniciarse.",
-    "gaveUp": "La demostración no se abrió en {{minutes}} minutos. Inténtelo de nuevo más tarde."
+    "gaveUp": "La demostración no se abrió en {{minutes}} minutos. Inténtelo de nuevo más tarde.",
+    "queuedHeadline": "Nuestras demos están muy solicitadas ahora mismo.",
+    "queuedPlaceEta_one": "Eres el n.º {{position}} en la fila: tu demo se iniciará sola en aproximadamente {{count}} minuto.",
+    "queuedPlaceEta_many": "Eres el n.º {{position}} en la fila: tu demo se iniciará sola en aproximadamente {{count}} de minutos.",
+    "queuedPlaceEta_other": "Eres el n.º {{position}} en la fila: tu demo se iniciará sola en aproximadamente {{count}} minutos.",
+    "queuedPlace": "Eres el n.º {{position}} en la fila: tu demo se iniciará sola.",
+    "queuedKeepOpen": "Mantén esta página abierta; no tienes que hacer nada."
   }
 }

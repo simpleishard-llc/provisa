@@ -88,7 +88,7 @@ def _prepare_sync():
         # The claim builds the org's runtime, whose redaction load (REQ-2087) reads org_settings and
         # scans every model table, so the rest of the org's model is created as init_schema's
         # reconciliation creates a table it is missing.
-        create_pgvector(conn)  # the model's reference-library passages are vector columns
+        create_pgvector(conn)  # the glossary terms' embeddings are vector columns
         add_missing_columns(conn, org_metadata.sorted_tables, _TENANT_SCHEMA)
         for rid in ("platform_admin", "analyst", "org_admin"):
             conn.execute(text("INSERT INTO roles (id) VALUES (:i)"), {"i": rid})

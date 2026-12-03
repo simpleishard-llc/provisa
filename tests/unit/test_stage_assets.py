@@ -14,7 +14,6 @@ import json
 import subprocess
 import sys
 import tarfile
-import types
 from pathlib import Path
 
 import pytest
@@ -45,6 +44,7 @@ def test_the_stage_command_stages_both_and_checks_the_extensions(tmp_path):
         "provisa.federation.stage_duckdb_extensions",
         "provisa.federation.duckdb_extensions",
         "provisa.runtime_deps.stage_pgwire_bundles",
+        "provisa.entities.text.stage_model",
     ]
     for _args, env in ran:
         assert env["PROVISA_DUCKDB_EXT_DIR"] == str(tmp_path / "duckdb-ext")
@@ -225,8 +225,8 @@ def test_the_cloud_deploy_stages_every_bundle_before_recreating_the_stack():
 
 def test_the_ci_lanes_stage_what_they_read():
     text = (_REPO / ".github/workflows/integration-suite-lanes.yml").read_text()
-    assert "stage_pgwire_bundles --only salesforce --github-release" in text
-    assert "stage_pgwire_bundles --only servicenow --github-release" in text
+    assert "stage_pgwire_bundles --only salesforce" in text
+    assert "stage_pgwire_bundles --only servicenow" in text
 
 
 def test_the_embedded_extra_holds_no_extension_wheels_and_pip():
@@ -378,11 +378,19 @@ def test_a_manifest_escaping_the_bundle_is_refused(tmp_path):
         maven_bundles._link_shared(root, tmp_path)
 
 
-def test_a_download_is_refused_when_it_does_not_match_its_sha256(tmp_path, monkeypatch):
+def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
+    """httpx.stream serving the ``.sha256`` file (status, text) and, if given, the bundle bytes; a
+    request for the bundle when ``bundle`` is None fails the test."""
     import httpx
 
+    requested = []
+
     class _Stream:
-        status_code = 200
+        def __init__(self, url):
+            self.url = url
+            self.encoding = "utf-8"
+            self.headers = {}
+            self.status_code = digest_status if url.endswith(".sha256") else 200
 
         def __enter__(self):
             return self
@@ -390,48 +398,39 @@ def test_a_download_is_refused_when_it_does_not_match_its_sha256(tmp_path, monke
         def __exit__(self, *_exc):
             return False
 
-        def iter_bytes(self):
-            yield b"not what was published"
+        def read(self):
+            return digest_text.encode()
 
+        def iter_bytes(self):
+            yield bundle
+
+    def stream(_method, url, **_k):
+        requested.append(url)
+        if not url.endswith(".sha256"):
+            assert bundle is not None, "nothing is downloaded that cannot be verified"
+        return _Stream(url)
+
+    monkeypatch.setattr(httpx, "stream", stream)
+    return requested
+
+
+def test_a_download_is_refused_when_it_does_not_match_its_sha256(tmp_path, monkeypatch):
     published = hashlib.sha256(b"what was published").hexdigest()
     arrived = hashlib.sha256(b"not what was published").hexdigest()
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda *_a, **_k: types.SimpleNamespace(status_code=200, text=f"{published}  x.tar.gz"),
-    )
-    monkeypatch.setattr(httpx, "stream", lambda *_a, **_k: _Stream())
+    _stream_fake(monkeypatch, 200, f"{published}  x.tar.gz", bundle=b"not what was published")
     with pytest.raises(BundleUnavailable, match="has SHA-256") as err:
         maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
     assert published in str(err.value) and arrived in str(err.value)
 
 
 def test_a_malformed_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    import httpx
-
-    def stream(*_a, **_k):
-        raise AssertionError("nothing is downloaded that cannot be verified")
-
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        lambda *_a, **_k: types.SimpleNamespace(status_code=200, text="<html>rate limited</html>"),
-    )
-    monkeypatch.setattr(httpx, "stream", stream)
+    _stream_fake(monkeypatch, 200, "<html>rate limited</html>")
     with pytest.raises(BundleUnavailable, match="does not hold a SHA-256 digest"):
         maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
 
 
 def test_a_missing_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    import httpx
-
-    def stream(*_a, **_k):
-        raise AssertionError("nothing is downloaded that cannot be verified")
-
-    monkeypatch.setattr(
-        httpx, "get", lambda *_a, **_k: types.SimpleNamespace(status_code=404, text="Not Found")
-    )
-    monkeypatch.setattr(httpx, "stream", stream)
+    _stream_fake(monkeypatch, 404, "Not Found")
     with pytest.raises(BundleUnavailable, match=r"x\.tar\.gz\.sha256: HTTP 404"):
         maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
 

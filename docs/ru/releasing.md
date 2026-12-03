@@ -66,7 +66,16 @@ git tag v1.2.3 && git push origin v1.2.3
 
 ## Настройка публикации в PyPI (однократно) {: #pypi-publishing-setup-one-time }
 
-Задачи `publish-pypi` (`provisa-client`) и `publish-provisa-pypi` (`provisa`) в `.github/workflows/build-dmg.yml` публикуют через доверенную публикацию PyPI (trusted publishing): задачу аутентифицирует её токен GitHub OIDC (`id-token: write`), и API-токен не читается. Зарегистрируйте этот репозиторий и `build-dmg.yml` как доверенного издателя для каждого проекта на pypi.org (**Your projects → Manage → Publishing**). После этого публикации выполняются автоматически на каждый тег.
+Каждый Python-пакет релиза уходит на PyPI через доверенную публикацию (trusted publishing): задачу аутентифицирует её токен GitHub OIDC (`id-token: write`), и API-токен не читается. Каждый проект указывает на pypi.org workflow, который его загружает, как доверенного издателя (**Your projects → Manage → Publishing**):
+
+| Проект | Workflow | Задача | Окружение |
+| ------- | -------- | --- | ----------- |
+| `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-duckdb-ext` | `build-dmg.yml` | `publish-pypi` | любое |
+| `provisa-pyspark` | `build-dmg.yml` | `publish-pypi` | `pypi` |
+| `provisa` | `build-dmg.yml` | `publish-provisa-pypi`, после `publish-pypi` (он закрепляет `provisa-notebook`) | любое |
+| `provisa-pg-ext` | `build-pg-extensions.yml` | `publish-pypi` | любое |
+
+Обе задачи `build-dmg.yml` выполняются в окружении GitHub `pypi`: PyPI допускает одного ожидающего издателя на репозиторий, workflow и окружение, а токен из этого окружения удовлетворяет ожидающим издателям, зарегистрированным с окружением `pypi` или с любым окружением. Проект, которого ещё нет на PyPI, получает ожидающего издателя с тем же workflow. Загрузки выполняются только при релизе (запуск на его теге с отмеченным `publish`), после того как собраны все ветви, а черновик релиза снимается только после их успеха. PyPI отклоняет токен доверенного издателя, выданный многократно используемому workflow, поэтому каждая загрузка — задача workflow верхнего уровня, а не ветви `release-*.yml`.
 
 ## Подпись и цепочка поставок {: #signing-and-supply-chain }
 
@@ -74,14 +83,14 @@ git tag v1.2.3 && git push origin v1.2.3
 
 | Артефакт | Подпись |
 | -------- | --------- |
-| `provisa` и `provisa-client` на PyPI | Подписанная через Sigstore аттестация PEP 740 для каждого файла (`attestations: true`), проверяемая на pypi.org |
+| `provisa`, `provisa-client`, `provisa-notebook`, `provisa-sdk`, `provisa-pyspark` на PyPI | Подписанная через Sigstore аттестация PEP 740 для каждого файла (`attestations: true`), проверяемая на pypi.org |
 | `provisa-pg-ext`, `provisa-duckdb-ext` на PyPI | Подписанная через Sigstore аттестация PEP 740 для каждого файла |
 | Драйвер JDBC `.jar` | Аттестация происхождения сборки Sigstore (`actions/attest-build-provenance`) |
 | Установщики macOS `.dmg` | Подпись кода Developer ID и нотаризация Apple |
 | Установщики Windows `.exe` | Не подписаны |
 | Linux `.AppImage` | Не подписан |
 
-Подписанная установка на любой ОС — `pip install provisa`: пакет PyPI с аттестацией Sigstore. Рецензент, которому нужен подписанный артефакт на Linux или Windows, устанавливает через pip. Сборка Windows подписывается через Authenticode, когда настроен сертификат подписи кода (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, читаются `packaging/windows/build-sfx.ps1`); сейчас он не настроен, поэтому сборка поставляется без подписи.
+Установите сервер командой `pip install provisa`; в Linux добавьте `--extra-index-url https://download.pytorch.org/whl/cpu`, чтобы получить torch только для CPU. Каждое колесо также приложено к релизу GitHub для установщиков. Сборка Windows подписывается через Authenticode, когда настроен сертификат подписи кода (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PFX_PASSWORD`, `WINDOWS_CERT_TIMESTAMP_URL`, читаются `packaging/windows/build-sfx.ps1`); сейчас он не настроен, поэтому сборка поставляется без подписи.
 
 Зависимости и шлюзы CVE:
 

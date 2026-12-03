@@ -310,12 +310,13 @@ async def _ready_demo(name: str, org_id: str) -> PublishedDemo:
                 raise
 
 
-async def demo_status(name: str) -> dict:
+async def demo_status(name: str, ticket: str | None = None) -> dict:
     """Whether published demo ``name`` can be opened now, and how many places are free (REQ-2006):
     its template's place in the tier's builds (demo_templates.TemplateBuilds.state_of) and the cap
     less the sandboxes open. Read only: it opens nothing, builds nothing, follows no newer version
     and marks no sandbox in use. An unknown or unpublished demo, and one that failed, is refused by
-    name."""
+    name. With the ``ticket`` an open under way was sent with, ``queued``: its sandbox's place in
+    the start queue while it waits for a start (:func:`_queue_place`)."""
     from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.demo_templates import template_builds
 
@@ -334,7 +335,23 @@ async def demo_status(name: str) -> dict:
         "ready": state == "ready",
         "state": state,
         "places_free": max(cap - open_now, 0),
+        "queued": await _queue_place(ticket),
     }
+
+
+async def _queue_place(ticket: str | None) -> dict[str, int | None] | None:
+    """Where the sandbox the open with ``ticket`` is opening waits in the supervisor's start queue
+    (REQ-2006: a visitor waiting for a demo slot sees their place in line); None when no such open
+    is under way here, its sandbox's process is not waiting to start, or the tier runs no
+    supervisor (one process serves every org: nothing waits to start)."""
+    if ticket is None or not supervised():
+        return None
+    org_id = _ticketed.get(ticket)
+    if org_id is None:
+        return None
+    from provisa.api import sandbox_process
+
+    return await sandbox_process.queue_place(org_id)
 
 
 async def named_sandbox_of(user_id: str, demo: str) -> str | None:
@@ -367,21 +384,37 @@ async def record_visitor_attributes(conn: Any, person: str, directory: Path) -> 
     return await attr_repo.org_by_user(conn)
 
 
-async def open_sandbox(name: str, *, kind: str, user_id: str | None = None) -> OpenedSandbox:
+#: The sandbox each open under way is opening, by the ticket its page sent with it (REQ-2006): the
+#: page asks the demo's status with the same ticket while it waits, and is told its sandbox's place
+#: in the start queue (:func:`demo_status`). Each request runs on a thread of its own (REQ-1882):
+#: a dict's single item set, read and pop are each atomic.
+_ticketed: dict[str, str] = {}
+
+
+async def open_sandbox(
+    name: str, *, kind: str, user_id: str | None = None, ticket: str | None = None
+) -> OpenedSandbox:
     """Open a sandbox of the published demo ``name``: a visitor's (``user_id`` None, minted here)
-    or a named one for the signed-in ``user_id``."""
+    or a named one for the signed-in ``user_id``. ``ticket``: what the page waiting for it asks
+    its place in line by, for as long as the open lasts."""
     if kind not in (VISITOR, NAMED):
         raise ValueError(f"unknown sandbox kind {kind!r}")
     if (kind == NAMED) != (user_id is not None):
         raise ValueError("a named sandbox is opened for a signed-in user, a visitor's for none")
-    with an_open():
-        return await _open(name, kind=kind, user_id=user_id)
+    org_id = new_sandbox_org_id()
+    if ticket is not None:
+        _ticketed[ticket] = org_id
+    try:
+        with an_open():
+            return await _open(name, org_id, kind=kind, user_id=user_id)
+    finally:
+        if ticket is not None:
+            _ticketed.pop(ticket, None)
 
 
-async def _open(name: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
+async def _open(name: str, org_id: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
     from provisa.api.admin.orgs_router import _admin_pool
 
-    org_id = new_sandbox_org_id()
     async with _stage(org_id, name, "its demo's readiness"):
         demo = await _ready_demo(name, org_id)
     admin = _admin_pool()
@@ -430,6 +463,7 @@ async def _open(name: str, *, kind: str, user_id: str | None) -> OpenedSandbox:
 async def _build(demo: PublishedDemo, org_id: str, person: str, kind: str) -> str | None:
     """Open sandbox ``org_id`` whole in this process: one process serves every org of the tier."""
     built = await _prepare(demo, org_id, person, environments_rows=False)
+    await _land_refreshes(demo, org_id)
     return await _finish(demo, org_id, person, kind, carried=built, rows_copied=False)
 
 
@@ -485,7 +519,19 @@ async def finish_in_own_process(
 
     with step_clock.every_step_of(f"demo sandbox {org_id} of {demo.name}"):
         builds = await carried_view_builds(org_id, carried)
+        await _land_refreshes(demo, org_id)
         return await _finish(demo, org_id, person, kind, carried=builds, rows_copied=True)
+
+
+async def _land_refreshes(demo: PublishedDemo, org_id: str) -> None:
+    """REQ-862: the records of the refreshes that built the demo's views' history, landed as
+    sandbox ``org_id``'s in the process that serves it. Its ops view reads them from this process's
+    telemetry folder; under process-per-sandbox each process keeps a folder of its own
+    (sandbox_supervisor), so landed by its template's process they were never read."""
+    from provisa.api.demo_replicas import land_refreshes
+
+    async with _stage(org_id, demo.name, "the refreshes that built its views' history"):
+        await asyncio.to_thread(land_refreshes, demo.directory, org_id)
 
 
 async def _prepare(
@@ -549,7 +595,7 @@ async def _prepare(
     # REQ-1162: and its bitemporal views' history, which no refresh of those sources gives back.
     if views := bitemporal_view_tables(seed):
         async with _stage(org_id, demo.name, "the template's views"):
-            await copy_views_to_sandbox(demo.template_org, org_id, views, demo.directory)
+            await copy_views_to_sandbox(demo.template_org, org_id, views)
     # REQ-2006: and its other views' built rows with their records, as its replicas are carried.
     built: list[dict] = []
     if views := built_view_tables(seed):
@@ -1004,8 +1050,21 @@ async def reap(org_id: str) -> None:
         await note_in_use(row[2])
 
 
+def sandbox_shape() -> str:
+    """What a visitor's sandbox is provisioned under: the Provisa release and the DDL fingerprint
+    of the tables that code creates in an org's schema (schema_org.ddl_fingerprint). A cloud patch
+    keeps the release; code of another table shape fails the reads of a sandbox provisioned before
+    it (no migrations), and code of the same shape serves it as it is (REQ-2006: a patch keeps the
+    visitors' sandboxes)."""
+    from provisa.core.demo_bundles import running_provisa
+    from provisa.core.schema_org import ddl_fingerprint
+
+    return f"{running_provisa()}@{ddl_fingerprint()}"
+
+
 def _release_mark() -> Path:
-    """Where this tier records the Provisa release its open sandboxes were provisioned by: one
+    """Where this tier records the Provisa release and table shape (:func:`sandbox_shape`) its open
+    sandboxes were provisioned by: one
     mark for the sandbox tier, one for each node of the regions tier, which reaps its own (REQ-2068;
     each node has a data directory of its own)."""
     from provisa.api.demo_region_seed import regional
@@ -1015,10 +1074,11 @@ def _release_mark() -> Path:
 
 
 async def reap_visitors_of_another_release(started: datetime) -> list[str]:
-    """At the tier's start: once the release has changed since its last start, every open
-    visitor's sandbox has the old release's schema (no migrations), and a column added since fails
-    its reads. Each is reaped; its tab opens a fresh one from the rebuilt template. A named
-    sandbox, a signed-in person's, is kept. This release is then recorded. The sandboxes reaped.
+    """At the tier's start: once the release or the table shape has changed since its last start
+    (:func:`sandbox_shape`), every open visitor's sandbox has the old code's schema (no
+    migrations), and a column added since fails its reads. Each is reaped; its tab opens a fresh
+    one from the rebuilt template. A named sandbox, a signed-in person's, is kept. A cloud patch of
+    the same shape reaps none. This release and shape are then recorded. The sandboxes reaped.
 
     ``started``: when the tier started. A sandbox opened since is this release's: under a
     supervisor this runs at the designated process's first housekeeping pass, while visitors may
@@ -1026,10 +1086,9 @@ async def reap_visitors_of_another_release(started: datetime) -> list[str]:
     open (REQ-2006, amended 2026-11-30)."""
     from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.sandbox_tier import is_this_nodes_sandbox
-    from provisa.core.demo_bundles import running_provisa
 
     mark = _release_mark()
-    running = running_provisa()
+    running = sandbox_shape()
     if mark.is_file() and mark.read_text().strip() == running:
         return []
     async with _admin_pool().acquire() as conn:

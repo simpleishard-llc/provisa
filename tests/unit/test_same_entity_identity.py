@@ -304,8 +304,8 @@ async def test_a_relationships_table_that_predates_the_flag_gains_it_at_startup(
             c.exec_driver_sql("ALTER TABLE relationships DROP COLUMN same_entity")
             c.exec_driver_sql(
                 "INSERT INTO relationships (id, source_table_id, target_table_id, source_column,"
-                f" target_column, cardinality) VALUES ('older', {ids['customers']},"
-                f" {ids['crm_customers']}, 'id', 'id', 'one-to-one')"
+                f" target_column, cardinality, relation_kind) VALUES ('older', {ids['customers']},"
+                f" {ids['crm_customers']}, 'id', 'id', 'one-to-one', 'identity')"
             )
         await init_schema(control_plane.org(), SCHEMA_SQL, org_id=ORG)
         with control_plane.engine().begin() as c:

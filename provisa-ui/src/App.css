@@ -845,6 +845,14 @@ main {
   min-height: 0;
   overflow: auto;
 }
+/* Several lists stacked in one pane (Commands: DB functions, webhooks): the pane's list scrolls, and
+ * each table keeps its natural height instead of being squeezed to its header row. */
+.split-pane__list:has(> .table-scroll ~ .table-scroll) {
+  overflow-y: auto;
+}
+.split-pane__list:has(> .table-scroll ~ .table-scroll) > .table-scroll {
+  flex: 0 0 auto;
+}
 /* A list is as wide as its container. Each column asks for its content's width up to its cap
  * (td.list-capped below). When they do not all fit, the columns of wrapped text and of long,
  * already-cut single values give up width, down to their minimums; a short value, a control and a
@@ -3033,8 +3041,13 @@ main {
   font-size: var(--mantine-font-size-xs);
   padding: 0.35rem 0.75rem;
 }
+/* The (?) is drawn above the control. A switch or tick's native input is an invisible box
+ * (position: absolute, 100% x 100%) over the whole body of its label, the (?) included: without a
+ * stacking level of its own the pointer lands on that input, so the icon never opens its card. */
 .form-help {
   display: inline-flex;
+  position: relative;
+  z-index: 1;
   color: var(--text-muted);
   cursor: help;
 }

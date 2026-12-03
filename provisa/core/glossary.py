@@ -119,11 +119,16 @@ _GENERIC_TERMS = frozenset(
         "date",
         "day",
         "day of week",
+        "comment",
+        "comments",
         "description",
         "email",
         "first name",
+        "full name",
+        "fullname",
         "identifier",
         "index",
+        "label",
         "last name",
         "location",
         "max",
@@ -132,14 +137,18 @@ _GENERIC_TERMS = frozenset(
         "min",
         "minimum",
         "name",
+        "notes",
         "number",
         "phone",
         "price",
         "quantity",
         "reference",
         "role",
+        "short name",
+        "shortname",
         "status",
         "sum",
+        "summary",
         "tag",
         "text",
         "time",
@@ -171,6 +180,81 @@ _CONNECTIVE_TOKENS = frozenset({"by"})
 # here as 'identifier' and ref as 'reference'.
 _PROXY_TOKENS = frozenset({"identifier", "code", "index", "reference"})
 
+# Name-kind suffixes (REQ-1387 amended 2026-12-01, "table sync folds a thing's name and ids onto
+# one term"; REQ-2281 amended 2026-12-01, "every name-like column of a class grounds to the class
+# term"): a trailing name of the thing folds like a proxy token, so breed_name lands on "breed"
+# with breed_id and breed_code. Token sequences, post-expansion, longest first. The maintainer's
+# list (2026-12-01): name, label, title, full name / fullname, short name / shortname -- never
+# nickname, which names a person's first name rather than the thing.
+_NAME_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("full", "name"),
+    ("short", "name"),
+    ("fullname",),
+    ("shortname",),
+    ("name",),
+    ("label",),
+    ("title",),
+)
+
+# A bare ``name`` after one of these is a part or a variant of a person's name (first name, last
+# name, nick name, display name), not the thing's own name: it does not fold (the deterministic
+# layer may under-merge, never over-merge).
+_NAME_PART_QUALIFIERS = frozenset(
+    {"first", "last", "middle", "given", "family", "nick", "display", "maiden", "sur"}
+)
+
+
+def _name_suffix(tokens: "list[str]") -> int:
+    """How many trailing ``tokens`` are a foldable name-kind suffix (0: none)."""
+    for suffix in _NAME_SUFFIXES:
+        n = len(suffix)
+        if tuple(tokens[-n:]) != suffix:
+            continue
+        if suffix == ("name",) and len(tokens) > 1 and tokens[-2] in _NAME_PART_QUALIFIERS:
+            return 0
+        return n
+    return 0
+
+
+# Description-kind suffixes (REQ-1387 amended 2026-12-02, "description-like columns fold onto the
+# class term as attributes"): a trailing description, notes, comment(s) or summary of a thing folds
+# like a name, so animal_breeds.description lands on "animal breed" and no "animal breed
+# description" term is derived. Post-expansion (desc arrives as description).
+_DESCRIPTION_SUFFIXES = frozenset({"description", "notes", "comment", "comments", "summary"})
+
+
+def _shed(tokens: "list[str]") -> "list[str]":
+    """``tokens`` without their trailing proxy tokens, name-kind and description-kind suffixes,
+    never emptied."""
+    out = list(tokens)
+    while True:
+        n = _name_suffix(out)
+        if n and len(out) > n:
+            del out[-n:]
+        elif len(out) > 1 and (out[-1] in _PROXY_TOKENS or out[-1] in _DESCRIPTION_SUFFIXES):
+            out.pop()
+        else:
+            return out
+
+
+def name_role(physical_name: str) -> str | None:
+    """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
+    for a code, ``name`` for a name-kind suffix, ``attribute`` for a nickname (a person's first
+    name, not the thing's) or a description-kind suffix (REQ-1387 amended 2026-12-02); None when
+    the name says nothing. An id, key, index or reference names no role: there is no surrogate
+    role (REQ-2281 amended 2026-12-02), a row being located by its table's key."""
+    tokens = _phrase(physical_name, shed=False).split(" ")
+    if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
+        return "attribute"
+    if tokens[-1] in _DESCRIPTION_SUFFIXES:
+        return "attribute"
+    if _name_suffix(tokens):
+        return "name"
+    if tokens[-1] == "code":
+        return "identifier"
+    return None
+
+
 # camelCase word boundary: a lower/digit character followed by an Upper starts a new word.
 _CAMEL_1 = re.compile(r"([a-z0-9])([A-Z])")
 # Acronym boundary: a run of capitals followed by a capitalized word (XMLParser → XML Parser).
@@ -179,12 +263,8 @@ _SEPARATORS = re.compile(r"[_\-.\s/]+")
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 
 
-def _phrase(physical_name: str, *, cut_at_connective: bool = False) -> str:
-    spaced = _CAMEL_2.sub(r"\1 \2", physical_name)
-    spaced = _CAMEL_1.sub(r"\1 \2", spaced)
-    spaced = _SEPARATORS.sub(" ", spaced).lower()
-    spaced = _NON_ALNUM.sub("", spaced)
-    tokens = [t for t in spaced.split(" ") if t]
+def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool = True) -> str:
+    tokens = _raw_words(physical_name)
     if not tokens:
         return physical_name.strip().lower() or physical_name
     expanded = [_ABBREVIATIONS.get(t, t) for t in tokens]
@@ -195,9 +275,7 @@ def _phrase(physical_name: str, *, cut_at_connective: bool = False) -> str:
     kept = [t for t in expanded if t not in _CONNECTIVE_TOKENS]
     if kept:
         expanded = kept
-    while len(expanded) > 1 and expanded[-1] in _PROXY_TOKENS:
-        expanded.pop()
-    return " ".join(expanded)
+    return " ".join(_shed(expanded) if shed else expanded)
 
 
 def table_concept(table_name: str) -> str:
@@ -212,6 +290,86 @@ def table_concept(table_name: str) -> str:
     tokens = _phrase(table_name, cut_at_connective=True).split(" ")
     tokens[-1] = singular(tokens[-1])  # REQ-194: dictionary singular
     return " ".join(tokens)
+
+
+# REQ-2141 (amended 2026-12-02, "keys are inferred where a table declares none"): the maintainer's
+# ranked key words, best first -- one list, defined once; extend it here. Each rank's words match a
+# column named the bare word or <concept>_<word>, case-insensitively, with -, _ and camelCase
+# boundaries equivalent. Ranks 1-2 locate rows and ground nothing, 3-6 are identifiers when their
+# values look like codes (else they locate rows), 7 a natural key of last resort, named for the
+# thing (REQ-2281 amended 2026-12-02: there is no surrogate role).
+KEY_WORDS: tuple[frozenset[str], ...] = (
+    frozenset({"id"}),
+    frozenset({"uuid", "guid"}),
+    frozenset({"key"}),
+    frozenset({"code"}),
+    frozenset({"number", "no", "num"}),
+    frozenset({"ref", "reference"}),
+    frozenset({"name"}),
+)
+_LOCATOR_RANKS = frozenset({1, 2})
+_NAME_RANK = 7
+
+
+@dataclass(frozen=True)
+class KeyWord:
+    """A column whose name ends in a ranked key word: its rank (1 best) and the concept named
+    before the word (None for the bare word)."""
+
+    rank: int
+    concept: str | None
+
+
+def _raw_words(physical_name: str) -> list[str]:
+    spaced = _CAMEL_2.sub(r"\1 \2", physical_name)
+    spaced = _CAMEL_1.sub(r"\1 \2", spaced)
+    spaced = _NON_ALNUM.sub("", _SEPARATORS.sub(" ", spaced).lower())
+    return [t for t in spaced.split(" ") if t]
+
+
+def key_word(physical_name: str) -> KeyWord | None:
+    """The ranked key word ``physical_name`` ends in (REQ-2141 amended 2026-12-02); None when it
+    ends in none."""
+    words = _raw_words(physical_name)
+    if not words:
+        return None
+    rank = next((i for i, ws in enumerate(KEY_WORDS, 1) if words[-1] in ws), None)
+    if rank is None:
+        return None
+    head = words[:-1]
+    return KeyWord(rank, table_concept("_".join(head)) if head else None)
+
+
+def own_key_rank(physical_name: str, table_name: str) -> int | None:
+    """The key rank of a column of ``table_name`` that may be its own key: the bare word, or
+    <the table's concept>_<word>; None otherwise."""
+    found = key_word(physical_name)
+    if found is None or found.concept not in (None, table_concept(table_name)):
+        return None
+    return found.rank
+
+
+def infer_key(columns: "Iterable[str]", unique: "AbstractSet[str]", table_name: str) -> str | None:
+    """The key of a table declaring none (REQ-2141 amended 2026-12-02): the first of its
+    ``unique`` columns in rank order, column order breaking a tie; None when none ranks."""
+    ranked = [
+        (rank, i, c)
+        for i, c in enumerate(columns)
+        if c in unique and (rank := own_key_rank(c, table_name)) is not None
+    ]
+    return min(ranked)[2] if ranked else None
+
+
+def key_role(rank: int, *, integer: bool) -> str | None:
+    """The grounding role an inferred key of ``rank`` suggests: ranks 1-2 none, 7 a name, 3-6 an
+    identifier unless its values are a plain integer counter (``integer``), then none. A key
+    suggesting none only locates its table's rows (REQ-2281 amended 2026-12-02: there is no
+    surrogate role, and integer key columns are never groundings)."""
+    if rank in _LOCATOR_RANKS:
+        return None
+    if rank == _NAME_RANK:
+        return "name"
+    return None if integer else "identifier"
 
 
 def normalize_term(physical_name: str, *, table_context: str | None = None) -> str:
@@ -232,10 +390,7 @@ def normalize_term(physical_name: str, *, table_context: str | None = None) -> s
     """
     phrase = _phrase(physical_name)
     if table_context is not None and phrase in _GENERIC_TERMS:
-        tokens = f"{table_concept(table_context)} {phrase}".split(" ")
-        while len(tokens) > 1 and tokens[-1] in _PROXY_TOKENS:
-            tokens.pop()
-        return " ".join(tokens)
+        return " ".join(_shed(f"{table_concept(table_context)} {phrase}".split(" ")))
     return phrase
 
 

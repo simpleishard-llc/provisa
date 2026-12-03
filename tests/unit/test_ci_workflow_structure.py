@@ -927,7 +927,7 @@ def test_a_targeted_warehouse_ui_run_runs_only_the_named_specs_in_the_warehouse_
     jobs = lanes["jobs"]
     assert jobs["trino-plugins"]["if"] == "inputs.ui_specs == ''"
     for name, job in jobs.items():
-        if name in ("plan", "trino-plugins", "warehouse-ui", "report"):
+        if name in ("plan", "trino-plugins", "pgwire-bundles", "warehouse-ui", "report"):
             continue
         gated = [o for o in planned if f"needs.plan.outputs.{o} == 'true'" in job["if"]]
         assert gated, name
@@ -1039,7 +1039,12 @@ _LEAVES_THE_RUN = re.compile(
 #: The orchestrator's own jobs, not legs: PyPI trusted publishing does not accept a token issued
 #: to a reusable workflow (pypa/gh-action-pypi-publish#166). Every Python package of the release
 #: goes to PyPI (maintainer 2026-12-01: `pip install provisa` pulls only from PyPI).
-_RELEASE_PYPI = ("publish-pypi", "publish-provisa-pypi")
+_RELEASE_PYPI = (
+    "publish-pypi",
+    "publish-python-runtime-pypi",
+    "publish-spacy-model-pypi",
+    "publish-provisa-pypi",
+)
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
 _RELEASE_IMAGE_PUSH = "publish-connector-image"
@@ -1613,7 +1618,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 17
+    assert len(level_zero) == 19
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -2473,12 +2478,6 @@ def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb
     py = "${{ needs.metadata.outputs.py_version }}"
     assert f"provisa_pyspark-{py}-py3-none-any.whl" in [r.strip() for r in required]
     assert f"provisa_pyspark-{py}.tar.gz" in [r.strip() for r in required]
-
-    script = (REPO / "scripts" / "release_wheel_index.py").read_text()
-    projects = script.split("PROJECTS = (")[1].split(")")[0]
-    assert '"provisa-duckdb-ext",' in projects and '"provisa-pyspark",' in projects
-    index_job = legs["release-publish.yml"]["jobs"]["publish-wheel-index"]
-    assert "scripts/release_wheel_index.py" in str(index_job["steps"])
 
 
 def test_the_release_builds_the_vscode_extension_and_attaches_the_vsix_to_the_draft():
@@ -3529,3 +3528,114 @@ def test_ensure_release_defaults_keep_every_existing_callers_behaviour():
     assert '--title "${TITLE:-$TAG}"' in script
     assert "*-alpha*|*-beta*|*-rc*) PRERELEASE=true" in script
     assert "--latest=false" in script
+
+
+_PGWIRE_BUNDLES = "./.github/actions/pgwire-bundles"
+# The lane prepare scripts that stage a pgwire bundle (stage_pgwire_bundles) on the runner.
+_STAGING_PREPARES = ("scripts/ci/lanes/suite-prepare.sh", "scripts/ci/lanes/ui-core-prepare.sh")
+
+
+def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
+    return [
+        i
+        for i, s in enumerate(steps)
+        if s.get("uses") == _PGWIRE_BUNDLES and (s.get("with") or {}).get("phase") == phase
+    ]
+
+
+def _stages_a_bundle(step: dict) -> bool:
+    text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
+    return "stage_pgwire_bundles" in text or any(p in text for p in _STAGING_PREPARES)
+
+
+@pytest.mark.parametrize(
+    "workflow", ["demo-bundles.yml", "integration-suite-lanes.yml", "ui-e2e-core.yml"]
+)
+def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
+    """REQ-294: Maven Central is asked for each pgwire bundle once per run, by one priming job
+    (.github/actions/pgwire-bundles, after the project's Python environment). Every job of the
+    workflow that stages a bundle (stage_pgwire_bundles, or a prepare script that runs it) needs
+    that job and restores its cache first, so the stager finds every bundle staged and fetches
+    none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with HTTP 429
+    (Demo bundles run 46896937727)."""
+    jobs = _workflow_jobs(workflow)
+    prime = jobs["pgwire-bundles"]["steps"]
+    [primed] = _pgwire_step(prime, "prime")
+    [setup] = [i for i, s in enumerate(prime) if s.get("uses") == "./.github/actions/setup-python"]
+    assert setup < primed
+    staging = []
+    for name, job in jobs.items():
+        if name == "pgwire-bundles":
+            continue
+        prepare = (job.get("with") or {}).get("prepare") or ""
+        if job.get("uses") == LANE and any(p in prepare for p in _STAGING_PREPARES):
+            staging.append(name)
+            assert job["with"]["pgwire-bundles"] is True, name
+            assert "pgwire-bundles" in job["needs"], name
+            continue
+        steps = job.get("steps") or []
+        stages = [i for i, s in enumerate(steps) if _stages_a_bundle(s)]
+        if name == "bundle":  # demo-bundles: the build resolves (and on a miss fetches) bundles
+            stages.append(
+                next(
+                    i
+                    for i, s in enumerate(steps)
+                    if s.get("uses") == "./.github/actions/demo-bundle"
+                )
+            )
+        if not stages:
+            continue
+        staging.append(name)
+        assert "pgwire-bundles" in job["needs"], name
+        [restored] = _pgwire_step(steps, "restore")
+        assert restored < min(stages), name
+        assert _pgwire_step(steps, "prime") == [], name
+    assert staging, f"{workflow}: no job stages a pgwire bundle"
+
+
+def test_the_lane_workflow_restores_the_pgwire_bundles_before_its_prepare_script():
+    lane = yaml.safe_load((REPO / LANE.removeprefix("./")).read_text())
+    assert lane[True]["workflow_call"]["inputs"]["pgwire-bundles"]["default"] is False
+    steps = lane["jobs"]["lane"]["steps"]
+    [restored] = _pgwire_step(steps, "restore")
+    assert steps[restored]["if"] == "inputs.pgwire-bundles"
+    [prepare] = [i for i, s in enumerate(steps) if "inputs.prepare" in (s.get("run") or "")]
+    assert restored < prepare
+
+
+def test_the_pgwire_bundles_action_downloads_only_on_a_priming_miss():
+    """The stager runs in the priming job, on a cache miss, and only there; a restoring job takes a
+    missed cache from the run's artifact and checks every launcher either way."""
+    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
+    steps = action["runs"]["steps"]
+    [stage] = [s for s in steps if "stage_pgwire_bundles" in (s.get("run") or "")]
+    assert stage["if"] == "inputs.phase == 'prime' && steps.restore.outputs.cache-hit != 'true'"
+    [save] = [s for s in steps if s.get("uses") == "actions/cache/save@v4"]
+    assert save["if"] == stage["if"]
+    [restore] = [s for s in steps if s.get("uses") == "actions/cache/restore@v4"]
+    assert restore["with"]["path"] == save["with"]["path"] == "~/.cache/provisa/runtime_deps"
+    assert restore["with"]["key"] == save["with"]["key"]
+    assert "steps.pins.outputs.key" in restore["with"]["key"]
+    [download] = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    assert download["if"].startswith("inputs.phase == 'restore'")
+    [verify] = [s for s in steps if s.get("name") == "Verify pgwire bundles"]
+    assert "if" not in verify
+    # The key moves with every pin a staged bundle is fetched at.
+    [pins] = [s for s in steps if s.get("id") == "pins"]
+    for pin in ("RELEASE_TAG", "CONNECTOR_RELEASE", "BUNDLE_CONNECTOR"):
+        assert pin in pins["run"]
+
+
+def test_every_npm_package_installed_in_ci_carries_registry_fetch_retries():
+    """An npm registry idle timeout (EIDLETIMEOUT) on one `npm ci` must not fail a release run: each
+    package that is installed with `npm ci` commits an .npmrc with fetch retries and a fetch timeout."""
+    for pkg in ("provisa-ui", "provisa-ui/graph-render"):
+        rc = dict(
+            line.split("=", 1)
+            for line in (REPO / pkg / ".npmrc").read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        )
+        assert int(rc["fetch-retries"]) >= 3, pkg
+        assert int(rc["fetch-retry-mintimeout"]) > 0, pkg
+        assert int(rc["fetch-retry-maxtimeout"]) >= int(rc["fetch-retry-mintimeout"]), pkg
+        assert int(rc["fetch-timeout"]) >= 60000, pkg

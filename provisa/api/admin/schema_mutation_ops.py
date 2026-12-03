@@ -577,6 +577,7 @@ async def register_table(
                     model.table_name,
                     model.row_materialize,
                     [c.name for c in model.columns if c.is_primary_key],
+                    model,
                 )
                 if _row_refusal is not None:
                     raise TableSaveRefused(_row_refusal)

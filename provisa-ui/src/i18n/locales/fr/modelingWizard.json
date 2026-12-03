@@ -219,6 +219,7 @@
     },
     "result": {
       "created_one": "{{count}} table créée",
+      "created_many": "{{count}} de tables créées",
       "created_other": "{{count}} tables créées",
       "stopped": "Arrêté à {{name}}",
       "draftNote": "Leurs descriptions sont des premiers brouillons : révisez-les sur la page Tables.",

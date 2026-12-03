@@ -41,6 +41,11 @@
     "parameterNotFed": "不传入",
     "sameEntity": "同一实体",
     "sameEntityHint": "它连接的行是同一事物：一个术语关联两张表，按键一对一连接",
+    "relationKind": "类型",
+    "relationKindIdentity": "同一",
+    "relationKindAssociation": "关联",
+    "relationKindSuggested": "建议：{{kind}}",
+    "relationKindHint": "同一：源列指称的事物与目标列指称的相同。关联：它连接两个不同的事物。选择其一即予以确认。",
     "cardinalityOneToOne": "一对一",
     "resolverNote": "属于代码解析器 {{resolver}}。其匹配视图和三个关系一起更改和停用。",
     "changeResolver": "更改代码解析器",
@@ -67,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "用 Cypher 统计 {{name}}",

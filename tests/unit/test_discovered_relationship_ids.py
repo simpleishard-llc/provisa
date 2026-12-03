@@ -216,6 +216,7 @@ async def test_an_unnamed_suggestion_whose_id_is_taken_gets_a_suffix(tmp_path):
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(so.relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=_EXPECTED,
                 source_table_id=_BUDGET,
                 target_table_id=_COMPLAINTS,

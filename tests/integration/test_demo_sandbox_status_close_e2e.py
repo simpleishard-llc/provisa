@@ -86,7 +86,13 @@ def test_a_demos_status_says_when_it_can_be_opened_and_opens_nothing(tier):
             break
         assert time.monotonic() < deadline, states
         time.sleep(1)
-    assert body == {"demo": "alpha", "ready": True, "state": "ready", "places_free": _CAP}
+    assert body == {
+        "demo": "alpha",
+        "ready": True,
+        "state": "ready",
+        "places_free": _CAP,
+        "queued": None,
+    }
     # Asked again and again, it opens nothing: every place is still free.
     for _ in range(3):
         assert _status(tier, "alpha").json()["places_free"] == _CAP

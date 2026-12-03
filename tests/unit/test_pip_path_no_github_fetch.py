@@ -74,31 +74,11 @@ _UI_TEST_PARTS = frozenset({"__tests__", "__mocks__", "e2e"})
 ALLOWED: dict[tuple[str, str], str] = {
     # --- Fetched at run time from a GitHub release: each awaits a registry home. ---
     (
-        "provisa/runtime_deps/pgwire_bundles.py",
-        "https://github.com/",
-    ): "pgwire connector bundles (simpleishard-llc/calcite engine release, tarball + .sha256), fetched only "
-    "by `python -m provisa.runtime_deps.stage_pgwire_bundles --github-release`; a running Provisa "
-    "fetches no bundle (REQ-294), and the default staging step reads them from the machine's Maven "
-    "repository (maven_bundles.py). Move: drop --github-release once every bundle is on Maven "
-    "Central.",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{filename}",
-    ): "Bun for JavaScript code sources. Move: npm, Oven's own per-platform packages "
-    "(@oven/bun-darwin-aarch64, @oven/bun-linux-x64, @oven/bun-windows-x64, ...).",
-    (
         "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/denoland/deno/releases/download/v{version}/{filename}",
     ): "Deno for JavaScript code sources. Move: npm, the deno package's per-platform packages "
-    "(@deno/<platform>).",
-    (
-        "provisa/runtime_deps/code_runtimes.py",
-        "https://github.com/astral-sh/python-build-standalone/releases/download/20260924/{filename}",
-    ): "CPython for the image of a Python code source built for a remote host's platform only; "
-    "on the server a Python source runs on the interpreter Provisa runs on, with uv from PyPI "
-    "(running_interpreter, uv_executable), and fetches nothing. Move: open question (no upstream "
-    "registry home): republish the pinned build as a Provisa PyPI project once PyPI access "
-    "returns.",
+    "(@deno/<platform>), once the pinned version is published there (npm has 2.9.6, the pin is "
+    "2.9.7).",
     (
         "provisa/runtime_deps/code_runtimes.py",
         "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/{filename}",
@@ -107,14 +87,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     "its jar comes from Maven Central, so nothing on the pip path fetches it. Kept until "
     "io.simpleishard:provisa-sparql-reasoner is promoted: until then the jar cannot be fetched and "
     "the reasoner's tests build it. Move: the pin goes to the build script.",
-    (
-        "provisa/codesource/wheel_source.py",
-        "https://api.github.com/repos/",
-    ): "the GitHub release listing of the running Provisa's version, read when a code source's "
-    "build image needs the Linux provisa wheel and the wheelhouse cache has none (REQ-2194); the "
-    "wheel then downloads from the asset URL that listing names. A machine that cannot reach "
-    "GitHub falls through to the local source build. Move: the provisa wheel on PyPI once access "
-    "returns; then the release source reads PyPI instead.",
     (
         "provisa/runtime_deps/github_release.py",
         "https://api.github.com",
@@ -544,8 +516,8 @@ def test_pattern_matches_each_github_host_form() -> None:
         ("x https://github.com/a/b y", "https://github.com/a/b"),
         ("https://objects.githubusercontent.com/x", "https://objects.githubusercontent.com/x"),
         (
-            "https://kenstott.github.io/provisa/simple/",
-            "https://kenstott.github.io/provisa/simple/",
+            "https://example.github.io/provisa/",
+            "https://example.github.io/provisa/",
         ),
         ('"api.github.com"', "api.github.com"),
     ):

@@ -1,0 +1,176 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 1e6c9b47-8a25-4d3f-b7e0-c4f2a9d81b56
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-01): an entity is made from its term's panel on the Ontology page.
+// Make an entity opens a dialog listing the term's groundings at their suggested roles, laid out
+// at 1280 and 1900 wide with nothing pushing the page wider than the window; a term that is an
+// entity shows Open entity, which opens the entity's panel on the Entities page. The term the
+// harness opens is its own first term; whether it is an entity, and its groundings, are the
+// routes' answers. Amended 2026-12-02: an identifier's kind is a select of the org's known kinds,
+// an integer key column is offered no role (there is no surrogate role) and starts as not a source,
+// and a foreign key is shown read-only as referencing the entity through its relationship.
+
+import { test, expect, type Page } from "./coverage";
+
+test.describe.configure({ timeout: 180_000 });
+
+const GROUNDINGS = (termId: number) => ({
+  term_id: termId,
+  entity: null,
+  can_create: true,
+  hidden_groundings: 1,
+  kinds: [
+    { id: "email_address", label: "Email address", numeric: false },
+    { id: "lei", label: "lei", numeric: false },
+  ],
+  groundings: [
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "email",
+      data_type: "varchar",
+      integer: false,
+      key: false,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: { role: "identifier", key_space: "email_address" },
+      source: false,
+      not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "full_name",
+      data_type: "varchar",
+      integer: false,
+      key: false,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: { role: "name", key_space: null },
+      source: false,
+      not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "id",
+      data_type: "integer",
+      integer: true,
+      key: true,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: null,
+      source: false,
+      not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "sales",
+      table_id: 2,
+      table_name: "orders",
+      column_name: "customer_id",
+      data_type: "integer",
+      integer: true,
+      key: false,
+      role: null,
+      key_space: null,
+      survivorship: null,
+      suggested: { role: "attribute", key_space: "customer_id", survivorship: "most_complete" },
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "orders-customers",
+        table_name: "customers",
+        column_name: "id",
+      },
+    },
+  ],
+});
+
+/** Answer every term's detail as the harness does, with ``entity`` and the right to make one. */
+async function termsAre(page: Page, entity: string | null) {
+  await page.route(/\/admin\/glossary\/terms\/\d+$/, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, entity, can_make_entity: entity === null } });
+  });
+  await page.route(/\/admin\/entities\/terms\/\d+\/groundings$/, (route) => {
+    const termId = Number(route.request().url().split("/").at(-2));
+    return route.fulfill({ json: GROUNDINGS(termId) });
+  });
+}
+
+async function openFirstTerm(page: Page) {
+  await page.goto("/context/ontology?panel=terms");
+  const first = page.locator("[data-testid^='glossary-item-']").first();
+  await expect(first).toBeVisible({ timeout: 90_000 });
+  await first.click();
+  await expect(page.getByTestId("glossary-panel-actions")).toBeVisible();
+}
+
+for (const width of [1280, 1900]) {
+  test(`Make an entity lists the term's groundings at ${width}px`, async ({ page }, testInfo) => {
+    await termsAre(page, null);
+    await page.setViewportSize({ width, height: 900 });
+    await openFirstTerm(page);
+    await page.getByTestId("term-make-entity").click();
+    const form = page.getByTestId("term-entity-form");
+    await expect(form).toBeVisible();
+    await expect(page.getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
+    await expect(page.getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
+    await expect(page.getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
+    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-references-2.customer_id")).toHaveValue(
+      "References party via orders-customers (customers.id)",
+    );
+    await expect(page.getByTestId("term-entity-role-2.customer_id")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-hidden")).toBeVisible();
+    await expect(page.getByTestId("term-entity-submit")).toBeVisible();
+    await testInfo.attach(`make-entity-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}
+
+test("Open entity opens the term's entity on the Entities page", async ({ page }) => {
+  await termsAre(page, "party");
+  await page.route(
+    (url) => url.pathname === "/admin/entities",
+    (route) => route.fulfill({ json: { can_create: false, entities: [] } }),
+  );
+  await openFirstTerm(page);
+  await expect(page.getByTestId("term-make-entity")).toHaveCount(0);
+  await page.getByTestId("term-open-entity").click();
+  await expect(page).toHaveURL(/\/context\/entities\?entity=party/);
+});

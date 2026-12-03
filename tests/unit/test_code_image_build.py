@@ -97,7 +97,7 @@ def _cache(root: Path, platform_key: tuple[str, str]) -> None:
             if asset.filename.endswith(".whl")
             else _tgz({asset.executable: b"exe"})
         )
-        (archives / asset.sha256).write_bytes(data)
+        (archives / asset.digest).write_bytes(data)
     # The server's own node, as resolved on this machine (its uv is the PyPI wheel's).
     here = (platform.system(), platform.machine())
     pin = RUNTIMES["node"]

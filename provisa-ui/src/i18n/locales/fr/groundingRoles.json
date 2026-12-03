@@ -1,0 +1,25 @@
+{
+  "groundingRoles": {
+    "role": {
+      "name": "Nom",
+      "identifier": "Identifiant",
+      "attribute": "Attribut"
+    },
+    "none": "Pas une source",
+    "noSuggestion": "aucun rôle",
+    "keyLocates": "Une clé entière de sa table : elle localise les lignes de la table et n'est jamais un ancrage.",
+    "columnOf": "Ancre {{term}} · {{type}} · suggéré : {{suggested}}",
+    "typeUnknown": "type inconnu",
+    "kindLabel": "Type d'identifiant",
+    "kindPlaceholder": "Choisissez ou saisissez un type",
+    "kindHelp": "Les valeurs d'un type, comme lei ou email_address, correspondent exactement d'une source à l'autre. Une colonne d'entiers n'accepte qu'un type de code numérique.",
+    "kindNone": "Aucun type connu ne correspond",
+    "createKind": "Créer le type {{kind}}",
+    "attributeLabel": "Nom de l'attribut",
+    "attributeHelp": "Le nom sous lequel la ligne du hub porte cette valeur.",
+    "survivorshipLabel": "Choisi par",
+    "references": "Référence {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
+    "referencesHelp": "Une clé étrangère : elle référence la ligne du hub de l'entité via sa relation et ne prend aucun rôle.",
+    "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire."
+  }
+}

@@ -97,6 +97,14 @@ CARRIED: frozenset[str] = frozenset(
         # REQ-1921/1922: the regions an org selects travel with its model; the stores they name
         # are bindings (IDENTITY_ONLY).
         "org_regions",
+        # REQ-2281: an entity is a definition of the model, so it travels with its aliases, column
+        # rules, groundings, edge types and relationship edges, in foreign-key order.
+        "entities",
+        "entity_aliases",
+        "entity_column_rules",
+        "entity_groundings",
+        "entity_edge_types",
+        "entity_relationship_edges",
     }
 )
 
@@ -205,8 +213,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # REQ-2106: what this environment's code sources cached and indexed for themselves.
         "code_source_cache",
         "code_source_vectors",
-        # REQ-2185: its own reference library, embedded by its own vector models; a document
-        # is added to the environment whose assistants draw on it.
+        # REQ-2185: its own reference library; a document is added to the environment whose
+        # assistants draw on it.
         "reference_documents",
         "reference_document_domains",
         "reference_passages",
@@ -291,6 +299,14 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "dbt_manifests",
         # REQ-2228, REQ-858: what this environment's dbt runs last built.
         "dbt_node_runs",
+        # REQ-2281, REQ-2282: a steward's history and findings about this environment's entities
+        # (exclusions, text edges and their log, the names the statistical model found) stay with
+        # the environment whose data produced them.
+        "entity_exclusions",
+        "entity_edge_exclusions",
+        "entity_text_edges",
+        "entity_relationship_edge_log",
+        "text_entity_names",
     }
 )
 

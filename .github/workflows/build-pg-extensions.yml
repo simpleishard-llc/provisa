@@ -217,8 +217,7 @@ jobs:
             -o sbom/provisa-pg-ext-sbom.cdx.json
           /tmp/toolchain-venv/bin/pip-audit --timeout 60 -f json | tee sbom/provisa-pg-ext-cve-report.json
 
-      # The wheel is attached to the draft by this job; the publish leg verifies it and the Pages
-      # index (scripts/release_wheel_index.py) links it.
+      # The wheel is attached to the draft by this job; the publish leg verifies it.
       - name: Attach the wheel, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets

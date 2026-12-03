@@ -1,0 +1,41 @@
+{
+  "entityTextScan": {
+    "open": "Scansione del testo",
+    "command": "Scegli come trattare i tipi di entità che il modello statistico trova nel testo",
+    "title": "Scansione del testo",
+    "loading": "Caricamento dell'impostazione di scansione del testo...",
+    "intro": "Le colonne con il tag natural_language vengono analizzate per cercare entità, termini del glossario e nomi di tabelle e colonne. Il modello statistico (spaCy) trova inoltre in quel testo nomi di persone, organizzazioni, luoghi, prodotti e altro. Ogni tipo che rileva è un'entità a sé, come Persona (dal testo), senza nulla da creare prima: aggiungi ogni nome trovato come riga di quell'entità, invia i nomi nuovi all'elenco di revisione oppure ignora il tipo. Un tipo può anche essere risolto rispetto a una delle tue entità: una menzione che corrisponde a una riga di quell'entità viene collegata a essa, e le altre restano righe dell'entità di testo. Date, importi e numeri non vengono mai usati.",
+    "typesTitle": "Tipi di entità",
+    "runTitle": "Dove viene eseguito",
+    "noEntity": "Nessuna entità",
+    "handlingHelp": "Aggiungi ogni nome trovato, invia i nomi nuovi in revisione o ignora questo tipo.",
+    "resolveLabel": "Risolvi anche rispetto a",
+    "resolveHelp": "Una menzione che corrisponde a una riga di questa entità viene collegata a essa.",
+    "handling": {
+      "add": "Aggiungi",
+      "review": "Revisione",
+      "ignore": "Ignora"
+    },
+    "type": {
+      "person": "Persona (dal testo)",
+      "organization": "Organizzazione (dal testo)",
+      "place": "Luogo (dal testo)",
+      "product": "Prodotto (dal testo)",
+      "group": "Nazionalità o gruppo (dal testo)",
+      "event": "Evento (dal testo)",
+      "work_of_art": "Opera d'arte (dal testo)",
+      "law": "Legge (dal testo)",
+      "language": "Lingua (dal testo)"
+    },
+    "placementLabel": "Posizionamento",
+    "placementHelp": "Dove viene eseguito il modello statistico.",
+    "placement": {
+      "server": "Server Provisa",
+      "remote": "Worker remoto associato"
+    },
+    "budgetLabel": "Budget",
+    "budgetHelp": "Testi riscansionati per ciclo.",
+    "saved": "Impostazione di scansione del testo salvata",
+    "scanNow": "Scansiona ora"
+  }
+}

@@ -12,6 +12,7 @@
     "noRows": "Aucune ligne dans cette revue pour les domaines dont vous êtes propriétaire.",
     "start": "Lancer une revue",
     "started_one": "Revue lancée : {{count}} attribution à examiner",
+    "started_many": "Revue lancée : {{count}} d'attributions à examiner",
     "started_other": "Revue lancée : {{count}} attributions à examiner",
     "export": "Exporter en CSV",
     "colDomain": "Domaine",

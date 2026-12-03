@@ -41,6 +41,11 @@
     "parameterNotFed": "Niet gevoed",
     "sameEntity": "Dezelfde entiteit",
     "sameEntityHint": "De gekoppelde rijen zijn hetzelfde ding: één term verankert beide tabellen, 1:1 op sleutels",
+    "relationKind": "Soort",
+    "relationKindIdentity": "Identiteit",
+    "relationKindAssociation": "Associatie",
+    "relationKindSuggested": "Voorgesteld: {{kind}}",
+    "relationKindHint": "Identiteit: de bronkolom benoemt hetzelfde als de doelkolom. Associatie: deze verbindt twee verschillende dingen. Een keuze bevestigt het.",
     "cardinalityOneToOne": "één-op-één",
     "resolverNote": "Onderdeel van coderesolver {{resolver}}. Zijn overeenkomstenview en zijn drie relaties worden samen gewijzigd en buiten gebruik gesteld.",
     "changeResolver": "Coderesolver wijzigen",
@@ -67,7 +72,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "{{name}} tellen in Cypher",

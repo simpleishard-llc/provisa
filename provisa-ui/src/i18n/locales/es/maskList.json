@@ -32,6 +32,7 @@
     "appliesNone": "No se aplica ninguna entrada: enmascarado por completo",
     "none": "Ninguno",
     "entries_one": "{{count}} entrada",
+    "entries_many": "{{count}} de entradas",
     "entries_other": "{{count}} entradas",
     "entryLine": "{{n}}. {{to}}: {{mask}}",
     "regexLabel": "regex {{pattern}} → {{replace}}",

@@ -79,10 +79,11 @@
       },
       "step2": {
         "title": "注册一个数据源",
-        "description": "➕ 新连接从这个按钮开始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其余的 82 个连接器。"
+        "description": "➕ 新连接从这个按钮开始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其余的 {{count}} 个连接器。"
       },
       "step3": {
-        "title": "83 种数据源类型，14 个类别",
+        "title_one": "{{count}} 种数据源类型，{{categories}} 个类别",
+        "title_other": "{{count}} 种数据源类型，{{categories}} 个类别",
         "description": "一个选择器按类别列出所有类型：<strong>订阅、RDBMS、云数据仓库、分析、数据湖、NoSQL、代码解析器、图、文件、API、流式、企业、数据质量、其他</strong>。可以按名称或别名搜索，也可以用类别标签缩小范围。每种类型都有徽标和可达性图标：⚡ 表示就地实时读取，复制图标表示 Provisa 读取已刷新的副本。<p>选一个，填写连接，保存。</p>"
       },
       "stepBuildSource": {
@@ -1902,8 +1903,8 @@
         "description": "规则中的词语在 31 CFR 1010.100 中定义：人、营业日、金融机构、拆分交易。每条定义都是独立的段落，因此每个术语都附有定义它的那一段。"
       },
       "banksecrecyLibrary": {
-        "title": "保存在参考库中",
-        "description": "演示构建时将每份扫描文档保存在参考资料库中，因此该法规作为受治理的参考资料与模型保存在一起：Polly 和组织的代理在回答时会引用其中的段落。"
+        "title": "与模型一起保留",
+        "description": "演示的构建保留了每份扫描的文档，因此法规作为受管控的参考与模型一起保留：Polly 和组织的代理在回答时会引用其中的段落。"
       },
       "banksecrecyGrounded": {
         "title": "法律的词语，落实到数据",
@@ -2060,6 +2061,70 @@
       "affirmationRecap": {
         "title": "你看到了什么",
         "description": "实时读取四个系统，由注册为表的 Python 函数完成匹配，每个差异都标明距截止的时间和代价，匹配一致的交易由命令确认。接下来在 Explore 中提出交易台自己的问题。"
+      },
+      "realcustomersScenario": {
+        "title": "我们真正的客户是谁？",
+        "description": "销售在 <strong>CRM</strong> 中管理客户，财务在 <strong>billing</strong> 中，服务在 <strong>support</strong> 中。同一家公司常常出现两三次，拼写各不相同。本导览一步步构建答案：接入数据、关联表、命名其含义、解析客户。"
+      },
+      "realcustomersRecap": {
+        "title": "回顾",
+        "description": "接入并实时读取三个数据源；带类型的关系；表示表含义的术语，排除了加载时间戳。下一步，记录解析为客户：实体 customer 和 document。"
+      },
+      "realcustomersIngest": {
+        "title": "三个数据源，实时读取",
+        "description": "<strong>billing</strong> 和 <strong>support</strong> 与 CRM 并列，各自是独立的 Postgres 数据库，注册为数据源并在原处读取。不复制任何数据。"
+      },
+      "realcustomersRecords": {
+        "title": "客户记录",
+        "description": "<strong>customers</strong> 每条记录一行，保持销售录入的原样：Northwind Traders 与 Northwind Traders Inc.，Contoso Ltd 与 Contoso Limited。<strong>aka</strong> 列出公司的其他名称，以 ';' 分隔。"
+      },
+      "realcustomersTechnical": {
+        "title": "技术字段不纳入",
+        "description": "每张表都有 <strong>loaded_at</strong>，即夜间加载写入该行的时间。它被标记为 <em>technical</em>：没有业务含义，因此不关联任何术语，也不是客户的属性。"
+      },
+      "realcustomersIdentity": {
+        "title": "同一性：账户就是客户",
+        "description": "<strong>IS_CUSTOMER</strong> 将每个账单账户与其对应的 CRM 记录按记录键一对一关联。其类型为同一性：两行指同一客户，因此解析为一个。"
+      },
+      "realcustomersLookup": {
+        "title": "代码及其标签",
+        "description": "<strong>HAS_STATUS</strong> 将发票与说明其状态代码含义的行关联。被引用的行描述发票的一个值，而不是另一个事物。"
+      },
+      "realcustomersHierarchy": {
+        "title": "层级",
+        "description": "<strong>ROLLS_UP_TO</strong> 将账户与其上级账户关联：Adventure Works Europe 和在线商店隶属于 Adventure Works Cycles。“一”端的账户是父级。"
+      },
+      "realcustomersRelated": {
+        "title": "两个不同的事物",
+        "description": "<strong>RAISED_BY</strong> 将工单与其所针对的 CRM 记录关联。工单和客户是不同的事物：除这条边外不作任何推断。"
+      },
+      "realcustomersJunction": {
+        "title": "通过关联表",
+        "description": "<strong>CONTAINS</strong> 通过 <strong>invoice_lines</strong> 将发票与其收费的产品关联。每一行的数量和金额随边一起携带。"
+      },
+      "realcustomersTermCustomer": {
+        "title": "术语：customer",
+        "description": "<strong>customer</strong> 是 CRM 记录和账单账户共同的含义，已连同定义一起批准。术语说明数据的含义，无论哪个系统持有它。"
+      },
+      "realcustomersTermAddress": {
+        "title": "两种地址",
+        "description": "<strong>billing address</strong> 和 <strong>shipping address</strong> 都是 <strong>address</strong> 的一种。相同概念之间的两种含义是两个更窄的术语，因此账单地址和收货地址永远不会合并。"
+      },
+      "realcustomersTermDocument": {
+        "title": "发票、产品、文档",
+        "description": "<strong>invoice</strong>、<strong>product</strong> 和 <strong>document</strong> 命名其余部分。文档是随支持案例归档的备注、信函或记录；其文本按人们的写法提到客户。"
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "向记录提问",
+        "description": "每条 CRM 记录一行，附其账户、未付发票和未结工单。Northwind、Contoso、Adventure Works、Wide World 和 Fourth Coffee 各出现不止一次：记录还不是客户。"
+      },
+      "realcustomersGraphql": {
+        "title": "每个账户的计费",
+        "description": "通过 GraphQL 查看相同数据：每个账户按产品和状态的开票金额，经由发票明细关联表。"
+      },
+      "realcustomersGraph": {
+        "title": "账户、记录、工单、文档",
+        "description": "每个账单账户、其对应的 CRM 记录、针对该记录的工单以及随之归档的文档，以图的形式展示。"
       }
     },
     "status": {
@@ -2201,6 +2266,10 @@
       "affirmation": {
         "title": "交易确认",
         "summary": "一家资产管理公司在其订单系统、执行系统、经纪商和托管行之间核对今天的每笔交易。每个差异都显示距截止时间还剩多久以及结算失败的代价，核对一致的交易会被确认。"
+      },
+      "realcustomers": {
+        "title": "真正的客户",
+        "summary": "CRM、账单和支持系统各自保存客户记录；关系、术语和实体将它们解析为您真正拥有的客户。"
       }
     }
   }

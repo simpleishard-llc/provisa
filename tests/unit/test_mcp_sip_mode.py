@@ -136,6 +136,7 @@ async def test_the_catalog_tool_names_each_other_group_and_its_purpose():
         "metric_management",
         "tags",
         "proposals",
+        "entities",
         "test_data",
     }
     for name, group in groups.items():
@@ -249,18 +250,19 @@ async def _rights_outcomes(
 
 
 async def test_rights_on_an_added_or_unlisted_tool_are_decided_as_in_full_mode(monkeypatch):
-    from provisa.api.mcp import tools
+    from provisa.api.mcp import tool_commands
 
     state = _state()
     act_for(monkeypatch, state)
 
-    async def _stats_describe(_state: Any, role: str, sql: str) -> dict:
-        # The tool's own rights decision, as the real one makes it: by the role it acts as.
+    async def _call(_state: Any, role: str, tool: str, arguments: dict) -> list[dict]:
+        # The command's own admission (REQ-1008), as the real one decides it: by the role it
+        # acts as.
         if role != "analyst":
-            raise PermissionError(f"role {role} may not describe")
-        return {"role": role, "sql": sql}
+            raise PermissionError(f"role {role} may not {tool}")
+        return [{"role": role, **arguments}]
 
-    monkeypatch.setattr(tools, "stats_describe", _stats_describe)
+    monkeypatch.setattr(tool_commands, "call", _call)
     async with _serving(state) as (_mcp, connect):
         full = await _rights_outcomes(monkeypatch, connect, "?tools=full", None)
         sip_added = await _rights_outcomes(monkeypatch, connect, "?tools=sip", "statistics")

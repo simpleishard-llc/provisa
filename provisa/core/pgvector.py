@@ -10,8 +10,8 @@
 
 """pgvector in the control plane (REQ-2185, THE LIBRARY'S STORE AND RETRIEVAL).
 
-The reference library keeps each passage's embedding in a pgvector column under a vector index, and
-its governed retrieval searches that index; there is no unindexed search. The extension is created
+Governed retrieval keeps each glossary term's embedding in a pgvector column under a vector index
+and seeds its walk by searching that index; there is no unindexed search. The extension is created
 once per database, in ``public`` (:data:`SCHEMA`). An org's connections have only the org's schema
 on their search_path, so the type, its functions and its operators are always named with that
 schema. A control plane that cannot carry pgvector is refused when an org's schema is laid out
@@ -231,6 +231,6 @@ def _refusal(why: str) -> str:
     return (
         f"the reference library's governed retrieval needs the pgvector extension in the control "
         f"plane's PostgreSQL, and {why}. Run the control plane on PostgreSQL with pgvector (the "
-        "pgvector/pgvector:pg16-trixie image) and a role that may create it; the library is not searched "
-        "without its index"
+        "pgvector/pgvector:pg16-trixie image) and a role that may create it; the glossary terms "
+        "are not searched without their index"
     )

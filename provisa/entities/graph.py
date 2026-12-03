@@ -11,22 +11,29 @@
 """REQ-2281 (amended 2026-11-30): entities form a graph, its nodes hub rows and its edges typed
 from a closed list.
 
-TYPES. The list of entity relationship types is kept in the Entities domain like the entity tag's
-closed list. Each type names its from and to entity (possibly the same), its inverse name
-(``parent_of`` and ``child_of``), and whether it is hierarchical (acyclic, walked as a tree) and
+TYPES. The closed list of entity relationship types is kept in the Entities domain. Each type names its from and to entity (possibly the same), its inverse name
+(``PARENT_OF`` and ``CHILD_OF``), and whether it is hierarchical (acyclic, walked as a tree) and
 transitive. A name and an inverse name share one namespace, so a declaration may name either.
+REQ-2371 (amended 2026-12-02): names follow the Cypher convention for relationship types, an
+upper snake case verb phrase read from the from entity to the to entity; the name is the Cypher
+type its edges are served under, and the inverse name reads the same edges the other way round.
 
-DECLARATIONS. Edges come from declarations, not tags. A steward of a source domain declares that a
-table states edges from column X to column Y: of one type, or -- where a column holds the
-relationship kind (GLEIF level 2 relationship types) -- of the type each of its values maps to.
-A value mapped to a type's inverse name states the edge the other way round.
+DECLARATIONS (amended 2026-12-01). An edge is declared on a registered relationship (a foreign
+key such as customers.sub to customers.id) by a steward of its source table's domain, who maps it
+to a type or its inverse, or -- where a column of the source table holds the relationship kind
+(GLEIF level 2 relationship types) -- maps each kind value to a type on the list. A value mapped to
+a type's inverse name states the edge the other way round.
 
 EDGES. Each source domain keeps the edges it states in its own entity edge table: a from hub key,
 a type, a to hub key, a score, an origin (declared, found or curated), its source domain and row,
-and valid from and to. A key is the hub key of the column's value normalized by its entity's rules
-(:func:`provisa.entities.build.hub_key_sql`), so an edge joins the hub row of that value. An
-excluded edge, and every edge of an excluded hub entity, is never written. A hierarchical type
-refuses a cycle by name (:func:`find_cycle`).
+and valid from and to. One end is the source row's hub row (through its entity's links of the
+row); the other is the hub row of the value the foreign key holds: where it references its
+table's key (declared or inferred) the value locates that row, whatever its column type, and the
+row's hub row is the end (REQ-2281 amended 2026-12-02: rows are located by their table's key, and
+there is no surrogate role); where it references a name or identifier grounding the value matches
+as one. The referencing column needs no grounding. An edge
+scores the product of its ends' link scores. An excluded edge, and every edge of an excluded hub
+row, is never written. A hierarchical type refuses a cycle by name (:func:`find_cycle`).
 """
 
 # Requirements: REQ-2281
@@ -35,12 +42,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from provisa.compiler.naming import entity_relationship_type
-from provisa.entities.build import Exclusion, _alias_case, _ident, _in_list, _key, _lit, _create
+from provisa.entities.build import (
+    Exclusion,
+    Grounding,
+    _create,
+    _ident,
+    _in_list,
+    _lit,
+    row_key_sql,
+    value_sql,
+)
 from provisa.entities.model import Entity, EntityRefused
-from provisa.entities.normalize import effective_rules, normalize_sql
 
 #: An edge's origin: stated by a declaration, proposed by text scanning (REQ-2282), or curated.
 ORIGINS: frozenset[str] = frozenset({"declared", "found", "curated"})
@@ -65,7 +80,8 @@ EDGE_COLUMNS: tuple[tuple[str, str], ...] = (
 #: What joins a source row's values in ``source_row``: a character no identifier value holds.
 ROW_SEPARATOR = "␟"
 
-_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+#: REQ-2371 (amended 2026-12-02): a type's name and inverse name, upper snake case (PARENT_OF).
+TYPE_NAME = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
 
 
 @dataclass(frozen=True)
@@ -82,15 +98,21 @@ class EdgeType:
 
     @property
     def cypher_type(self) -> str:
-        """The Cypher type its edges are served under (``parent_of`` is ``PARENT_OF``)."""
-        return self.name.upper()
+        """The Cypher type its edges are served under: its name (REQ-2371)."""
+        return self.name
+
+    @property
+    def inverse_cypher_type(self) -> str:
+        """The Cypher type its edges are served under read the other way round: its inverse
+        name (REQ-2371)."""
+        return self.inverse_name
 
 
 def _bad_name(name: str) -> EntityRefused | None:
-    if _NAME.match(name):
+    if TYPE_NAME.match(name):
         return None
     return EntityRefused(
-        f"A relationship type's name is lower snake case (parent_of), not {name!r}",
+        f"A relationship type's name is upper snake case (PARENT_OF), not {name!r}",
         "entity.edge_type_bad_name",
         name=name,
     )
@@ -135,7 +157,7 @@ def check_type(new: EdgeType, listed: Iterable[EdgeType], entities: Iterable[str
     # An entity's generated relationship to its hub is served as IS_<ENTITY>.
     for name in (new.name, new.inverse_name):
         for entity in known:
-            if name.upper() == entity_relationship_type(entity):
+            if name == entity_relationship_type(entity):
                 raise EntityRefused(
                     f"{name!r} is the type entity {entity!r}'s sources are related to its hub by",
                     "entity.edge_type_name_taken",
@@ -225,33 +247,64 @@ def typings(
     return out
 
 
+#: REQ-2281 (amended 2026-12-02): an end whose foreign key references its table's key: the value
+#: locates the referenced row (``build.row_key_sql``), whose hub row is the end.
+KEY_END = "key"
+
+
+@dataclass(frozen=True)
+class EdgeEnd:
+    """The referenced end of a declaration: the column its foreign key references, with that
+    column's grounding role and key space (its kind; None for a name), or :data:`KEY_END` where
+    the column is its table's key, and the formatting rules the column adds. A foreign key's
+    value resolves to the hub row the referenced column's value resolves to: a key locates its
+    row, an identifier or name matches as one."""
+
+    table_name: str
+    column_name: str
+    role: str
+    key_space: str | None = None
+    column_rules: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True)
 class EdgeSource:
-    """A declaration as an edge build reads it: its id, the table it reads (domain, registered
-    name and SQL reference on the serving engine), its columns, its typings, and the formatting
-    rules each column adds to its entity's."""
+    """A declaration as an edge build reads it (REQ-2281, amended 2026-12-01): its id, the
+    registered relationship's source table (domain, registered name, SQL reference on the serving
+    engine), its foreign key column, the end the key references, its typings, and the source
+    table's key columns (what locates the row: ``build.row_key_sql``, REQ-2281 amended
+    2026-12-02).
+    Each source row is the edge's row end; the referenced row is the other."""
 
-    id: int
+    id: int | str
     domain_id: str
     table_name: str
     table_ref: str
-    from_column: str
-    to_column: str
+    fk_column: str
+    end: EdgeEnd
     typings: tuple[Typing, ...]
+    row_columns: tuple[str, ...]
     kind_column: str | None = None
     valid_from_column: str | None = None
     valid_to_column: str | None = None
-    column_rules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def source_ref(self) -> str:
         return f"{self.table_name}#{self.id}"
 
     @property
-    def row_columns(self) -> tuple[str, ...]:
-        """The columns its ``source_row`` joins, in order."""
-        cols = (self.from_column, self.to_column)
-        return cols if self.kind_column is None else (*cols, self.kind_column)
+    def stated_columns(self) -> tuple[str, ...]:
+        """The columns its ``source_row`` joins, in order: the foreign key and the kind."""
+        return (self.fk_column,) if self.kind_column is None else (self.fk_column, self.kind_column)
+
+    @property
+    def row_entity(self) -> str:
+        """The entity each source row is (every typing's agrees: :func:`typings`)."""
+        return self.typings[0].from_column_entity
+
+    @property
+    def end_entity(self) -> str:
+        return self.typings[0].to_column_entity
 
     @property
     def type_names(self) -> set[str]:
@@ -275,57 +328,87 @@ class EdgeExclusion:
     domain_id: str | None = None
 
 
-def _side(entity: Entity, column_rules: tuple[str, ...], raw: str) -> tuple[str, str]:
-    """The normalized value of ``raw`` and the predicate that drops what it may not match."""
-    rules = effective_rules(entity.rules, column_rules)
-    return normalize_sql(raw, rules), (
-        f" AND {{n}} NOT IN ({_in_list(entity.negative_aliases)})"
-        if entity.negative_aliases
-        else ""
+#: The columns of each domain's edge observation table: each declared source row, keyed as its
+#: entity keys it, with the normalized value its foreign key holds, its kind and validity.
+EDGE_OBS_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("source_ref", "TEXT"),
+    ("source_table", "TEXT"),
+    ("row_key", "TEXT"),
+    ("end_value", "TEXT"),
+    ("kind", "TEXT"),
+    ("source_row", "TEXT"),
+    ("valid_from", "TIMESTAMP"),
+    ("valid_to", "TIMESTAMP"),
+)
+
+
+def _dated(column: str | None) -> str:
+    return "CAST(NULL AS TIMESTAMP)" if column is None else f"CAST({_ident(column)} AS TIMESTAMP)"
+
+
+def _end_value(source: EdgeSource, entities: Mapping[str, Entity]) -> str:
+    """The SQL of the value the foreign key ``fk`` (as text) resolves its end by: the referenced
+    row's key (:data:`KEY_END`), else the value normalized as the referenced column's role
+    compares it."""
+    end = source.end
+    target = entities[source.end_entity]
+    if end.role == KEY_END:
+        return f"CASE WHEN fk IS NULL THEN NULL ELSE {row_key_sql(target.name, end.table_name, ['fk'])} END"
+    grounding = Grounding(
+        domain_id=source.domain_id,
+        table_name=end.table_name,
+        table_ref="",
+        column_name=end.column_name,
+        role=end.role,
+        key_space=end.key_space,
+        column_rules=end.column_rules,
     )
+    return value_sql(target, grounding, "fk")
 
 
-def _typing_edges(source: EdgeSource, typing: Typing, entities: Mapping[str, Entity]) -> str:
-    """The edges ``source`` states under ``typing``, in the edge table's columns."""
-    t = typing.type
-    from_col, to_col = (
-        (source.to_column, source.from_column)
-        if typing.inverted
-        else (source.from_column, source.to_column)
+def _source_observations(source: EdgeSource, entities: Mapping[str, Entity]) -> str:
+    kind = (
+        "CAST(NULL AS TEXT)"
+        if source.kind_column is None
+        else f"CAST({_ident(source.kind_column)} AS TEXT)"
     )
-    fe, te = entities[t.from_entity], entities[t.to_entity]
-    fn, fneg = _side(fe, source.column_rules.get(from_col, ()), "fr")
-    tn, tneg = _side(te, source.column_rules.get(to_col, ()), "tr")
-
-    def dated(column: str | None) -> str:
-        return (
-            "CAST(NULL AS TIMESTAMP)" if column is None else f"CAST({_ident(column)} AS TIMESTAMP)"
-        )
-
-    where = ""
-    if typing.kinds is not None:
-        assert source.kind_column is not None
-        where = f" WHERE CAST({_ident(source.kind_column)} AS TEXT) IN ({_in_list(typing.kinds)})"
     read = (
-        f"SELECT CAST({_ident(from_col)} AS TEXT) AS fr, CAST({_ident(to_col)} AS TEXT) AS tr, "
-        f"{row_sql(source.row_columns)} AS source_row, "
-        f"{dated(source.valid_from_column)} AS valid_from, "
-        f"{dated(source.valid_to_column)} AS valid_to FROM {source.table_ref}{where}"
-    )
-    normalized = f"SELECT {fn} AS fn, {tn} AS tn, source_row, valid_from, valid_to FROM ({read}) e0"
-    keyed = (
-        f"SELECT {_alias_case(fe, 'fn')} AS fk, {_alias_case(te, 'tn')} AS tk, source_row, "
-        f"valid_from, valid_to FROM ({normalized}) e1 "
-        f"WHERE fn IS NOT NULL AND tn IS NOT NULL"
-        f"{fneg.format(n='fn')}{tneg.format(n='tn')}"
+        f"SELECT {row_key_sql(source.row_entity, source.table_name, source.row_columns)} AS row_key, "
+        f"CAST({_ident(source.fk_column)} AS TEXT) AS fk, {kind} AS kind, "
+        f"{row_sql(source.stated_columns)} AS source_row, "
+        f"{_dated(source.valid_from_column)} AS valid_from, "
+        f"{_dated(source.valid_to_column)} AS valid_to FROM {source.table_ref}"
     )
     return (
-        f"SELECT DISTINCT {_key(t.from_entity, 'fk')} AS from_key, {_lit(t.name)} AS type, "
-        f"{_key(t.to_entity, 'tk')} AS to_key, CAST(1.0 AS DOUBLE PRECISION) AS score, "
-        f"'declared' AS origin, {_lit(source.domain_id)} AS source_domain, "
-        f"{_lit(source.table_name)} AS source_table, {_lit(source.source_ref)} AS source_ref, "
-        f"source_row, valid_from, valid_to FROM ({keyed}) e2"
+        f"SELECT DISTINCT {_lit(source.source_ref)} AS source_ref, "
+        f"{_lit(source.table_name)} AS source_table, row_key, end_value, kind, source_row, "
+        f"valid_from, valid_to FROM (SELECT row_key, {_end_value(source, entities)} "
+        f"AS end_value, kind, source_row, valid_from, valid_to FROM ({read}) e0) e1 "
+        "WHERE end_value IS NOT NULL"
     )
+
+
+def edge_observation_select(
+    sources: Iterable[EdgeSource], entities: Mapping[str, Entity], domain_id: str
+) -> str | None:
+    """The SELECT computing domain ``domain_id``'s edge observations from its declarations; None
+    when the domain declares none. It reads the sources only, so the serving engine runs it
+    wherever the store is."""
+    mine = [s for s in sources if s.domain_id == domain_id]
+    if not mine:
+        return None
+    cols = ", ".join(name for name, _ in EDGE_OBS_COLUMNS)
+    union = " UNION ALL ".join(_source_observations(s, entities) for s in mine)
+    return f"SELECT {cols} FROM ({union}) x"
+
+
+def edge_observation_store_statements(ref: str, fresh: str | None) -> list[str]:
+    """Replace edge observation table ``ref``'s rows with those ``fresh`` selects (None: none)."""
+    cols = ", ".join(name for name, _ in EDGE_OBS_COLUMNS)
+    out = [_create(ref, EDGE_OBS_COLUMNS), f"DELETE FROM {ref}"]
+    if fresh is not None:
+        out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({fresh}) f")
+    return out
 
 
 def _withheld(
@@ -347,36 +430,79 @@ def _withheld(
     return " OR ".join(parts)
 
 
-def edge_select(
+def _links(entity: str, link_refs: Iterable[str]) -> str:
+    """The links of ``entity`` that resolve a row (an exact or name match), across ``link_refs``."""
+    return " UNION ALL ".join(
+        f"SELECT row_key, hub_key, role, key_space, norm_value, score FROM {ref} "
+        f"WHERE entity = {_lit(entity)} AND match IN ('exact', 'name')"
+        for ref in sorted(set(link_refs))
+    )
+
+
+def _typing_edges(
+    source: EdgeSource, typing: Typing, obs_ref: str, link_refs: Mapping[str, list[str]]
+) -> str:
+    """The edges ``source`` states under ``typing``: each source row's hub row (through its
+    entity's links of the row) to the hub row of the value its foreign key holds (the row it
+    locates by its key, or through the referenced column's role in its kind), the other way round
+    where ``typing`` is inverted. An edge scores the product of the two ends' link scores."""
+    end = source.end
+    if end.role == KEY_END:
+        end_on = "t.row_key = e.end_value"
+    else:
+        space = (
+            "t.key_space IS NULL"
+            if end.key_space is None
+            else f"t.key_space = {_lit(end.key_space)}"
+        )
+        end_on = f"t.role = {_lit(end.role)} AND {space} AND t.norm_value = e.end_value"
+    row_hub, end_hub = "f.hub_key", "t.hub_key"
+    from_key, to_key = (end_hub, row_hub) if typing.inverted else (row_hub, end_hub)
+    kinds = "" if typing.kinds is None else f" AND e.kind IN ({_in_list(typing.kinds)})"
+    return (
+        f"SELECT DISTINCT {from_key} AS from_key, {_lit(typing.type.name)} AS type, "
+        f"{to_key} AS to_key, CAST(f.score * t.score AS DOUBLE PRECISION) AS score, "
+        f"'declared' AS origin, {_lit(source.domain_id)} AS source_domain, "
+        f"e.source_table, e.source_ref, e.source_row, e.valid_from, e.valid_to "
+        f"FROM {obs_ref} e "
+        f"JOIN ({_links(source.row_entity, link_refs[source.row_entity])}) f "
+        "ON f.row_key = e.row_key "
+        f"JOIN ({_links(source.end_entity, link_refs[source.end_entity])}) t "
+        f"ON {end_on} "
+        f"WHERE e.source_ref = {_lit(source.source_ref)}{kinds}"
+    )
+
+
+def edge_statements(
     sources: Iterable[EdgeSource],
-    entities: Mapping[str, Entity],
     domain_id: str,
     *,
+    edge_ref: str,
+    obs_ref: str,
+    link_refs: Mapping[str, list[str]],
     exclusions: Iterable[EdgeExclusion] = (),
     hub_exclusions: Iterable[Exclusion] = (),
-) -> str | None:
-    """The SELECT computing domain ``domain_id``'s declared edges from its declarations, in the
-    edge table's columns; None when the domain declares none. It reads the sources only, so the
-    serving engine runs it wherever the edge table is written."""
-    mine = [s for s in sources if s.domain_id == domain_id]
-    if not mine:
-        return None
+) -> list[str]:
+    """Replace the declared edges of domain ``domain_id``'s edge table ``edge_ref`` with those its
+    declarations state, read from its edge observations ``obs_ref`` and the link tables
+    ``link_refs`` (by entity) of the store. Edges of another origin stay; an excluded edge, and
+    every edge of an excluded hub row, is never written."""
     cols = ", ".join(name for name, _ in EDGE_COLUMNS)
-    union = " UNION ALL ".join(
-        _typing_edges(s, typing, entities) for s in mine for typing in s.typings
-    )
-    out = f"SELECT {cols} FROM ({union}) x"
+    out = [_create(edge_ref, EDGE_COLUMNS), f"DELETE FROM {edge_ref} WHERE origin = 'declared'"]
+    mine = [s for s in sources if s.domain_id == domain_id]
+    parts = [
+        _typing_edges(s, typing, obs_ref, link_refs)
+        for s in mine
+        for typing in s.typings
+        if link_refs.get(s.row_entity) and link_refs.get(s.end_entity)
+    ]
+    if not parts:
+        return out
+    select = f"SELECT {cols} FROM ({' UNION ALL '.join(parts)}) x"
     withheld = _withheld(domain_id, exclusions, hub_exclusions)
-    return out if not withheld else f"{out} WHERE NOT ({withheld})"
-
-
-def edge_store_statements(ref: str, fresh: str | None) -> list[str]:
-    """Replace the declared edges of edge table ``ref`` with the rows ``fresh`` selects (None:
-    none, as when the domain's last declaration is withdrawn). Edges of another origin stay."""
-    out = [_create(ref, EDGE_COLUMNS), f"DELETE FROM {ref} WHERE origin = 'declared'"]
-    if fresh is not None:
-        cols = ", ".join(name for name, _ in EDGE_COLUMNS)
-        out.append(f"INSERT INTO {ref} ({cols}) SELECT {cols} FROM ({fresh}) f")
+    if withheld:
+        select = f"{select} WHERE NOT ({withheld})"
+    out.append(f"INSERT INTO {edge_ref} ({cols}) {select}")
     return out
 
 

@@ -1,0 +1,293 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The WHOLE config of the named demo "realcustomers" (start-ui-install.sh --demo realcustomers;
+# REQ-1858). Who are our real customers across CRM, billing and support, and what do we know about
+# each? Three systems keep a customer each in its own way; docker-compose.yml brings up their
+# databases, read live as provisa_reader (db/*.sql):
+#   crm      the customer records sales typed, with duplicates and spelling variants, and the
+#            other names a company goes by (aka, separated by ';')
+#   billing  one account per CRM record, keyed by its customer_id; the account a subsidiary rolls up
+#            to; invoices with status codes; invoice lines between invoices and products; billing
+#            and shipping addresses
+#   support  tickets raised against CRM records, and the documents filed with them
+# The walk: the sources ingested; the relationships between their tables, each with its kind
+# (identity, lookup, hierarchy, related, and one through a junction); the terms the tables mean;
+# the entities built from them (setup.yaml's build_entities.py); the customers queried by entity.
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+cache:
+  default_ttl: 300
+  enabled: true
+domains:
+- id: crm
+  description: Sales' customer records, as typed by many hands
+- id: billing
+  description: Finance's accounts, invoices, products and addresses
+- id: support
+  description: Service's tickets and the documents filed with them
+federation_engine: duckdb
+naming:
+  domain_prefix: true
+  rules: []
+roles:
+- id: realcustomers_analyst
+  parents: [analyst]
+  description: Reads the three systems and the customers resolved across them.
+  capabilities: [data_product_read, glossary_read, query_development, usage]
+  domain_access: [crm, billing, support, entities]
+server:
+  limits:
+    default_row_limit: 100
+    request_timeout: 60
+    trino_query_timeout: 120
+sources:
+- id: crm
+  type: postgresql
+  host: ${env:REALCUSTOMERS_PG_HOST:-localhost}
+  port: ${env:REALCUSTOMERS_PG_PORT:-27932}
+  database: crm${env:REALCUSTOMERS_PG_NS}
+  username: provisa_reader
+  password: provisa_reader
+  description: The CRM, where sales keeps a record for each customer
+- id: billing
+  type: postgresql
+  host: ${env:REALCUSTOMERS_PG_HOST:-localhost}
+  port: ${env:REALCUSTOMERS_PG_PORT:-27932}
+  database: billing${env:REALCUSTOMERS_PG_NS}
+  username: provisa_reader
+  password: provisa_reader
+  description: Billing, where finance keeps accounts, invoices and addresses
+- id: support
+  type: postgresql
+  host: ${env:REALCUSTOMERS_PG_HOST:-localhost}
+  port: ${env:REALCUSTOMERS_PG_PORT:-27932}
+  database: support${env:REALCUSTOMERS_PG_NS}
+  username: provisa_reader
+  password: provisa_reader
+  description: Support, where service keeps tickets and the documents filed with them
+tables:
+- source_id: crm
+  domain_id: crm
+  schema: public
+  table: customers
+  description: One row per customer record, as sales typed it; a company may have several
+  columns:
+  - {name: customer_id, data_type: integer, is_primary_key: true, description: The record's key in the CRM, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: customer_name, data_type: varchar, description: The customer's name as it was typed, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: aka, data_type: varchar, description: "Other names the company goes by, separated by ';'", visible_to: [data_steward, realcustomers_analyst]}
+  - {name: email, data_type: varchar, description: The address sales writes to, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: city, data_type: varchar, description: The city the customer is in, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: created_on, data_type: date, description: The day the record was created, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: accounts
+  description: One billing account per CRM customer record, keyed by its customer_id
+  columns:
+  - {name: account_id, data_type: integer, is_primary_key: true, description: The account's number, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: customer_id, data_type: integer, description: "The CRM record this account is, one account each", visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_name, data_type: varchar, description: The name on the account, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: parent_account_id, data_type: integer, description: The account this one rolls up to, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: currency, data_type: varchar, description: The currency the account is billed in, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: opened_on, data_type: date, description: The day the account was opened, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: billing_addresses
+  class_term: billing address
+  description: Where an account's invoices are sent
+  columns:
+  - {name: address_id, data_type: integer, is_primary_key: true, description: The address's key, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_id, data_type: integer, description: The account billed here, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: street, data_type: varchar, description: Street and number or post box, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: city, data_type: varchar, description: The city, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: postal_code, data_type: varchar, description: The postal code, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: country, data_type: varchar, description: The country's two-letter code, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: shipping_addresses
+  class_term: shipping address
+  description: Where an account's goods are delivered; an account may have several
+  columns:
+  - {name: address_id, data_type: integer, is_primary_key: true, description: The address's key, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_id, data_type: integer, description: The account delivered to here, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: street, data_type: varchar, description: Street and number, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: city, data_type: varchar, description: The city, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: postal_code, data_type: varchar, description: The postal code, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: country, data_type: varchar, description: The country's two-letter code, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: products
+  class_term: product
+  description: What the company sells, at its list price
+  columns:
+  - {name: product_id, data_type: integer, is_primary_key: true, description: The product's key, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: product_name, data_type: varchar, description: The product's name, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: unit_price, data_type: decimal, description: The list price of one unit in USD, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: payment_states
+  description: The payment states an invoice can be in, by code, and what each means
+  columns:
+  - {name: state_code, data_type: varchar, is_primary_key: true, description: The code an invoice carries, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: label, data_type: varchar, description: What the code means, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: invoices
+  class_term: invoice
+  description: One row per invoice sent to an account
+  columns:
+  - {name: invoice_id, data_type: integer, is_primary_key: true, description: The invoice's number, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_id, data_type: integer, description: The account invoiced, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: state_code, data_type: varchar, description: The invoice's payment state code, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: issued_on, data_type: date, description: The day the invoice was issued, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: billing
+  domain_id: billing
+  schema: public
+  table: invoice_lines
+  description: What each invoice charges for, one row per product on it
+  columns:
+  - {name: invoice_id, data_type: integer, is_primary_key: true, description: The invoice the line is on, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: product_id, data_type: integer, is_primary_key: true, description: The product charged for, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: quantity, data_type: integer, description: How many units, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: amount, data_type: decimal, description: The line's amount in USD, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: support
+  domain_id: support
+  schema: public
+  table: tickets
+  description: One row per support ticket, raised against the CRM record the agent found first
+  columns:
+  - {name: ticket_id, data_type: integer, is_primary_key: true, description: The ticket's number, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: customer_id, data_type: integer, description: The CRM record the ticket was raised against, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: subject, data_type: varchar, description: What the ticket is about, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: priority, data_type: varchar, description: P1 (most urgent) to P3, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: status, data_type: varchar, description: open or closed, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: opened_on, data_type: date, description: The day the ticket was opened, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
+- source_id: support
+  domain_id: support
+  schema: public
+  table: documents
+  description: Notes, letters and transcripts filed with tickets; their text names customers as people wrote them
+  columns:
+  - {name: document_id, data_type: integer, is_primary_key: true, description: The document's key, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: ticket_id, data_type: integer, description: "The ticket it was filed with, if any", visible_to: [data_steward, realcustomers_analyst]}
+  - {name: title, data_type: varchar, description: The document's title, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: body, data_type: varchar, description: The document's text, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: filed_on, data_type: date, description: The day it was filed, visible_to: [data_steward, realcustomers_analyst]}
+views:
+# The question asked of the records as they stand: one row per CRM record, with what billing and
+# support hold for it. The same company shows up as two or three rows.
+- id: customer_records
+  domain_id: crm
+  description: Each CRM customer record with its billing account, open invoices and open tickets
+  sql: >-
+    SELECT c.customer_id, c.customer_name, c.city, a.account_id, a.account_name,
+    p.account_name AS parent_account,
+    COUNT(DISTINCT CASE WHEN i.state_code IN ('OP', 'OD') THEN i.invoice_id END) AS unpaid_invoices,
+    COUNT(DISTINCT CASE WHEN t.status = 'open' THEN t.ticket_id END) AS open_tickets
+    FROM "crm"."customers" AS c
+    JOIN "billing"."accounts" AS a ON a.customer_id = c.customer_id
+    LEFT JOIN "billing"."accounts" AS p ON p.account_id = a.parent_account_id
+    LEFT JOIN "billing"."invoices" AS i ON i.account_id = a.account_id
+    LEFT JOIN "support"."tickets" AS t ON t.customer_id = c.customer_id
+    GROUP BY c.customer_id, c.customer_name, c.city, a.account_id, a.account_name, p.account_name
+  columns:
+  - {name: customer_id, data_type: integer, description: The record's key in the CRM, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: customer_name, data_type: varchar, description: The customer's name as it was typed, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: city, data_type: varchar, description: The city the customer is in, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_id, data_type: integer, description: The record's billing account, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: account_name, data_type: varchar, description: The name on the account, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: parent_account, data_type: varchar, description: The account it rolls up to, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: unpaid_invoices, data_type: bigint, description: Its invoices open or overdue, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: open_tickets, data_type: bigint, description: Its support tickets still open, visible_to: [data_steward, realcustomers_analyst]}
+# What each customer is billed, by product: the junction between invoices and products.
+- id: billed_by_product
+  domain_id: billing
+  description: What each account has been invoiced, by product and invoice status
+  sql: >-
+    SELECT a.account_name, p.product_name, s.label AS status, SUM(l.amount) AS amount
+    FROM "billing"."invoice_lines" AS l
+    JOIN "billing"."invoices" AS i ON i.invoice_id = l.invoice_id
+    JOIN "billing"."payment_states" AS s ON s.state_code = i.state_code
+    JOIN "billing"."products" AS p ON p.product_id = l.product_id
+    JOIN "billing"."accounts" AS a ON a.account_id = i.account_id
+    GROUP BY a.account_name, p.product_name, s.label
+  columns:
+  - {name: account_name, data_type: varchar, description: The name on the account, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: product_name, data_type: varchar, description: The product, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: status, data_type: varchar, description: The invoices' status, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: amount, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, realcustomers_analyst]}
+# The relationships between the tables, each with its kind (REQ-2371). Identity: the billing account
+# is the CRM record (one to one on its key). Every other relationship here relates two different
+# things: a status code to its label, an account to the account it rolls up to, a ticket to the
+# record it was raised against, an invoice to the products its lines charge for.
+relationships:
+- {id: account-is-customer, relation_kind: identity, relation_kind_confirmed: true, alias: IS_CUSTOMER, cardinality: one-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: invoice-status, relation_kind: association, relation_kind_confirmed: true, alias: HAS_STATUS, cardinality: many-to-one, source_table_id: invoices, source_column: state_code, target_table_id: payment_states, target_column: state_code}
+- {id: account-parent, relation_kind: association, relation_kind_confirmed: true, alias: ROLLS_UP_TO, cardinality: many-to-one, source_table_id: accounts, source_column: parent_account_id, target_table_id: accounts, target_column: account_id}
+- {id: ticket-customer, relation_kind: association, relation_kind_confirmed: true, alias: RAISED_BY, cardinality: many-to-one, source_table_id: tickets, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: invoice-account, relation_kind: association, relation_kind_confirmed: true, alias: BILLED_TO, cardinality: many-to-one, source_table_id: invoices, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: invoice-products, relation_kind: association, relation_kind_confirmed: true, alias: CONTAINS, cardinality: one-to-many, source_table_id: invoices, source_column: invoice_id, target_table_id: products, target_column: product_id, via_table: invoice_lines, via_source_column: invoice_id, via_target_column: product_id, via_label_source: fixed}
+- {id: billing-address-account, relation_kind: association, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: shipping-address-account, relation_kind: association, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: document-ticket, relation_kind: association, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
+# The terms the tables mean. Customer and Document become entities (build_entities.py); a billing
+# address and a shipping address are two kinds of address, two meanings between the same concepts.
+glossary_terms:
+- name: customer
+  approve: true
+  definition: A company we sell to, however many records the CRM, billing and support keep for it.
+  domains: [crm, billing, support]
+- name: address
+  approve: true
+  definition: A place we send something to a customer.
+  domains: [billing]
+- name: billing address
+  approve: true
+  definition: Where a customer's invoices are sent.
+  domains: [billing]
+  edges:
+  - {to: address, rel_type: KIND_OF}
+- name: shipping address
+  approve: true
+  definition: Where a customer's goods are delivered.
+  domains: [billing]
+  edges:
+  - {to: address, rel_type: KIND_OF}
+- name: invoice
+  approve: true
+  definition: A bill sent to a customer's account for what it bought in a period.
+  domains: [billing]
+- name: product
+  approve: true
+  definition: Something we sell, at a list price.
+  domains: [billing]
+- name: document
+  approve: true
+  definition: A note, letter or transcript filed with a customer's support case.
+  domains: [support]
+# When each nightly load wrote a row: plumbing, with no business meaning, so it reaches no term.
+tag_assignments:
+- {tag_id: technical, object_type: column, table_ref: crm.public.customers, column_name: loaded_at}
+- {tag_id: technical, object_type: column, table_ref: billing.public.accounts, column_name: loaded_at}
+- {tag_id: technical, object_type: column, table_ref: billing.public.invoices, column_name: loaded_at}
+- {tag_id: technical, object_type: column, table_ref: support.public.tickets, column_name: loaded_at}

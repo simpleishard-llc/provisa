@@ -19,13 +19,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Checkbox, Group, Table, Text } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
-import { Check, Library, TriangleAlert } from "lucide-react";
+import { Library, TriangleAlert } from "lucide-react";
 import {
   fetchLibrary,
   fetchReviewsDue,
-  reembedLibrary,
   type LibraryDocument,
-  type ReembedOutcome,
 } from "../../api/referenceLibrary";
 import { FilterInput } from "../../components/admin/FilterInput";
 import {
@@ -50,7 +48,7 @@ import { PageLoading } from "../../components/PageLoading";
 import { PageTitle } from "../../components/PageTitle";
 import { useCapability } from "../../hooks/useCapability";
 import { documentMark } from "../../lib/documentMark";
-import { IndexBadge, ReaderBadges, StaleBadge, StatusBadge } from "./LibraryBadges";
+import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { LibraryAddForm } from "./LibraryAddForm";
 import { LibraryDetail } from "./LibraryDetail";
 import { addedOrRefreshed, libraryRowTexts, REVIEWS_DUE_PARAM, when } from "./libraryParts";
@@ -116,8 +114,6 @@ export function LibraryPage() {
   const setSelected = (id: number | null) =>
     id === null ? detail.close() : detail.open(String(id));
   const [adding, setAdding] = useState(false);
-  const [reembedding, setReembedding] = useState(false);
-  const [outcome, setOutcome] = useState<ReembedOutcome | null>(null);
 
   useEffect(() => {
     fetchLibrary()
@@ -147,22 +143,6 @@ export function LibraryPage() {
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [indexing]);
-
-  const reembedAll = async () => {
-    setReembedding(true);
-    setError("");
-    setOutcome(null);
-    try {
-      const result = await reembedLibrary();
-      setOutcome(result);
-      setDocuments(await fetchLibrary());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setReembedding(false);
-    }
-  };
-  const stale = (documents ?? []).filter((d) => d.needs_reembedding).length;
 
   const filtered = shownBy(documents ?? [], listNarrowings);
 
@@ -252,22 +232,6 @@ export function LibraryPage() {
               data-testid="reflib-reviews-due-only"
             />
           </PageCommand>
-          {canEdit && stale > 0 && (
-            <PageCommand
-              description={t("pageCommands.reembedAll")}
-              docs="ontology/#finding-terms-in-documents-and-tables"
-            >
-              <Button
-                variant="light"
-                color="orange"
-                data-testid="reflib-reembed-all"
-                loading={reembedding}
-                onClick={reembedAll}
-              >
-                {t("referenceLibrary.reembedAll", { n: stale })}
-              </Button>
-            </PageCommand>
-          )}
           {canEdit && !adding && (
             <PageCommand
               description={t("pageCommands.addDocument")}
@@ -289,33 +253,6 @@ export function LibraryPage() {
       <Text c="dimmed" size="sm" mb="sm" data-testid="reflib-why">
         {t("referenceLibrary.why")}
       </Text>
-      {outcome && (
-        <Alert
-          color={outcome.failed.length ? "red" : "green"}
-          icon={outcome.failed.length ? <TriangleAlert size={16} /> : <Check size={16} />}
-          withCloseButton
-          style={{ flexShrink: 0 }}
-          mb="sm"
-          onClose={() => setOutcome(null)}
-          data-testid="reflib-reembed-result"
-        >
-          <Text size="sm">
-            {t("referenceLibrary.reembedDone", { n: outcome.reembedded.length })}
-          </Text>
-          {outcome.failed.length > 0 && (
-            <>
-              <Text size="sm">{t("referenceLibrary.reembedFailedHeading")}</Text>
-              <ul data-testid="reflib-reembed-failures">
-                {outcome.failed.map((f) => (
-                  <li key={f.document_id}>
-                    {t("referenceLibrary.reembedFailure", { title: f.title, reason: f.reason })}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </Alert>
-      )}
       {error && (
         <Alert color="red" icon={<TriangleAlert size={16} />} mb="sm" data-testid="reflib-error">
           {error}
@@ -393,7 +330,6 @@ export function LibraryPage() {
                         <Table.Td>
                           <Group gap={4} wrap="wrap">
                             <IndexBadge doc={d} testId={`reflib-index-${d.id}`} />
-                            <StaleBadge doc={d} />
                           </Group>
                         </Table.Td>
                         <Table.Td>

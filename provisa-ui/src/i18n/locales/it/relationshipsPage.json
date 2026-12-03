@@ -12,6 +12,7 @@
     "suggestWithAi": "Suggerisci con AI",
     "clearRejections": "Cancella rifiuti",
     "clearedRejections": "Cancellato {{count}} rifiuto.",
+    "clearedRejections_many": "Cancellati {{count}} di rifiuti.",
     "clearedRejections_other": "Cancellati {{count}} rifiuti.",
     "domain": "Dominio",
     "source": "Origine",

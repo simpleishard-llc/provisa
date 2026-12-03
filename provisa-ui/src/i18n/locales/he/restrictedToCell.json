@@ -1,10 +1,14 @@
 {
   "restrictedToCell": {
     "showInheriting_one": "הצג את התפקיד {{count}} שיורש מ-{{role}}",
+    "showInheriting_two": "הצג את {{count}} התפקידים שיורשים מ-{{role}}",
     "showInheriting_other": "הצג את {{count}} התפקידים שיורשים מ-{{role}}",
     "hideInheriting_one": "הסתר את התפקיד {{count}} שיורש מ-{{role}}",
+    "hideInheriting_two": "הסתר את {{count}} התפקידים שיורשים מ-{{role}}",
     "hideInheriting_other": "הסתר את {{count}} התפקידים שיורשים מ-{{role}}",
     "inheritsFrom": "מורשה כי הוא יורש מ-{{role}}",
-    "noRole": "אין תפקיד"
+    "noRole": "אין תפקיד",
+    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
+    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
   }
 }

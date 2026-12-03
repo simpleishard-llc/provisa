@@ -4,118 +4,492 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""REQ-2281 HUB AND LINKS: one plan of ordinary SQL statements builds and refreshes each domain's
-link table and each entity's hub on the serving engine. Here the plan runs on DuckDB: the hub
-holds one row per resolved entity with a key that stays stable across refreshes, a retired entity
-is never deleted, exact matches score 1, exclusions and negative aliases survive every refresh,
-and a table whose tagged column is unique is the preferred source of the hub's values."""
 
-# Requirements: REQ-2281
+"""REQ-2281 HUB AND LINKS (amended 2026-12-01): an entity's sources are its term's groundings,
+each with a role, and one plan of ordinary SQL statements resolves them into each domain's link
+table, the entity's hub and its values. Here the plan runs on DuckDB: identifiers match exactly
+across sources, equal normalized names resolve to one hub row at a lower score, a surrogate only
+locates a row in its key space (a crosswalk ties two key spaces' rows together), attributes
+survive by their own rule after the canonical sources, a closed entity mints hub rows from its
+canonical sources alone and lists the rest as unmatched, the key stays stable across refreshes, a
+retired hub row is never deleted, and exclusions and negative aliases survive every refresh."""
+
+# Requirements: REQ-2281, REQ-2282, REQ-2373, REQ-2374
 
 from __future__ import annotations
 
 import duckdb
 import pytest
 
+from provisa.entities.blocking import effective_keys, parse_key, phonetic_sql, validate_keys
 from provisa.entities.build import (
+    FOUND_SOURCE,
+    MAX_ROUNDS,
     BuildTargets,
     Exclusion,
-    SourceColumn,
+    Grounding,
+    Resolution,
+    _lit,
+    broader_statements,
     hub_key_sql,
-    refresh_statements,
+    observation_select,
+    observation_store_statements,
+    transpiled,
 )
-from provisa.entities.model import Entity
+from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.weights import DECLARED_M, NameWeight, explain
 
-PARTY = Entity(name="party", rules=("trim", "lowercase"))
 TARGETS = BuildTargets(
     hub_ref=lambda entity: f'"hub_{entity}"',
     link_ref=lambda domain: f'"links_{domain}"',
-    stage_ref=lambda entity: f'"stage_{entity}"',
+    stage_ref=lambda name: f'"stage_{name}"',
+    obs_ref=lambda domain: f'"obs_{domain}"',
+    values_ref=lambda entity: f'"values_{entity}"',
+    veto_ref=lambda domain: f'"vetoes_{domain}"',
+    weights_ref=lambda domain: f'"weights_{domain}"',
+    blocks_ref=lambda domain: f'"blocks_{domain}"',
 )
-CRM = SourceColumn(
-    domain_id="crm", table_name="customers", table_ref='"customers"', column_name="email"
-)
-BILLING = SourceColumn(
-    domain_id="billing", table_name="accounts", table_ref='"accounts"', column_name="email"
-)
+PARTY = Entity(name="party")
+
+
+#: Each test table's key, declared or inferred: what locates its rows (REQ-2281 amended
+#: 2026-12-02).
+KEYS: dict[str, tuple[str, ...]] = {
+    "accounts": ("id",),
+    "clients": ("cname",),
+    "contacts": ("id",),
+    "crm": ("cname",),
+    "customers": ("id",),
+    "filings": ("filer", "lei"),
+    "gleif": ("lei",),
+    "orders": ("order_id",),
+    "people": ("email",),
+    "registry": ("lei",),
+    "staff": ("email",),
+    "t": ("c",),
+    "u": ("c",),
+    "vendors": ("vname",),
+    "wikidata": ("qid",),
+    "xwalk": ("crm_id",),
+}
+
+
+def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
+    return Grounding(
+        domain_id=domain,
+        table_name=table,
+        table_ref=f'"{table}"',
+        column_name=column,
+        role=role,
+        key_space=key_space,
+        key_columns=kw.pop("key_columns", KEYS[table]),
+        **kw,
+    )
+
+
+CRM_EMAIL = _g("crm", "customers", "email", "identifier", "email_address")
+BILLING_EMAIL = _g("billing", "accounts", "email", "identifier", "email_address")
 
 
 @pytest.fixture
 def con():
     c = duckdb.connect()
-    c.execute("CREATE TABLE customers (id INTEGER, email VARCHAR)")
-    c.execute("INSERT INTO customers VALUES (1, 'Bob@X.com')")
+    c.execute("CREATE TABLE customers (id INTEGER, email VARCHAR, name VARCHAR, sub INTEGER)")
+    c.execute("INSERT INTO customers VALUES (1, 'Bob@X.com', NULL, NULL)")
     c.execute("CREATE TABLE accounts (id INTEGER, email VARCHAR)")
     c.execute("INSERT INTO accounts VALUES (10, 'bob@x.com'), (11, 'bob@x.com')")
     yield c
     c.close()
 
 
-def _refresh(con, *, at: str, sources=(CRM, BILLING), exclusions=(), entity=PARTY, domains=None):
-    for sql in refresh_statements(
-        entity,
-        list(sources),
-        list(exclusions),
-        TARGETS,
-        now=at,
-        domains=domains,
-        dialect="duckdb",
-    ):
+def _run(con, statements):
+    for sql in transpiled(statements, "duckdb"):
         con.execute(sql)
 
 
-def _hub(con):
+def _refresh(
+    con,
+    groundings=(CRM_EMAIL, BILLING_EMAIL),
+    *,
+    at: str = "2026-11-30 10:00:00",
+    exclusions=(),
+    entity=PARTY,
+    domains=None,
+    found=(),
+):
+    """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
+    one), then the resolution of every feeding domain's."""
+    listed = list(groundings)
+    feeding = sorted({g.domain_id for g in listed})
+    for d in feeding if domains is None else sorted(domains):
+        _run(
+            con,
+            observation_store_statements(
+                entity, TARGETS.obs_ref(d), observation_select(entity, listed, d)
+            ),
+        )
+    resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
+    statements = resolution.setup()
+    while statements is not None:
+        _run(con, statements)
+        for _ in range(MAX_ROUNDS):
+            _run(con, resolution.step())
+            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            _run(con, resolution.advance())
+            if moved == 0:
+                break
+        else:
+            raise resolution.not_converged()
+        statements = resolution.next_pass()
+    _run(con, resolution.finish())
+
+
+def _hub(con, entity="party"):
     return con.execute(
-        "SELECT hub_key, canonical_value, display_value, first_seen, last_seen, retired "
-        'FROM "hub_party" ORDER BY canonical_value'
+        "SELECT hub_key, display_name, display_reason, first_seen, last_seen, retired "
+        f'FROM "hub_{entity}" ORDER BY display_name NULLS LAST, hub_key'
     ).fetchall()
 
 
-def _links(con, domain):
+def _links(con, domain, entity="party"):
     return con.execute(
-        f'SELECT source_table, source_column, raw_value, hub_key, score FROM "links_{domain}" '
-        "ORDER BY raw_value"
+        "SELECT source_table, source_column, raw_value, hub_key, score, match "
+        f"FROM \"links_{domain}\" WHERE entity = '{entity}' ORDER BY source_table, "
+        "source_column, raw_value, score DESC"
     ).fetchall()
 
 
-def test_two_domains_resolve_to_one_hub_row_with_exact_scores_of_one(con):
-    _refresh(con, at="2026-11-30 10:00:00")
-    hub = _hub(con)
-    assert len(hub) == 1
-    key, canonical, _display, _first, _last, retired = hub[0]
-    assert canonical == "bob@x.com"
+def _weight(con, domain, norm_value, entity="party") -> NameWeight:
+    [row] = con.execute(
+        "SELECT norm_value, rows_n, total, frequency, m, m_pairs, weight, score, merges "
+        f"FROM \"weights_{domain}\" WHERE entity = '{entity}' AND norm_value = ?",
+        [norm_value],
+    ).fetchall()
+    return NameWeight(*row)
+
+
+def _score(m: float, u: float) -> float:
+    """REQ-2372: a pair's score, m / (m + u)."""
+    return m / (m + u)
+
+
+def _values(con, role, entity="party"):
+    return con.execute(
+        f'SELECT hub_key, key_space, value, reference, reason FROM "values_{entity}" '
+        f"WHERE role = '{role}' ORDER BY hub_key, key_space, value"
+    ).fetchall()
+
+
+# -- identifiers -----------------------------------------------------------------------------------
+
+
+def test_identifiers_match_exactly_across_sources_with_scores_of_one(con):
+    _refresh(con)
+    [(key, display, reason, _first, _last, retired)] = _hub(con)
     assert retired is False
-    assert _links(con, "crm") == [("customers", "email", "Bob@X.com", key, 1.0)]
-    assert _links(con, "billing") == [("accounts", "email", "bob@x.com", key, 1.0)]
+    # No name grounding links to the hub row, so it has no display name, and says so.
+    assert (display, reason) == (None, "no_name")
+    assert _links(con, "crm") == [("customers", "email", "Bob@X.com", key, 1.0, "exact")]
+    # accounts' two rows carry one value, yet are two source rows: each is located by its key
+    # (REQ-2281 amended 2026-12-02), and both resolve to the one hub row.
+    assert _links(con, "billing") == [("accounts", "email", "bob@x.com", key, 1.0, "exact")] * 2
+    assert _values(con, "identifier") == [(key, "email_address", "bob@x.com", False, "linked")]
 
 
 def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
-    _refresh(con, at="2026-11-30 10:00:00")
+    _refresh(con)
     first = _hub(con)[0][0]
     _refresh(con, at="2026-11-30 11:00:00")
     assert _hub(con)[0][0] == first
-    # The key is the entity and the normalized value hashed, nothing the engine minted.
-    expected = con.execute(
-        f"SELECT {hub_key_sql('party', chr(39) + 'bob@x.com' + chr(39), dialect='duckdb')}"
-    ).fetchone()
+    # The key is the entity and the component's least node hashed, nothing the engine minted.
+    node = "'i|email_address|bob@x.com'"
+    expected = con.execute(f"SELECT {hub_key_sql('party', node, dialect='duckdb')}").fetchone()
     assert expected is not None and expected[0] == first
 
 
-def test_a_query_reaches_both_sources_through_the_hub(con):
-    _refresh(con, at="2026-11-30 10:00:00")
-    rows = con.execute(
-        """
-        SELECT c.id, a.id
-        FROM customers c
-        JOIN links_crm lc ON lc.source_table = 'customers' AND lc.source_column = 'email'
-             AND lc.raw_value = c.email
-        JOIN hub_party h ON h.hub_key = lc.hub_key
-        JOIN links_billing lb ON lb.hub_key = h.hub_key AND lb.source_table = 'accounts'
-        JOIN accounts a ON a.email = lb.raw_value
-        ORDER BY a.id
-        """
-    ).fetchall()
-    assert rows == [(1, 10), (1, 11)]
+def test_an_identifier_kind_without_rules_is_refused_by_name():
+    with pytest.raises(EntityRefused) as refused:
+        PARTY.rules_for("identifier", "tax_id")
+    assert refused.value.code == "entity.identifier_kind_without_rules"
+    assert Entity("party", identifier_rules={"tax_id": ("digits_only",)}).rules_for(
+        "identifier", "tax_id"
+    ) == ("digits_only",)
+
+
+def test_identifiers_of_different_kinds_never_match(con):
+    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.com')")
+    other = _g("billing", "accounts", "email", "identifier", "lei")
+    _refresh(con, [CRM_EMAIL, other])
+    assert len(_hub(con)) == 2
+
+
+# -- names -----------------------------------------------------------------------------------------
+
+
+def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
+    con.execute("UPDATE customers SET name = 'Alphabet Inc.'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('ALPHABET')")
+    names = [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")]
+    _refresh(con, names)
+    [(key, display, reason, *_)] = _hub(con)
+    # The most complete spelling, by the entity's survivorship rule: no canonical source.
+    assert (display, reason) == ("Alphabet Inc.", "survivorship:most_complete")
+    # REQ-2372: both name rows hold the name, so its frequency is 1, and no confirmed pair moves
+    # m from the declared value.
+    score = pytest.approx(_score(DECLARED_M, 1.0))
+    assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, score, "name")]
+    assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, score, "name")]
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+
+
+def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('5493 0012', 'Google LLC')")
+    con.execute("UPDATE customers SET name = 'google'")
+    gleif = [
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+    ]
+    _refresh(con, [*gleif, _g("crm", "customers", "name", "name")])
+    [(key, *_)] = _hub(con)
+    assert {(r[2], r[4], r[5]) for r in _links(con, "ref")} == {
+        ("5493 0012", 1.0, "exact"),
+        ("Google LLC", 1.0, "exact"),
+    }
+    score = pytest.approx(_score(DECLARED_M, 1.0))
+    assert _links(con, "crm") == [("customers", "name", "google", key, score, "name")]
+    # The LEI uppercased and its punctuation stripped, as the requirement states for the kind.
+    assert _values(con, "identifier") == [(key, "lei", "54930012", False, "linked")]
+
+
+# -- rows located by their table's key; identity relationships join them ----------------------
+
+
+def test_rows_are_located_by_their_tables_key_and_a_key_is_never_a_value(con):
+    # REQ-2281 (amended 2026-12-02): there is no surrogate role. Two customers holding the same
+    # name are two rows, each located by its key, and equal names resolve them to one hub row by
+    # a name match; the integer key is never an entity value, a link or a hub row's value.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("INSERT INTO customers VALUES (2, NULL, 'Acme Corp', NULL)")
+    _refresh(con, [_g("crm", "customers", "name", "name")])
+    [(key, display, *_)] = _hub(con)
+    assert display == "Acme Corp"
+    links = _links(con, "crm")
+    assert [(t, c, raw, k) for t, c, raw, k, *_ in links] == [
+        ("customers", "name", "Acme Corp", key)
+    ] * 2
+    assert {r[1] for r in links} == {"name"}
+    stored = con.execute('SELECT DISTINCT role, source_ref FROM "values_party"').fetchall()
+    assert stored == [("name", None)]
+
+
+def test_an_identity_relationship_merges_the_rows_it_joins(con):
+    # REQ-2281 (amended 2026-12-02): a crosswalk row has no name of the customer's; the identity
+    # relationship xwalk.crm_id = customers.id joins it to the customer row (a row locator, in the
+    # space groundings.row_locators gives both columns), so the customer, the crosswalk and the
+    # GLEIF record sharing its LEI are one hub row.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, lei VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (1, 'lei-acme')")
+    space = (("id", "customers.id"),)
+    groundings = [
+        _g("crm", "customers", "name", "name", locators=space),
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+        _g("mdm", "xwalk", "lei", "identifier", "lei", locators=(("crm_id", "customers.id"),)),
+    ]
+    _refresh(con, groundings)
+    hub = _hub(con)
+    assert len(hub) == 1, hub
+    key = hub[0][0]
+    assert {r[3] for r in _links(con, "crm")} == {key}
+    assert {r[3] for r in _links(con, "ref")} == {key}
+    # The customer's row is joined exactly through the locator, not by a name match; the locator
+    # itself is never written as a link.
+    assert {(r[1], r[5]) for r in _links(con, "crm")} == {("name", "exact")}
+    assert {r[1] for r in _links(con, "mdm")} == {"lei"}
+
+
+def test_without_an_identity_relationship_the_rows_stay_apart(con):
+    # A table no identity relationship joins to another source's has no row locator.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('LEI-ACME', 'Acme Holdings')")
+    _refresh(
+        con,
+        [
+            _g("crm", "customers", "name", "name"),
+            _g("ref", "gleif", "lei", "identifier", "lei"),
+            _g("ref", "gleif", "legal_name", "name"),
+        ],
+    )
+    assert len(_hub(con)) == 2
+
+
+def test_a_row_reached_only_through_a_locator_is_no_hub_row(con):
+    # A crosswalk row whose locator joins no named customer row has no name or identifier of its
+    # own, so it is no hub row and links nothing.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, tier VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (7, 'gold')")
+    _refresh(
+        con,
+        [
+            _g("crm", "customers", "name", "name", locators=(("id", "customers.id"),)),
+            _g(
+                "mdm",
+                "xwalk",
+                "tier",
+                "attribute",
+                "tier",
+                survivorship="most_complete",
+                locators=(("crm_id", "customers.id"),),
+            ),
+        ],
+    )
+    assert len(_hub(con)) == 1
+    assert _links(con, "mdm") == []
+
+
+def test_a_table_with_no_key_is_refused_by_name(con):
+    # REQ-2281 (amended 2026-12-02): a table with no key is unresolvable; a build never keys its
+    # rows by their values.
+    with pytest.raises(EntityRefused) as refused:
+        observation_select(PARTY, [_g("crm", "customers", "name", "name", key_columns=())], "crm")
+    assert refused.value.code == "entity.table_without_key"
+    assert refused.value.params == {"entity": "party", "table": "customers"}
+
+
+# -- canonical sources, attributes and closed entities --------------------------------------------
+
+
+@pytest.fixture
+def reference(con):
+    """GLEIF and Wikidata as canonical sources (in that order) and a CRM table, each with a
+    country attribute."""
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR, country VARCHAR)")
+    con.execute(
+        "INSERT INTO gleif VALUES ('LEI-A', 'Alphabet Inc.', 'US'), ('LEI-B', 'Beta GmbH', 'DE')"
+    )
+    con.execute("CREATE TABLE wikidata (qid VARCHAR, label VARCHAR, lei VARCHAR, country VARCHAR)")
+    con.execute(
+        "INSERT INTO wikidata VALUES ('Q95', 'Alphabet', 'LEI-A', 'United States'), "
+        "('Q7', 'Gamma Corp', NULL, 'France')"
+    )
+    con.execute("CREATE TABLE crm (cname VARCHAR, country VARCHAR)")
+    con.execute(
+        "INSERT INTO crm VALUES ('ALPHABET INC', 'USA of America'), ('Delta LLC', 'Canada')"
+    )
+    return [
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+        _g("ref", "gleif", "country", "attribute", "country", survivorship="most_complete"),
+        _g("ref", "wikidata", "qid", "identifier", "qid"),
+        _g("ref", "wikidata", "label", "name"),
+        _g("ref", "wikidata", "lei", "identifier", "lei"),
+        _g("ref", "wikidata", "country", "attribute", "country", survivorship="most_complete"),
+        _g("crm", "crm", "cname", "name"),
+        _g("crm", "crm", "country", "attribute", "country", survivorship="most_complete"),
+    ]
+
+
+CANONICAL = ("gleif.legal_name", "wikidata.label")
+WITH_QID = {"qid": ("trim", "uppercase")}
+
+
+def _by_display(con):
+    return {h[1]: h for h in _hub(con)}
+
+
+def test_the_display_name_comes_from_the_highest_ranked_canonical_source(con, reference):
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL)
+    _refresh(con, reference, entity=entity)
+    hubs = _by_display(con)
+    # Alphabet: GLEIF outranks Wikidata and the CRM; Gamma: only Wikidata is canonical there;
+    # Delta: no canonical source links to it, so the survivorship rule picks, and says so.
+    assert hubs["Alphabet Inc."][2] == "canonical"
+    assert hubs["Gamma Corp"][2] == "canonical"
+    assert hubs["Delta LLC"][2] == "survivorship:most_complete"
+    assert set(hubs) == {"Alphabet Inc.", "Beta GmbH", "Gamma Corp", "Delta LLC"}
+
+
+def test_reference_identifiers_and_attributes_prefer_the_canonical_sources(con, reference):
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL)
+    _refresh(con, reference, entity=entity)
+    alphabet = _by_display(con)["Alphabet Inc."][0]
+    ids = {(k, v, ref) for key, k, v, ref, _ in _values(con, "identifier") if key == alphabet}
+    # GLEIF is the top canonical source linked: its LEI is the reference identifier; the QID is
+    # Wikidata's, kept but not a reference.
+    assert ids == {("lei", "LEIA", True), ("qid", "Q95", False)}
+    attributes = {(key, k): (v, why) for key, k, v, _, why in _values(con, "attribute")}
+    # The CRM's longer spelling loses to the canonical source's.
+    assert attributes[(alphabet, "country")] == ("US", "canonical")
+    delta = _by_display(con)["Delta LLC"][0]
+    assert attributes[(delta, "country")] == ("Canada", "survivorship:most_complete")
+
+
+def test_an_attribute_survives_by_its_own_rule(con):
+    con.execute("ALTER TABLE customers ADD COLUMN updated_at TIMESTAMP")
+    con.execute("ALTER TABLE customers ADD COLUMN tier VARCHAR")
+    con.execute("UPDATE customers SET tier = 'platinum', updated_at = TIMESTAMP '2026-01-01'")
+    con.execute(
+        "INSERT INTO customers VALUES (2, 'bob@x.com', NULL, NULL, TIMESTAMP '2026-06-01', 'gold')"
+    )
+    groundings = [
+        _g("crm", "customers", "email", "identifier", "email_address", dating_column="updated_at"),
+        _g(
+            "crm",
+            "customers",
+            "tier",
+            "attribute",
+            "tier",
+            dating_column="updated_at",
+            survivorship="most_recent",
+        ),
+    ]
+    _refresh(con, groundings)
+    [(_key, _space, value, _ref, reason)] = _values(con, "attribute")
+    # The most recent row's tier, though "platinum" is the more complete spelling.
+    assert (value, reason) == ("gold", "survivorship:most_recent")
+
+
+def test_one_attribute_stated_by_two_rules_is_refused_by_name():
+    with pytest.raises(EntityRefused) as refused:
+        Resolution(
+            PARTY,
+            [
+                _g("a", "t", "c", "attribute", "tier", survivorship="most_recent"),
+                _g("b", "u", "c", "attribute", "tier", survivorship="most_complete"),
+            ],
+            [],
+            TARGETS,
+            ["a", "b"],
+            now="2026-11-30 10:00:00",
+        )
+    assert refused.value.code == "entity.attribute_rule_conflict"
+
+
+def test_a_closed_entity_mints_hub_rows_only_from_its_canonical_sources(con, reference):
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL, closed=True)
+    _refresh(con, reference, entity=entity)
+    hubs = _by_display(con)
+    assert set(hubs) == {"Alphabet Inc.", "Beta GmbH", "Gamma Corp"}
+    alphabet = hubs["Alphabet Inc."][0]
+    crm = {r[2]: r for r in _links(con, "crm") if r[1] == "cname"}
+    # The CRM's Alphabet links by name to the canonical row; its Delta is listed as unmatched,
+    # with no candidate: it shares no block with any canonical row (REQ-2374).
+    # REQ-2372: three of the six name rows are Alphabet's; GLEIF's and Wikidata's Alphabet rows
+    # share an LEI and agree on the name, the one confirmed pair moving m above the declared value.
+    m = (1 + DECLARED_M * 10) / (1 + 10)
+    assert crm["ALPHABET INC"][3:] == (alphabet, pytest.approx(_score(m, 0.5)), "name")
+    _t, _c, _raw, candidate, score, match = crm["Delta LLC"]
+    assert (candidate, score, match) == (None, None, "unmatched")
+
+
+# -- retirement, exclusions and aliases -----------------------------------------------------------
 
 
 def test_a_disappeared_entity_is_retired_never_deleted_and_returns_unretired(con):
@@ -128,7 +502,7 @@ def test_a_disappeared_entity_is_retired_never_deleted_and_returns_unretired(con
     assert [(h[0], h[5]) for h in hub] == [(key, True)]
     assert str(hub[0][3]).startswith("2026-11-30 10:00")  # first seen kept
     assert str(hub[0][4]).startswith("2026-11-30 10:00")  # last seen: when it was last present
-    con.execute("INSERT INTO customers VALUES (2, ' BOB@x.com')")
+    con.execute("INSERT INTO customers VALUES (2, ' BOB@x.com', NULL, NULL)")
     _refresh(con, at="2026-11-30 12:00:00")
     hub = _hub(con)
     assert [(h[0], h[5]) for h in hub] == [(key, False)]
@@ -163,174 +537,722 @@ def test_an_excluded_hub_entity_keeps_its_row_marked_and_loses_every_link(con):
 
 
 def test_a_negative_alias_never_matches(con):
-    entity = Entity(
-        name="party", rules=("trim", "lowercase"), negative_aliases=frozenset({"bob@x.com"})
-    )
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity)
+    entity = Entity(name="party", negative_aliases=frozenset({"bobxcom"}))
+    _refresh(con, entity=entity)
     assert _hub(con) == []
     assert _links(con, "crm") == [] and _links(con, "billing") == []
 
 
-def test_an_alias_matches_as_its_canonical_value(con):
-    con.execute("INSERT INTO customers VALUES (3, 'robert@x.com')")
-    entity = Entity(
-        name="party", rules=("trim", "lowercase"), aliases={"robert@x.com": "bob@x.com"}
+def test_an_alias_matches_as_the_name_it_stands_for(con):
+    con.execute("UPDATE customers SET name = 'Google LLC'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('Alphabet')")
+    entity = Entity(name="party", aliases={"alphabet": "google"})
+    _refresh(
+        con,
+        [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")],
+        entity=entity,
     )
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity)
-    hub = _hub(con)
-    assert len(hub) == 1
-    assert {r[3] for r in _links(con, "crm")} == {hub[0][0]}
+    assert len(_hub(con)) == 1
 
 
-def test_a_table_whose_tagged_column_is_unique_is_the_preferred_source(con):
-    # customers.email is unique (one row per value); accounts.email is not. The hub's display
-    # value is the record's spelling.
-    _refresh(con, at="2026-11-30 10:00:00")
-    assert _hub(con)[0][2] == "Bob@X.com"
+def test_a_column_adds_formatting_rules(con):
+    con.execute("INSERT INTO customers VALUES (5, 'bob.x@x.com', NULL, NULL)")
+    stripped = _g(
+        "crm",
+        "customers",
+        "email",
+        "identifier",
+        "email_address",
+        column_rules=("strip_punctuation",),
+    )
+    _refresh(con, [stripped])
+    assert {v[2] for v in _values(con, "identifier")} == {"bobxcom", "bobxxcom"}
 
 
-def test_most_complete_survivorship_picks_the_longest_spelling(con):
-    con.execute("INSERT INTO accounts VALUES (12, '  bob@x.com  ')")
-    entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_complete")
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity)
-    assert _hub(con)[0][2] == "  bob@x.com  "
+# -- incremental refresh ---------------------------------------------------------------------------
 
 
-def test_only_the_changed_domains_links_are_rebuilt(con):
-    _refresh(con, at="2026-11-30 10:00:00")
+def test_only_the_changed_domains_observations_are_rebuilt(con):
+    _refresh(con)
     con.execute("INSERT INTO accounts VALUES (13, 'carol@x.com')")
-    con.execute("INSERT INTO customers VALUES (4, 'dave@x.com')")
+    con.execute("INSERT INTO customers VALUES (4, 'dave@x.com', NULL, NULL)")
     _refresh(con, at="2026-11-30 11:00:00", domains={"billing"})
     assert {r[2] for r in _links(con, "billing")} == {"bob@x.com", "carol@x.com"}
     assert {r[2] for r in _links(con, "crm")} == {"Bob@X.com"}
-    assert {h[1] for h in _hub(con)} == {"bob@x.com", "carol@x.com"}
+    assert len(_hub(con)) == 2
 
 
 def test_a_domains_links_of_other_entities_are_kept(con):
-    other = Entity(name="contact", rules=("lowercase",))
-    _refresh(con, at="2026-11-30 10:00:00")
-    _refresh(con, at="2026-11-30 10:00:00", entity=other, sources=[CRM])
+    other = Entity(name="contact")
+    _refresh(con)
+    _refresh(con, [CRM_EMAIL], entity=other)
     _refresh(con, at="2026-11-30 11:00:00")
     entities = {r[0] for r in con.execute('SELECT entity FROM "links_crm"').fetchall()}
     assert entities == {"party", "contact"}
 
 
-def test_a_column_adds_formatting_rules(con):
-    con.execute("INSERT INTO customers VALUES (5, 'bob.x@x.com')")
-    stripped = SourceColumn(
-        domain_id="crm",
-        table_name="customers",
-        table_ref='"customers"',
-        column_name="email",
-        column_rules=("strip_punctuation",),
-    )
-    _refresh(con, at="2026-11-30 10:00:00", sources=[stripped])
-    assert {h[1] for h in _hub(con)} == {"bobxcom", "bobxxcom"}
-
-
 def test_every_statement_reaches_trino_through_provisas_transpiler():
     # REQ-2281: the plan is written once in PostgreSQL form; Trino's regexp_replace takes no 'g'.
-    entity = Entity(name="party", rules=("collapse_whitespace", "lowercase"))
-    sql = refresh_statements(entity, [CRM], [], TARGETS, now="2026-11-30 10:00:00", dialect="trino")
+    names = [_g("crm", "customers", "name", "name")]
+    select = observation_select(PARTY, names, "crm")
+    assert select is not None
+    sql = transpiled(observation_store_statements(PARTY, '"obs_crm"', select), "trino")
     assert all("'g'" not in s for s in sql)
     assert any("REGEXP_REPLACE" in s.upper() for s in sql)
 
 
-def test_most_recent_survivorship_picks_the_spelling_seen_last_where_sources_date_their_rows(con):
-    # REQ-2281 (amended 2026-11-30): built when a source declares the column that dates its rows.
-    con.execute("ALTER TABLE customers ADD COLUMN updated_at TIMESTAMP")
-    con.execute("UPDATE customers SET updated_at = TIMESTAMP '2026-01-01 00:00:00'")
-    con.execute("ALTER TABLE accounts ADD COLUMN updated_at TIMESTAMP")
-    con.execute("UPDATE accounts SET updated_at = TIMESTAMP '2026-06-01 00:00:00'")
-    dated = [
-        SourceColumn(
-            domain_id=s.domain_id,
-            table_name=s.table_name,
-            table_ref=s.table_ref,
-            column_name=s.column_name,
-            dating_column="updated_at",
-        )
-        for s in (CRM, BILLING)
-    ]
-    entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_recent")
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity, sources=dated)
-    # accounts dated its bob@x.com later than customers its Bob@X.com.
-    assert _hub(con)[0][2] == "bob@x.com"
-    con.execute("UPDATE customers SET updated_at = TIMESTAMP '2026-09-01 00:00:00'")
-    _refresh(con, at="2026-11-30 11:00:00", entity=entity, sources=dated)
-    assert _hub(con)[0][2] == "Bob@X.com"
+# -- fuzzy candidates ------------------------------------------------------------------------------
 
 
-def test_most_recent_ranks_an_undated_source_after_every_dated_one(con):
-    con.execute("ALTER TABLE accounts ADD COLUMN updated_at TIMESTAMP")
-    con.execute("UPDATE accounts SET updated_at = TIMESTAMP '2020-01-01 00:00:00'")
-    billing = SourceColumn(
-        domain_id="billing",
-        table_name="accounts",
-        table_ref='"accounts"',
-        column_name="email",
-        dating_column="updated_at",
-    )
-    entity = Entity(name="party", rules=("trim", "lowercase"), survivorship="most_recent")
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity, sources=[CRM, billing])
-    assert _hub(con)[0][2] == "bob@x.com"
+@pytest.fixture
+def named(con):
+    con.execute("UPDATE customers SET name = 'Acme Widgets'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('Acme Widget'), ('Zenith Partners')")
+    return [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")]
 
 
-def _fuzzy_refresh(con, entity, exclusions=()):
-    from provisa.entities.build import candidate_statements
-
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity, exclusions=exclusions)
-    for domain in ("crm", "billing"):
-        for sql in candidate_statements(entity, list(exclusions), TARGETS, domain):
-            con.execute(sql)
-
-
-def test_a_similar_value_is_a_scored_candidate_never_merged(con):
+def test_a_similar_name_is_a_scored_candidate_never_merged(con, named):
     # REQ-2281 MATCHING: fuzzy matching never merges; each candidate link carries its score.
-    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
-    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
-    _fuzzy_refresh(con, entity)
-    hub = {h[1]: h[0] for h in _hub(con)}
-    # Two hub rows: the similar value is its own entity.
-    assert set(hub) == {"bob@x.com", "bob@x.co"}
-    links = con.execute(
-        "SELECT raw_value, hub_key, score FROM links_billing ORDER BY raw_value, score DESC"
+    entity = Entity(name="party", fuzzy_threshold=0.8)
+    _refresh(con, named, entity=entity)
+    hubs = _by_display(con)
+    assert set(hubs) == {"Acme Widgets", "Acme Widget", "Zenith Partners"}
+    fuzzy = [r for r in _links(con, "ap") if r[5] == "fuzzy"]
+    assert [(r[2], r[3]) for r in fuzzy] == [("Acme Widget", hubs["Acme Widgets"][0])]
+    # REQ-2372: similarity 11/12 is the near_90 band, half of m, against the frequency of the
+    # candidate's name (one of three name rows).
+    assert fuzzy[0][4] == pytest.approx(_score(DECLARED_M * 0.5, 1 / 3))
+
+
+def test_no_threshold_writes_no_candidates(con, named):
+    _refresh(con, named)
+    assert [r for r in _links(con, "ap") if r[5] == "fuzzy"] == []
+
+
+def test_an_excluded_candidate_is_never_recreated(con, named):
+    entity = Entity(name="party", fuzzy_threshold=0.8)
+    _refresh(con, named, entity=entity)
+    hubs = _by_display(con)
+    wrong = Exclusion(hubs["Acme Widgets"][0], "ap", "vendors", "vname", "Acme Widget")
+    _refresh(con, named, entity=entity, exclusions=[wrong])
+    assert [r for r in _links(con, "ap") if r[5] == "fuzzy"] == []
+
+
+# -- a narrower term's entity ----------------------------------------------------------------------
+
+
+def test_a_narrower_entitys_hub_rows_map_to_the_broader_entitys(con):
+    # customer is a kind of party: party's sources include customer's groundings.
+    con.execute("UPDATE customers SET name = 'Acme Corp'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('ACME CORP')")
+    customer_names = _g("crm", "customers", "name", "name")
+    customer = Entity("customer")
+    _refresh(con, [customer_names], entity=customer)
+    _refresh(con, [customer_names, _g("ap", "vendors", "vname", "name")])
+    _run(con, broader_statements(customer, PARTY, ["crm"], ["crm", "ap"], TARGETS))
+    [(customer_key, *_)] = _hub(con, "customer")
+    [(party_key, *_)] = _hub(con)
+    assert con.execute(
+        "SELECT hub_key, key_space, value FROM \"values_customer\" WHERE role = 'broader'"
+    ).fetchall() == [(customer_key, "party", party_key)]
+
+
+# -- found values (REQ-2282) -----------------------------------------------------------------------
+
+
+def _all_links(con, domain):
+    return con.execute(f'SELECT source_ref FROM "links_{domain}"').fetchall()
+
+
+def test_a_found_value_sharing_a_grounded_name_resolves_into_its_hub_row(con):
+    # REQ-2282: an approved found value is one more name observation, beside the groundings'.
+    con.execute("UPDATE customers SET name = 'Alphabet Inc.'")
+    _refresh(con, [_g("crm", "customers", "name", "name")], found=[("alphabet", "ALPHABET")])
+    [(key, display, *_)] = _hub(con)
+    assert display == "Alphabet Inc."
+    assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+    # It has no source domain, so no domain's link table holds it.
+    assert (FOUND_SOURCE,) not in _all_links(con, "crm")
+
+
+def test_a_found_value_alone_is_a_hub_row_of_its_own(con):
+    _refresh(con, found=[("widget pro", "Widget Pro")])
+    rows = {r[1]: r for r in _hub(con)}
+    assert rows["Widget Pro"][2] == "survivorship:most_complete"
+    found_key = rows["Widget Pro"][0]
+    assert (found_key, None, "widget pro", False, None) in _values(con, "name")
+    assert all(key != found_key for *_, key, _s, _m in _links(con, "crm"))
+
+
+def test_a_found_value_never_observes_a_negative_alias(con):
+    entity = Entity(name="party", negative_aliases=frozenset({"widget pro", "bobxcom"}))
+    _refresh(con, entity=entity, found=[("widget pro", "Widget Pro")])
+    assert _hub(con) == []
+
+
+def test_a_found_value_is_matched_as_the_name_its_alias_stands_for(con):
+    con.execute("UPDATE customers SET name = 'Google LLC'")
+    entity = Entity(name="party", aliases={"alphabet": "google"})
+    _refresh(
+        con,
+        [_g("crm", "customers", "name", "name")],
+        entity=entity,
+        found=[("alphabet", "Alphabet")],
+    )
+    assert len(_hub(con)) == 1
+
+
+# -- REQ-2373: conflicting identifiers veto a merge within a domain --------------------------------
+
+
+def _vetoes(con, domain, entity="party"):
+    return con.execute(
+        "SELECT key_space, score, a_hub_key, a_source_table, a_source_column, a_raw_value, "
+        "a_name, b_hub_key, b_source_table, b_source_column, b_raw_value, b_name "
+        f"FROM \"vetoes_{domain}\" WHERE entity = '{entity}' ORDER BY a_raw_value, b_raw_value"
     ).fetchall()
-    exact = [(raw, key) for raw, key, score in links if score == 1.0]
-    assert exact == [("bob@x.co", hub["bob@x.co"]), ("bob@x.com", hub["bob@x.com"])]
-    candidates = [(raw, key, round(score, 3)) for raw, key, score in links if score < 1.0]
-    assert ("bob@x.co", hub["bob@x.com"], round(1 - 1 / 9, 3)) in candidates
-    assert ("bob@x.com", hub["bob@x.co"], round(1 - 1 / 9, 3)) in candidates
 
 
-def test_a_candidate_below_the_threshold_is_not_written(con):
-    con.execute("INSERT INTO accounts VALUES (12, 'carol@y.org')")
-    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
-    _fuzzy_refresh(con, entity)
-    assert con.execute("SELECT COUNT(*) FROM links_billing WHERE score < 1").fetchone() == (0,)
+@pytest.fixture
+def lei_rows(con):
+    """Two rows of the registry domain named Acme Corp with different LEIs, and one row of the
+    CRM domain named Acme Corp with a third."""
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'ACME CORP')")
+    con.execute("CREATE TABLE clients (lei VARCHAR, cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('LEI-3', 'Acme Corp')")
+    registry = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+    ]
+    clients = [
+        _g("crm", "clients", "lei", "identifier", "lei"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    return registry, clients
 
 
-def test_candidates_never_change_the_hub(con):
-    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
-    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
-    _fuzzy_refresh(con, entity)
-    before = _hub(con)
-    _refresh(con, at="2026-11-30 10:00:00", entity=entity)
-    assert [(h[0], h[1], h[2]) for h in _hub(con)] == [(h[0], h[1], h[2]) for h in before]
+def _hub_of(con, domain, raw):
+    [key] = {r[3] for r in _links(con, domain) if r[2] == raw and r[5] in ("exact", "name")}
+    return key
 
 
-def test_an_excluded_candidate_is_never_recreated(con):
-    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
-    entity = Entity(name="party", rules=("trim", "lowercase"), fuzzy_threshold=0.8)
-    _fuzzy_refresh(con, entity)
-    hub = {h[1]: h[0] for h in _hub(con)}
-    wrong = Exclusion(hub["bob@x.com"], "billing", "accounts", "email", "bob@x.co")
-    _fuzzy_refresh(con, entity, exclusions=[wrong])
-    rows = con.execute("SELECT hub_key FROM links_billing WHERE raw_value = 'bob@x.co'").fetchall()
-    assert rows == [(hub["bob@x.co"],)]
+def test_rows_of_one_domain_with_different_identifiers_stay_apart(con, lei_rows):
+    registry, _clients = lei_rows
+    _refresh(con, registry)
+    assert len(_hub(con)) == 2
+    assert _hub_of(con, "reg", "LEI-1") != _hub_of(con, "reg", "LEI-2")
+    # Each is alone in its hub row.
+    assert {r[4:] for r in _links(con, "reg")} == {(1.0, "exact")}
 
 
-def test_no_threshold_writes_no_candidates(con):
-    con.execute("INSERT INTO accounts VALUES (12, 'bob@x.co')")
-    _fuzzy_refresh(con, PARTY)
-    assert con.execute("SELECT COUNT(*) FROM links_billing WHERE score < 1").fetchone() == (0,)
+def test_the_veto_is_listed_with_both_identifiers_and_both_rows(con, lei_rows):
+    registry, _clients = lei_rows
+    _refresh(con, registry)
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert _vetoes(con, "reg") == [
+        (
+            "lei",
+            0.0,
+            one,
+            "registry",
+            "lei",
+            "LEI-1",
+            "Acme Corp",
+            two,
+            "registry",
+            "lei",
+            "LEI-2",
+            "ACME CORP",
+        ),
+    ]
+
+
+def test_rows_of_different_domains_are_not_vetoed_and_merge_as_before(con, lei_rows):
+    registry, clients = lei_rows
+    con.execute("DELETE FROM registry WHERE lei = 'LEI-2'")
+    _refresh(con, [*registry, *clients])
+    [(key, *_)] = _hub(con)
+    assert _hub_of(con, "reg", "LEI-1") == _hub_of(con, "crm", "LEI-3") == key
+    assert _vetoes(con, "reg") == []
+    assert _vetoes(con, "crm") == []
+
+
+def test_another_domains_row_resolves_by_its_name_score_beside_a_veto(con, lei_rows):
+    # The requirement's scenario: the first domain's rows resolve to different hub rows, and the
+    # other domain's row is resolved by its name score and not vetoed.
+    registry, clients = lei_rows
+    _refresh(con, [*registry, *clients])
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    # It joins the first of them by its name; its own LEI scores its row as an identified one.
+    assert {(r[2], r[3]) for r in _links(con, "crm")} == {("Acme Corp", one), ("LEI-3", one)}
+    assert len(_vetoes(con, "reg")) == 1
+    assert _vetoes(con, "crm") == []
+
+
+def test_a_veto_holds_through_a_row_of_another_domain(con):
+    # The two registry rows share no node; a CRM row naming both would join them.
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Holdings')")
+    con.execute("CREATE TABLE clients (cname VARCHAR, trading_as VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('Acme Corp', 'Acme Holdings')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "cname", "name"),
+        _g("crm", "clients", "trading_as", "name"),
+    ]
+    _refresh(con, groundings)
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    assert {r[3] for r in _links(con, "crm")} == {one}
+    [veto] = _vetoes(con, "reg")
+    assert (veto[5], veto[10]) == ("LEI-1", "LEI-2")
+
+
+def test_rows_of_one_domain_sharing_an_identifier_still_merge(con, lei_rows):
+    registry, _clients = lei_rows
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corporation')")
+    _refresh(con, registry)
+    assert len(_hub(con)) == 2
+    assert _hub_of(con, "reg", "Acme Corporation") == _hub_of(con, "reg", "LEI-1")
+    assert _hub_of(con, "reg", "LEI-2") != _hub_of(con, "reg", "LEI-1")
+
+
+def test_a_fuzzy_candidate_is_never_proposed_between_conflicting_rows(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Widgets'), ('LEI-2', 'Acme Widget')")
+    registry = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+    ]
+    _refresh(con, registry, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert len(_hub(con)) == 2
+    assert [r for r in _links(con, "reg") if r[5] == "fuzzy"] == []
+
+
+def test_a_closed_entitys_row_never_links_to_a_canonical_row_it_conflicts_with(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Acme Corp')")
+    con.execute("CREATE TABLE filings (lei VARCHAR, filer VARCHAR)")
+    con.execute("INSERT INTO filings VALUES ('LEI-2', 'Acme Corp')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("reg", "filings", "lei", "identifier", "lei"),
+        _g("reg", "filings", "filer", "name"),
+    ]
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, groundings, entity=entity)
+    canonical = _hub_of(con, "reg", "LEI-1")
+    filed = {r[2]: r for r in _links(con, "reg") if r[0] == "filings"}
+    assert filed["Acme Corp"][5] == "unmatched"
+    [veto] = _vetoes(con, "reg")
+    assert {veto[5], veto[10]} == {"LEI-1", "LEI-2"}
+    assert canonical in {veto[2], veto[7]}
+
+
+# -- REQ-2372: names weighted by how common they are -----------------------------------------------
+
+
+@pytest.fixture
+def common(con):
+    """Zyxtrol Holdings and John Smith each named once by the CRM and once by AP, and a contact
+    list of six more John Smiths among twelve other people: 22 name rows, Zyxtrol Holdings in 2
+    of them, John Smith in 8."""
+    con.execute("CREATE TABLE clients (cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('Zyxtrol Holdings'), ('John Smith')")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('ZYXTROL HOLDINGS'), ('john smith')")
+    con.execute("CREATE TABLE contacts (id INTEGER, pname VARCHAR)")
+    con.execute(
+        "INSERT INTO contacts SELECT i, CASE WHEN i <= 6 THEN 'John Smith' "
+        "ELSE 'Person ' || CAST(i AS VARCHAR) END FROM range(1, 19) t(i)"
+    )
+    return [
+        _g("crm", "clients", "cname", "name"),
+        _g("ap", "vendors", "vname", "name"),
+        # contacts' rows are located by their key (REQ-2281 amended 2026-12-02), so its six
+        # John Smiths are six rows.
+        _g("crm", "contacts", "pname", "name"),
+    ]
+
+
+def _name_links(con, domain, raw):
+    return [r for r in _links(con, domain) if r[2] == raw]
+
+
+def test_a_rare_shared_name_scores_above_a_common_one(con, common):
+    _refresh(con, common)
+    [(_t, _c, _r, zyx, zyx_score, zyx_match)] = _name_links(con, "crm", "Zyxtrol Holdings")
+    [(_t, _c, _r, smith, smith_score, smith_match)] = [
+        r for r in _name_links(con, "crm", "John Smith") if r[0] == "clients"
+    ]
+    # Without a threshold every equal name merges, each scored by its frequency.
+    assert (zyx_match, smith_match) == ("name", "name")
+    assert _name_links(con, "ap", "ZYXTROL HOLDINGS")[0][3] == zyx
+    assert _name_links(con, "ap", "john smith")[0][3] == smith
+    assert zyx_score == pytest.approx(_score(DECLARED_M, 2 / 22))
+    assert smith_score == pytest.approx(_score(DECLARED_M, 8 / 22))
+    assert zyx_score > smith_score
+
+
+def test_a_name_more_common_than_the_threshold_is_a_scored_candidate_never_merged(con, common):
+    # The requirement's scenario: Zyxtrol Holdings resolves to one hub row with a high score;
+    # the John Smith rows are listed as scored candidates and are not merged.
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [zyx_crm] = _name_links(con, "crm", "Zyxtrol Holdings")
+    [zyx_ap] = _name_links(con, "ap", "ZYXTROL HOLDINGS")
+    assert zyx_crm[3] == zyx_ap[3] and zyx_crm[5] == zyx_ap[5] == "name"
+    assert zyx_crm[4] == pytest.approx(_score(DECLARED_M, 2 / 22))
+    crm_smith = _name_links(con, "crm", "John Smith")
+    ap_smith = _name_links(con, "ap", "john smith")
+    [(_t, _c, _r, own, score, match)] = [r for r in ap_smith if r[5] != "candidate"]
+    # Alone in its hub row.
+    assert (score, match) == (1.0, "exact")
+    smith_hubs = {r[3] for r in crm_smith if r[5] != "candidate"}
+    assert own not in smith_hubs and len(smith_hubs) == 7
+    candidates = [r for r in ap_smith if r[5] == "candidate"]
+    assert {r[3] for r in candidates} == smith_hubs
+    assert all(r[4] == pytest.approx(_score(DECLARED_M, 8 / 22)) for r in candidates)
+    assert all(r[4] < zyx_crm[4] for r in candidates)
+
+
+def test_the_threshold_is_the_frequency_at_or_below_which_a_name_merges(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.4))
+    # 8/22 is at most 0.4: John Smith merges.
+    assert len({r[3] for r in _links(con, "crm") if r[2] == "John Smith"}) == 1
+    assert [r for r in _links(con, "crm") if r[5] == "candidate"] == []
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.3))
+    assert (
+        len({r[3] for r in _links(con, "crm") if r[2] == "John Smith" and r[5] != "candidate"}) == 7
+    )
+
+
+def test_the_weights_table_holds_each_domains_names_with_their_frequency(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [(norm,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'John Smith'"
+    ).fetchall()
+    held = _weight(con, "crm", norm)
+    assert (held.rows, held.total, held.m, held.m_pairs, held.merges) == (
+        8,
+        22,
+        pytest.approx(DECLARED_M),
+        0,
+        False,
+    )
+    assert held.frequency == pytest.approx(8 / 22)
+    assert held.weight == pytest.approx(__import__("math").log2(DECLARED_M / (8 / 22)))
+    assert held.score == pytest.approx(_score(DECLARED_M, 8 / 22))
+    # The contact list's names are the CRM's alone.
+    person = con.execute(
+        "SELECT COUNT(*) FROM \"weights_ap\" WHERE norm_value LIKE 'person%'"
+    ).fetchone()
+    assert person == (0,)
+
+
+def test_a_near_miss_spelling_scores_in_its_band(con, common):
+    con.execute("INSERT INTO vendors VALUES ('Zyxtrol Holding')")
+    _refresh(con, common, entity=Entity(name="party", fuzzy_threshold=0.8))
+    [(near, hub_name)] = con.execute(
+        'SELECT l.norm_value, h.norm_name FROM "links_ap" l JOIN "hub_party" h '
+        "ON h.hub_key = l.hub_key WHERE l.raw_value = 'Zyxtrol Holding' AND l.match = 'fuzzy'"
+    ).fetchall()
+    [fuzzy] = [r for r in _name_links(con, "ap", "Zyxtrol Holding") if r[5] == "fuzzy"]
+    told = explain(near, hub_name, _weight(con, "crm", hub_name))
+    assert told["band"] == "near_90"
+    assert fuzzy[4] == pytest.approx(told["score"])
+    assert told["score"] == pytest.approx(_score(DECLARED_M * 0.5, 2 / 23))
+
+
+def test_the_explanation_lists_the_band_the_frequency_m_and_the_weight(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    [(smith,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'John Smith'"
+    ).fetchall()
+    told = explain(smith, smith, _weight(con, "crm", smith))
+    assert told == {
+        "a": smith,
+        "b": smith,
+        "band": "exact",
+        "similarity": 1.0,
+        "frequency": pytest.approx(8 / 22),
+        "rows": 8,
+        "total": 22,
+        "m": pytest.approx(DECLARED_M),
+        "m_declared": DECLARED_M,
+        "m_pairs": 0,
+        "weight": pytest.approx(__import__("math").log2(DECLARED_M * 22 / 8)),
+        "score": pytest.approx(_score(DECLARED_M, 8 / 22)),
+        "merges": False,
+    }
+    near = explain(smith + "e", smith, _weight(con, "crm", smith))
+    assert (near["band"], near["merges"]) == ("near_90", False)
+    assert near["m"] == pytest.approx(DECLARED_M * 0.5)
+
+
+def test_m_is_estimated_from_the_rows_sharing_an_identifier(con):
+    # Two pairs share an email; one agrees on the name, the other does not.
+    con.execute("CREATE TABLE people (email VARCHAR, pname VARCHAR)")
+    con.execute(
+        "INSERT INTO people VALUES ('a@x.com', 'Ann Lee'), ('b@x.com', 'Bo Chan'), "
+        "('c@x.com', 'Cy Dunn')"
+    )
+    con.execute("CREATE TABLE staff (email VARCHAR, sname VARCHAR)")
+    con.execute("INSERT INTO staff VALUES ('a@x.com', 'Ann Lee'), ('b@x.com', 'Robert Chan')")
+    groundings = [
+        _g("crm", "people", "email", "identifier", "email_address"),
+        _g("crm", "people", "pname", "name"),
+        _g("hr", "staff", "email", "identifier", "email_address"),
+        _g("hr", "staff", "sname", "name"),
+    ]
+    _refresh(con, groundings)
+    [(ann,)] = con.execute(
+        "SELECT DISTINCT norm_value FROM \"links_crm\" WHERE raw_value = 'Ann Lee'"
+    ).fetchall()
+    held = _weight(con, "crm", ann)
+    assert held.m_pairs == 2
+    assert held.m == pytest.approx((1 + DECLARED_M * 10) / (2 + 10))
+
+
+def test_a_common_name_candidate_is_never_proposed_between_conflicting_rows(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'John Smith'), ('LEI-2', 'John Smith')")
+    con.execute("CREATE TABLE clients (cname VARCHAR)")
+    con.execute("INSERT INTO clients VALUES ('John Smith')")
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", name_frequency_threshold=0.5))
+    one, two = _hub_of(con, "reg", "LEI-1"), _hub_of(con, "reg", "LEI-2")
+    assert one != two
+    candidates = [r for r in _links(con, "reg") if r[5] == "candidate"]
+    # Each registry row is a candidate of the CRM's hub row only, never of the other's.
+    assert {(r[3]) for r in candidates} == {_hub_of(con, "crm", "John Smith")}
+    crm = [r for r in _links(con, "crm") if r[5] == "candidate"]
+    assert {r[3] for r in crm} == {one, two}
+
+
+def test_the_veto_still_wins_over_a_rare_shared_name(con, lei_rows):
+    # Acme Corp is 2 of 5 name rows, under the threshold: the name would merge its rows, and
+    # their different LEIs veto it.
+    registry, _clients = lei_rows
+    con.execute(
+        "INSERT INTO registry VALUES ('LEI-7', 'Beta GmbH'), ('LEI-8', 'Gamma AG'), "
+        "('LEI-9', 'Delta SA')"
+    )
+    _refresh(con, registry, entity=Entity(name="party", name_frequency_threshold=0.5))
+    assert _hub_of(con, "reg", "LEI-1") != _hub_of(con, "reg", "LEI-2")
+    [veto] = _vetoes(con, "reg")
+    assert veto[1] == 0.0
+    assert [r for r in _links(con, "reg") if r[5] == "candidate"] == []
+
+
+def test_the_weight_statements_reach_trino_and_postgres():
+    # REQ-2372: the name weights are ordinary SQL on every engine.
+    entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.8)
+    names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
+    resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
+    plan = [*resolution.setup(), *resolution.finish()]
+    for dialect in ("trino", "postgres"):
+        sql = transpiled(plan, dialect)
+        assert any("LN(" in s.upper() and "frequency <= 0.2" in s for s in sql)
+        assert any("'candidate'" in s for s in sql)
+
+
+# -- blocking (REQ-2374) ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def blocked(con):
+    """Acme Widgets in the CRM; Acme Widget and Acne Widgets (both similar enough to it) and
+    Zenith Partners in AP."""
+    con.execute("UPDATE customers SET name = 'Acme Widgets'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('Acme Widget'), ('Acne Widgets'), ('Zenith Partners')")
+    return [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")]
+
+
+def _fuzzy(con, domain):
+    hubs = {h[0]: h[1] for h in _hub(con)}
+    return sorted((r[2], hubs[r[3]]) for r in _links(con, domain) if r[5] == "fuzzy")
+
+
+def _blocks(con, domain, entity="party"):
+    return con.execute(
+        "SELECT block_key, block_value, size, size_limit "
+        f"FROM \"blocks_{domain}\" WHERE entity = '{entity}' ORDER BY block_key, block_value"
+    ).fetchall()
+
+
+def test_a_pair_sharing_no_block_is_never_compared(con, blocked):
+    # Acne Widgets is as similar to Acme Widgets as Acme Widget is, but blocked by first word it
+    # shares no block with it, so the pair is never compared.
+    entity = Entity(name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",))
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acme Widget", "Acme Widgets")]
+    assert ("Acne Widgets", "Acme Widgets") not in _fuzzy(con, "ap")
+
+
+def test_the_role_defaults_block_a_name_by_its_phonetic_key_and_first_word(con, blocked):
+    # Acme and Acne sound alike (A25): with no declared keys, the phonetic key blocks all three
+    # together, so each is compared with the other two; Zenith Partners with none of them.
+    _refresh(con, blocked, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert _fuzzy(con, "ap") == [
+        ("Acme Widget", "Acme Widgets"),
+        ("Acme Widget", "Acne Widgets"),
+        ("Acne Widgets", "Acme Widget"),
+        ("Acne Widgets", "Acme Widgets"),
+    ]
+
+
+def test_a_block_past_the_limit_is_reported_and_never_compared(con, blocked):
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    entity = Entity(
+        name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",), block_size_limit=2
+    )
+    _refresh(con, blocked, entity=entity)
+    # Three rows begin with acme: the block is past the limit of 2, so none of it is compared.
+    assert _fuzzy(con, "ap") == []
+    assert _fuzzy(con, "crm") == []
+    # It is listed with its key and size in each domain holding a row of it; the blocks within
+    # the limit are not.
+    assert _blocks(con, "ap") == [("first_token", "acme", 3, 2)]
+    assert _blocks(con, "crm") == [("first_token", "acme", 3, 2)]
+
+
+def test_a_block_at_the_limit_is_compared_and_not_reported(con, blocked):
+    entity = Entity(
+        name="party", fuzzy_threshold=0.8, blocking_keys=("first_token",), block_size_limit=2
+    )
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acme Widget", "Acme Widgets")]
+    assert _blocks(con, "ap") == []
+
+
+def test_an_over_limit_block_leaves_another_keys_small_block_compared(con, blocked):
+    # Limit 2: the acme block (Acme Widgets, Acme Widget, Acme Widgetz) is past it; the widgets
+    # block (Acme Widgets, Acne Widgets) is within it, so only that pair is compared.
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    entity = Entity(
+        name="party",
+        fuzzy_threshold=0.8,
+        blocking_keys=("first_token", "last_token"),
+        block_size_limit=2,
+    )
+    _refresh(con, blocked, entity=entity)
+    assert _fuzzy(con, "ap") == [("Acne Widgets", "Acme Widgets")]
+    assert _fuzzy(con, "crm") == [("Acme Widgets", "Acne Widgets")]
+    assert _blocks(con, "ap") == [("first_token", "acme", 3, 2)]
+
+
+def test_a_closed_entitys_unmatched_row_takes_its_best_candidate_within_its_blocks(con, reference):
+    con.execute("INSERT INTO crm VALUES ('Betta AG', 'Germany')")
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL, closed=True)
+    _refresh(con, reference, entity=entity)
+    hubs = _by_display(con)
+    crm = {r[2]: r for r in _links(con, "crm") if r[1] == "cname"}
+    # Betta sounds as Beta does (B3): its best candidate is Beta GmbH's hub row, scored.
+    _t, _c, _raw, candidate, score, match = crm["Betta AG"]
+    assert (candidate, match) == (hubs["Beta GmbH"][0], "unmatched")
+    assert 0 < score < 1
+    # Delta shares no block with any canonical row: it is listed, with no candidate.
+    assert crm["Delta LLC"][3:] == (None, None, "unmatched")
+
+
+def test_an_identifier_prefix_blocks_rows_by_their_identifiers(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('5493001KJTIIGC8Y1R12', 'Acme Widgets')")
+    con.execute("CREATE TABLE clients (lei VARCHAR, cname VARCHAR)")
+    con.execute(
+        "INSERT INTO clients VALUES ('5493001KJTIIGC8Y1R99', 'Zcme Widgets'), "
+        "('9695001KJTIIGC8Y1R12', 'Acme Widgetz')"
+    )
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei"),
+        _g("reg", "registry", "legal_name", "name"),
+        _g("crm", "clients", "lei", "identifier", "lei"),
+        _g("crm", "clients", "cname", "name"),
+    ]
+    entity = Entity(name="party", fuzzy_threshold=0.8, blocking_keys=("identifier_prefix:lei:4",))
+    _refresh(con, groundings, entity=entity)
+    # Only the two 5493 rows share a block; Acme Widgetz, as similar, holds another prefix.
+    assert _fuzzy(con, "reg") == [("Acme Widgets", "Zcme Widgets")]
+    assert _fuzzy(con, "crm") == [("Zcme Widgets", "Acme Widgets")]
+
+
+def test_turning_fuzzy_matching_off_clears_the_reported_blocks(con, blocked):
+    con.execute("INSERT INTO vendors VALUES ('Acme Widgetz')")
+    limited = dict(blocking_keys=("first_token",), block_size_limit=2)
+    _refresh(con, blocked, entity=Entity(name="party", fuzzy_threshold=0.8, **limited))
+    assert _blocks(con, "ap") != []
+    _refresh(con, blocked, entity=Entity(name="party", **limited))
+    assert _blocks(con, "ap") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("Robert", "r163"),
+        ("Rupert", "r163"),
+        ("Ashcraft", "a261"),
+        ("Tymczak", "t522"),
+        ("Acme", "a25"),
+        ("Acne", "a25"),
+        ("Lee", "l"),
+    ],
+)
+def test_the_phonetic_key_codes_a_name_by_sound(con, name, key):
+    [(got,)] = con.execute(
+        transpiled([f"SELECT {phonetic_sql(_lit(name))}"], "duckdb")[0]
+    ).fetchall()
+    assert got == key
+
+
+def test_a_blocking_key_is_parsed_and_an_unknown_one_refused_by_name():
+    assert parse_key("prefix:3").length == 3
+    lei = parse_key("identifier_prefix:lei:4")
+    assert (lei.role, lei.kind, lei.length) == ("identifier", "lei", 4)
+    for bad in ("prefix", "prefix:0", "prefix:x", "soundex", "identifier_prefix:4", ""):
+        with pytest.raises(EntityRefused) as refused:
+            parse_key(bad)
+        assert refused.value.code == "entity.bad_blocking_key"
+    with pytest.raises(EntityRefused) as empty:
+        validate_keys([])
+    assert empty.value.code == "entity.no_blocking_keys"
+    assert validate_keys(["phonetic", "phonetic", "prefix:2"]) == ("phonetic", "prefix:2")
+
+
+def test_the_role_defaults_are_the_names_keys_and_none_for_identifiers():
+    assert [k.spec for k in effective_keys(None, ["identifier", "name"])] == [
+        "phonetic",
+        "first_token",
+    ]
+    # REQ-2281 (amended 2026-12-02): the roles are name, identifier and attribute.
+    assert effective_keys(None, ["identifier", "attribute"]) == []
+    assert [k.spec for k in effective_keys(("prefix:2",), ["name"])] == ["prefix:2"]
+
+
+def test_the_blocking_statements_reach_trino_and_postgres():
+    # REQ-2374: blocking is ordinary SQL on the serving engine: an equi-join and a HAVING.
+    entity = Entity(
+        name="party",
+        fuzzy_threshold=0.8,
+        blocking_keys=("phonetic", "first_token", "last_token", "prefix:3"),
+        block_size_limit=50,
+    )
+    names = [_g("crm", "customers", "name", "name"), CRM_EMAIL]
+    resolution = Resolution(entity, names, [], TARGETS, ["crm"], now="2026-12-02 10:00:00")
+    plan = [*resolution.setup(), *resolution.finish()]
+    for dialect in ("trino", "postgres"):
+        sql = transpiled(plan, dialect)
+        assert any("HAVING COUNT(*) <= 50" in s for s in sql)
+        assert any("HAVING COUNT(*) > 50" in s for s in sql)
+        assert all("'g'" not in s for s in sql) or dialect == "postgres"

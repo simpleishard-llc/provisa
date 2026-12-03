@@ -1025,7 +1025,8 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
         _log.info("demo template %s: %s", demo, outcome)
 
 
-# (rel_id, source_table, target_table, source_column, target_column, cardinality, alias).
+# (rel_id, source_table, target_table, source_column, target_column, cardinality, alias, kind).
+# REQ-2371: each states its kind, confirmed, as a shipped demo states every relationship's.
 # Seeded for the auto-registered graphql-demo source. Every source_column MUST be a column the demo
 # config lands for source_table (asserted by tests/unit/test_demo_relationship_keys.py): the mapper's
 # _detect_relationships keys a many-to-one on the raw GQL object field and cannot name-match it
@@ -1034,7 +1035,7 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
 # the raw employee object field -- keying on a column the config does not land refuses the startup
 # column-drop of the stale object field. No pets<->assignments breed_name row: either direction makes
 # breed_name a replica key and it repeats on both tables (pets reach assignments via animal_breeds).
-_DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | None], ...] = (
+_DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | None, str], ...] = (
     (
         "employees_to_assignments",
         "employees",
@@ -1043,6 +1044,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "one-to-many",
         None,
+        "association",
     ),
     (
         "pets-to-shelter-breed",
@@ -1052,6 +1054,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "name",
         "many-to-one",
         "BREED_INFO",
+        "association",
     ),
     (
         "shelter-breed-to-pets",
@@ -1061,6 +1064,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "breed_name",
         "one-to-many",
         "PETS_OF_BREED",
+        "association",
     ),
     (
         "shelter-assignments-to-employees",
@@ -1070,6 +1074,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         None,
+        "association",
     ),
     (
         "gql_remote__graphql-demo__schedules__employee",
@@ -1079,6 +1084,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         "IS_EMPLOYEE",
+        "association",
     ),
 )
 
@@ -1167,7 +1173,7 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                 )
 
                 await _upsert_relationships_to_semantic_layer(relationships, _demo_pool, state)
-                from provisa.core.models import Cardinality, Relationship
+                from provisa.core.models import Cardinality, RelationKind, Relationship
                 from provisa.core.repositories import relationship as rel_repo
 
                 async with _demo_pool.acquire() as _rel_conn:
@@ -1180,6 +1186,7 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                         _tgt_col,
                         _card,
                         _alias,
+                        _kind,
                     ) in _DEMO_GRAPHQL_RELATIONSHIPS:
                         # No per-relationship catch: a seed that names a table/column the registry
                         # does not hold is a bug in the seed, not a tolerable miss -- let it fail the
@@ -1195,6 +1202,8 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                                 target_column=_tgt_col,
                                 cardinality=Cardinality(_card),
                                 alias=_alias,
+                                relation_kind=RelationKind(_kind),
+                                relation_kind_confirmed=True,
                             ),
                         )
             _log.info(
@@ -1203,10 +1212,18 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                 len(functions),
             )
             await _rebuild_schemas()
-        except Exception:
+        except Exception as exc:  # allow-ble: only a refused connection is handled; anything else is re-raised for spawn_background to log with its traceback
+            import httpx
+
+            from provisa.core.http_failure import connection_refused, describe_http_failure
+
+            if not (isinstance(exc, httpx.HTTPError) and connection_refused(exc)):
+                raise
+            # The demo service is down: an outage its launcher (REQ-1100) should have prevented,
+            # named in one line. A traceback is for a failure nobody expects.
             _log.warning(
-                "graphql-demo auto-registration failed (service may not be up yet)",
-                exc_info=True,
+                "graphql-demo auto-registration skipped: %s; the source is registered by the next start with the service up",  # noqa: E501
+                f"{describe_http_failure(exc)}",
             )
 
     async def _register_graphql_demo_as_one_change() -> None:

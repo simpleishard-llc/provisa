@@ -90,7 +90,7 @@ def _on_column(tag: str, column: str, **why) -> TagAssignment:
 def _passages(personal: str):
     texts = [(PERSONAL, 1, personal), (RETENTION, 2, "Records are kept for seven years.")]
     return [
-        store.StoredPassage(ordinal=i, section=s, page=p, text=t, vector=[0.1, 0.9])
+        store.StoredPassage(ordinal=i, section=s, page=p, text=t)
         for i, (s, p, t) in enumerate(texts)
     ]
 
@@ -104,7 +104,6 @@ async def _document(conn, title: str, readers: list[str]) -> int:
         media_type="text/markdown",
         content_sha256="a" * 64,
         status=store.KEPT,
-        embedding_model="m",
         added_by="org_admin",
         domains=readers,
         passages=_passages("Personal data is any information about a person."),
@@ -134,6 +133,7 @@ async def _model(conn) -> tuple[int, int]:
     for rid, target in (("r_sales", 1), ("r_cross", 2)):
         await conn.execute_core(
             insert(relationships).values(
+                relation_kind="identity",  # REQ-2371
                 id=rid,
                 source_table_id=1,
                 target_table_id=target,
@@ -245,7 +245,6 @@ async def report(control_plane):
             policy,
             media_type="text/markdown",
             content_sha256="b" * 64,
-            embedding_model="m",
             passages=_passages("Personal data is anything that identifies a person."),
             source=None,
             refreshed=True,

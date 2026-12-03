@@ -75,6 +75,14 @@ jobs:
           name: provisa-ui-dist
           path: provisa-ui/dist/
 
+      # The pinned python-build-standalone the installer bundles, in the provisa-python-runtime
+      # wheels the prebuilt leg of this run built (release-prebuilt.yml package-python-runtime).
+      - name: Download provisa-python-runtime wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-python-runtime-wheels
+          path: packaging/python-runtime/dist/
+
       # REQ-2194: installing provisa compiles provisa._encoders, with the toolchain every recipe names.
       - name: Install the Rust toolchain
         shell: bash

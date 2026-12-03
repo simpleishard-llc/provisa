@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' ist keine registrierte Tabelle der Quelle '{{source_id}}'",
       "function_exists": "Die Funktion '{{name}}' existiert bereits",
       "webhook_exists": "Der Webhook '{{name}}' existiert bereits",
-      "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})"
+      "mask_constant_not_text": "Eine konstante Maske auf einer Nicht-Text-Spalte wird als NULL gelesen; nur NULL kann gespeichert werden: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
+      "system_command_not_found": "'{{name}}' ist kein Systembefehl"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -385,6 +387,7 @@
       "invalid_askamerica_key": "Ungültiger AskAmerica-API-Schlüssel: {{error}}",
       "invalid_calendar": "ungültiger Kalender: {{error}}",
       "invalid_cardinality": "Ungültige Kardinalität: '{{cardinality}}'",
+      "invalid_relation_kind": "Ungültige Beziehungsart: '{{kind}}'",
       "invalid_off_peak_window": "ungültiges Nebenzeiten-Fenster: {{error}}",
       "load_protection_gate_required": "{{who}}: Lastschutz erfordert mindestens ein Aktualisierungs-Gate. Legen Sie ein Nebenzeitfenster, eine cache_ttl-Kadenz oder ein prüfendes change_signal (probe/ttl_probe) fest",
       "metric_deleted": "Metrik '{{metric}}' gelöscht",
@@ -797,6 +800,7 @@
       "wrong_tier": "Diese Sandbox wird anderswo bereitgestellt; öffnen Sie sie über ihre eigene Adresse.",
       "unknown_demo": "Es gibt keine veröffentlichte Demo namens {{demo}}.",
       "demo_not_ready": "Diese Demo wird noch vorbereitet. Versuchen Sie es gleich noch einmal.",
+      "demo_queued": "Unsere Demos sind gerade sehr gefragt. Sie sind Nr. {{position}} in der Warteschlange; Ihre Demo startet von selbst.",
       "demo_stores_failed": "Diese Demo konnte nicht gestartet werden. Versuchen Sie es in ein paar Minuten erneut.",
       "demo_failed": "Diese Demo konnte nicht vorbereitet werden. Versuchen Sie es in ein paar Minuten erneut.",
       "failed_to_start": "Der Demo-Server konnte nicht gestartet werden. Versuchen Sie es später erneut.",
@@ -977,7 +981,9 @@
       "bad_column_type": "Für eine Wikidata-Eigenschaft nicht angebotene Spaltentypen: {{types}}",
       "filter_required": "Diese Klasse hat {{count}} Instanzen, mehr als {{limit}}: Wählen Sie einen Filter",
       "filter_too_wide": "Der Filter lässt mehr als {{limit}} Instanzen übrig",
-      "unreachable": "Wikidata ist nicht erreichbar: {{reason}}"
+      "unreachable": "Wikidata ist nicht erreichbar: {{reason}}",
+      "rate_limited": "Wikidata begrenzt die Anfragerate: in {{seconds}} Sekunden erneut versuchen",
+      "rate_limited_unstated": "Wikidata begrenzt die Anfragerate und nennt keine Wartezeit: später erneut versuchen"
     },
     "access_review": {
       "not_found": "Keine solche Zugriffsprüfung",

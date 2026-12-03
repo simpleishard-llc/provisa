@@ -1,0 +1,96 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The realcustomers demo's own tour (REQ-2010): who are our real customers across CRM, billing and
+# support, and what do we know about each? The step kinds and what each names are listed in
+# demo/named/weblogs/tour.yaml; every name here is checked against the demo by
+# tests/unit/test_named_demo_tour.py, and the words of each step are tour.steps.<key> in the UI's
+# tour.json, in every language.
+#
+# The track: the scenario; the data ingested (three sources, the tables they become, the CRM's aka
+# column and the load timestamps tagged technical); the relationships, each with its kind; the
+# terms the tables mean; the question asked of the records, in SQL, GraphQL and Cypher, where the
+# same company is two or three rows; a recap; and "Where next?", the landing page below.
+landing:
+  route: /sql
+  capability: query_development
+steps:
+# The scenario: one question, three systems.
+- key: realcustomersScenario
+  route: /sources
+  capability: source_registration
+  source: crm
+# Ingest: billing and support beside the CRM, each read live.
+- key: realcustomersIngest
+  source: billing
+# The CRM's customer records: duplicates, spelling variants, and the aka column of other names.
+- key: realcustomersRecords
+  route: /tables
+  capability: table_registration
+  table: crm.customers
+  open: columns
+# The load timestamps are plumbing: tagged technical, they reach no term.
+- key: realcustomersTechnical
+  route: /tables
+  capability: table_registration
+  table: billing.invoices
+  open: columns
+# Relationships, each with its kind: the billing account IS the CRM record (identity, one to one).
+- key: realcustomersIdentity
+  route: /relationships
+  capability: create_relationship
+  relationship: IS_CUSTOMER
+# A status code to its label: the referenced row describes a value of the invoice.
+- key: realcustomersLookup
+  relationship: HAS_STATUS
+# An account to the account it rolls up to: a hierarchy.
+- key: realcustomersHierarchy
+  relationship: ROLLS_UP_TO
+# A ticket to the record it was raised against: two different things, related.
+- key: realcustomersRelated
+  relationship: RAISED_BY
+# An invoice to the products its lines charge for, through the invoice_lines junction.
+- key: realcustomersJunction
+  relationship: CONTAINS
+# Terms: what the tables mean. Customer, whichever system holds the record.
+- key: realcustomersTermCustomer
+  route: /context/ontology
+  capability: glossary_read
+  term: customer
+# Billing address and shipping address: two kinds of the address concept.
+- key: realcustomersTermAddress
+  term: address
+# Invoice, product and document.
+- key: realcustomersTermDocument
+  term: document
+# The question asked of the records: every CRM record with what billing and support hold for it.
+- key: realcustomersRecordsAnswer
+  route: /sql
+  capability: query_development
+  sql: >-
+    SELECT r.customer_name, r.city, r.account_name, r.parent_account, r.unpaid_invoices, r.open_tickets
+    FROM "crm"."view_customer_records" AS r
+    ORDER BY r.city, r.customer_name
+# The same in GraphQL: what each account is billed, by product, through the junction.
+- key: realcustomersGraphql
+  route: /query
+  capability: query_development
+  example: 1-billed-by-product
+# Account, record, ticket and the document filed with it, as a graph.
+- key: realcustomersGraph
+  route: /graph
+  capability: query_development
+  cypher: >-
+    MATCH (a:Billing:Accounts)-[r1:IS_CUSTOMER]->(c:Crm:Customers)<-[r2:RAISED_BY]-(t:Support:Tickets)<-[r3:FILED_WITH]-(d:Support:Documents)
+    RETURN a, r1, c, r2, t, r3, d
+# The recap.
+- key: realcustomersRecap
+  route: /relationships
+  capability: create_relationship
+  relationship: IS_CUSTOMER

@@ -88,6 +88,12 @@ class OpenAPIMutation:  # REQ-317
     reads: bool = False
     # Its answer is a file (a media type that is neither text nor JSON): one binary value.
     binary: bool = False
+    # REQ-2100: whether it answers a list of rows (``response_schema`` the schema of one), where
+    # they are (``rows_field``, None for the answer itself), and their type as the spec names it
+    # (as OpenAPIQuery.returns_type): what a batch operation answering a table's rows is matched by.
+    is_list: bool = False
+    rows_field: str | None = None
+    returns_type: str | None = None
 
 
 # What an undeclared section of a spec reads as.
@@ -437,6 +443,33 @@ def _extract_request(operation: SchemaPath) -> tuple[dict | None, str]:
     return None, JSON_BODY
 
 
+def request_body_schema(spec: dict, path: str, method: str) -> dict | None:  # REQ-2100
+    """The JSON schema of the body ``method`` at ``path`` takes, read as a table reads a schema
+    (:func:`_schema`) and an array kept as one: ``{"type": "array", "items": ..., "maxItems": ...}``.
+    None where it takes no JSON body, or the spec has no such operation."""
+    operation = _at(SchemaPath.from_dict(spec), "paths", path, method)
+    if operation is None:
+        return None
+    body = _at(operation, "requestBody")
+    schema = None if body is None else _json_schema(body)
+    if schema is None:  # Swagger 2.0: the body parameter
+        schema = next(
+            (
+                param / "schema"
+                for param in _at(operation, "parameters") or ()
+                if param.read_value().get("in") == "body" and "schema" in param
+            ),
+            None,
+        )
+    if schema is None:
+        return None
+    declared = schema.read_value()
+    if declared.get("type") == "array" and "items" in schema:
+        bound = {"maxItems": declared["maxItems"]} if "maxItems" in declared else {}
+        return {"type": "array", "items": _schema(schema / "items"), **bound}
+    return _schema(schema)
+
+
 def _own_server(path_item: SchemaPath, operation: SchemaPath) -> str | None:
     """The address an operation declares for itself: its own ``servers``, else its path's. None
     where it declares neither and is called at the source's."""
@@ -733,7 +766,12 @@ def _map_operations(
             # REQ-1874, REQ-1924: rows whose schema has no properties (``{type: object}``, an
             # empty ``allOf``, a reference to a propertyless component) are no more typed than
             # rows with no schema at all.
-            rows_typed = bool((response_schema or {}).get("properties"))
+            # A map whose values are typed (``additionalProperties: {type: ...}``, petstore's
+            # getInventory) is typed: it reads as (status, count) rows (register._schema_to_columns).
+            rows_typed = bool(
+                (response_schema or {}).get("properties")
+                or isinstance((response_schema or {}).get("additionalProperties"), dict)
+            )
             reads = method == "get" and explicit_kind != "mutation"
             is_query = not (response_is_scalar or binary) and (
                 explicit_kind == "query" or (reads and rows_typed)
@@ -784,6 +822,13 @@ def _map_operations(
                         response_schema=response_schema,
                         reads=reads,
                         binary=binary,
+                        is_list=is_list,
+                        rows_field=rows_field,
+                        returns_type=(
+                            _row_type(operation, rows_field)
+                            if is_list and response_schema is not None
+                            else None
+                        ),
                     )
                 )
                 if reads and not (rows_typed or response_is_scalar or binary):

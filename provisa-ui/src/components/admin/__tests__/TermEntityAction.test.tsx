@@ -1,0 +1,311 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: 5a7e3c91-0b2d-4f68-9c14-d8e2f6a0b357
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-01): a term's panel on the Ontology page offers Make an entity to a
+// holder of table registration in the Entities domain, and Open entity once the term is one.
+// Asserted here: Open entity opens the entity's panel; Make an entity lists the term's groundings
+// at their confirmed or suggested roles, sends the roles confirmed as the entity's sources, opens
+// the new entity, and shows the server's reason when the term has no name or identifier grounding;
+// a caller without the right sees neither. Amended 2026-12-02: there is no surrogate role; an
+// integer key column is offered no role (it locates its table's rows) and starts as not a source;
+// another integer column is offered Attribute, and Identifier only with a numeric code kind; an
+// identifier's kind is picked from the known kinds, near matches first, or created normalized; a
+// foreign key is shown read-only as referencing the entity through its relationship.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within } from "../../../test-utils/render";
+import userEvent from "@testing-library/user-event";
+import type { GlossaryTermDetail } from "../../../api/glossary";
+import type { IdentifierKind, TermGrounding } from "../../../api/entities";
+
+const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-router-dom")>()),
+  useNavigate: () => navigate,
+}));
+
+const api = vi.hoisted(() => ({ fetchTermGroundings: vi.fn(), createEntity: vi.fn() }));
+vi.mock("../../../api/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/entities")>()),
+  ...api,
+}));
+
+import { TermEntityAction } from "../TermEntityAction";
+
+const TERM = { id: 7, name: "party", entity: null, can_make_entity: true } as GlossaryTermDetail;
+
+const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
+  term_id: 7,
+  term_name: "party",
+  domain_id: "crm",
+  table_id: 1,
+  table_name: "customers",
+  column_name: "email",
+  data_type: "varchar",
+  integer: false,
+  key: false,
+  role: null,
+  key_space: null,
+  survivorship: null,
+  suggested: { role: "identifier", key_space: "email_address" },
+  source: false,
+  not_a_source: "role_unconfirmed",
+  references: null,
+  ...over,
+});
+
+const EMAIL = grounding({});
+const ID = grounding({
+  column_name: "id",
+  data_type: "integer",
+  integer: true,
+  key: true,
+  suggested: null,
+});
+const HEADCOUNT = grounding({
+  column_name: "headcount",
+  data_type: "integer",
+  integer: true,
+  suggested: { role: "attribute", key_space: "headcount", survivorship: "most_complete" },
+});
+const NAME = grounding({
+  column_name: "full_name",
+  role: "name",
+  suggested: { role: "name", key_space: null },
+  source: true,
+  not_a_source: null,
+});
+
+const TEXT_KINDS: IdentifierKind[] = [
+  { id: "email_address", label: "Email address", numeric: false },
+  { id: "lei", label: "lei", numeric: false },
+  { id: "tax_ident", label: "Tax identifier", numeric: false },
+];
+const SSN: IdentifierKind = { id: "us_ssn", label: "US SSN", numeric: true };
+
+const listing = (groundings: TermGrounding[], kinds: IdentifierKind[] = TEXT_KINDS) => ({
+  term_id: 7,
+  entity: null,
+  groundings,
+  hidden_groundings: 1,
+  kinds,
+  can_create: true,
+});
+
+/** The options of the open dropdown of ``input``, in order. */
+async function options(user: ReturnType<typeof userEvent.setup>, input: HTMLElement) {
+  await user.click(input);
+  const listbox = document.getElementById(input.getAttribute("aria-controls") ?? "");
+  expect(listbox).not.toBeNull();
+  return within(listbox as HTMLElement).getAllByRole("option", { hidden: true });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.fetchTermGroundings.mockResolvedValue(listing([EMAIL, ID, NAME]));
+});
+
+describe("TermEntityAction", () => {
+  it("opens the term's entity", async () => {
+    render(<TermEntityAction term={{ ...TERM, entity: "party", can_make_entity: false }} />);
+    await userEvent.click(screen.getByTestId("term-open-entity"));
+    expect(navigate).toHaveBeenCalledWith("/context/entities?entity=party");
+    expect(screen.queryByTestId("term-make-entity")).toBeNull();
+  });
+
+  it("offers nothing to a caller who may not make an entity", () => {
+    render(<TermEntityAction term={{ ...TERM, can_make_entity: false }} />);
+    expect(screen.queryByTestId("term-make-entity")).toBeNull();
+    expect(screen.queryByTestId("term-open-entity")).toBeNull();
+  });
+
+  it("makes the entity from the term's groundings at their suggested or confirmed roles", async () => {
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const form = await screen.findByTestId("term-entity-form");
+    expect(api.fetchTermGroundings).toHaveBeenCalledWith(7);
+    expect(within(form).getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
+    expect(within(form).getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
+    // The integer key is suggested no role: it only locates its table's rows, so it starts as
+    // not a source and is left out.
+    expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    expect(within(form).queryByTestId("term-entity-kind-1.id")).toBeNull();
+    expect(within(form).queryByTestId("term-entity-attribute-name-1.id")).toBeNull();
+    expect(within(form).getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
+    expect(within(form).getByTestId("term-entity-hidden")).toBeInTheDocument();
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      sources: [
+        {
+          table_id: 1,
+          column_name: "email",
+          role: "identifier",
+          key_space: "email_address",
+          survivorship: null,
+        },
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          survivorship: null,
+        },
+      ],
+    });
+    expect(navigate).toHaveBeenCalledWith("/context/entities?entity=party");
+  });
+
+  it("shows the server's reason when the term has no name or identifier grounding", async () => {
+    api.createEntity.mockRejectedValue(
+      new Error("Term 'party' has no name or identifier grounding to make an entity of"),
+    );
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    await screen.findByTestId("term-entity-role-1.email");
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(
+      await screen.findByText(
+        "Term 'party' has no name or identifier grounding to make an entity of",
+      ),
+    ).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("offers no surrogate, and an integer key column no role at all", async () => {
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const email = await screen.findByTestId("term-entity-role-1.email");
+    expect((await options(user, email)).map((o) => o.textContent)).toEqual([
+      "Name",
+      "Identifier",
+      "Attribute",
+      "Not a source",
+    ]);
+    const role = screen.getByTestId("term-entity-role-1.id");
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Not a source"]);
+    expect(
+      screen.getByText(
+        "An integer key of its table: it locates the table's rows and is never a grounding.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers another integer column no name, and an identifier only with a numeric code kind", async () => {
+    api.fetchTermGroundings.mockResolvedValue(listing([HEADCOUNT]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const role = await screen.findByTestId("term-entity-role-1.headcount");
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual([
+      "Attribute",
+      "Not a source",
+    ]);
+  });
+
+  it("offers an integer column an identifier of a numeric code kind only", async () => {
+    api.fetchTermGroundings.mockResolvedValue(listing([HEADCOUNT], [...TEXT_KINDS, SSN]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const role = await screen.findByTestId("term-entity-role-1.headcount");
+    const offered = await options(user, role);
+    expect(offered.map((o) => o.textContent)).toEqual([
+      "Identifier",
+      "Attribute",
+      "Not a source",
+    ]);
+    await user.click(offered[0]);
+    const kind = await screen.findByTestId("term-entity-kind-1.headcount");
+    expect((await options(user, kind)).map((o) => o.textContent)).toEqual(["us_ssn US SSN"]);
+  });
+
+  it("picks an identifier's kind near matches first, or creates one normalized", async () => {
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const TAX = grounding({
+      column_name: "tax",
+      suggested: { role: "identifier", key_space: null },
+    });
+    api.fetchTermGroundings.mockResolvedValue(listing([TAX]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const kind = await screen.findByTestId("term-entity-kind-1.tax");
+    expect(kind).toHaveValue("");
+    await user.type(kind, "Tax Idnt");
+    const offered = await options(user, kind);
+    // The near match first, then the typed kind, normalized, to create.
+    expect(offered.map((o) => o.textContent)).toEqual([
+      "tax_ident Tax identifier",
+      "Create kind tax_idnt",
+    ]);
+    await user.click(offered[1]);
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      sources: [
+        {
+          table_id: 1,
+          column_name: "tax",
+          role: "identifier",
+          key_space: "tax_idnt",
+          survivorship: null,
+        },
+      ],
+    });
+  });
+
+  it("shows a foreign key as referencing the entity through its relationship", async () => {
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const FK = grounding({
+      table_id: 2,
+      table_name: "orders",
+      column_name: "customer_id",
+      data_type: "integer",
+      integer: true,
+      suggested: { role: "attribute", key_space: "customer_id", survivorship: "most_complete" },
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "orders-customers",
+        table_name: "customers",
+        column_name: "id",
+      },
+    });
+    api.fetchTermGroundings.mockResolvedValue(listing([NAME, FK]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const shown = await screen.findByTestId("term-entity-references-2.customer_id");
+    expect(shown).toHaveValue("References party via orders-customers (customers.id)");
+    expect(shown).toHaveAttribute("readonly");
+    expect(screen.queryByTestId("term-entity-role-2.customer_id")).toBeNull();
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      sources: [
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          survivorship: null,
+        },
+      ],
+    });
+  });
+});

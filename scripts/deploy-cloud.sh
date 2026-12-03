@@ -31,6 +31,7 @@
 #   scripts/deploy-cloud.sh reset  # accounts/orgs -> none, demo data re-seeded
 #   scripts/deploy-cloud.sh patch  # the same steps as all
 #   scripts/deploy-cloud.sh sandbox-reset  # the sandbox tier alone: its orgs -> none, no build
+#                                          # (the only arm that resets the sandbox tier)
 #   scripts/deploy-cloud.sh verify-demos   # every published demo walked, no build/push/restart
 #
 # Run it bare, never under an outer heavy.sh: each local build step takes the machine-wide slot
@@ -52,11 +53,16 @@
 # the deployment to its first start are two acts, and an `all` that did both wiped
 # cloud-dev on 2026-11-16.
 #
-# Every arm that pushes the python package to a sandbox VM also resets the sandbox tier there
+# No arm that deploys code resets the sandbox tier (REQ-2006: a patch keeps the demo templates,
+# the visitors' sandboxes and their processes). Each deploy to a sandbox VM restarts the tier only
+# when what it runs changed (sandbox_tier_digest), and the restarted tier keeps what the new code
+# still reads: a template whose readiness record names its demo version, this release and the
+# pushed code's table shape is served as built, and only a template recorded otherwise is rebuilt
+# (demo_templates._queue_template); a visitor's sandbox is reaped only when the release or the
+# table shape changed (demo_sandbox.reap_visitors_of_another_release). Every such deploy proves
+# every published demo opens and answers its tour. `sandbox-reset` alone resets the tier
 # (reset_sandbox_state: its sandboxes and every demo template not built under the pushed code's
-# table shapes, never the coordinator's accounts or orgs) -- patch included, since the tier's
-# tables are rebuilt only from nothing -- and proves every published demo opens and answers its tour. `sandbox-reset` does that
-# alone, with no build.
+# table shapes, never the coordinator's accounts or orgs), with no build.
 #
 # Env overrides: NODE, ZONE, PROJECT, CONTAINERS, SITE, SQL_IMAGE.
 set -euo pipefail
@@ -447,6 +453,18 @@ services:
       # The SQLite sample data of the deployment's demo config, which this tier also builds at
       # startup (first-launch.sh writes the same on a node set up since).
       PROVISA_DEMO_DIR: "/app/config/demo/files"
+      # REQ-2006: the children's connector-server range, carved by the supervisor into a block per
+      # child (first-launch.sh's): a VM whose compose was written by a release from before it
+      # has none, and its supervisor would not start.
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      # REQ-2006: the control-plane connections the children hold together (first-launch.sh's):
+      # a VM whose compose was written before the pool floor (sandbox_pg_budget.CHILD_POOL_FLOOR)
+      # holds a budget its supervisor refuses.
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      # REQ-2006: how many children may be starting at once, the CPUs the supervisor may run on
+      # (first-launch.sh's): a VM whose compose was written before it has none, and its supervisor
+      # would not start.
+      PROVISA_SANDBOX_STARTS_AT_ONCE: "cpus"
       # REQ-2006: Polly and every AI role in a sandbox, through OpenRouter (provisa/core/sandbox_ai.py;
       # the model is sandbox.ai_model's, a Claude Haiku). The key is the node's own
       # OPENROUTER_API_KEY (provisa.env, preflight_sandbox_ai), named here, never written here.
@@ -1106,6 +1124,16 @@ sandbox_containers() {
     | grep -xE 'compose-provisa-sandbox-1|compose-provisa-sandbox-regions(-warehouse)?-1' | tr '\n' ' '
 }
 
+# What the sandbox tier on NODE runs, as one digest: the host tree its containers mount (code,
+# plugin, configs, UI; compiled files aside), the environment file they are created with (its
+# lines sorted: set_node_env rewrites a line at the end) and the compose files they are created
+# from. A deploy that leaves it as it was restarts nothing there (deploy_sandbox_vm), so the
+# templates' and sandboxes' processes keep serving (REQ-2006).
+sandbox_tier_digest() {
+  ssh_node "sudo sh -c '{ find $OVERLAY_DIR -type f ! -name \"*.pyc\" ! -path \"*/__pycache__/*\" -print0 | sort -z | xargs -0 -r sha256sum; sort $ENV_FILE; cat $CONTROL_PLANE_YML $OVERLAY_EXT 2>/dev/null; } | sha256sum'" \
+    | tr -d '\r' | cut -d' ' -f1
+}
+
 # The sandbox tier back to no orgs of its own but its demo templates still good: every sandbox
 # (ids sbx*, REQ-2006) and every other template out of the control plane, their schemas out of it
 # and out of the regions tier's two stores, and their folders off the VM. There are no migrations
@@ -1262,6 +1290,10 @@ deploy_sandbox_vm() {
     sleep 15
   done
   echo "== sandbox VM: $SANDBOX_NODE"
+  # What the tier runs before this deploy touches it, its environment file included: unchanged
+  # after the pushes, nothing restarts.
+  local before
+  before="$(sandbox_tier_digest)"
   preflight_sandbox_ai
   # A VM set up by a release from before the regions tier's warehouse node has no such variable.
   grep -qx PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH <<<"$(ssh_node "sudo cut -d= -f1 $ENV_FILE" | tr -d '\r')" \
@@ -1286,13 +1318,16 @@ deploy_sandbox_vm() {
   [ -f "$STAGE/cfg.tgz" ] && push_cfg
   push_plugin_tree
   push_unit_restart; push_demo_stores; push_demo_stores_env; push_compose; push_overlay
-  # New code against the tier's old tables fails (no migrations): whenever the package is pushed,
-  # or asked for alone (sandbox-reset), the tier starts from no orgs of its own but the templates
-  # built under the pushed code's table shapes.
-  if [ -f "$STAGE/api.tgz" ] || [ "$TARGET" = sandbox-reset ]; then
-    reset_sandbox_state
+  # REQ-2006: only sandbox-reset resets the tier. A deploy of code keeps its templates and
+  # sandboxes: the restarted tier rebuilds only a template recorded under another demo version,
+  # release or table shape, and reaps a visitor's sandbox only under another release or shape.
+  [ "$TARGET" != sandbox-reset ] || reset_sandbox_state
+  if [ "$TARGET" != sandbox-reset ] && [ -z "$RECREATE" ] && [ "$(sandbox_tier_digest)" = "$before" ]; then
+    # Nothing the tier runs changed: its supervisor, templates and sandboxes keep their processes.
+    echo "== sandbox VM: nothing the tier runs changed; its templates, sandboxes and processes kept"
+  else
+    restart
   fi
-  restart
   verify_sandbox_demos
 }
 

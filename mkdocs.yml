@@ -1,5 +1,5 @@
 site_name: Provisa
-site_description: Federation, metrics, ontology and governance from a single model. 83 connectors reaching over 200 data sources; query with GraphQL, Cypher, or SQL.
+site_description: Federation, metrics, ontology and governance from a single model. 85 connectors reaching over 200 data sources; query with GraphQL, Cypher, or SQL.
 site_url: https://provisa.dev/docs/
 site_dir: docs_site
 repo_url: https://github.com/simpleishard-llc/provisa
@@ -275,6 +275,7 @@ exclude_docs: |
   arch/judgment-review-design.md
   arch/json-columns-v3-note.md
   arch/metadata-export.md
+  arch/mcp-tool-commands.md
   arch/mongodb-native-queries.md
   arch/node-connector.md
   arch/rag-features.md

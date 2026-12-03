@@ -1,0 +1,11 @@
+{
+  "termEntity": {
+    "make": "Make an entity",
+    "makeTip": "Make {{name}} an entity",
+    "makeTitle": "Make {{name}} an entity",
+    "open": "Open entity {{name}}",
+    "intro": "Confirm the role of each column the term is grounded to. Each grounding with a role becomes a source; at least one name or identifier is needed.",
+    "loading": "Loading the term's groundings...",
+    "hidden": "Groundings in domains you cannot read: {{count}}"
+  }
+}

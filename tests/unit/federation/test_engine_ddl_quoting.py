@@ -773,7 +773,11 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
     {
         # duckdb_extensions.py: an extension name of the registry; the module's repository constant
         ("duckdb_extensions.py", "load_statement", "extension"),
-        ("duckdb_extensions.py", "load_statement", "EXTENSION_REPOSITORIES[extension][0]"),
+        (
+            "duckdb_extensions.py",
+            "load_statement",
+            "repository",
+        ),  # extension_repository(): EXTENSION_REPOSITORIES constant
         # connector_duckdb.py
         ("connector_duckdb.py", "_attach_options", "kind"),  # "sqlite" or "duckdb", from the caller
         ("connector_duckdb.py", "details", "_attach_options(source, 'sqlite')"),  # option keywords
@@ -850,6 +854,8 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("custom_connectors.py", "details", "scan"),  # _clause: lit() / ident() / int()
         # _clause: ch_lit() / ch_ident() / int()
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
+        # materialize_broker.py: table name from duckdb_tables() introspection and renamed dict
+        ("materialize_broker.py", "_into", "copy"),  # already SQL-quoted: '"{copy}"'
     }
 )
 
