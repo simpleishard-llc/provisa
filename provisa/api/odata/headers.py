@@ -43,9 +43,14 @@ class ODataResponseHeaders:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["OData-Version"] = "4.0"
-                if message["status"] == 401 and not headers.get("WWW-Authenticate"):
+                if message["status"] == 401:
+                    # Exactly one of each scheme: add only what the auth middleware did not.
+                    present = {
+                        c.split(" ", 1)[0].lower() for c in headers.getlist("WWW-Authenticate")
+                    }
                     for challenge in _CHALLENGES:
-                        headers.append("WWW-Authenticate", challenge)
+                        if challenge.split(" ", 1)[0].lower() not in present:
+                            headers.append("WWW-Authenticate", challenge)
             await send(message)
 
         await self._app(scope, receive, _send)
