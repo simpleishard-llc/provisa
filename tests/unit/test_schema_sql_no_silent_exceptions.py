@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 050dce96-d826-48fe-81a7-54f38eaa2bc5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """schema.sql never swallows errors: no DO block may carry a catch-all handler.
 
 CLAUDE.md forbids silent error handling. A statement that fails inside
