@@ -212,7 +212,11 @@ def party(server):
         },
         {"table_id": tables["gleif"], "column_name": "legal_name", "role": "name"},
     ]
+    # gleif.lei is a key column: refs/move is blocked (REQ-2141, KeyColumnDerived).
+    # Move only the non-key columns to the party term.
     for source in sources:
+        if source["table_id"] == tables["gleif"] and source["column_name"] == "lei":
+            continue
         moved = _steward(
             server,
             "POST",
@@ -224,6 +228,16 @@ def party(server):
             },
         )
         assert moved["ok"] is True and "requested" not in moved, moved
+    # gleif.lei sits on the gleif class term (auto-derived, REQ-2141).  Add a KIND_OF edge so
+    # kind_of_closure(party) reaches gleif's class term and includes gleif.lei as a grounding.
+    all_terms = _steward(server, "GET", "/admin/glossary/terms")
+    [gleif_class] = [t for t in all_terms if t["name"] == "gleif"]
+    _steward(
+        server,
+        "POST",
+        f"/admin/glossary/terms/{gleif_class['id']}/edges",
+        {"to_term_id": term["id"], "rel_type": "KIND_OF"},
+    )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
     assert listed["entity"] is None and len(listed["groundings"]) == 3, listed
     created = _steward(
