@@ -9,10 +9,10 @@
 #
 # What the realcustomers demo runs once, in order, after the server is up (REQ-2016;
 # scripts/run_demo_setup.py):
+#   client  a script of the demo's own, run against the server until it exits
+# The first step that fails stops the run, naming the step.
 #
-#   command  a command of config.yaml, called as org_admin with no arguments
-#   refresh  a view of config.yaml with materialize: true, whose stored rows are built
-#
-# The first step that fails stops the run, naming the step. A demo with nothing to run deletes
-# this file.
-steps: []
+# The customer and document entities: each column grounded to its entity's term, its role
+# confirmed, the entity made and built (build_entities.py).
+steps:
+- client: build_entities.py
