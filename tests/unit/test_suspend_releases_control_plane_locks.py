@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -147,6 +147,14 @@ class _PooledConn:
     def __init__(self) -> None:
         self._sc = SimpleNamespace(engine=_ENGINE)
         self.statements: list[str] = []
+
+    @asynccontextmanager
+    async def transaction(self):
+        """The rebuild's statements run in one transaction (REQ-1900); the fake has nothing to commit."""
+        yield
+
+    async def run_sync(self, fn):
+        fn(self._sc)  # no org schema is present, so the reconcile has nothing to alter
 
     async def fetch(self, sql, *args):
         assert sql == "SELECT id FROM orgs"

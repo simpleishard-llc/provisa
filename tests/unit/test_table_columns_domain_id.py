@@ -17,6 +17,7 @@ domain without a separate lookup at read time.
 
 from typing import cast
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -49,6 +50,13 @@ class _FakeConn:
         result = MagicMock()
         result.fetchall.return_value = []
         result.fetchone.return_value = None
+        result.first.return_value = None  # the table holds no Class term
+        text = str(stmt)
+        if "registered_tables.alias" in text and "retired" not in text:
+            # the saved table's own row: the key of a table is asked for once it is saved
+            result.fetchone.return_value = SimpleNamespace(
+                alias=None, table_name="orders", unique_constraints=[]
+            )
         return result
 
 

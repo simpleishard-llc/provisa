@@ -49,7 +49,7 @@ class _Request:
 def opened(monkeypatch):
     calls: dict[str, list] = {"closing": [], "warmed": []}
 
-    async def _open(name, *, kind, user_id=None):
+    async def _open(name, *, kind, user_id=None, ticket=None):
         return demo_sandbox.OpenedSandbox(
             org_id="sbx0123456789ab", demo=name, user_id="v", token="tok"
         )
