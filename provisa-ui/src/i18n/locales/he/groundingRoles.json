@@ -4,7 +4,8 @@
       "name": "שם",
       "identifier": "מזהה",
       "surrogate": "מפתח חלופי",
-      "attribute": "מאפיין"
+      "attribute": "מאפיין",
+      "alias": "כינוי"
     },
     "none": "לא מקור",
     "columnOf": "מעגן את {{term}} · {{type}} · מוצע: {{suggested}}",
@@ -17,6 +18,12 @@
     "attributeLabel": "שם המאפיין",
     "attributeHelp": "השם שתחתיו שורת המרכז נושאת ערך זה.",
     "survivorshipLabel": "נבחר לפי",
+    "separatorLabel": "מפריד",
+    "separatorPlaceholder": "ללא: כינוי אחד לכל ערך",
+    "separatorHelp": "כל ערך הוא רשימת כינויים של השם באותה שורה, מפוצלת לפי הטקסט המדויק הזה; כל חלק נחתך מרווחים וחלקים ריקים מושמטים. השאירו ריק כאשר כל ערך הוא כינוי אחד.",
+    "aliasReadAs": "נקרא כ־",
+    "aliasList": "רשימה: כינוי אחד לכל איבר",
+    "aliasListHelp": "העמודה מכילה מערכי טקסט: כל איבר הוא כינוי של השם באותה שורה.",
     "references": "מפנה אל {{entity}} דרך {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "מפתח זר: מפנה לשורת המרכז של הישות דרך הקשר שלו ואינו מקבל תפקיד.",
     "noGroundings": "המונח אינו מעוגן באף עמודה שיש לך הרשאת קריאה בה."

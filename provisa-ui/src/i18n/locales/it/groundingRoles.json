@@ -4,7 +4,8 @@
       "name": "Nome",
       "identifier": "Identificatore",
       "surrogate": "Surrogato",
-      "attribute": "Attributo"
+      "attribute": "Attributo",
+      "alias": "Alias"
     },
     "none": "Non è una fonte",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
@@ -17,6 +18,12 @@
     "attributeLabel": "Nome dell'attributo",
     "attributeHelp": "Il nome con cui la riga dell'hub porta questo valore.",
     "survivorshipLabel": "Scelto da",
+    "separatorLabel": "Separatore",
+    "separatorPlaceholder": "Nessuno: un alias per valore",
+    "separatorHelp": "Ogni valore è un elenco di alias del nome nella stessa riga, diviso su questo testo esatto; ogni parte viene ripulita dagli spazi e le parti vuote vengono scartate. Lasciare vuoto quando ogni valore è un solo alias.",
+    "aliasReadAs": "Letto come",
+    "aliasList": "Un elenco: un alias per elemento",
+    "aliasListHelp": "La colonna contiene array di testo: ogni elemento è un alias del nome nella stessa riga.",
     "references": "Fa riferimento a {{entity}} tramite {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
     "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere."

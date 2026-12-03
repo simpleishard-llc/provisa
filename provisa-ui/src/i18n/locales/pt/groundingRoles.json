@@ -4,7 +4,8 @@
       "name": "Nome",
       "identifier": "Identificador",
       "surrogate": "Substituto",
-      "attribute": "Atributo"
+      "attribute": "Atributo",
+      "alias": "Alias"
     },
     "none": "Não é fonte",
     "columnOf": "Ancora {{term}} · {{type}} · sugerido: {{suggested}}",
@@ -17,6 +18,12 @@
     "attributeLabel": "Nome do atributo",
     "attributeHelp": "O nome sob o qual a linha do hub carrega este valor.",
     "survivorshipLabel": "Escolhido por",
+    "separatorLabel": "Separador",
+    "separatorPlaceholder": "Nenhum: um alias por valor",
+    "separatorHelp": "Cada valor é uma lista de aliases do nome na mesma linha, dividida neste texto exato; cada parte é aparada e as partes vazias são descartadas. Deixe em branco quando cada valor for um único alias.",
+    "aliasReadAs": "Lido como",
+    "aliasList": "Uma lista: um alias por elemento",
+    "aliasListHelp": "A coluna contém arrays de texto: cada elemento é um alias do nome na mesma linha.",
     "references": "Referencia {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Uma chave estrangeira: referencia a linha do hub da entidade pelo seu relacionamento e não assume nenhum papel.",
     "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler."

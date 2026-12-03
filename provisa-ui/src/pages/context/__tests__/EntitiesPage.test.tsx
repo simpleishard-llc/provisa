@@ -106,6 +106,7 @@ const PARTY: EntitySummary = {
       role: "identifier",
       key_space: "email_address",
       survivorship: null,
+      separator: null,
     },
   ],
   hidden_sources: 1,
@@ -124,6 +125,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   role: "identifier",
   key_space: "email_address",
   survivorship: null,
+  separator: null,
+  text_array: false,
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
@@ -457,6 +460,7 @@ describe("EntitiesPage", () => {
       role: "name",
       key_space: null,
       survivorship: null,
+      separator: null,
     });
     expect(
       await screen.findByText("Saved. 1 role change was sent to its domain's stewards."),

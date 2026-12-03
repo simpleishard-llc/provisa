@@ -16,7 +16,9 @@
 // a caller without the right sees neither. Amended 2026-12-02: a surrogate has no key-space field;
 // an integer column is offered Surrogate and Attribute, and Identifier only with a numeric code kind;
 // an identifier's kind is picked from the known kinds, near matches first, or created normalized; a
-// foreign key is shown read-only as referencing the entity through its relationship.
+// foreign key is shown read-only as referencing the entity through its relationship. Amended
+// 2026-12-03: a text column may be an alias column stating the separator its values are split on;
+// an array column is an alias column read one alias per element, with no separator.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
@@ -55,6 +57,8 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   role: null,
   key_space: null,
   survivorship: null,
+  separator: null,
+  text_array: false,
   suggested: { role: "identifier", key_space: "email_address" },
   source: false,
   not_a_source: "role_unconfirmed",
@@ -152,6 +156,7 @@ describe("TermEntityAction", () => {
           role: "identifier",
           key_space: "email_address",
           survivorship: null,
+          separator: null,
         },
         {
           table_id: 1,
@@ -159,6 +164,7 @@ describe("TermEntityAction", () => {
           role: "name",
           key_space: null,
           survivorship: null,
+          separator: null,
         },
       ],
     });
@@ -242,6 +248,7 @@ describe("TermEntityAction", () => {
           role: "identifier",
           key_space: "tax_idnt",
           survivorship: null,
+          separator: null,
         },
       ],
     });
@@ -282,6 +289,92 @@ describe("TermEntityAction", () => {
           role: "name",
           key_space: null,
           survivorship: null,
+          separator: null,
+        },
+      ],
+    });
+  });
+
+  it("makes a text column an alias column split on the separator typed", async () => {
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const AKA = grounding({
+      column_name: "aka",
+      suggested: { role: "name", key_space: null },
+    });
+    api.fetchTermGroundings.mockResolvedValue(listing([NAME, AKA]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const role = await screen.findByTestId("term-entity-role-1.aka");
+    const offered = await options(user, role);
+    expect(offered.map((o) => o.textContent)).toContain("Alias");
+    await user.click(offered.find((o) => o.textContent === "Alias") as HTMLElement);
+    expect(screen.queryByTestId("term-entity-alias-list-1.aka")).toBeNull();
+    const separator = screen.getByTestId("term-entity-separator-1.aka");
+    expect(separator).toHaveValue("");
+    await user.type(separator, "; ");
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      sources: [
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          survivorship: null,
+          separator: null,
+        },
+        // The separator is a literal, sent as typed.
+        {
+          table_id: 1,
+          column_name: "aka",
+          role: "alias",
+          key_space: null,
+          survivorship: null,
+          separator: "; ",
+        },
+      ],
+    });
+  });
+
+  it("reads an array column as a list of aliases with no separator", async () => {
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const AKAS = grounding({
+      column_name: "akas",
+      data_type: "text[]",
+      text_array: true,
+      role: "alias",
+      suggested: { role: "name", key_space: null },
+    });
+    api.fetchTermGroundings.mockResolvedValue(listing([NAME, AKAS]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    expect(await screen.findByTestId("term-entity-role-1.akas")).toHaveValue("Alias");
+    expect(screen.getByTestId("term-entity-alias-list-1.akas")).toHaveValue(
+      "A list: one alias per element",
+    );
+    expect(screen.queryByTestId("term-entity-separator-1.akas")).toBeNull();
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      sources: [
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          survivorship: null,
+          separator: null,
+        },
+        {
+          table_id: 1,
+          column_name: "akas",
+          role: "alias",
+          key_space: null,
+          survivorship: null,
+          separator: null,
         },
       ],
     });

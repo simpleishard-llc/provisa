@@ -4,7 +4,8 @@
       "name": "Nom",
       "identifier": "Identifiant",
       "surrogate": "Substitut",
-      "attribute": "Attribut"
+      "attribute": "Attribut",
+      "alias": "Alias"
     },
     "none": "Pas une source",
     "columnOf": "Ancre {{term}} · {{type}} · suggéré : {{suggested}}",
@@ -17,6 +18,12 @@
     "attributeLabel": "Nom de l'attribut",
     "attributeHelp": "Le nom sous lequel la ligne du hub porte cette valeur.",
     "survivorshipLabel": "Choisi par",
+    "separatorLabel": "Séparateur",
+    "separatorPlaceholder": "Aucun : un alias par valeur",
+    "separatorHelp": "Chaque valeur est une liste d'alias du nom de la même ligne, découpée sur ce texte exact ; chaque morceau est rogné et les morceaux vides sont ignorés. Laissez vide lorsque chaque valeur est un seul alias.",
+    "aliasReadAs": "Lu comme",
+    "aliasList": "Une liste : un alias par élément",
+    "aliasListHelp": "La colonne contient des tableaux de texte : chaque élément est un alias du nom de la même ligne.",
     "references": "Référence {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Une clé étrangère : elle référence la ligne du hub de l'entité via sa relation et ne prend aucun rôle.",
     "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire."

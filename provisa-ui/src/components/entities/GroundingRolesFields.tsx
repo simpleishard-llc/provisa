@@ -19,6 +19,10 @@
 // kind. An identifier's kind is chosen from the org's known kinds, near matches first, or a new kind
 // is created, normalized (lowercase, underscores). A foreign-key column takes no role: it is shown
 // read-only as referencing its entity through its relationship.
+//
+// Amended 2026-12-03 (ALIASES FROM A COLUMN): an alias column holds aliases of the name in the same
+// row. A text column may state the separator its values are split on (none: one alias per value);
+// an array column is read one alias per element and states none.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -180,6 +184,28 @@ export function GroundingRolesFields({
                 onChange={(kind) => onChange(key, { ...choice, key_space: kind })}
                 testId={`${testPrefix}-kind-${key}`}
               />
+            )}
+            {choice !== null && choice.role === "alias" && g.text_array && (
+              <FormField size="medium" help={t("groundingRoles.aliasListHelp")}>
+                <TextInput
+                  label={t("groundingRoles.aliasReadAs")}
+                  value={t("groundingRoles.aliasList")}
+                  readOnly
+                  variant="filled"
+                  data-testid={`${testPrefix}-alias-list-${key}`}
+                />
+              </FormField>
+            )}
+            {choice !== null && choice.role === "alias" && !g.text_array && (
+              <FormField size="short" help={t("groundingRoles.separatorHelp")}>
+                <TextInput
+                  label={t("groundingRoles.separatorLabel")}
+                  placeholder={t("groundingRoles.separatorPlaceholder")}
+                  value={choice.separator ?? ""}
+                  onChange={(e) => onChange(key, { ...choice, separator: e.currentTarget.value })}
+                  data-testid={`${testPrefix}-separator-${key}`}
+                />
+              </FormField>
             )}
             {choice !== null && choice.role === "attribute" && (
               <FormField size="medium" hint={t("groundingRoles.attributeHelp")}>

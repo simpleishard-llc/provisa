@@ -53,8 +53,9 @@ export const ENTITY_SURVIVORSHIP = ["most_complete", "most_recent"] as const;
 export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 
 /** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
- * (provisa/entities/model.py ROLES). */
-export const GROUNDING_ROLES = ["name", "identifier", "surrogate", "attribute"] as const;
+ * (provisa/entities/model.py ROLES). Amended 2026-12-03: an alias column holds aliases of the name
+ * in the same row. */
+export const GROUNDING_ROLES = ["name", "identifier", "surrogate", "attribute", "alias"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
 /** A confirmed grounding feeding an entity, in a domain the caller reaches. */
@@ -67,6 +68,8 @@ export interface EntitySource {
   role: GroundingRole;
   key_space: string | null;
   survivorship: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): an alias column's separator; null: one alias per value. */
+  separator: string | null;
 }
 
 /** A role, its key space (an identifier's kind, an attribute's name; none for a name or a surrogate,
@@ -75,6 +78,9 @@ export interface GroundingRoleChoice {
   role: GroundingRole;
   key_space: string | null;
   survivorship?: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): the literal an alias text column's values are split on; null:
+   * one alias per value. */
+  separator?: string | null;
 }
 
 /** A grounding of a term (or a narrower term), as Make an entity and the entity panel list it. */
@@ -92,6 +98,10 @@ export interface TermGrounding {
   role: GroundingRole | null;
   key_space: string | null;
   survivorship: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): an alias column's separator. */
+  separator: string | null;
+  /** The column holds arrays of text: an alias column is read one alias per element. */
+  text_array: boolean;
   /** The role suggested from the column. */
   suggested: GroundingRoleChoice;
   source: boolean;

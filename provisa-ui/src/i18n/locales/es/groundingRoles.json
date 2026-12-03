@@ -4,7 +4,8 @@
       "name": "Nombre",
       "identifier": "Identificador",
       "surrogate": "Subrogado",
-      "attribute": "Atributo"
+      "attribute": "Atributo",
+      "alias": "Alias"
     },
     "none": "No es fuente",
     "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
@@ -17,6 +18,12 @@
     "attributeLabel": "Nombre del atributo",
     "attributeHelp": "El nombre con el que la fila del hub lleva este valor.",
     "survivorshipLabel": "Elegido por",
+    "separatorLabel": "Separador",
+    "separatorPlaceholder": "Ninguno: un alias por valor",
+    "separatorHelp": "Cada valor es una lista de alias del nombre de la misma fila, dividida por este texto exacto; cada parte se recorta y las partes vacías se descartan. Déjelo vacío cuando cada valor sea un alias.",
+    "aliasReadAs": "Se lee como",
+    "aliasList": "Una lista: un alias por elemento",
+    "aliasListHelp": "La columna contiene arrays de texto: cada elemento es un alias del nombre de la misma fila.",
     "references": "Hace referencia a {{entity}} mediante {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
     "noGroundings": "El término no está anclado en ninguna columna que pueda leer."
