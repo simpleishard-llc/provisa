@@ -473,7 +473,9 @@ def test_a_role_without_the_write_right_is_refused_by_name(monkeypatch):
 
 def test_a_role_without_a_grant_for_the_operation_is_refused(monkeypatch):
     for sql in _every_kind_sent(monkeypatch):
-        with pytest.raises(WriteNotAdmitted, match="holds no (insert|update|delete) grant"):
+        with pytest.raises(
+            WriteNotAdmitted, match="is not permitted to (insert|update|delete) this table"
+        ):
             apply_governance(sql, _gov(), session_vars={})
 
 
@@ -494,3 +496,43 @@ def test_a_row_rule_applies_to_what_an_update_writes(monkeypatch):
     [update] = s.sent
     governed = apply_governance(update, _gov("update", rows="age > 35"), session_vars={})
     assert "age > 35" in governed.replace('"', "")
+
+
+def _prefixed(s: Session) -> None:
+    """Person as a domain-prefixed table: its type name S__Person, its served label Hr:Person."""
+    nm = s.model.nodes.pop("Person")
+    s.model.nodes["S__Person"] = dataclasses.replace(
+        nm, type_name="S__Person", label="Hr:Person", domain_label="Hr"
+    )
+    s.model.nodes_by_table["Person"] = ["S__Person"]
+    s.model.domains["Hr"] = ["S__Person"]
+    s.model.relationships.clear()
+    s.model.aliases.clear()
+
+
+def test_a_write_on_a_prefixed_table_names_its_served_label_never_its_type_name(monkeypatch):
+    """REQ-2135: INSERT DATA and DELETE DATA on a table whose type name carries the domain prefix
+    are admitted as the Cypher write of its served label (Hr:Person)."""
+    s = _session(monkeypatch)
+    _prefixed(s)
+    types = {("S__Person", p): k for p, k in _PERSON.items()}
+    types |= {("Company", p): k for p, k in _COMPANY.items()}
+    vocab = build_vocabulary(s.model, BASE, types, Grounding())
+    for text in (
+        f'INSERT DATA {{ <{P}/7> a hr:person ; p:name "Di" ; p:age 22 }}',
+        f"INSERT DATA {{ <{P}/1> p:age 31 }}",
+        f"DELETE DATA {{ <{P}/2> p:age 40 }}",
+        f"DELETE DATA {{ <{P}/3> a hr:person }}",
+    ):
+        for op in parse_update(PREFIXES + text, BASE):
+            asts, params = delete_writes(op.delete, vocab, s.model)
+            inserted = insert_write(op.insert, vocab, s.model)
+            if inserted is not None:
+                asts.append(inserted)
+            for ast in asts:
+                asyncio.run(s.written(ast, params))
+    rows = _rows(s, "person")
+    assert (7, "Di", 22) in rows
+    assert (1, "Ann", 31) in rows
+    assert [r[0] for r in rows if r[0] in (2, 3)] == [2]
+    assert (2, "Bo", None) in rows
