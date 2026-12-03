@@ -109,7 +109,7 @@ class TestTheSeedCarriesTheDescriptions:
     def _payloads(self, seeder, monkeypatch, **kw):
         import asyncio
         from contextlib import asynccontextmanager
-        from unittest.mock import AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         from provisa.api import startup_seed
 
@@ -123,6 +123,13 @@ class TestTheSeedCarriesTheDescriptions:
             yield
 
         conn = AsyncMock()
+        # A statement's result is a plain object: its rows are read at once (the suggested kind of a
+        # seeded relationship reads the keys of its table), no awaitable.
+        result = MagicMock()
+        result.fetchall.return_value = []
+        result.fetchone.return_value = None
+        result.first.return_value = None
+        conn.execute_core = AsyncMock(return_value=result)
         # Each view is created inside a transaction and the catalog client role inside an advisory
         # lock, both contexts on a real connection.
         conn.transaction = _transaction

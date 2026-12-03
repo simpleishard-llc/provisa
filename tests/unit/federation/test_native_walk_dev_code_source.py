@@ -57,6 +57,7 @@ def _state() -> SimpleNamespace:
         model_db=None,
         replica_routes=ReplicaRoutes(),
         source_catalogs={"scores-src": "scores_src"},
+        source_types={"scores-src": _ROW["type"]},  # is_native_read types each table by it
     )
 
 
