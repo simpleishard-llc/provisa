@@ -21394,9 +21394,9 @@ Data residency (the rule in force is the SIMPLE RULE amendment at the end). [SUP
 
 **Use case:** A regulated enterprise holds data that must stay in a country but still wants one governed layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes already limit who sees what; what was missing was a guarantee that the platform itself never quietly places a copy of restricted data somewhere it may not be.
 
-**Code:** `provisa/core/regions.py`, `provisa/core/repositories/region.py`
+**Code:** `provisa/core/regions.py`, `provisa/core/repositories/region.py`, `provisa/core/store_config.py`
 
-**Tests:** `tests/unit/test_regions_model.py`, `tests/unit/test_region_defaults.py`, `provisa-ui/src/hooks/__tests__/useRegionChoice.test.tsx`, `tests/unit/test_withdrawn.py`, `tests/unit/test_withdrawn_reached_by_no_statement.py`, `tests/unit/test_withdrawn_row_read_by_steward.py`, `tests/unit/test_withdrawn_graphql_rest_reach_nothing.py`, `tests/unit/test_withdrawn_not_exported.py`, `tests/unit/test_withdrawn_view_build.py`, `tests/unit/test_config_withdrawn.py`, `tests/integration/test_withdrawn_e2e.py`, `provisa-ui/src/pages/__tests__/SchemaExplorer.withdrawn.test.tsx`, `provisa-ui/src/components/list/__tests__/PanelWithdraw.test.tsx`, `provisa-ui/src/pages/sources/__tests__/SourceDetailPanel.withdraw.test.tsx`, `provisa-ui/src/components/__tests__/GovernedTableViewer.withdrawn.test.tsx`
+**Tests:** `tests/unit/test_regions_model.py`, `tests/unit/test_region_defaults.py`, `provisa-ui/src/hooks/__tests__/useRegionChoice.test.tsx`, `tests/unit/test_withdrawn.py`, `tests/unit/test_withdrawn_reached_by_no_statement.py`, `tests/unit/test_withdrawn_row_read_by_steward.py`, `tests/unit/test_withdrawn_graphql_rest_reach_nothing.py`, `tests/unit/test_withdrawn_not_exported.py`, `tests/unit/test_withdrawn_view_build.py`, `tests/unit/test_config_withdrawn.py`, `tests/unit/test_walk_registry_withdrawn_source.py`, `tests/integration/test_withdrawn_e2e.py`, `provisa-ui/src/pages/__tests__/SchemaExplorer.withdrawn.test.tsx`, `provisa-ui/src/components/list/__tests__/PanelWithdraw.test.tsx`, `provisa-ui/src/pages/sources/__tests__/SourceDetailPanel.withdraw.test.tsx`, `provisa-ui/src/components/__tests__/GovernedTableViewer.withdrawn.test.tsx`
 
 **Docs:** [regions.md](../regions.md), [security.md](../security.md)
 

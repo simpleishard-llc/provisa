@@ -75865,6 +75865,7 @@
   code:
   - provisa/core/regions.py
   - provisa/core/repositories/region.py
+  - provisa/core/store_config.py
   tests:
   - tests/unit/test_regions_model.py
   - tests/unit/test_region_defaults.py
@@ -75876,6 +75877,7 @@
   - tests/unit/test_withdrawn_not_exported.py
   - tests/unit/test_withdrawn_view_build.py
   - tests/unit/test_config_withdrawn.py
+  - tests/unit/test_walk_registry_withdrawn_source.py
   - tests/integration/test_withdrawn_e2e.py
   - provisa-ui/src/pages/__tests__/SchemaExplorer.withdrawn.test.tsx
   - provisa-ui/src/components/list/__tests__/PanelWithdraw.test.tsx
