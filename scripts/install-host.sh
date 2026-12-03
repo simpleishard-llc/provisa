@@ -410,7 +410,7 @@ download_release_asset() {
 list_release_assets() {
   # $1 repo, $2 tag. Prints the release's asset names.
   local json
-  json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$(release_api_url "$1" "$2")")" ||
+  json="$(_github_api_curl -fsSL -H 'Accept: application/vnd.github+json' "$(release_api_url "$1" "$2")")" ||
     die "could not read release $2 of $1 from the GitHub API"
   printf '%s\n' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' |
     sed -E 's#.*/([^/"]+)"$#\1#'
