@@ -185,7 +185,9 @@ def _reaggregate(node: exp.Expression, shape: AggregateShape) -> exp.Expression 
 _AGGREGATES = (exp.Sum, exp.Min, exp.Max, exp.Count, exp.Avg)
 
 
-def rewrite_over(sql: str, relation: Relation, shape: AggregateShape, stored: str) -> str | None:
+def rewrite_over(
+    sql: str, relation: Relation, shape: AggregateShape, stored: exp.Table
+) -> str | None:
     """``sql`` (a single-table aggregate over ``relation``) read from the view stored at
     ``stored`` instead, or None when the view cannot answer it exactly."""
     try:
@@ -228,7 +230,7 @@ def rewrite_over(sql: str, relation: Relation, shape: AggregateShape, stored: st
         if swapped is None:
             return None
         aggregate.replace(swapped)
-    table.replace(sqlglot.parse_one(stored, into=exp.Table, read="postgres"))
+    table.replace(stored.copy())
     return tree.sql(dialect="postgres")
 
 
@@ -243,7 +245,7 @@ def rewrite_aggregate_query(
         shape = derive_shape(mv.sql)
         if shape is None or shape.relation != relation:
             continue
-        rewritten = rewrite_over(sql, relation, shape, mv.stored_ref())
+        rewritten = rewrite_over(sql, relation, shape, mv.stored_table())
         if rewritten is not None:
             log.info("aggregate view %s answers a query over %s", mv.id, ".".join(relation))
             return f"/* aggregate_mv: {mv.id} */\n{rewritten}", mv

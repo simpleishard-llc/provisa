@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.mv.aggregate_catalog import derive_shape, rewrite_aggregate_query, rewrite_over
 from provisa.mv.models import MVDefinition, MVStatus
@@ -31,7 +32,11 @@ _VIEW_SQL = (
     'COUNT("amount") AS "n_amount", MIN("amount") AS "low", MAX("amount") AS "high" '
     'FROM "sales_pg"."public"."orders" GROUP BY "region", "status"'
 )
-_STORED = '"mat"."mv"."orders_rollup"'
+_STORED = exp.table_(
+    exp.to_identifier("orders_rollup", quoted=True),
+    db=exp.to_identifier("mv", quoted=True),
+    catalog=exp.to_identifier("mat", quoted=True),
+)
 _ROWS = [
     ("us", "open", 10),
     ("us", "open", 30),

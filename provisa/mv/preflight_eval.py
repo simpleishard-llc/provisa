@@ -34,6 +34,8 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Any
 
+import sqlglot.expressions as exp
+
 from provisa.federation.execution_auth import system_auth
 
 from provisa.mv.preflight import Verdict, run_preflight
@@ -57,7 +59,8 @@ async def _open_input_streams(engine: Any, input_nodes: Iterable[str]) -> dict[s
     for node in input_nodes:
         # REQ-1912: an input served from its replica is streamed from its replica's address; the
         # stream keeps the input's own name as its key, which is what the check names.
-        sql = engine.address_replicas(f"SELECT * FROM {_quoted_from(node)}")
+        read = exp.select(exp.Star()).from_(_quoted_from(node)).sql(dialect="postgres")
+        sql = engine.address_replicas(read)
         _schema, batches = await asyncio.to_thread(engine.execute_engine_stream, sql)
         del _schema  # the reader carries its own schema; we only stream batches
         streams[node] = BatchRows(batches)

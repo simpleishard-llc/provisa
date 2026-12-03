@@ -48,7 +48,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_types import key_list
 from provisa.cypher.counters import carried_labels, set_values, unknown, written_rows
 from provisa.gql.label_map import (
@@ -182,6 +182,7 @@ _LABEL_PART = r"[A-Za-z_]\w*"
 _LABEL = rf"{_LABEL_PART}(?::{_LABEL_PART})*"  # Label or Label:Label2
 
 # CREATE ([n]:Label [{key: val, ...}]) [SET n.key = val, ...] [RETURN ...]
+# REQ-913: client-statement a pattern the client's Cypher write is read by (Cypher, not SQL)
 _CREATE_RE = re.compile(
     rf"CREATE{_WS}\({_OWS}({_IDENT})?{_OWS}:({_LABEL}){_OWS}(\{{[^}}]*\}})?{_OWS}\)"
     rf"(?:{_WS}SET{_WS}(.+?))?(?:{_WS}RETURN{_WS}(.+?))?{_OWS}$",
@@ -202,18 +203,21 @@ _MATCHED_NODE_RE = re.compile(
 
 # The node a DELETE or SET matches, with an optional inline property map, then an optional WHERE:
 # MATCH (n:Label [{key: val, ...}]) [WHERE <expr>]
+# REQ-913: client-statement a pattern the client's Cypher write is read by (Cypher, not SQL)
 _MATCHED = (
     rf"MATCH{_WS}\({_OWS}({_IDENT}){_OWS}:({_LABEL}){_OWS}(\{{[^}}]*\}})?{_OWS}\)"
     rf"(?:{_WS}WHERE{_WS}(.+?))?"
 )
 
 # MATCH (n:Label [{...}]) [WHERE <expr>] DELETE n
+# REQ-913: client-statement a pattern the client's Cypher write is read by (Cypher, not SQL)
 _DELETE_RE = re.compile(
     rf"{_MATCHED}{_WS}DELETE{_WS}({_IDENT}){_OWS}$",
     re.IGNORECASE | re.DOTALL,
 )
 
 # MATCH (n:Label [{...}]) [WHERE <expr>] SET n.prop = val [, ...]
+# REQ-913: client-statement a pattern the client's Cypher write is read by (Cypher, not SQL)
 _UPDATE_RE = re.compile(
     rf"{_MATCHED}{_WS}SET{_WS}(.+){_OWS}$",
     re.IGNORECASE | re.DOTALL,
@@ -824,17 +828,20 @@ def parse_cypher_write(query: str) -> WriteAST:
     # never the governed writer's; the requirement gives a REMOVE of a property no meaning
     # ("SET of a property is a governed write on a model node (declared columns only)"), so it is
     # refused here by name.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     if re.search(r"\bREMOVE\b", query, re.IGNORECASE):
         raise CypherWriteParseError(_remove_refusal(query))
 
     # REQ-2176 (amended 2026-10-28): a MERGE of model nodes and registered junction
     # relationships is a governed write, read through the graph IR.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     if re.search(r"\bMERGE\b", query, re.IGNORECASE):
         return _parse_merge(query)
 
     # REQ-2176: a DETACH DELETE, or a DELETE outside the one-node form below (a relationship's,
     # several variables'), is read through the graph IR. The one-node regex is not tried on a
     # DETACH, whose keyword it would absorb into its WHERE.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     if re.search(r"\bDELETE\b", query, re.IGNORECASE) and (
         re.search(r"\bDETACH\b", query, re.IGNORECASE) or not _DELETE_RE.match(query)
     ):
@@ -844,12 +851,14 @@ def parse_cypher_write(query: str) -> WriteAST:
 
     # REQ-665 (amended 2026-10-27): a relationship a registered junction backs is a row of that
     # junction, written by a CREATE between two nodes the statement matches.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     m = _RELATE_RE.match(query)
     if m:
         return _parse_relate(m)
 
     # REQ-665 (amended 2026-10-28): CREATE clauses making rows and the junction rows between
     # them, as a Neo4j client writes a graph, are one governed write.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     if re.match(r"CREATE\b", query, re.IGNORECASE):
         graph = _parse_graph(query)
         if graph is not None:
@@ -857,6 +866,7 @@ def parse_cypher_write(query: str) -> WriteAST:
 
     # REQ-665: any other relationship pattern (`-[...]->`, `<-[...]-`, or a bare `--` edge) in a
     # write statement is refused at translation time.
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     if re.search(r"-\s*\[|\]\s*-|\)\s*<?-{1,2}>?\s*\(", query):
         raise CypherWriteParseError(
             "A Cypher write creates a relationship as a row of the junction table registered for "
@@ -865,6 +875,7 @@ def parse_cypher_write(query: str) -> WriteAST:
             f"Cypher write takes one of these forms: {WRITE_FORMS}"
         )
 
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     m = _CREATE_RE.match(query)
     if m:
         variable, label, props_text, set_text, returns = m.groups()
@@ -886,6 +897,7 @@ def parse_cypher_write(query: str) -> WriteAST:
             returns=(returns or "").strip(),
         )
 
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     m = _DELETE_RE.match(query)
     if m:
         variable, label = m.group(1), m.group(2)
@@ -903,6 +915,7 @@ def parse_cypher_write(query: str) -> WriteAST:
             match_props=match_props,
         )
 
+    # REQ-913: client-statement the client's Cypher write, read where it enters (Cypher, not SQL)
     m = _UPDATE_RE.match(query)
     if m:
         variable, label = m.group(1), m.group(2)
@@ -934,30 +947,90 @@ _NUMERIC_TYPES = frozenset(
 )
 
 
-def _write_value(val: Any, col_type: str | None = None) -> str:
-    """A property value as a literal of the statement, which is PostgreSQL SQL (transpiled to the
-    source's dialect afterwards): written with that dialect's one literal rule
-    (``sql_literal``), so a value never ends its literal. A numeric string bound for a numeric
-    column is written as the number."""
+def _write_value(val: Any, col_type: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """A property value as a literal node of the statement, which is PostgreSQL SQL (transpiled
+    to the source's dialect afterwards): the one literal rule (``literal_expr``), so a value is
+    one node, never text that could end its literal. A numeric string bound for a numeric column
+    is written as the number."""
     if isinstance(val, CypherParam):
-        return f"${val.name}"  # bound by bind_write_params, never as text
+        return exp.Parameter(this=exp.Var(this=val.name))  # bound by bind_write_params
     if isinstance(val, str) and col_type and col_type.lower() in _NUMERIC_TYPES:
         try:
-            return str(int(val))
+            return exp.Literal.number(int(val))
         except ValueError:
             pass
         try:
-            # Through sql_literal so a non-finite spelling ("nan"/"inf") is written as the
-            # dialect's literal or refused by name — never as a bare, unquoted identifier.
-            return sql_literal(float(val), "postgres")
+            # Through literal_expr so a non-finite spelling ("nan"/"inf") is written as the
+            # dialect's literal — never as a bare, unquoted identifier.
+            return literal_expr(float(val))
         except ValueError:
             pass
-    return sql_literal(val, "postgres")
+    return literal_expr(val)
 
 
-def _q(name: str) -> str:
-    """``name`` as one double-quoted SQL identifier, a quote inside it doubled."""
-    return exp.to_identifier(name, quoted=True).sql(dialect="postgres")
+def _q(name: str) -> exp.Identifier:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``name`` as one quoted identifier node."""
+    return exp.to_identifier(name, quoted=True)
+
+
+def _qcol(name: str) -> exp.Column:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``name`` as a bare quoted column (a write names its table's columns with no alias)."""
+    return exp.Column(this=_q(name))
+
+
+def _eq(left: exp.Expression, right: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return exp.EQ(this=left, expression=right)
+
+
+def _all(conditions: list[exp.Expression]) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The conjunction of ``conditions`` (at least one), left to right."""
+    out = conditions[0]
+    for cond in conditions[1:]:
+        out = exp.And(this=out, expression=cond)
+    return out
+
+
+def _any(conditions: list[exp.Expression]) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The disjunction of ``conditions`` (at least one), in a stable order: by their rendering,
+    so the statement is the same for the same rows."""
+    ordered = sorted(conditions, key=lambda c: c.sql(dialect="postgres"))
+    out = ordered[0]
+    for cond in ordered[1:]:
+        out = exp.Or(this=out, expression=cond)
+    return out
+
+
+def _table(*parts: str | None) -> exp.Table:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """A table named by its non-empty ``parts`` (catalog, schema, table), each quoted."""
+    *qualifiers, name = [p for p in parts if p]
+    ids = [_q(p) for p in qualifiers]
+    return exp.Table(
+        this=_q(name),
+        db=ids[-1] if ids else None,
+        catalog=ids[-2] if len(ids) > 1 else None,
+    )
+
+
+def _insert(
+    table: exp.Table,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    columns: list[str],
+    rows: list[list[exp.Expression]],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+) -> exp.Insert:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return exp.Insert(
+        this=exp.Schema(this=table, expressions=[_q(c) for c in columns]),
+        expression=exp.Values(expressions=[exp.Tuple(expressions=row) for row in rows]),
+    )
+
+
+def _returning(
+    statement: exp.Expression, items: list[tuple[exp.Expression, str]]
+) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``statement`` returning each ``(expression, name)`` of ``items``."""
+    statement.set(
+        "returning",
+        exp.Returning(expressions=[exp.alias_(e, _q(name)) for e, name in items]),
+    )
+    return statement
 
 
 # ---------------------------------------------------------------------------
@@ -977,18 +1050,13 @@ def _read_column_expr(mapping: NodeMapping, prop: str) -> exp.Expression:  # pyr
     return exp.column(col, quoted=True) if col is not None else exp.Null()
 
 
-def _read_column(mapping: NodeMapping, prop: str) -> str:
-    """``prop`` of a node a write matches, as SQL (``_read_column_expr``)."""
-    return _read_column_expr(mapping, prop).sql(dialect="postgres")
-
-
-def _written_column(mapping: NodeMapping, prop: str) -> str:
+def _written_column(mapping: NodeMapping, prop: str) -> exp.Column:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The column a write sets ``prop`` in: one the label publishes for the role. A write is never
     silent: any other name is refused by name, where a read of it is null."""
     col = mapping.properties.get(prop)
     if col is None:
         raise CypherWriteParseError(f"{mapping.label} has no property {prop}")
-    return _q(col)
+    return _qcol(col)
 
 
 #: The functions a write's WHERE does not take: each reads a graph or aggregates rows.
@@ -1214,17 +1282,16 @@ class WriteTranslator:
             raise CypherWriteParseError(f"Label {label!r} is not registered in the label map")
         return self._label_map.nodes[type_name]
 
-    def _qualified_table(self, mapping: NodeMapping) -> str:
-        parts = []
-        if mapping.catalog_name:
-            parts.append(_q(mapping.catalog_name))
-        if mapping.schema_name:
-            parts.append(_q(mapping.schema_name))
-        parts.append(_q(mapping.sql_table_name))
-        return ".".join(parts)
+    def _qualified_table(self, mapping: NodeMapping) -> exp.Table:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return _table(mapping.catalog_name, mapping.schema_name, mapping.sql_table_name)
 
     def translate(self, ast: WriteAST) -> str:
-        """Translate a WriteAST to a SQL DML string."""
+        """Translate a WriteAST to a SQL DML string: :meth:`statement` written as PostgreSQL."""
+        return self.statement(ast).sql(dialect="postgres")
+
+    def statement(self, ast: WriteAST) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Translate a WriteAST to a SQL DML statement (REQ-913: a tree, written once where the
+        write is sent, :func:`provisa.cypher.counters.written_rows`)."""
         if ast.kind == "create":
             return self._translate_create(ast)
         if ast.kind == "delete":
@@ -1252,26 +1319,24 @@ class WriteTranslator:
             )
         raise CypherWriteParseError(f"Unknown WriteAST kind: {ast.kind!r}")
 
-    def _translate_create(self, ast: WriteAST) -> str:
+    def _translate_create(self, ast: WriteAST) -> exp.Insert:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         mapping = self._resolve_mapping(ast.label)
         table = self._qualified_table(mapping)
         cols: list[str] = []
-        vals: list[str] = []
+        vals: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for prop, val in ast.props.items():
-            cols.append(_written_column(mapping, prop))
+            cols.append(_written_column(mapping, prop).name)
             vals.append(_write_value(val))
         if not cols:
             raise CypherWriteParseError("CREATE statement has no properties")
-        cols_sql = ", ".join(cols)
-        vals_sql = ", ".join(vals)
-        insert = f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql})"
+        insert = _insert(table, cols, [vals])
         if not ast.returns:
             return insert
         # The RETURN is answered by a read of the node created, found by its key (returned).
         from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_key
 
-        key = node_key(None, mapping).sql(dialect="postgres")
-        return f"{insert} RETURNING {key} AS {_q(NODE_KEY_PROPERTY)}"
+        _returning(insert, [(node_key(None, mapping), NODE_KEY_PROPERTY)])
+        return insert
 
     def _junction_of(self, ast: WriteAST) -> tuple[RelationshipMapping, NodeMapping, NodeMapping]:
         """The registered junction relationship a relationship CREATE writes, and its two ends'
@@ -1369,7 +1434,7 @@ class WriteTranslator:
             for combo in itertools.product(*answers)
         ]
 
-    def relate(self, ast: WriteAST, keys: list[list[Any]]) -> str | None:
+    def relate(self, ast: WriteAST, keys: list[list[Any]]) -> exp.Insert | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The junction rows a relationship CREATE writes, one per pair of matched nodes
         (``keys``, as :meth:`pairs` gives them); None when the MATCH bound none."""
         rel, _start, _end = self._junction_of(ast)
@@ -1393,7 +1458,7 @@ class WriteTranslator:
             links.append(rel)
         return links
 
-    def graph_rows(self, ast: WriteAST, links: list[RelationshipMapping]) -> list[str]:
+    def graph_rows(self, ast: WriteAST, links: list[RelationshipMapping]) -> list[exp.Insert]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """One INSERT per row a ``graph`` write creates, each returning the row's key as its
         identity (``_id``, a generated key included) and each column a relationship ending on it
         takes into its junction row (``provisa_write_<column>``)."""
@@ -1412,16 +1477,15 @@ class WriteTranslator:
             insert = self._translate_create(
                 WriteAST(kind="create", label=node.label, variable=node.variable, props=node.props)
             )
-            key = node_key(None, mapping).sql(dialect="postgres")
-            returning = [f"{key} AS {_q(NODE_KEY_PROPERTY)}"] + [
-                f"{_q(c)} AS {_q(_KEY_PARAM + c)}" for c in columns
+            returning = [(node_key(None, mapping), NODE_KEY_PROPERTY)] + [
+                (_qcol(c), _KEY_PARAM + c) for c in columns
             ]
-            out.append(f"{insert} RETURNING {', '.join(returning)}")
+            out.append(_returning(insert, returning))
         return out
 
     def relate_rows(
         self, ast: WriteAST, links: list[RelationshipMapping], rows: list[dict[str, Any]]
-    ) -> list[str]:
+    ) -> list[exp.Insert]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The junction INSERT of each relationship a ``graph`` write creates, from the rows its
         INSERTs returned (``rows``, each column -> value, in ``ast.created``'s order): the start's
         source key, then the end's target key."""
@@ -1438,13 +1502,13 @@ class WriteTranslator:
         rel_type: str,
         props: dict[str, Any],
         keys: list[list[Any]],
-    ) -> str:
+    ) -> exp.Insert:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The INSERT of junction rows of ``rel``, one per key list (start's then end's), each
         with ``props`` as its attributes."""
         via = rel.via
         assert via is not None  # _junction refuses a relationship no junction backs
         cols = [*via.source_columns, *via.target_columns]
-        constant: list[str] = []
+        constant: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if via.type_column:
             cols.append(via.type_column)
             constant.append(
@@ -1455,11 +1519,8 @@ class WriteTranslator:
                 raise CypherWriteParseError(f"{rel_type} has no property {prop}")
             cols.append(via.attributes[prop])
             constant.append(_write_value(val))
-        table = _junction_table(via)
-        rows = ", ".join(
-            "(" + ", ".join([*(_write_value(k) for k in row), *constant]) + ")" for row in keys
-        )
-        return f"INSERT INTO {table} ({', '.join(_q(c) for c in cols)}) VALUES {rows}"
+        rows = [[*(_write_value(k) for k in row), *(c.copy() for c in constant)] for row in keys]
+        return _insert(_junction_table(via), cols, rows)
 
     def erase_read(self, ast: WriteAST) -> str:
         """The read of what an ``erase`` deletes: its leading clauses, returning each variable."""
@@ -1489,7 +1550,7 @@ class WriteTranslator:
 
     def erase(
         self, ast: WriteAST, columns: list[str], rows: list[list[Any]]
-    ) -> list[tuple[str, str]]:
+    ) -> list[tuple[str, exp.Delete]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The DELETEs an ``erase`` makes of what its read returned (``columns``/``rows``, as
         :meth:`erase_read` asks), each with the counter a row it deletes is: each deleted
         relationship's junction row, each junction row a detached node is an end of, then each
@@ -1501,7 +1562,7 @@ class WriteTranslator:
         by_label = {nm.label: nm for nm in self._label_map.nodes.values()}
         nodes: dict[str, tuple[NodeMapping, dict[str, Any]]] = {}
         # Each junction relationship, by id: the relationship and its rows' conditions.
-        junction_rows: dict[int, tuple[RelationshipMapping, set[str]]] = {}
+        junction_rows: dict[int, tuple[RelationshipMapping, set[exp.Expression]]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
         def node_of(value: dict[str, Any]) -> tuple[NodeMapping, dict[str, Any]]:
             nm = by_label.get(value.get("label", ""))
@@ -1511,7 +1572,9 @@ class WriteTranslator:
                 )
             return nm, dict(value["properties"])
 
-        def keys(nm: NodeMapping, props: dict[str, Any], columns: Any) -> list[tuple[str, str]]:
+        def keys(
+            nm: NodeMapping, props: dict[str, Any], columns: Any
+        ) -> list[tuple[str, exp.Expression]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             """Each of ``columns`` of the row ``props`` reads, and its value as a literal of the
             column's type (a union of labels reads every property as text)."""
             types = dict(nm.property_types)
@@ -1527,13 +1590,11 @@ class WriteTranslator:
             rel: RelationshipMapping, sides: list[tuple[tuple[str, ...], list]]
         ) -> None:
             conditions = [
-                f"{_q(jc)} = {literal}"
+                _eq(_qcol(jc), literal)
                 for junction_columns, held in sides
                 for jc, (_column, literal) in zip(junction_columns, held, strict=True)
             ]
-            junction_rows.setdefault(id(rel), (rel, set()))[1].add(
-                "(" + " AND ".join(conditions) + ")"
-            )
+            junction_rows.setdefault(id(rel), (rel, set()))[1].add(exp.Paren(this=_all(conditions)))
 
         for row in rows:
             for var in ast.deleted:
@@ -1571,67 +1632,67 @@ class WriteTranslator:
                         junction_row(
                             rel, [(via.target_columns, keys(nm, props, rel.join_target_column))]
                         )
-        out: list[tuple[str, str]] = []
-        for rel, conditions in junction_rows.values():
+        out: list[tuple[str, exp.Delete]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        for rel, held in junction_rows.values():
             via = rel.via
             assert via is not None  # only a junction relationship holds rows here
-            where = " OR ".join(sorted(conditions))
+            where = _any(list(held))
             if via.type_column:
                 typed = via.type_value if via.type_value is not None else rel.rel_type
-                where = f"({where}) AND {_q(via.type_column)} = {_write_value(typed)}"
-            out.append(
-                ("relationships_deleted", f"DELETE FROM {_junction_table(via)} WHERE {where}")
-            )
-        tables: dict[str, tuple[NodeMapping, set[str]]] = {}
+                where = _all(
+                    [exp.Paren(this=where), _eq(_qcol(via.type_column), _write_value(typed))]
+                )
+            out.append(("relationships_deleted", _delete(_junction_table(via), where)))
+        tables: dict[str, tuple[NodeMapping, set[exp.Expression]]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for nm, props in nodes.values():
             conditions = [
-                f"{_read_column(nm, nm.property_of(column))} = {literal}"
+                _eq(_read_column_expr(nm, nm.property_of(column)), literal)
                 for column, literal in keys(nm, props, nm.key_columns or nm.id_column)
             ]
-            tables.setdefault(nm.type_name, (nm, set()))[1].add(
-                "(" + " AND ".join(conditions) + ")"
-            )
-        for nm, conditions in tables.values():
-            out.append(
-                (
-                    "nodes_deleted",
-                    f"DELETE FROM {self._qualified_table(nm)} WHERE {' OR '.join(sorted(conditions))}",
-                )
-            )
+            tables.setdefault(nm.type_name, (nm, set()))[1].add(exp.Paren(this=_all(conditions)))
+        for nm, held in tables.values():
+            out.append(("nodes_deleted", _delete(self._qualified_table(nm), _any(list(held)))))
         return out
 
-    def _matched_sql(self, ast: WriteAST, mapping: NodeMapping) -> str:
+    def _matched_sql(self, ast: WriteAST, mapping: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The rows a DELETE or UPDATE writes: each inline property as an equality, as a read
         matches it, and the WHERE condition."""
         conditions = [
-            f"{_read_column(mapping, prop)} = {_write_value(val)}"
+            _eq(_read_column_expr(mapping, prop), _write_value(val))
             for prop, val in ast.match_props.items()
         ]
         if not ast.where_expr:
-            return " AND ".join(conditions)
-        where_sql = _where_condition(ast.where_expr, ast.variable, mapping).sql(dialect="postgres")
-        return " AND ".join([*conditions, f"({where_sql})"]) if conditions else where_sql
+            return _all(conditions)
+        where = _where_condition(ast.where_expr, ast.variable, mapping)
+        return _all([*conditions, exp.Paren(this=where)]) if conditions else where
 
-    def _translate_delete(self, ast: WriteAST) -> str:
+    def _translate_delete(self, ast: WriteAST) -> exp.Delete:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         mapping = self._resolve_mapping(ast.label)
-        table = self._qualified_table(mapping)
-        return f"DELETE FROM {table} WHERE {self._matched_sql(ast, mapping)}"
+        return _delete(self._qualified_table(mapping), self._matched_sql(ast, mapping))
 
-    def _translate_update(self, ast: WriteAST) -> str:
+    def _translate_update(self, ast: WriteAST) -> exp.Update:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         mapping = self._resolve_mapping(ast.label)
-        table = self._qualified_table(mapping)
-        set_parts: list[str] = []
-        for prop, val in ast.set_assignments:
-            set_parts.append(f"{_written_column(mapping, prop)} = {_write_value(val)}")
-        if not set_parts:
+        sets = [_eq(_written_column(mapping, p), _write_value(v)) for p, v in ast.set_assignments]
+        if not sets:
             raise CypherWriteParseError("UPDATE statement has no SET assignments")
-        set_sql = ", ".join(set_parts)
-        return f"UPDATE {table} SET {set_sql} WHERE {self._matched_sql(ast, mapping)}"
+        return _update(self._qualified_table(mapping), sets, self._matched_sql(ast, mapping))
 
 
-def _junction_table(via: JunctionMapping) -> str:
+def _delete(table: exp.Table, where: exp.Expression) -> exp.Delete:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return exp.Delete(this=table, where=exp.Where(this=where))
+
+
+def _update(
+    table: exp.Table,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    sets: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    where: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+) -> exp.Update:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return exp.Update(this=table, expressions=sets, where=exp.Where(this=where))
+
+
+def _junction_table(via: JunctionMapping) -> exp.Table:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A junction's table, qualified as a write names it."""
-    return ".".join(_q(p) for p in (via.catalog_name, via.schema_name, via.table_name) if p)
+    return _table(via.catalog_name, via.schema_name, via.table_name)
 
 
 #: The read parameters a write's own reads bind (matched nodes' properties, a created node's key).
@@ -1739,13 +1800,13 @@ async def written(
             return [], []
         per_row = created_link(ast.props, provided)
     elif ast.kind == "create":
-        sql = translator.translate(ast)
+        sql = translator.statement(ast)
         per_row = created_node(translator, ast, provided)
     elif ast.kind == "update":
-        sql = translator.translate(ast)
+        sql = translator.statement(ast)
         per_row = properties_set([v for _, v in ast.set_assignments], provided)
     else:
-        sql = translator.translate(ast)
+        sql = translator.statement(ast)
         per_row = {"nodes_deleted": 1}
     columns, rows = await written_rows(write, *bind_write_params(sql, provided), **per_row)
     if ast.returns:
@@ -1785,19 +1846,19 @@ def properties_set(values: list[Any], provided: dict[str, Any]) -> dict[str, int
     return {"properties_set": len(values)}
 
 
-def bind_write_params(sql: str, provided: dict[str, Any]) -> tuple[str, list[Any]]:
-    """``sql`` (a translated write) with each ``$name`` parameter made positional (``$1``, …),
-    and the request's values for them, in that order.
+def bind_write_params(
+    statement: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    provided: dict[str, Any],
+) -> tuple[exp.Expression, list[Any]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``statement`` (a translated write) with each ``$name`` parameter made positional (``$1``,
+    …), and the request's values for them, in that order.
 
-    Read off the parsed statement, so a ``$`` inside a string literal is text and stays so.
+    Read off the statement's tree, so a ``$`` inside a string literal is text and stays so.
     A parameter the request does not supply is refused by name: a write is never sent with an
     unbound value, and never with a parameter's name in a value's place."""
-    import sqlglot  # noqa: PLC0415
-    import sqlglot.expressions as exp  # noqa: PLC0415
-
     from provisa.cypher.params import CypherParamError  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = statement.copy()
     named = [p for p in tree.find_all(exp.Parameter) if isinstance(p.this, exp.Var)]
     order: list[str] = []
     for p in named:
@@ -1810,4 +1871,4 @@ def bind_write_params(sql: str, provided: dict[str, Any]) -> tuple[str, list[Any
         )
     for p in named:
         p.replace(exp.Parameter(this=exp.Literal.number(order.index(p.this.name) + 1)))
-    return tree.sql(dialect="postgres"), [provided[n] for n in order]
+    return tree, [provided[n] for n in order]
