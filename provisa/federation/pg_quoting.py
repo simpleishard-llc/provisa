@@ -23,7 +23,12 @@ a backslash in a literal is an ordinary character.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from provisa.compiler.sql_literals import sql_literal
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def pg_lit(value: str | int) -> str:
@@ -40,3 +45,58 @@ def pg_ident(*parts: str) -> str:
     if any("\x00" in part for part in parts):
         raise ValueError("an identifier cannot hold a NUL character")
     return ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+
+
+# -- statements: SQLGlot builders, and the SQL/MED writers ---------------------------------------
+#
+# REQ-913 (amended 2026-12-02): Provisa's statements to its engines are SQLGlot trees, every
+# configured name an identifier node. SQLGlot has no node for the SQL/MED statements (it reads
+# CREATE SERVER, CREATE USER MAPPING and IMPORT FOREIGN SCHEMA only as commands), so each of those
+# is one writer here, its names written by pg_ident and its values by pg_lit.
+
+
+def pg_create_schema(schema: str) -> str:
+    """``CREATE SCHEMA IF NOT EXISTS "schema"``: SQLGlot's Create node, written for PostgreSQL."""
+    import sqlglot.expressions as exp
+
+    pg_ident(schema)  # refuses a NUL
+    named = exp.Table(this=exp.to_identifier(schema, quoted=True))
+    return exp.Create(this=named, kind="SCHEMA", exists=True).sql("postgres")
+
+
+def _pg_options(options: "Sequence[tuple[str, str | int]]") -> str:
+    """`` OPTIONS (key 'value', ...)``, or nothing for no options. A key is the wrapper's own
+    option name, written by the code; every value is a literal."""
+    if not options:
+        return ""
+    return " OPTIONS (" + ", ".join(key + " " + pg_lit(value) for key, value in options) + ")"
+
+
+def fdw_server_ddl(
+    server: str, wrapper: str, options: "Sequence[tuple[str, str | int]]" = ()
+) -> str:
+    """``CREATE SERVER IF NOT EXISTS "server" FOREIGN DATA WRAPPER wrapper OPTIONS (...)``.
+    ``wrapper`` is an extension's wrapper name, written by the code."""
+    # REQ-913: writer, SQLGlot reads CREATE SERVER only as a command; names and values quoted here.
+    return (
+        f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER {wrapper}"
+        + _pg_options(options)
+    )
+
+
+def fdw_user_mapping_ddl(server: str, options: "Sequence[tuple[str, str | int]]") -> str:
+    """``CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER "server" OPTIONS (...)``."""
+    # REQ-913: writer, SQLGlot reads CREATE USER MAPPING only as a command; values are pg_lit.
+    return (
+        f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
+        + _pg_options(options)
+    )
+
+
+def import_foreign_schema_ddl(remote: str, server: str, into: str) -> str:
+    """``IMPORT FOREIGN SCHEMA "remote" FROM SERVER "server" INTO "into"``."""
+    # REQ-913: writer, SQLGlot cannot parse IMPORT FOREIGN SCHEMA; each name is pg_ident.
+    return (
+        f"IMPORT FOREIGN SCHEMA {pg_ident(remote)} FROM SERVER {pg_ident(server)} "
+        f"INTO {pg_ident(into)}"
+    )

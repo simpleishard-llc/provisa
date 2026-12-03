@@ -779,21 +779,7 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
             "repository",
         ),  # extension_repository(): EXTENSION_REPOSITORIES constant
         # connector_duckdb.py
-        ("connector_duckdb.py", "_attach_options", "kind"),  # "sqlite" or "duckdb", from the caller
-        ("connector_duckdb.py", "details", "_attach_options(source, 'sqlite')"),  # option keywords
-        ("connector_duckdb.py", "details", "_attach_options(source, 'duckdb')"),  # option keywords
-        ("connector_duckdb.py", "_scan_view_ddl", "scanner"),  # the connector's table function
-        ("connector_duckdb.py", "_s3_secret_ddl", "', '.join(clauses)"),  # clauses of lit()
-        (
-            "connector_duckdb.py",
-            "object_store_secret_ddl",
-            "', '.join(clauses)",
-        ),  # clauses of lit()
-        ("connector_duckdb.py", "object_store_secret_ddl", "name"),  # ident()
-        ("connector_duckdb.py", "details", "', '.join(options)"),  # snowflake: options of lit()
-        ("connector_duckdb.py", "details", "provider"),  # azure: keywords and lit()
         # duckdb_runtime.py
-        ("duckdb_runtime.py", "_point_databricks_view", "options"),  # DuckDB's option names, lit()
         ("duckdb_runtime.py", "_point_databricks_view", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "_point_databricks_view", "scan_args"),  # the connector's constant
         ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
@@ -801,10 +787,6 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_runtime.py", "attach_source", "renamed"),  # ident() pairs
         ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
         ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "attach_region_store", "store_type"),  # _ATTACH_TYPE_BY_SCHEME
-        ("duckdb_runtime.py", "ensure_materialize_attached", "store_type"),  # the same
-        ("duckdb_runtime.py", "ensure_materialize_attached", "self._MAT_STORE"),  # "mat_store"
-        ("duckdb_runtime.py", "_attach_motherduck_store", "self._MAT_STORE"),  # "mat_store"
         ("duckdb_runtime.py", "_copy_store_table", "target"),  # _local_store_name: ident()
         ("duckdb_runtime.py", "_copy_store_table", "_typed_back(arrow_tbl.schema)"),  # ident()
         ("duckdb_runtime.py", "_index_replica_vectors", "target"),  # _local_store_name: ident()
@@ -813,7 +795,6 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
         ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
         # connector_duckdb.py, PostgreSQL engine classes
-        ("connector_duckdb.py", "details", "pw"),  # pgwire bridge: ", password " + pg_lit()
         # pg_motherduck.py
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
         ("pg_motherduck.py", "_server", "f' OPTIONS ({clause})' if clause else ''"),  # the same
@@ -858,6 +839,22 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("materialize_broker.py", "_into", "copy"),  # already SQL-quoted: '"{copy}"'
         # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
         ("bigquery_runtime.py", "detach_source", "name"),
+        # duckdb_quoting.py: the secret writer: TYPE and keys written by the code, values lit()
+        ("duckdb_quoting.py", "secret_ddl", "', '.join(clauses)"),
+        # the secret type, a keyword written by the caller
+        ("duckdb_quoting.py", "secret_ddl", "kind"),
+        # pg_quoting.py: the SQL/MED writers: option names written by the code, values pg_lit()
+        (
+            "pg_quoting.py",
+            "_pg_options",
+            "', '.join((key + ' ' + pg_lit(value) for key, value in options))",
+        ),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "_pg_options(options)"),
+        # an extension wrapper name written by the caller
+        ("pg_quoting.py", "fdw_server_ddl", "wrapper"),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_user_mapping_ddl", "_pg_options(options)"),
     }
 )
 
