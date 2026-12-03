@@ -77,6 +77,13 @@
       "review": "Beoordeling",
       "settings": "Instellingen"
     },
+    "panelTabs": "Onderdelen van de entiteit",
+    "panelTab": {
+      "overview": "Overzicht",
+      "sources": "Bronnen",
+      "matching": "Overeenkomst",
+      "references": "Verwijzingen"
+    },
     "emptyOntology": "Maak er een vanuit het paneel van een term op de pagina Ontologie.",
     "closedLabel": "Gesloten",
     "closedYes": "Ja: alleen canonieke bronnen maken hubrijen aan",

@@ -11,6 +11,8 @@
 // in order, its normalization, its references by domain with the count of those the reader cannot
 // read, and its edges as a read-only list linking to their relationships; a reader without the
 // right edits nothing; a steward edits the rules, the canonical setting and the grounding roles.
+// The panel's Edit and Refresh are borderless icon buttons named for what they do; its body is in
+// the Overview, Sources, Matching and References tabs, the tab named in the address (?section=).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
@@ -285,6 +287,9 @@ describe("EntitiesPage", () => {
       "href",
       "/context/ontology?term=7",
     );
+    // A reader who is not the entity's steward edits nothing.
+    expect(within(panel).queryByTestId("entity-edit-party")).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
     const roles = within(panel).getByTestId("entity-groundings");
     expect(within(roles).getByTestId("entity-grounding-1.email").textContent).toContain(
       "Identifier",
@@ -299,18 +304,103 @@ describe("EntitiesPage", () => {
       "crm.customers.full_name",
       "crm.customers.email",
     ]);
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
     expect(within(panel).getByTestId("entity-normalization").textContent).toContain(
       "email_address",
     );
+    expect(within(panel).getByTestId("entity-aliases").textContent).toContain("noreply@x.com");
+    expect(within(panel).getByTestId("entity-exclusions")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-reverse-3")).not.toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-alias-form")).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByTestId("entity-tab-references"));
     expect((await within(panel).findByTestId("entity-references-crm")).textContent).toContain(
       "customers.email",
     );
     expect(within(panel).getByTestId("entity-hidden-references")).toBeInTheDocument();
-    expect(within(panel).getByTestId("entity-aliases").textContent).toContain("noreply@x.com");
-    // A reader who is not the entity's steward edits nothing.
-    expect(within(panel).queryByTestId("entity-edit-party")).not.toBeInTheDocument();
-    expect(within(panel).queryByTestId("entity-reverse-3")).not.toBeInTheDocument();
-    expect(within(panel).queryByTestId("entity-alias-form")).not.toBeInTheDocument();
+  });
+
+  it("shows Edit and Refresh as borderless icon buttons named for what they do", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await screen.findByTestId("entity-detail-party");
+    // In the panel's head, beside the entity's name.
+    const edit = screen.getByRole("button", { name: "Edit" });
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(edit).toHaveAttribute("data-testid", "entity-edit-party");
+    expect(refresh).toHaveAttribute("data-testid", "entity-refresh-party");
+    for (const icon of [edit, refresh]) {
+      // An icon, no word.
+      expect(icon.querySelector("svg")).not.toBeNull();
+      expect(icon.textContent).toBe("");
+      expect(icon).toHaveAttribute("data-variant", "subtle");
+    }
+  });
+
+  it("puts each section on its tab, Overview first", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const tabs = within(panel).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "Overview",
+      "Sources",
+      "Matching",
+      "References",
+    ]);
+    expect(within(panel).getByTestId("entity-tab-overview")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const sectionsOf: Record<string, string[]> = {
+      overview: ["entity-read-party", "entity-scan-detail-party"],
+      sources: ["entity-groundings", "entity-canonical"],
+      matching: [
+        "entity-normalization",
+        "entity-aliases-section",
+        "entity-matching-party",
+        "entity-exclusions-section",
+      ],
+      references: ["entity-references", "entity-edges"],
+    };
+    const every = Object.values(sectionsOf).flat();
+    for (const [tab, ids] of Object.entries(sectionsOf)) {
+      await userEvent.click(within(panel).getByTestId(`entity-tab-${tab}`));
+      for (const id of every)
+        if (ids.includes(id)) expect(await within(panel).findByTestId(id)).toBeInTheDocument();
+        else expect(within(panel).queryByTestId(id)).toBeNull();
+    }
+    const overview = () => within(panel).getByTestId("entity-tab-overview");
+    await userEvent.click(overview());
+    const read = await within(panel).findByTestId("entity-read-party");
+    for (const label of ["Definition", "Owner", "Closed"])
+      expect(read.textContent).toContain(label);
+    expect(read.textContent).not.toContain("Fuzzy-match threshold");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const matching = within(panel).getByTestId("entity-matching-party");
+    for (const label of [
+      "Fuzzy-match threshold",
+      "Common-name threshold",
+      "Blocking keys",
+      "Block size limit",
+    ])
+      expect(matching.textContent).toContain(label);
+  });
+
+  it("opens the tab the address names", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=matching"],
+    });
+    const panel = await screen.findByTestId("entity-detail-party");
+    expect(within(panel).getByTestId("entity-tab-matching")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(panel).getByTestId("entity-normalization")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("entity-read-party")).toBeNull();
   });
 
   it("lists the entity's edges read only, each linking to its relationship", async () => {
@@ -318,7 +408,9 @@ describe("EntitiesPage", () => {
     api.fetchEntity.mockResolvedValue(detail(true));
     // The relationship links for a reader who opens the Relationships page.
     auth.capabilities = ["glossary_read", "create_relationship"];
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=references"],
+    });
     const edge = await screen.findByTestId("entity-edge-rel-9");
     expect(edge.textContent).toContain("EMPLOYS");
     expect(within(edge).getByTestId("entity-edge-relationship-rel-9")).toHaveAttribute(
@@ -334,7 +426,8 @@ describe("EntitiesPage", () => {
     api.updateEntity.mockResolvedValue({ name: "party" });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const panel = await screen.findByTestId("entity-detail-party");
-    expect(within(panel).getByTestId("entity-read-party").textContent).toContain("0.9");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    expect(within(panel).getByTestId("entity-matching-party").textContent).toContain("0.9");
     await userEvent.click(screen.getByTestId("entity-edit-party"));
     const field = await screen.findByTestId("entity-fuzzy-threshold");
     expect(field).toHaveValue("0.9");
@@ -368,7 +461,8 @@ describe("EntitiesPage", () => {
     api.updateEntity.mockResolvedValue({ name: "party" });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const panel = await screen.findByTestId("entity-detail-party");
-    const read = within(panel).getByTestId("entity-read-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const read = within(panel).getByTestId("entity-matching-party");
     expect(read.textContent).toContain("Common-name threshold");
     expect(read.textContent).toContain("0.02");
     await userEvent.click(screen.getByTestId("entity-edit-party"));
@@ -402,7 +496,8 @@ describe("EntitiesPage", () => {
     api.updateEntity.mockResolvedValue({ name: "party" });
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const panel = await screen.findByTestId("entity-detail-party");
-    const read = within(panel).getByTestId("entity-read-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const read = within(panel).getByTestId("entity-matching-party");
     expect(read.textContent).toContain("Blocking keys");
     expect(read.textContent).toContain("First 4 characters");
     expect(read.textContent).toContain("500");
@@ -432,7 +527,8 @@ describe("EntitiesPage", () => {
     api.fetchEntity.mockResolvedValue(detail(true));
     render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
     const panel = await screen.findByTestId("entity-detail-party");
-    expect(within(panel).getByTestId("entity-read-party").textContent).toContain(
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    expect(within(panel).getByTestId("entity-matching-party").textContent).toContain(
       "Phonetic key and first word",
     );
   });
@@ -467,7 +563,9 @@ describe("EntitiesPage", () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(detail(true));
     api.reverseEntityExclusion.mockResolvedValue({ id: 3 });
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=matching"],
+    });
     await userEvent.click(await screen.findByTestId("entity-reverse-3"));
     const form = await screen.findByTestId("entity-reverse-form");
     await userEvent.click(within(form).getByTestId("entity-reverse-submit"));

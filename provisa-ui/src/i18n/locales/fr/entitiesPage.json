@@ -77,6 +77,13 @@
       "review": "Revue",
       "settings": "Paramètres"
     },
+    "panelTabs": "Sections de l'entité",
+    "panelTab": {
+      "overview": "Aperçu",
+      "sources": "Sources",
+      "matching": "Correspondance",
+      "references": "Références"
+    },
     "emptyOntology": "Créez-en une depuis le panneau d'un terme sur la page Ontologie.",
     "closedLabel": "Fermée",
     "closedYes": "Oui : seules les sources canoniques créent des lignes du hub",
