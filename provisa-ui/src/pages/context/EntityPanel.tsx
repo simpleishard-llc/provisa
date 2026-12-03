@@ -360,282 +360,297 @@ export function EntityPanel({
           </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" pt="sm">
-          <DetailFields
-            testId={`entity-read-${entity.name}`}
-            fields={[
-              {
-                label: t("entitiesPage.termLabel"),
-                value: (
-                  <EntityLink kind="term" id={entity.term_id} testId={`entity-term-${entity.name}`}>
-                    {entity.name}
-                  </EntityLink>
-                ),
-              },
-              { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
-              {
-                label: t("entitiesPage.disclosureLabel"),
-                value: t(`entitiesPage.disclosure.${entity.disclosure}`),
-              },
-              {
-                label: t("entitiesPage.survivorshipLabel"),
-                value: t(`entitiesPage.survivorship.${entity.survivorship}`),
-              },
-              { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
-              {
-                label: t("entitiesPage.closedLabel"),
-                value: entity.closed ? t("entitiesPage.closedYes") : t("entitiesPage.closedNo"),
-              },
-            ]}
-          />
-          <PanelSection title={t("entitiesPage.columnScan")}>
-            <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
-          </PanelSection>
-        </Tabs.Panel>
-        <Tabs.Panel value="sources" pt="sm">
-          <PanelSection
-            title={t("entitiesPage.groundingsTitle")}
-            description={t("entitiesPage.groundingsIntro")}
-            data-testid="entity-groundings"
-          >
-            {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
-              <Text c="dimmed" fz="sm">
-                {t("entitiesPage.noGroundings")}
-              </Text>
-            )}
-            <List size="sm">
-              {entity.groundings.map((g) => (
-                <List.Item
-                  key={`${g.table_id}.${g.column_name}`}
-                  data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
-                >
-                  <EntityLink kind="column" id={g.column_name} table={g.table_id}>
-                    {placeOf(g)}
-                  </EntityLink>{" "}
-                  {g.role !== null ? (
-                    <>
-                      <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
-                      {g.key_space && (
-                        <Text span fz="xs" c="dimmed">
-                          {" "}
-                          {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
-                        </Text>
-                      )}
-                    </>
-                  ) : g.references !== null ? (
-                    <Text span fz="xs" c="dimmed">
-                      {t("groundingRoles.references", { ...g.references })}
-                    </Text>
-                  ) : (
-                    <Text span fz="xs" c="dimmed">
-                      {t("entitiesPage.notASource", {
-                        suggested: t(`groundingRoles.role.${g.suggested.role}`),
-                      })}
-                    </Text>
-                  )}
-                  {g.term_id !== entity.term_id && (
-                    <Text span fz="xs" c="dimmed">
-                      {" "}
-                      {t("entitiesPage.viaTerm", { term: g.term_name })}
-                    </Text>
-                  )}
-                </List.Item>
-              ))}
-            </List>
-            {entity.hidden_groundings > 0 && (
-              <Text fz="xs" c="dimmed" data-testid="entity-hidden-groundings">
-                {t("entitiesPage.hiddenSources", { count: entity.hidden_groundings })}
-              </Text>
-            )}
-          </PanelSection>
-          <PanelSection
-            title={t("entitiesPage.canonicalTitle")}
-            description={t("entitiesPage.canonicalIntro")}
-            data-testid="entity-canonical"
-          >
-            {entity.canonical.length === 0 ? (
-              <Text c="dimmed" fz="sm">
-                {t("entitiesPage.noCanonical", {
-                  rule: t(`entitiesPage.survivorship.${entity.survivorship}`),
-                })}
-              </Text>
-            ) : (
-              <List type="ordered" size="sm" data-testid="entity-canonical-list">
-                {entity.canonical.map((c) => {
-                  const g = byKey.get(`${c.table_id}.${c.column_name}`);
-                  return (
-                    <List.Item key={`${c.table_id}.${c.column_name}`}>
-                      {g !== undefined ? (
-                        <Code>{placeOf(g)}</Code>
-                      ) : (
-                        <Text span fz="sm" c="dimmed">
-                          {t("entitiesPage.canonicalHidden")}
-                        </Text>
-                      )}
-                    </List.Item>
-                  );
-                })}
-              </List>
-            )}
-          </PanelSection>
-        </Tabs.Panel>
-        <Tabs.Panel value="matching" pt="sm">
-          <PanelSection
-            title={t("entitiesPage.normalizationTitle")}
-            data-testid="entity-normalization"
-          >
+          <PanelBody>
             <DetailFields
+              testId={`entity-read-${entity.name}`}
               fields={[
                 {
-                  label: t("entitiesPage.nameRulesLabel"),
-                  value:
-                    declaredName === undefined
-                      ? t("entitiesPage.rulesStated", { rules: ruleNames(t, NAME_RULES) })
-                      : ruleNames(t, declaredName),
+                  label: t("entitiesPage.termLabel"),
+                  value: (
+                    <EntityLink
+                      kind="term"
+                      id={entity.term_id}
+                      testId={`entity-term-${entity.name}`}
+                    >
+                      {entity.name}
+                    </EntityLink>
+                  ),
                 },
-                ...kinds.map((kind) => {
-                  const declared = entity.normalization.identifier?.[kind];
-                  const stated = IDENTIFIER_KIND_RULES[kind];
-                  return {
-                    label: t("entitiesPage.identifierRulesLabel", { kind }),
-                    value:
-                      declared !== undefined
-                        ? ruleNames(t, declared)
-                        : stated !== undefined
-                          ? t("entitiesPage.rulesStated", { rules: ruleNames(t, stated) })
-                          : t("entitiesPage.noRules"),
-                  };
-                }),
+                { label: t("entitiesPage.definitionLabel"), value: entity.definition ?? "" },
+                {
+                  label: t("entitiesPage.disclosureLabel"),
+                  value: t(`entitiesPage.disclosure.${entity.disclosure}`),
+                },
+                {
+                  label: t("entitiesPage.survivorshipLabel"),
+                  value: t(`entitiesPage.survivorship.${entity.survivorship}`),
+                },
+                { label: t("entitiesPage.columnOwner"), value: entity.owner ?? "" },
+                {
+                  label: t("entitiesPage.closedLabel"),
+                  value: entity.closed ? t("entitiesPage.closedYes") : t("entitiesPage.closedNo"),
+                },
               ]}
             />
-          </PanelSection>
-          <PanelSection title={t("entitiesPage.aliasesTitle")} data-testid="entity-aliases-section">
-            {entity.aliases.length === 0 ? (
-              <Text c="dimmed" fz="sm">
-                {t("entitiesPage.noAliases")}
-              </Text>
-            ) : (
-              <List size="sm" data-testid="entity-aliases">
-                {entity.aliases.map((a) => (
-                  <List.Item key={a.alias}>
-                    <Group gap="xs">
-                      <Code>{a.alias}</Code>
-                      <Text fz="sm">
-                        {a.negative
-                          ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
-                          : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
+            <PanelSection title={t("entitiesPage.columnScan")}>
+              <ScanStatus name={`detail-${entity.name}`} scan={entity.scan} />
+            </PanelSection>
+          </PanelBody>
+        </Tabs.Panel>
+        <Tabs.Panel value="sources" pt="sm">
+          <PanelBody>
+            <PanelSection
+              title={t("entitiesPage.groundingsTitle")}
+              description={t("entitiesPage.groundingsIntro")}
+              data-testid="entity-groundings"
+            >
+              {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noGroundings")}
+                </Text>
+              )}
+              <List size="sm">
+                {entity.groundings.map((g) => (
+                  <List.Item
+                    key={`${g.table_id}.${g.column_name}`}
+                    data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
+                  >
+                    <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+                      {placeOf(g)}
+                    </EntityLink>{" "}
+                    {g.role !== null ? (
+                      <>
+                        <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
+                        {g.key_space && (
+                          <Text span fz="xs" c="dimmed">
+                            {" "}
+                            {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
+                          </Text>
+                        )}
+                      </>
+                    ) : g.references !== null ? (
+                      <Text span fz="xs" c="dimmed">
+                        {t("groundingRoles.references", { ...g.references })}
                       </Text>
-                      {entity.can_edit && (
-                        <Button
-                          variant="subtle"
-                          size="compact-xs"
-                          aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
-                          data-testid={`entity-alias-remove-${a.alias}`}
-                          onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
-                        >
-                          <X size={12} />
-                        </Button>
-                      )}
-                    </Group>
-                  </List.Item>
-                ))}
-              </List>
-            )}
-            {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
-          </PanelSection>
-          <DetailFields
-            testId={`entity-matching-${entity.name}`}
-            fields={[
-              {
-                label: t("entitiesPage.fuzzyThresholdLabel"),
-                value:
-                  entity.fuzzy_threshold === null
-                    ? t("entitiesPage.fuzzyThresholdNone")
-                    : String(entity.fuzzy_threshold),
-              },
-              {
-                label: t("entitiesPage.nameFrequencyLabel"),
-                value:
-                  entity.name_frequency_threshold === null
-                    ? t("entitiesPage.nameFrequencyNone")
-                    : String(entity.name_frequency_threshold),
-              },
-              {
-                label: t("entitiesPage.blockingKeysLabel"),
-                value:
-                  entity.blocking_keys === null
-                    ? t("entitiesPage.blockingKeysDefault")
-                    : entity.blocking_keys.map((k) => blockingKeyLabel(k, t)).join(", "),
-              },
-              {
-                label: t("entitiesPage.blockSizeLimitLabel"),
-                value: String(entity.block_size_limit),
-              },
-            ]}
-          />
-          <PanelSection
-            title={t("entitiesPage.exclusionsTitle")}
-            data-testid="entity-exclusions-section"
-          >
-            {entity.exclusions.length === 0 ? (
-              <Text c="dimmed" fz="sm">
-                {t("entitiesPage.noExclusions")}
-              </Text>
-            ) : (
-              <List size="sm" data-testid="entity-exclusions">
-                {entity.exclusions.map((x) => (
-                  <List.Item key={x.id}>
-                    <Group gap="xs">
-                      <Text fz="sm">
-                        {x.hidden
-                          ? t("entitiesPage.exclusionHidden")
-                          : x.domain_id === null
-                            ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
-                            : t("entitiesPage.exclusionLink", {
-                                place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
-                                value: x.raw_value ?? "",
-                              })}
+                    ) : (
+                      <Text span fz="xs" c="dimmed">
+                        {t("entitiesPage.notASource", {
+                          suggested: t(`groundingRoles.role.${g.suggested.role}`),
+                        })}
                       </Text>
-                      <Text fz="xs" c="dimmed">
-                        {x.reason}
+                    )}
+                    {g.term_id !== entity.term_id && (
+                      <Text span fz="xs" c="dimmed">
+                        {" "}
+                        {t("entitiesPage.viaTerm", { term: g.term_name })}
                       </Text>
-                      {x.reversed ? (
-                        <Badge color="gray" variant="light">
-                          {t("entitiesPage.reversed")}
-                        </Badge>
-                      ) : (
-                        entity.can_edit && (
-                          <Button
-                            variant="subtle"
-                            size="compact-xs"
-                            data-testid={`entity-reverse-${x.id}`}
-                            onClick={() => setReversing(reversing === x.id ? null : x.id)}
-                          >
-                            {t("entitiesPage.reverse")}
-                          </Button>
-                        )
-                      )}
-                    </Group>
-                    {reversing === x.id && (
-                      <ReverseForm
-                        onCancel={() => setReversing(null)}
-                        onReverse={(reason) =>
-                          act(async () => {
-                            await reverseEntityExclusion(x.id, reason);
-                            setReversing(null);
-                          })
-                        }
-                      />
                     )}
                   </List.Item>
                 ))}
               </List>
-            )}
-          </PanelSection>
+              {entity.hidden_groundings > 0 && (
+                <Text fz="xs" c="dimmed" data-testid="entity-hidden-groundings">
+                  {t("entitiesPage.hiddenSources", { count: entity.hidden_groundings })}
+                </Text>
+              )}
+            </PanelSection>
+            <PanelSection
+              title={t("entitiesPage.canonicalTitle")}
+              description={t("entitiesPage.canonicalIntro")}
+              data-testid="entity-canonical"
+            >
+              {entity.canonical.length === 0 ? (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noCanonical", {
+                    rule: t(`entitiesPage.survivorship.${entity.survivorship}`),
+                  })}
+                </Text>
+              ) : (
+                <List type="ordered" size="sm" data-testid="entity-canonical-list">
+                  {entity.canonical.map((c) => {
+                    const g = byKey.get(`${c.table_id}.${c.column_name}`);
+                    return (
+                      <List.Item key={`${c.table_id}.${c.column_name}`}>
+                        {g !== undefined ? (
+                          <Code>{placeOf(g)}</Code>
+                        ) : (
+                          <Text span fz="sm" c="dimmed">
+                            {t("entitiesPage.canonicalHidden")}
+                          </Text>
+                        )}
+                      </List.Item>
+                    );
+                  })}
+                </List>
+              )}
+            </PanelSection>
+          </PanelBody>
+        </Tabs.Panel>
+        <Tabs.Panel value="matching" pt="sm">
+          <PanelBody>
+            <PanelSection
+              title={t("entitiesPage.normalizationTitle")}
+              data-testid="entity-normalization"
+            >
+              <DetailFields
+                fields={[
+                  {
+                    label: t("entitiesPage.nameRulesLabel"),
+                    value:
+                      declaredName === undefined
+                        ? t("entitiesPage.rulesStated", { rules: ruleNames(t, NAME_RULES) })
+                        : ruleNames(t, declaredName),
+                  },
+                  ...kinds.map((kind) => {
+                    const declared = entity.normalization.identifier?.[kind];
+                    const stated = IDENTIFIER_KIND_RULES[kind];
+                    return {
+                      label: t("entitiesPage.identifierRulesLabel", { kind }),
+                      value:
+                        declared !== undefined
+                          ? ruleNames(t, declared)
+                          : stated !== undefined
+                            ? t("entitiesPage.rulesStated", { rules: ruleNames(t, stated) })
+                            : t("entitiesPage.noRules"),
+                    };
+                  }),
+                ]}
+              />
+            </PanelSection>
+            <PanelSection
+              title={t("entitiesPage.aliasesTitle")}
+              data-testid="entity-aliases-section"
+            >
+              {entity.aliases.length === 0 ? (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noAliases")}
+                </Text>
+              ) : (
+                <List size="sm" data-testid="entity-aliases">
+                  {entity.aliases.map((a) => (
+                    <List.Item key={a.alias}>
+                      <Group gap="xs">
+                        <Code>{a.alias}</Code>
+                        <Text fz="sm">
+                          {a.negative
+                            ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
+                            : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
+                        </Text>
+                        {entity.can_edit && (
+                          <Button
+                            variant="subtle"
+                            size="compact-xs"
+                            aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
+                            data-testid={`entity-alias-remove-${a.alias}`}
+                            onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
+                          >
+                            <X size={12} />
+                          </Button>
+                        )}
+                      </Group>
+                    </List.Item>
+                  ))}
+                </List>
+              )}
+              {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
+            </PanelSection>
+            <DetailFields
+              testId={`entity-matching-${entity.name}`}
+              fields={[
+                {
+                  label: t("entitiesPage.fuzzyThresholdLabel"),
+                  value:
+                    entity.fuzzy_threshold === null
+                      ? t("entitiesPage.fuzzyThresholdNone")
+                      : String(entity.fuzzy_threshold),
+                },
+                {
+                  label: t("entitiesPage.nameFrequencyLabel"),
+                  value:
+                    entity.name_frequency_threshold === null
+                      ? t("entitiesPage.nameFrequencyNone")
+                      : String(entity.name_frequency_threshold),
+                },
+                {
+                  label: t("entitiesPage.blockingKeysLabel"),
+                  value:
+                    entity.blocking_keys === null
+                      ? t("entitiesPage.blockingKeysDefault")
+                      : entity.blocking_keys.map((k) => blockingKeyLabel(k, t)).join(", "),
+                },
+                {
+                  label: t("entitiesPage.blockSizeLimitLabel"),
+                  value: String(entity.block_size_limit),
+                },
+              ]}
+            />
+            <PanelSection
+              title={t("entitiesPage.exclusionsTitle")}
+              data-testid="entity-exclusions-section"
+            >
+              {entity.exclusions.length === 0 ? (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noExclusions")}
+                </Text>
+              ) : (
+                <List size="sm" data-testid="entity-exclusions">
+                  {entity.exclusions.map((x) => (
+                    <List.Item key={x.id}>
+                      <Group gap="xs">
+                        <Text fz="sm">
+                          {x.hidden
+                            ? t("entitiesPage.exclusionHidden")
+                            : x.domain_id === null
+                              ? t("entitiesPage.exclusionWhole", { key: x.hub_key })
+                              : t("entitiesPage.exclusionLink", {
+                                  place: `${x.table_name ?? ""}.${x.column_name ?? ""}`,
+                                  value: x.raw_value ?? "",
+                                })}
+                        </Text>
+                        <Text fz="xs" c="dimmed">
+                          {x.reason}
+                        </Text>
+                        {x.reversed ? (
+                          <Badge color="gray" variant="light">
+                            {t("entitiesPage.reversed")}
+                          </Badge>
+                        ) : (
+                          entity.can_edit && (
+                            <Button
+                              variant="subtle"
+                              size="compact-xs"
+                              data-testid={`entity-reverse-${x.id}`}
+                              onClick={() => setReversing(reversing === x.id ? null : x.id)}
+                            >
+                              {t("entitiesPage.reverse")}
+                            </Button>
+                          )
+                        )}
+                      </Group>
+                      {reversing === x.id && (
+                        <ReverseForm
+                          onCancel={() => setReversing(null)}
+                          onReverse={(reason) =>
+                            act(async () => {
+                              await reverseEntityExclusion(x.id, reason);
+                              setReversing(null);
+                            })
+                          }
+                        />
+                      )}
+                    </List.Item>
+                  ))}
+                </List>
+              )}
+            </PanelSection>
+          </PanelBody>
         </Tabs.Panel>
         <Tabs.Panel value="references" pt="sm">
-          {/* Read afresh for each entity and each refresh. */}
-          <ReferencesSection key={`${entity.name}:${entity.scan.refreshed_at}`} entity={entity} />
-          <EdgesSection key={entity.name} name={entity.name} />
+          <PanelBody>
+            {/* Read afresh for each entity and each refresh. */}
+            <ReferencesSection key={`${entity.name}:${entity.scan.refreshed_at}`} entity={entity} />
+            <EdgesSection key={entity.name} name={entity.name} />
+          </PanelBody>
         </Tabs.Panel>
       </Tabs>
     </PanelBody>
