@@ -351,7 +351,7 @@ export function EntityMap({ focus }: { focus: string | null }) {
         null);
   return (
     <div
-      data-testid="entity-map"
+      data-testid="entity-map-view"
       style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
     >
       <GraphExplorer
