@@ -82,7 +82,8 @@
         "description": "➕ New connections start with this button: PostgreSQL, Snowflake, MongoDB, a REST API, a CSV, and the rest of the 82 connectors."
       },
       "step3": {
-        "title": "83 source types, 14 categories",
+        "title_one": "{{count}} source type, {{categories}} categories",
+        "title_other": "{{count}} source types, {{categories}} categories",
         "description": "One picker lists every type, grouped by category: <strong>Subscriptions, RDBMS, Cloud DW, Analytics, Data Lake, NoSQL, Code Resolvers, Graph, File, API, Streaming, Enterprise, Data Quality, Other</strong>. Search by name or alias, or narrow with the category chips. Each type shows its logo and a reach icon: ⚡ read live in place, or a copy icon where Provisa reads a refreshed replica.<p>Pick one, fill the connection, Save.</p>"
       },
       "stepBuildSource": {
