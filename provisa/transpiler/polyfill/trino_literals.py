@@ -39,12 +39,12 @@ from __future__ import annotations
 import calendar
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.transpiler.polyfill import clickhouse, trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite
+from provisa.transpiler.polyfill.templates import fill
 
 FAMILY = "literals"
 
@@ -104,7 +104,6 @@ _BC_TEXT = re.compile(
 )
 #: PostgreSQL's first day, 4714-11-24 BC: astronomical year -4713.
 _PG_FIRST_DAY = (-4713, 11, 24)
-_EPOCH = "DATE '1970-01-01'"
 
 
 def days_from_civil(year: int, month: int, day: int) -> int:
@@ -144,15 +143,20 @@ def _bc(text: str, kind: str) -> tuple[int, int] | None:
     return days_from_civil(year, month, day) + days, seconds * 1000 + micros // 1000
 
 
+#: A date of its days from the epoch, and a timestamp of its days and its day's milliseconds.
+_BC_DAY = "date_add('day', __days, DATE '1970-01-01')"
+_BC_STAMP = (
+    "date_add('millisecond', __millis, "
+    "CAST(date_add('day', __days, DATE '1970-01-01') AS TIMESTAMP(3)))"
+)
+
+
 def _bc_day(days: int) -> exp.Expr:
-    return sqlglot.parse_one(f"date_add('day', {days}, {_EPOCH})", read="trino")
+    return fill(_BC_DAY, "trino", days=days)
 
 
 def _bc_stamp(days: int, millis: int) -> exp.Expr:
-    return sqlglot.parse_one(
-        f"date_add('millisecond', {millis}, CAST(date_add('day', {days}, {_EPOCH}) AS TIMESTAMP(3)))",
-        read="trino",
-    )
+    return fill(_BC_STAMP, "trino", days=days, millis=millis)
 
 
 def bc_read(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -284,6 +288,12 @@ _UNPADDED = {
     "text": "$t",
     "name": "substr($t, 1, 63)",
 }
+#: Each form of _UNPADDED of the text without its trailing spaces.
+_UNPADDED_FORMS = {
+    # REQ-913: template the unpadded forms of constant pieces, authored once at import
+    form: form.replace("$t", "rtrim(CAST($a AS VARCHAR), ' ')")
+    for form in set(_UNPADDED.values())
+}
 
 
 def unpadded(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -300,12 +310,16 @@ def unpadded(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     if said.startswith("character varying"):
         return None
-    form = forms.pop().replace("$t", "rtrim(CAST($a AS VARCHAR), ' ')")
-    return trino.written(form, "f($a)", {"a": call[1][0]})
+    return trino.written(_UNPADDED_FORMS[forms.pop()], "f($a)", {"a": call[1][0]})
 
 
 #: The digits of a bigint.
 _BIGINT_DIGITS = 19
+#: int8_sum of a numeric state and a bigint, the bigint as a numeric of 19 digits.
+_INT8_SUM = (
+    "CASE WHEN $a IS NULL AND $b IS NULL THEN NULL WHEN $a IS NULL THEN CAST($b AS DECIMAL(19, 0)) "
+    "WHEN $b IS NULL THEN $a ELSE $a + CAST($b AS DECIMAL(19, 0)) END"
+)
 
 
 def _decimal_type(node: exp.Expr) -> tuple[int, int] | None:
@@ -342,12 +356,7 @@ def int8_sum_read(node: exp.Expr, dialect: str) -> exp.Expr | None:
                 ),
                 ruling=True,  # a rule read before any pattern: its refusal is the client's
             )
-    big = "CAST($b AS DECIMAL(19, 0))"
-    form = (
-        f"CASE WHEN $a IS NULL AND $b IS NULL THEN NULL WHEN $a IS NULL THEN {big} "
-        f"WHEN $b IS NULL THEN $a ELSE $a + {big} END"
-    )
-    return trino.written(form, "int8_sum($a, $b)", {"a": state, "b": value})
+    return trino.written(_INT8_SUM, "int8_sum($a, $b)", {"a": state, "b": value})
 
 
 #: The scale numeric_mod's form computes its remainder at (provisa.transpiler.pg_forms_types).

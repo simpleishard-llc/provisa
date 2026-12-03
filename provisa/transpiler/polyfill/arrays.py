@@ -255,7 +255,7 @@ _FIRST_ONLY = ("snowflake", "bigquery", "databricks", "hive", "druid")
 
 
 def _first_only(dialect: str) -> Refusal:
-    return Refusal("0A000", f"array_length() reads only dimension 1 on {dialect}")
+    return Refusal("0A000", "array_length() reads only dimension 1 on " + dialect)
 
 
 ARRAY_LENGTH = Feature(
@@ -659,11 +659,13 @@ def _equality(name: str, summary: str, operator: str, trino_test: str) -> Featur
         read=Side(
             rules=(
                 Rule(
+                    # REQ-913: template the equality rules of constant operators, authored at import
                     f"{name}($a::anyarray, $b::anyarray)",
                     {
                         **{d: f"$a {operator} $b" for d in DIALECTS if d not in {*NATIVE, *_EXACT}},
                         **_no_form_on(name, _EXACT),
                         **_on_trino(
+                            # REQ-913: template the equality rules of constant operators, authored at import
                             "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS BOOLEAN) "
                             f"ELSE $a {trino_test} $b END"
                         ),
@@ -711,6 +713,7 @@ ARRAY_POSITION = Feature(
                     ),
                     # array.c's array_position: a NULL array answers NULL before a NULL start
                     # raises.
+                    # REQ-913: template array_position's DuckDB rule form of constants, authored at import
                     "duckdb": "CASE WHEN $a IS NULL THEN CAST(NULL AS INTEGER) "
                     "WHEN $s IS NULL THEN "
                     + raising("22004", "'initial position must not be null'")
@@ -766,6 +769,7 @@ _ORDERINGS = {
 
 
 def _ordering_pattern(name: str) -> str:
+    # REQ-913: template a rule's pattern of a constant name, parsed once (cached)
     return f"{name}($a::anyarray, $b::anyarray)"
 
 

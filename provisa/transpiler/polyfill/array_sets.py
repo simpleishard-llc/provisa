@@ -55,6 +55,7 @@ def _removed(node: exp.Expr, dialect: str) -> exp.Expr | None:
             Refusal("0A000", "removing elements from multidimensional arrays is not supported"),
             ruling=True,
         )
+    # REQ-913: template array_remove's rule form of constants, parsed once by replacement()
     form = replacement(f"arrayFilter(_x -> NOT {_SAME}, $a)", dialect, "array_remove($a, $v)")
     return graft(form, {"a": array, "v": value})
 
