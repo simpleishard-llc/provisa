@@ -50,6 +50,23 @@ def _node(value: Filling, column: bool) -> exp.Expr:
 
 def fill(written: str, dialect: DialectType, **holes: Filling) -> exp.Expr:
     """A copy of ``written``'s template with each hole ``__<name>`` the node ``holes[name]``."""
+    return _filled(template(written, dialect), holes)
+
+
+@functools.cache
+def _type_template(written: str, dialect: DialectType) -> exp.DataType:
+    return exp.DataType.build(written, dialect=dialect)
+
+
+def data_type(written: str, dialect: DialectType, **holes: Filling) -> exp.DataType:
+    """A copy of the type ``written`` (a module's constant type, read once) with each of its
+    parameters named ``__<name>`` the node ``holes[name]``: ``Decimal(__precision, __scale)``."""
+    typed = _filled(_type_template(written, dialect), holes)
+    assert isinstance(typed, exp.DataType)
+    return typed
+
+
+def _filled(tree: exp.Expr, holes: dict[str, Filling]) -> exp.Expr:
     named = {f"__{name}": value for name, value in holes.items()}
 
     def put(node: exp.Expr) -> exp.Expr:
@@ -65,4 +82,4 @@ def fill(written: str, dialect: DialectType, **holes: Filling) -> exp.Expr:
         return node
 
     # transform does not visit what it put: a filled subtree is never read as the template's.
-    return template(written, dialect).copy().transform(put)
+    return tree.copy().transform(put)

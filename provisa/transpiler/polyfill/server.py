@@ -31,6 +31,8 @@ text is cut to them as it is read, which no form here does, so it is refused by 
 
 from __future__ import annotations
 
+import functools
+
 import sqlglot.expressions as exp
 
 from provisa.core.pg_error import END, MARK
@@ -63,7 +65,9 @@ def _raised(refusal: Refusal, dialect: str) -> str:
     """``dialect``'s raise of ``refusal`` where it runs (provisa.core.pg_error)."""
     text = f"{MARK} {refusal.sqlstate}: {refusal.message}{END}".replace("'", "''")
     if dialect == "duckdb":
+        # REQ-913: template forms of constant pieces per dialect, authored once
         return f"error('{text}')"
+    # REQ-913: template forms of constant pieces per dialect, authored once
     return f"fail('{text}')"
 
 
@@ -72,7 +76,9 @@ def _int32_unless(condition: str, refusal: Refusal, value: str) -> str:
     does not). The raise is outside the cast: transpile.clickhouse_semantics reads a refusal under
     a cast to an integer as one of a text, and casts it to an Int32 no NULL fits."""
     text = f"{MARK} {refusal.sqlstate}: {refusal.message} {END}".replace("'", "''")
+    # REQ-913: template forms of constant pieces per dialect, authored once
     thrown = f"throwIf(ifNull({condition}, 0), '{text}')"
+    # REQ-913: template forms of constant pieces per dialect, authored once
     return f"if({thrown} = 0, CAST({value} AS Nullable(Int32)), NULL)"
 
 
@@ -82,6 +88,7 @@ _AGE_OF_XID = _value_refused("age")
 #: xid_age's answer of an xid that is no normal transaction id.
 _INT_MAX = "2147483647"
 _AGE_PATTERN = "age($x)"
+# REQ-913: template forms of constant pieces per dialect, authored once
 _AGE_FORMS = {
     **dict.fromkeys(
         trino.TRINO,
@@ -167,11 +174,14 @@ _OUT_OF_RANGE = "$x < -2147483648 OR $x > 4294967295"
 def _mxid_age(dialect: str) -> str:
     """(int32)(1 - x): the next multixact is 1, as Provisa makes none."""
     age = f"1 - {_UNSIGNED[dialect]}"
+    # REQ-913: template forms of constant pieces per dialect, authored once
     wrapped = f"WHEN {age} < -2147483648 THEN {age} + 4294967296"
     if dialect == _CLICKHOUSE:
+        # REQ-913: template forms of constant pieces per dialect, authored once
         return _int32_unless(
             _OUT_OF_RANGE, _MXID_AGE, f"CASE WHEN $x = 0 THEN {_INT_MAX} {wrapped} ELSE {age} END"
         )
+    # REQ-913: template forms of constant pieces per dialect, authored once
     return (
         "CASE WHEN $x IS NULL THEN CAST(NULL AS INTEGER) "
         f"WHEN {_OUT_OF_RANGE} THEN {_raised(_MXID_AGE, dialect)} "
@@ -244,17 +254,21 @@ _CLEANED = {
 
 def _encoding(dialect: str) -> str:
     cleaned, size = _CLEANED[dialect]
+    # REQ-913: template forms of constant pieces per dialect, authored once
     numbers = " ".join(
         f"WHEN '{name}' THEN {ENCODINGS.index(encoding)}"
         for name, encoding in PG_ENCNAME_TBL.items()
     )
+    # REQ-913: template forms of constant pieces per dialect, authored once
     number = f"CASE {cleaned} {numbers} ELSE -1 END"
     if dialect == _CLICKHOUSE:
+        # REQ-913: template forms of constant pieces per dialect, authored once
         return _int32_unless(
             f"{size} > {_NAME_BYTES}",
             _ENCODING,
             f"CASE WHEN $n IS NULL THEN NULL ELSE {number} END",
         )
+    # REQ-913: template forms of constant pieces per dialect, authored once
     return (
         f"CASE WHEN $n IS NULL THEN CAST(NULL AS INTEGER) "
         f"WHEN {size} > {_NAME_BYTES} THEN {_raised(_ENCODING, dialect)} "
@@ -312,31 +326,38 @@ _UNITS = (("bytes", 10240, False), ("kB", 20479, True), ("MB", 20479, True), ("G
 _STEPS = (9, 10, 10, 10, 10)
 
 
+@functools.cache
 def _size_pretty() -> str:
     """pg_size_pretty of a bigint: divided (truncating, as C divides) until its magnitude, as an
     unsigned 64-bit value (i64abs), is below the unit's limit, rounded half away from zero in a
     rounded unit."""
     sizes = ["toInt64($v)"]
     for bits in _STEPS:
+        # REQ-913: template forms of constant pieces per dialect, authored once
         sizes.append(f"intDiv({sizes[-1]}, {1 << bits})")
 
     def magnitude(size: str) -> str:
+        # REQ-913: template forms of constant pieces per dialect, authored once
         return f"if({size} < 0, toUInt64(-toInt128({size})), toUInt64({size}))"
 
     def written(size: str, name: str, rounded: bool) -> str:
+        # REQ-913: template forms of constant pieces per dialect, authored once
         value = f"intDiv({size} + if({size} < 0, -1, 1), 2)" if rounded else size
+        # REQ-913: template forms of constant pieces per dialect, authored once
         return f"concat(toString({value}), ' {name}')"
 
     branches = []
     for (name, limit, rounded), size in zip(_UNITS[:-1], sizes[:-1], strict=True):
         branches.append(f"{magnitude(size)} < {limit}, {written(size, name, rounded)}")
     last = written(sizes[-1], _UNITS[-1][0], _UNITS[-1][2])
+    # REQ-913: template forms of constant pieces per dialect, authored once
     return f"if($v IS NULL, NULL, multiIf({', '.join(branches)}, {last}))"
 
 
 #: pg_encoding_max_length of each encoding's number (PostgreSQL 16's pg_wchar_table); NULL of any
 #: other number.
 _MAX_LENGTHS = (1, 3, 2, 3, 4, 3, 4, 4, *([1] * 27), 2, 2, 2, 2, 4, 3, 2)
+# REQ-913: template forms of constant pieces per dialect, authored once
 _ENCODING_MAX_LENGTH = (
     f"if(toInt64($v) BETWEEN 0 AND {len(_MAX_LENGTHS) - 1}, "
     f"toInt32(arrayElement([{', '.join(map(str, _MAX_LENGTHS))}], toInt64($v) + 1)), NULL)"

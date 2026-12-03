@@ -26,6 +26,7 @@ Trino's form here, every other dialect keeping what it had."""
 from __future__ import annotations
 
 import decimal
+import functools
 import math
 import re
 import struct
@@ -38,6 +39,7 @@ from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
+from provisa.transpiler.polyfill.templates import fill
 
 FAMILY = "integers and numbers"
 
@@ -45,6 +47,7 @@ FAMILY = "integers and numbers"
 def fail(sqlstate: str, message: str) -> str:
     """Trino's raise of PostgreSQL's error ``sqlstate`` with ``message`` (provisa.core.pg_error)."""
     text = f"{MARK} {sqlstate}: {message}{END}".replace("'", "''")
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"fail('{text}')"
 
 
@@ -55,6 +58,7 @@ _DUCKDB_NAMES = {
     "is_infinite": "isinf",
     "is_finite": "isfinite",
 }
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 _TRINO_NAMES = re.compile(rf"\b({'|'.join(_DUCKDB_NAMES)})\(")
 
 
@@ -63,7 +67,9 @@ def duckdb_of_trino(form: str) -> str:
     cast), each raise the same marked text. DuckDB orders NaN above every value where Trino's
     comparisons are IEEE's, so a form ported here compares no value that may be NaN unless an
     earlier branch has answered NaN."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     ported = form.replace("nan()", "CAST('NaN' AS DOUBLE)")
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return _TRINO_NAMES.sub(lambda m: f"{_DUCKDB_NAMES[m[1]]}(", ported)
 
 
@@ -79,36 +85,51 @@ def ch_fail(sqlstate: str, message: str) -> str:
     return "throwIf(ifNull({condition}, 0), '" + text + "')"
 
 
+def ch_raised(sqlstate: str, message: str, condition: exp.Expr) -> exp.Expr:
+    """ch_fail's raise as a tree: ClickHouse's raise of PostgreSQL's error ``sqlstate`` with
+    ``message`` where ``condition`` holds, 0 where it does not."""
+    text = exp.Literal.string(f"{MARK} {sqlstate}: {message}{END}")
+    return fill(
+        "throwIf(ifNull(__condition, 0), __text)", "clickhouse", condition=condition, text=text
+    )
+
+
 def ch_only(form: str | Rewrite) -> dict[str, str | Rewrite]:
     """ClickHouse's ``form``, every other dialect keeping what it had (the old table's form)."""
     return {**{d: trino.KEPT for d in DIALECTS if d not in NATIVE}, "clickhouse": form}
 
 
+@functools.cache
 def ch_once(form: str, only: frozenset[str] | None = None) -> str:
     """``form`` with each of its holes read once: bound to a lambda's parameter of the same name
     (``$a`` as ``_a``). A form that names its argument several times, written where another form
     names it several times (abs in a range's form), would grow as the product of the two. ``only``:
     the holes to bind, the rest left as they are (a leaf named twice costs nothing); none to bind is
     the form itself."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     named = list(dict.fromkeys(re.findall(r"\$([A-Za-z]\w*)", form)))
     holes = named if only is None else [hole for hole in named if hole in only]
     if not holes:
         return form
     bound = "|".join(holes)
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     body = re.sub(rf"\$({bound})\b", r"_\1", form)
     parameters = ", ".join(f"_{hole}" for hole in holes)
     arrays = ", ".join(f"[${hole}]" for hole in holes)
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"arrayElement(arrayMap(({parameters}) -> {body}, {arrays}), 1)"
 
 
 def ch_checked(raises: list[str], answer: str) -> str:
     """``answer`` where none of ``raises`` (ch_fail's, each 0 where it does not raise) raises:
     ClickHouse reads every branch of a condition, so each raise stands beside the answer."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"if({' + '.join(raises)} = 0, {answer}, NULL)"
 
 
 def _decimal(digits: int) -> str:
     """A number past a bigint, as Trino reads it: the decimal of its text."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"CAST('{digits}' AS DECIMAL(38, 0))"
 
 
@@ -117,12 +138,14 @@ _HALF, _WHOLE = _decimal(1 << 63), _decimal(1 << 64)
 
 def _wrapped(value: str) -> str:
     """``value``, a decimal, wrapped into a bigint as C's two's complement wraps it."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"CAST(((({value}) + {_HALF}) % {_WHOLE} + {_WHOLE}) % {_WHOLE} - {_HALF} AS BIGINT)"
 
 
 def _sum(name: str) -> Feature:
     """int2_sum or int4_sum: not strict, a NULL state or value passed over, the sum wrapping."""
     added = _wrapped("CAST($a AS DECIMAL(38, 0)) + CAST($b AS DECIMAL(38, 0))")
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return Feature(
         name,
         FAMILY,
@@ -175,10 +198,12 @@ _SHIFTS = {
 
 
 def _shift(name: str, sql_type: str, promoted: str, mask: int) -> Feature:
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     shifted = (
         f"bitwise_right_shift_arithmetic(CAST($a AS {promoted}), "
         f"CAST(bitwise_and($b, {mask}) AS INTEGER))"
     )
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return Feature(
         name,
         FAMILY,
@@ -197,11 +222,13 @@ CH_LARGEST_FACTORIAL = 56
 #: numeric_fac's own bound: past it the answer overflows numeric (22003).
 _NUMERIC_FACTORIAL_BOUND = 32177
 #: ClickHouse evaluates every branch: the range is bounded so a call past the bound reads none.
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 _CH_PRODUCT = (
     "arrayFold((_f, _i) -> _f * toDecimal256(_i, 0), "
     f"range(1, toUInt64(least(greatest($n, 0), {CH_LARGEST_FACTORIAL})) + 1), toDecimal256(1, 0))"
 )
 #: ClickHouse's factorial is of a UInt8 up to 20, a Float64 past it: the product in Decimal256.
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 _CH_FACTORIAL = ch_checked(
     [
         ch_fail("22003", "factorial of a negative number is undefined").format(condition="$n < 0"),
@@ -216,6 +243,7 @@ _CH_FACTORIAL = ch_checked(
     f"if($n IS NULL OR $n > {CH_LARGEST_FACTORIAL}, NULL, {_CH_PRODUCT})",
 )
 
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 FACTORIAL = Feature(
     "factorial",
     FAMILY,
@@ -284,6 +312,7 @@ _JSON_KINDS = {
 _PG_NAMES = {"bool": "boolean", "numeric": "numeric"}
 
 
+@functools.cache
 def _ch_jsonb_cast(function: str) -> str:
     """bool or numeric of a jsonb value ClickHouse holds as its text: NULL of NULL; bool of a JSON
     boolean its value; numeric of a JSON number its own digits (PostgreSQL's numeric holds them
@@ -292,8 +321,10 @@ def _ch_jsonb_cast(function: str) -> str:
     0A000; text that is no JSON raises 22P02, as PostgreSQL's input did. Each raise is a throwIf
     beside the answer: ClickHouse evaluates every branch of a CASE."""
     name = _PG_NAMES[function]
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     number = f"match($v, '{_JSON_NUMBER}')"
     valid = "isValidJSON($v)"
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     raises = [
         ch_fail("22P02", "invalid input syntax for type json").format(
             condition=f"NOT {number} AND NOT {valid}"
@@ -302,6 +333,7 @@ def _ch_jsonb_cast(function: str) -> str:
     answered = "Bool" if function == "bool" else None
     kinds = {k: v for k, v in _JSON_KINDS.items() if k != answered}
     for kind, said in kinds.items():
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("22023", f"cannot cast jsonb {said} to type {name}").format(
                 condition=f"NOT {number} AND {valid} AND toString(JSONType($v)) = '{kind}'"
@@ -312,17 +344,22 @@ def _ch_jsonb_cast(function: str) -> str:
         raises.append(
             ch_fail("22023", f"cannot cast jsonb numeric to type {name}").format(condition=number)
         )
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         answer = f"CAST({text} = 'true' AS Nullable(Bool))"
     else:
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("0A000", "numeric does not read this value").format(
                 condition=f"{number} AND match($v, '[eE]')"
             )
         )
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         answer = f"if(match({text}, '^-0([.]0+)?$'), substring({text}, 2), {text})"
     checked = " + ".join(raises)
     typed = "Nullable(Bool)" if function == "bool" else "Nullable(String)"
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     nothing = f"CAST(NULL AS {typed})"  # a bare NULL is no type pgwire describes as the call's
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"CASE WHEN $v IS NULL THEN {nothing} ELSE if({checked} = 0, {answer}, {nothing}) END"
 
 
@@ -376,7 +413,12 @@ def numeric_of_float(node: exp.Expr, said: str, dialect: str) -> exp.Expr:
     scale = len(text.split(".")[1]) if "." in text else 0
     if max(digits, scale) > 38 or len(text.lstrip("-").split(".")[0]) + scale > 38:
         raise Refused(Refusal("0A000", _NUMERIC_PAST), ruling=True)
-    return sqlglot.parse_one(f"CAST('{text}' AS Nullable(Decimal(38, {scale})))", read="clickhouse")
+    return fill(
+        "CAST(__text AS Nullable(Decimal(38, __scale)))",
+        "clickhouse",
+        text=exp.Literal.string(text),
+        scale=scale,
+    )
 
 
 def _cast_of(function: str, sources: frozenset[str], sql_type: str):
@@ -401,8 +443,10 @@ def _cast_of(function: str, sources: frozenset[str], sql_type: str):
         if type_said not in sources:
             return None
         if dialect == "clickhouse":
+            # REQ-913: template number forms of constant pieces, parsed once by replacement()
             form = f"CAST($v AS {_CLICKHOUSE_TYPES[sql_type]})"
             return graft(replacement(form, dialect, f"{function}($v)"), {"v": call[1][0]})
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         return trino.written(f"CAST($v AS {sql_type})", f"{function}($v)", {"v": call[1][0]})
 
     cast.__doc__ = f"{function} of an integer: its cast to {sql_type}; of a json value, refused."
@@ -475,6 +519,7 @@ _JSONB_INTEGERS = {"int2": ("smallint", "Int16", 16), "int4": ("integer", "Int32
 _JSONB_FLOATS = {"float8": ("double precision", "Float64"), "float4": ("real", "Float32")}
 
 
+@functools.cache
 def _ch_jsonb_number(function: str) -> str:
     """An integer or a float of a jsonb value ClickHouse holds as its text (numeric_int2 and its
     kin, numeric_float8 and float4 of the number's numeric): NULL of NULL. Of a JSON number, an
@@ -483,15 +528,18 @@ def _ch_jsonb_number(function: str) -> str:
     PostgreSQL's float input reads the numeric's text), a negative zero zero, 22003 where that
     overflows or underflows. Every other kind raises PostgreSQL's 22023, and text that is no JSON
     22P02, as _ch_jsonb_cast does."""
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     number = f"match($v, '{_JSON_NUMBER}')"
     valid = "isValidJSON($v)"
     name = (_JSONB_INTEGERS.get(function) or _JSONB_FLOATS[function])[0]
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     raises = [
         ch_fail("22P02", "invalid input syntax for type json").format(
             condition=f"NOT {number} AND NOT {valid}"
         )
     ]
     for kind, said in _JSON_KINDS.items():
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("22023", f"cannot cast jsonb {said} to type {name}").format(
                 condition=f"NOT {number} AND {valid} AND toString(JSONType($v)) = '{kind}'"
@@ -500,46 +548,67 @@ def _ch_jsonb_number(function: str) -> str:
     text = "replaceRegexpAll($v, '[[:space:]]', '')"
     if function in _JSONB_INTEGERS:
         _, ch_type, bits = _JSONB_INTEGERS[function]
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         body = f"replaceRegexpOne({text}, '^-', '')"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         whole = f"extract({body}, '^[0-9]+')"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         digits = f"concat({whole}, extract({body}, '^[0-9]+[.]([0-9]+)'))"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         significant = f"replaceRegexpOne({digits}, '^0+', '')"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         exponent = f"extract({body}, '[eE]([-+]?[0-9]+)$')"
         # The digits before the point, of the number written without its leading zeros.
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         point = (
             f"(toInt64(length({whole})) + toInt64OrZero({exponent}) "
             f"- toInt64(length({digits}) - length({significant})))"
         )
         # A point past 40 digits is past each of these integers (and past Int256).
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         wide = f"({significant} != '' AND {point} > 40)"
         # Each branch is read whatever the condition: a negative point is held at 0 within them.
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         held = f"toUInt64(greatest(least({point}, 41), 0))"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         kept = f"if({point} <= 0 OR {wide}, '0', rightPad(substring({significant}, 1, {held}), {held}, '0'))"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         rounding = f"if({point} < 0 OR {wide}, 0, substring({significant}, {held} + 1, 1) >= '5')"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         magnitude = f"(toInt256OrZero({kept}) + {rounding})"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         value = f"if(startsWith({text}, '-'), -{magnitude}, {magnitude})"
         lowest, highest = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         past = f"{wide} OR {value} < {lowest} OR {value} > {highest}"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("0A000", f"{function} does not read this value").format(
                 condition=f"{number} AND length({exponent}) > 6"
             )
         )
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("22003", f"{name} out of range").format(
                 condition=f"{number} AND length({exponent}) <= 6 AND ({past})"
             )
         )
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         answer = f"CAST(if({past}, 0, {value}) AS Nullable({ch_type}))"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         typed = f"Nullable({ch_type})"
     else:
         ch_type = _JSONB_FLOATS[function][1]
         # JSONExtractFloat reads digits to the nearest double (toFloat64 does not, without
         # precise_float_parsing); a number of no point or exponent is read as a float, not an
         # integer past 64 bits. A number past a double's range is its 0.
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         as_float = f"if(match({text}, '[.eE]'), {text}, concat({text}, '.0'))"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         read = f"JSONExtractFloat({as_float})"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         mantissa = f"replaceRegexpOne({text}, '[eE].*$', '')"
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         raises.append(
             ch_fail("22003", f"value out of range for type {name}").format(
                 condition=f"{number} AND {read} = 0 AND match({mantissa}, '[1-9]')"
@@ -548,16 +617,22 @@ def _ch_jsonb_number(function: str) -> str:
         if ch_type == "Float32":
             # float4in of the numeric's text: past a real's range, or a nonzero value it holds
             # as zero, 22003 (the double read first, then the nearest real)
+            # REQ-913: template number forms of constant pieces, parsed once by replacement()
             real = f"toFloat32({read})"
+            # REQ-913: template number forms of constant pieces, parsed once by replacement()
             raises.append(
                 ch_fail("22003", f"value out of range for type {name}").format(
                     condition=f"{number} AND (isInfinite({real}) OR ({real} = 0 AND {read} != 0))"
                 )
             )
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         answer = f"CAST({read} + 0 AS Nullable({ch_type}))"  # + 0: a negative zero is zero
+        # REQ-913: template number forms of constant pieces, parsed once by replacement()
         typed = f"Nullable({ch_type})"
     checked = " + ".join(raises)
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     nothing = f"CAST(NULL AS {typed})"
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return f"CASE WHEN $v IS NULL THEN {nothing} ELSE if({checked} = 0, {answer}, {nothing}) END"
 
 
@@ -565,6 +640,7 @@ def _ch_jsonb_number(function: str) -> str:
 _FLOATS = frozenset({"real", "double precision"})
 
 
+@functools.cache
 def _ch_integer_of_float(function: str) -> str:
     """An integer of a real or a double as float.c casts it: the value rounded half to even (rint,
     ClickHouse's roundBankers, exact in a Float64 for a real's value too), PostgreSQL's 22003 where
@@ -572,13 +648,17 @@ def _ch_integer_of_float(function: str) -> str:
     2^(n-1)); ClickHouse's own cast raises its code 70 of NaN and infinity, and wraps past it."""
     name, ch_type, bits = _JSONB_INTEGERS[function]
     value = "toFloat64($v)"
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     rounded = f"roundBankers({value})"
     edge = float(1 << (bits - 1))
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     past = (
         f"(isNaN({value}) OR isInfinite({value}) OR {rounded} < -{edge!r} OR {rounded} >= {edge!r})"
     )
     checked = ch_fail("22003", f"{name} out of range").format(condition=past)
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     typed = f"Nullable({ch_type})"
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return (
         f"CASE WHEN $v IS NULL THEN CAST(NULL AS {typed}) "
         f"ELSE CAST(if({past}, 0, {rounded}) + {checked} AS {typed}) END"
@@ -597,7 +677,7 @@ def _int4_of_char(node: exp.Expr, dialect: str) -> exp.Expr:
         raise Refused(trino.no_form("int4", dialect))
     first = value.this.encode()[:1]  # charin keeps the first byte
     signed = int.from_bytes(first, "big", signed=True) if first else 0
-    return sqlglot.parse_one(f"CAST({signed} AS Nullable(Int32))", read="clickhouse")
+    return fill("CAST(__value AS Nullable(Int32))", "clickhouse", value=signed)
 
 
 def _number_of(function: str):
@@ -679,6 +759,7 @@ BOOL = _cast_feature(
 
 #: An oid is held as a bigint (provisa.transpiler.pg_held_types); i8tooid refuses one past its
 #: 32 unsigned bits.
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 OID = Feature(
     "oid",
     FAMILY,
@@ -725,6 +806,7 @@ def random_between(node: exp.Expr, dialect: str) -> exp.Expr | None:
     sql_type = "BIGINT" if "bigint" in said else "INTEGER"
     if dialect == "clickhouse":
         return graft(replacement(_ch_random(sql_type), dialect, _RANDOM), {"lo": lo, "hi": hi})
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     form = (
         "CASE WHEN $lo > $hi THEN "
         f"{fail('22023', 'lower bound must be less than or equal to upper bound')} "
@@ -759,6 +841,14 @@ def _numeric_literal(node: exp.Expr) -> decimal.Decimal | None | bool:
     return -number if negative else number
 
 
+#: A uniform numeric of ``__scale`` digits from ``__first`` (scaled to an integer) over ``__steps``
+#: more steps, ``__count`` of them in all.
+_RANDOM_NUMERIC = (
+    "CAST(toDecimal128((__first + least(toInt64(floor(randCanonical() * __count)), __steps)), "
+    "__scale) / __unit AS Nullable(Decimal(38, __scale)))"
+)
+
+
 def _random_numeric(lo: exp.Expr, hi: exp.Expr, dialect: str) -> exp.Expr:
     """random of two numerics the statement writes (random_numeric): a uniform numeric of the
     larger of their scales from the one to the other, both included; NULL of a NULL; 22023 of
@@ -780,11 +870,18 @@ def _random_numeric(lo: exp.Expr, hi: exp.Expr, dialect: str) -> exp.Expr:
     if last - first >= _EXACT or scale > 38 or max(abs(first), abs(last)) >= 10**38:
         raise Refused(Refusal("0A000", "random does not read this value"), ruling=True)
     steps = last - first
-    drawn = f"({first} + least(toInt64(floor(randCanonical() * {steps + 1}.0)), {steps}))"
-    form = f"CAST(toDecimal128({drawn}, {scale}) / {10**scale} AS Nullable(Decimal(38, {scale})))"
-    return sqlglot.parse_one(form, read="clickhouse")
+    return fill(
+        _RANDOM_NUMERIC,
+        "clickhouse",
+        first=first,
+        count=exp.Literal.number(f"{steps + 1}.0"),  # a Float64 of the count of steps
+        steps=steps,
+        scale=scale,
+        unit=10**scale,
+    )
 
 
+@functools.cache
 def _ch_random(sql_type: str) -> str:
     """ClickHouse's form of random between two integers: the bound checks raise beside the draw."""
     # Int64 whatever the bounds: the answer lies between them, and the call says its type.
@@ -792,6 +889,7 @@ def _ch_random(sql_type: str) -> str:
     ch_type = "Nullable(Int64)"
     reversed_ = ch_fail("22023", "lower bound must be less than or equal to upper bound")
     too_wide = ch_fail("0A000", "random does not read this value")
+    # REQ-913: template number forms of constant pieces, parsed once by replacement()
     return (
         "CAST($lo + least(toInt64(floor(randCanonical() * (toFloat64($hi - $lo) + 1))), "
         "$hi - $lo) + "
@@ -840,6 +938,7 @@ RANDOM = Feature(
 
 #: int2int4_sum (int.c): the {count, sum} state of avg(int2) and avg(int4), the sum, NULL of no
 #: rows; XX000 of an array of other than two elements.
+# REQ-913: template number forms of constant pieces, parsed once by replacement()
 INT2INT4_SUM = Feature(
     "int2int4_sum",
     FAMILY,

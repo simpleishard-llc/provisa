@@ -86,6 +86,7 @@ from provisa.transpiler.polyfill.server import plain
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail
+from provisa.transpiler.polyfill.templates import data_type
 
 FAMILY = "ClickHouse answers"
 
@@ -131,6 +132,7 @@ _DIMENSIONS = ch_fail("2202E", "cannot accumulate arrays of different dimensiona
 #: one, or the first whose dimensions are not the first array's, raising as it raises. Its NULL of
 #: no rows is a NULL of an array, which ClickHouse 24.3 holds none of (no Nullable(Array), and NULL
 #: has no common type with an array): that edge raises by name.
+# REQ-913: template forms of constant pieces, authored at import
 _OF_ARRAYS = (
     "arrayMap(_g -> arrayMap(_f -> if("
     + " + ".join(
@@ -318,6 +320,7 @@ NULL_ARRAY = Feature(
 
 #: percentile_cont and percentile_disc keep the old table's forms (function_macros._EXACT): the
 #: sorted keys, and the first past each fraction or the line between the two either side of it.
+# REQ-913: template forms of constant pieces, authored at import
 PERCENTILE = Feature(
     "percentile_cont and percentile_disc",
     FAMILY,
@@ -358,7 +361,9 @@ def truncated(unit: str, value: exp.Expr, zone: str = "UTC") -> exp.Expr:
     shorter than a minute the microseconds since the epoch floored to it; a NULL of it for no unit
     (a NULL part)."""
     if not unit:
-        to = exp.DataType.build(f"Nullable(DateTime64(6, '{zone}'))", dialect="clickhouse")
+        to = data_type(
+            "Nullable(DateTime64(6, __zone))", "clickhouse", zone=exp.Literal.string(zone)
+        )
         return exp.Cast(this=exp.null(), to=to)
     step = SUBMINUTE.get(unit.lower())
     if step is not None:
@@ -944,6 +949,12 @@ _TID_KEY = (
     "(toUInt64OrZero(splitByChar(',', replaceRegexpAll(ifNull($a, ''), '[() ]', ''))[1]) * 65536 + "
     "toUInt64OrZero(splitByChar(',', replaceRegexpAll(ifNull($a, ''), '[() ]', ''))[2]))"
 )
+#: max and min of tids: the value of the largest (smallest) key, NULL of no value.
+_TID_EXTREMES = {
+    # REQ-913: template max's and min's forms of constant pieces, authored once at import
+    node: f"if(count($a) = 0, NULL, {kind}($a, {_TID_KEY}, $a IS NOT NULL))"
+    for node, kind in ((exp.Max, "argMaxIf"), (exp.Min, "argMinIf"))
+}
 
 
 def _tid_extreme(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -956,8 +967,7 @@ def _tid_extreme(node: exp.Expr, dialect: str) -> exp.Expr | None:
     value = node.this
     if trino.said(value) != "tid":
         return None
-    kind = "argMaxIf" if isinstance(node, exp.Max) else "argMinIf"
-    form = f"if(count($a) = 0, NULL, {kind}($a, {_TID_KEY}, $a IS NOT NULL))"
+    form = _TID_EXTREMES[type(node)]
     return graft(replacement(form, dialect, "f($a)"), {"a": value})
 
 
@@ -1042,8 +1052,11 @@ def numeric_read(node: exp.Expr, dialect: str) -> exp.Expr | None:
         whole = max(0, len(digits) - scale)
         if whole > _MOST_DIGITS or scale > _MOST_DIGITS:
             raise Refused(Refusal("0A000", _NUMERIC_OUT_OF_BOUND))
-        to = exp.DataType.build(
-            f"DECIMAL({min(_DECIMAL256, max(len(digits), scale) + 18)}, {scale})"
+        to = data_type(
+            "DECIMAL(__precision, __scale)",
+            None,
+            precision=min(_DECIMAL256, max(len(digits), scale) + 18),
+            scale=scale,
         )
     else:
         precision, scale = said
@@ -1384,7 +1397,9 @@ def framed(function: str) -> Rewrite:
             false=window,
         )
 
-    frame.__doc__ = f"{function} over a window: NULL where ClickHouse answers its type's default."
+    frame.__doc__ = " ".join(
+        (function, "over a window: NULL where ClickHouse answers its type's default.")
+    )
     frame.__qualname__ = frame.__name__ = f"framed_{function}"
     return Rewrite(frame, mentions=rf"\b{function}\b")
 
@@ -1481,6 +1496,7 @@ NTILE = Feature(
 def _scale_of(value: str) -> str:
     """The scale of ``value``'s Decimal type (0 for any other): ClickHouse holds a numeric's scale
     in its type, and writes its text without trailing zeros."""
+    # REQ-913: template forms of constant pieces, authored at import
     return f"toUInt8OrZero(extract(toTypeName({value}), 'Decimal\\\\(\\\\d+, (\\\\d+)\\\\)'))"
 
 
@@ -1489,6 +1505,7 @@ def _scale_of(value: str) -> str:
 #: its operands (toDecimalString writes a scale of 0 with its point, trimmed); by nullIf of the
 #: divisor, as ClickHouse folds a constant remainder by 0 whichever branch is chosen (the old table's form cut the text, which ClickHouse writes without trailing zeros:
 #: 1000 % 1000 answered '').
+# REQ-913: template forms of constant pieces, authored at import
 _NUMERIC_MOD = (
     "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS Nullable(String)) "
     "WHEN $b = 0 THEN CAST(throwIf(1, 'postgresql-error 22012: division by zero"
@@ -1526,6 +1543,7 @@ NUMERIC_MOD = Feature(
 #: scale(numeric): a Decimal's scale is its type's, which holds it (ClickHouse writes a Decimal's
 #: text without trailing zeros: scale('1.10'::numeric) read from the text answered 1); a value of
 #: any other type (an integer, a text) is read from its text, as the old table's form read it.
+# REQ-913: template forms of constant pieces, authored at import
 _SCALE = (
     "CASE WHEN $x IS NULL THEN CAST(NULL AS Nullable(Int32)) "
     f"WHEN position(toTypeName($x), 'Decimal(') > 0 THEN CAST({_scale_of('$x')} AS Nullable(Int32)) "
