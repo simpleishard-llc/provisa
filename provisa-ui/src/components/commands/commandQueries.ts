@@ -16,29 +16,44 @@
 // every surface: a table reference, the text of a query, or rows (their JSON text where a surface
 // takes a string, the array itself where it takes JSON). JSON:API calls it at its command path too:
 // a read a GET with each argument a query parameter, a write a POST with them as the body's meta.
-// A read runs on opening; a write only when Run is pressed. SPARQL has no call of a command, so it
-// is not offered.
+// MCP calls it as the tool its MCP binding names, asked in the MCP chat. A SQL expression function
+// (REQ-2168) answers one value, so SQL selects it and Cypher returns it rather than calling it as a
+// procedure. A command its role's GraphQL schema has no field for is called on SQL, Cypher and MCP
+// only: GraphQL, gRPC (which takes the GraphQL name), REST and JSON:API offer only GraphQL's
+// commands. A read runs on opening; a write only when Run is pressed. SPARQL has no call of a
+// command, so it is not offered.
 
 import type { ActionArg } from "../../api/actions";
 import type { MetaReader } from "../../api/metaGraph";
-import type { QueryLink, RelationshipSurface } from "../relationships/relationshipQueries";
+import type { QueryLink, QuerySurface } from "../relationships/relationshipQueries";
 import { toIrType } from "../../irTypes";
 import { explorerHandoff } from "../../lib/explorerHandoff";
 
-/** A command the role's GraphQL schema offers, as /data/graph-schema lists it. */
+/** A command the role may use, as /data/graph-schema lists it. */
 export interface ServedCommand {
   command: string;
   domain_id: string;
-  /** The root type its field is on: the schema's query type for a read, mutation for a write. */
-  graphql_root: string;
-  graphql_field: string;
-  /** Its name in each language a call names it by; null where it is excluded (REQ-2168). */
-  names: { sql: string | null; cypher: string | null; rest: string | null };
+  /** Its implementation kind: ``sql_expression`` answers one value (REQ-2168). */
+  impl_kind: string | null;
+  /** The root type its field is on: the schema's query type for a read, mutation for a write;
+   *  null when the role's GraphQL schema has no field for it (excluded from GraphQL). */
+  graphql_root: string | null;
+  graphql_field: string | null;
+  /** Its name in each language a call names it by; null where it is not offered (REQ-2168). */
+  names: { sql: string | null; cypher: string | null; rest: string | null; mcp: string | null };
 }
 
 /** The surfaces a command is called on, in the order a table's links are drawn. */
-export const COMMAND_SURFACES = ["cypher", "sql", "graphql", "rest", "grpc", "jsonapi"] as const;
-export type CommandSurface = (typeof COMMAND_SURFACES)[number] & RelationshipSurface;
+export const COMMAND_SURFACES = [
+  "cypher",
+  "sql",
+  "graphql",
+  "rest",
+  "grpc",
+  "jsonapi",
+  "mcp",
+] as const;
+export type CommandSurface = (typeof COMMAND_SURFACES)[number] & QuerySurface;
 
 /** A command as its call is written: its registered name, its kind and its arguments. */
 export interface CommandCall {
@@ -66,20 +81,24 @@ export function servedCommand(
 }
 
 /** The surfaces ``served`` is called on; none when the role is not served the command. GraphQL
- *  needs the role's schema to select what the command answers. */
+ *  needs the role's schema to select what the command answers; it, gRPC, REST and JSON:API need
+ *  the schema's field for the command. */
 export function commandSurfaces(
   served: ServedCommand | null,
   reader: MetaReader | null,
 ): CommandSurface[] {
   if (served === null) return [];
+  const field = served.graphql_field !== null;
   const offered: Record<CommandSurface, boolean> = {
     cypher: served.names.cypher !== null,
     sql: served.names.sql !== null,
-    graphql: reader !== null,
-    rest: served.names.rest !== null,
-    grpc: true,
+    graphql: field && reader !== null,
+    rest: field && served.names.rest !== null,
+    // gRPC names a command by its GraphQL binding (grpc/proto_gen.py).
+    grpc: field,
     // The JSON:API command route is bound by the command's REST name (generator.py command_at).
-    jsonapi: served.names.rest !== null,
+    jsonapi: field && served.names.rest !== null,
+    mcp: served.names.mcp !== null,
   };
   return COMMAND_SURFACES.filter((s) => offered[s]);
 }
@@ -185,6 +204,9 @@ function graphqlCall(
   args: [string, ArgValue][],
   write: boolean,
 ): string {
+  if (served.graphql_root === null || served.graphql_field === null) {
+    throw new Error(`${served.command} has no GraphQL field`);
+  }
   const answers = reader.schema.exact(served.graphql_root, served.graphql_field)?.type ?? null;
   const columns = answers ? reader.schema.scalars(answers) : [];
   const argText =
@@ -195,17 +217,23 @@ function graphqlCall(
   return `${write ? "mutation" : "query"} { ${served.graphql_field}${argText}${selection} }`;
 }
 
-/** ``call`` on ``surface``, its arguments ``values``, as an Explore hand-off. */
+/** The MCP chat's request to call ``tool`` with ``args`` (their JSON text), in the user's language. */
+export type McpAsk = (tool: string, args: string) => string;
+
+/** ``call`` on ``surface``, its arguments ``values``, as an Explore hand-off. ``mcpAsk`` words the
+ *  MCP chat's request. */
 export function commandQueryLink(
   surface: CommandSurface,
   call: CommandCall,
   served: ServedCommand,
   reader: MetaReader | null,
   values: Record<string, ArgValue>,
+  mcpAsk: McpAsk,
 ): QueryLink {
   const write = call.kind !== "query";
   const autoRun = !write;
   const args = given(call, values);
+  const expression = served.impl_kind === "sql_expression";
   switch (surface) {
     case "sql": {
       const list = call.arguments
@@ -215,9 +243,10 @@ export function commandQueryLink(
           return v.kind === "scalar" ? sqlTypedLiteral(a.type, v.value) : sqlLiteral(plainValue(v));
         })
         .join(", ");
+      const called = `${nameIn(served, "sql")}(${list})`;
       return {
         to: "/sql",
-        state: { sql: `select * from ${nameIn(served, "sql")}(${list})`, autoRun },
+        state: { sql: expression ? `select ${called}` : `select * from ${called}`, autoRun },
       };
     }
     case "cypher": {
@@ -226,7 +255,7 @@ export function commandQueryLink(
         to: "/graph",
         state: explorerHandoff(
           "/graph",
-          { query: `CALL ${nameIn(served, "cypher")}(${list})` },
+          { query: `${expression ? "RETURN" : "CALL"} ${nameIn(served, "cypher")}(${list})` },
           write ? "write" : null,
         ),
       };
@@ -274,6 +303,14 @@ export function commandQueryLink(
         args: Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)])),
       };
       return { to: "/grpc", state: { grpcCommand: call.name, grpcBody: body, autoRun } };
+    }
+    case "mcp": {
+      const ask = mcpAsk(
+        nameIn(served, "mcp"),
+        JSON.stringify(Object.fromEntries(args.map(([n, v]) => [n, jsonValue(v)]))),
+      );
+      // The MCP chat sends a read's request at once; a write's waits in the draft for Send.
+      return { to: "/explore", state: write ? { mcpDraft: ask } : { mcpQuestion: ask } };
     }
   }
 }

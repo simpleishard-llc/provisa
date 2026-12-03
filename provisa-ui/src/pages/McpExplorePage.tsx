@@ -438,8 +438,10 @@ export function McpExplorePage() {
   // A question handed to the page (NL "MCP Chat ›", Polly) is sent once, whether the page was just
   // opened or already open. The hand-off is removed from the history entry once handled, so a
   // refresh does not send it again.
-  useNavPayload<{ mcpQuestion?: string; mcpConnect?: boolean }>((payload) => {
+  // A request handed as a draft (a command that writes, REQ-1159) waits in the input for Send.
+  useNavPayload<{ mcpQuestion?: string; mcpDraft?: string; mcpConnect?: boolean }>((payload) => {
     if (payload.mcpConnect) setRevealConnect("setup");
+    if (payload.mcpDraft) setDraft(payload.mcpDraft);
     if (payload.mcpQuestion) {
       setAnswered(false);
       void send(payload.mcpQuestion).then(() => setAnswered(true));

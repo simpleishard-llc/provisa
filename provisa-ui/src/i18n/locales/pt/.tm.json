@@ -11969,5 +11969,7 @@
   "pt/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "pt/yourData.json::yourData.rest": "REST",
   "pt/yourData.json::yourData.sql": "SQL",
-  "pt/yourData.json::yourData.title": "Your data"
+  "pt/yourData.json::yourData.title": "Your data",
+  "pt/commandQuery.json::commandQuery.mcpAsk": "Call the {{tool}} tool with these arguments: {{args}}",
+  "pt/relationshipRow.json::relationshipRow.queryLinks.surfaces.mcp": "MCP"
 }

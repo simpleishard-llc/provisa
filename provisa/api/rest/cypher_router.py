@@ -1312,10 +1312,10 @@ async def graph_schema(
                 }
                 for field, info in surface.table_path_map.items()
             ],
-            # REQ-1159 (amended 2026-11-27): every command the role's GraphQL schema offers, by the
-            # names it is called by on each surface, so a client writes its call (a command's Query
-            # it line) by the field and names the compiler gave it rather than re-deriving them.
-            "commands": served_commands(surface.schema),
+            # REQ-1159 (amended 2026-11-27): every command the role may use, by the names it is
+            # called by on each surface, so a client writes its call (a command's Query it line) by
+            # the field and names the compiler gave it rather than re-deriving them.
+            "commands": served_commands(surface.schema, state, role_id),
             "relationship_types": [
                 {
                     "type": r.rel_type,
@@ -1344,26 +1344,55 @@ async def graph_schema(
     )
 
 
-#: The languages a command's call is written in on the surfaces a client calls it on by name.
-_CALL_LANGUAGES = ("sql", "cypher", "rest")
+#: The languages a command is called in by its own name. REST (and JSON:API, bound by its REST
+#: name) offers only a command GraphQL offers (api/command_fields.py), so its name is read from the
+#: GraphQL field; the others offer every command the role may use that they are not excluded from.
+_CALL_LANGUAGES = ("sql", "cypher", "mcp")
 
 
-def served_commands(schema: Any) -> list[dict]:
-    """Each command field of ``schema`` (REQ-1159, amended 2026-11-27): the command's registered
-    name and domain, its GraphQL root type and field, and its name in each of
-    :data:`_CALL_LANGUAGES` (None when it is excluded from one, REQ-2168)."""
+def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
+    """Each command ``role_id`` may use (REQ-1159, amended 2026-11-27): its registered name and
+    domain, its implementation kind, its GraphQL root type and field (None when its schema offers
+    no field for it: excluded from GraphQL, REQ-2168), and its name in each language it is called
+    by (None where it is not offered). SQL, Cypher and MCP recognise every command the role may use
+    by its binding (action_exec.usable_commands, mcp/command_tools); GraphQL, gRPC (which takes the
+    GraphQL name), REST and JSON:API only the commands the role's GraphQL schema has a field for."""
     from provisa.api.command_fields import command_fields
+    from provisa.core.command_bindings import binding_name
+    from provisa.security.mutation_authz import command_reachable
 
-    return [
-        {
-            "command": cf.command,
-            "domain_id": cf.domain_id,
-            "graphql_root": (schema.query_type if cf.is_read else schema.mutation_type).name,
-            "graphql_field": cf.field_name,
-            "names": {language: cf.name_in(language) for language in _CALL_LANGUAGES},
-        }
-        for cf in command_fields(schema)
-    ]
+    fields = {cf.command: cf for cf in command_fields(schema)}
+    role = state.roles[role_id]
+    out: list[dict] = []
+    seen: set[str] = set()
+    for command in [
+        *(getattr(state, "tracked_functions", None) or {}).values(),
+        *(getattr(state, "tracked_webhooks", None) or {}).values(),
+    ]:
+        name = command["name"]
+        # The registry also keys a command by its domain-prefixed name (app_loaders).
+        if name in seen or not command.get("domain_id") or not command_reachable(command, role):
+            continue
+        seen.add(name)
+        cf = fields.get(name)
+        out.append(
+            {
+                "command": name,
+                "domain_id": command["domain_id"],
+                "impl_kind": command.get("impl_kind"),
+                "graphql_root": (
+                    None
+                    if cf is None
+                    else (schema.query_type if cf.is_read else schema.mutation_type).name
+                ),
+                "graphql_field": None if cf is None else cf.field_name,
+                "names": {
+                    **{language: binding_name(command, language) for language in _CALL_LANGUAGES},
+                    "rest": None if cf is None else cf.name_in("rest"),
+                },
+            }
+        )
+    return out
 
 
 def _countable_labels(

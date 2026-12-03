@@ -17,6 +17,7 @@
     "notRows": "{{name}}: 1 行目で列名を指定した CSV、またはオブジェクトの JSON 配列を貼り付けてください",
     "overCap": "{{name}}: 最大 {{cap}} 行",
     "notReadable": "{{name}}: 選択したテーブルは読み取り可能なテーブルではありません",
-    "noTableFits": "読み取り可能なテーブルに、列 {{columns}} を持つものはありません。"
+    "noTableFits": "読み取り可能なテーブルに、列 {{columns}} を持つものはありません。",
+    "mcpAsk": "次の引数で {{tool}} ツールを呼び出してください: {{args}}"
   }
 }
