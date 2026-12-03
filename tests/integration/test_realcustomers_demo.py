@@ -243,17 +243,21 @@ def test_the_hub_holds_fewer_customers_than_the_crm_holds_records(set_up):
 def test_each_billing_account_is_the_customer_its_crm_record_is(set_up):
     """billing.accounts.customer_id is a surrogate of the customer: through the identity
     relationship IS_CUSTOMER its row is the hub row its CRM record's name links to."""
-    rows = _sql(
+    crm = _sql(
         set_up,
-        "SELECT lc.hub_key AS crm_hub, lb.hub_key AS billing_hub "
-        "FROM crm.customers AS c "
-        "JOIN crm.crm_entity_links AS lc ON lc.source_ref = 'customers.customer_name' "
-        "AND lc.raw_value = c.customer_name "
-        "JOIN billing.billing_entity_links AS lb ON lb.source_ref = 'accounts.customer_id' "
-        "AND lb.raw_value = CAST(c.customer_id AS VARCHAR)",
+        "SELECT c.customer_id, l.hub_key FROM crm.customers AS c "
+        "JOIN crm.crm_entity_links AS l ON l.raw_value = c.customer_name "
+        "AND l.source_ref = 'customers.customer_name'",
     )
-    assert len(rows) == _CRM_RECORDS, rows
-    assert all(r["crm_hub"] == r["billing_hub"] for r in rows), rows
+    billing = _sql(
+        set_up,
+        "SELECT raw_value, hub_key FROM billing.billing_entity_links "
+        "WHERE source_ref = 'accounts.customer_id'",
+    )
+    by_record = {str(r["customer_id"]): r["hub_key"] for r in crm}
+    by_account = {r["raw_value"]: r["hub_key"] for r in billing}
+    assert len(by_record) == _CRM_RECORDS, crm
+    assert by_account == by_record, (by_account, by_record)
 
 
 def test_the_customers_are_queried_by_entity_in_sql(set_up):
