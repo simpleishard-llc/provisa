@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "Entiteitsranden",
       "identity": "Een identiteitsrelatie: ze voedt de entiteitsresolutie en levert geen randen op.",
+      "lookup": "Een opzoekrelatie: ze voedt de attributen van de verwijzende entiteit en levert geen randen op.",
       "unresolved": "Niet beide uiteinden lossen op naar entiteiten, dus ze levert geen randen op.",
       "reviewLink": "beoordeling van entiteitsrelaties",
       "own": "Van {{from}} naar {{to}}, onder haar eigen naam:",

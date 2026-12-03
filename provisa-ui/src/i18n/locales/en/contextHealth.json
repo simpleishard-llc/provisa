@@ -36,6 +36,16 @@
     "blocksTitle": "Oversized blocks",
     "blocksCount": "Blocks never compared",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} rows, limit {{limit}}"
+    "blocksSize": "{{size}} rows, limit {{limit}}",
+    "relationshipsTitle": "Suspicious relationships",
+    "relationshipsCount": "Findings to review",
+    "relationshipsCheck_name_kinds_disagree": "Relationships named {{name}} disagree on kind: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "Lookup keys held by more than one referenced row: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "Lookup values with no referenced row: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "Cycles in the hierarchy: {{count}}",
+    "relationshipsCheck_two_parents": "Parent keys giving a child two parents: {{count}}",
+    "relationshipsMore": "and {{count}} more",
+    "relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
+    "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run"
   }
 }

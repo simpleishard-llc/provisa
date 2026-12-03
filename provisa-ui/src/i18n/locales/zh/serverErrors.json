@@ -388,6 +388,7 @@
       "invalid_calendar": "无效的日历：{{error}}",
       "invalid_cardinality": "无效的基数：'{{cardinality}}'",
       "invalid_relation_kind": "无效的关系类型：'{{kind}}'",
+      "hierarchical_one_to_one": "关系 '{{relationship}}' 是一对一的，因此不能是层级关系：它的两端都不是作为父项的一方。",
       "invalid_off_peak_window": "无效的非高峰时段：{{error}}",
       "load_protection_gate_required": "{{who}}：负载保护至少需要一个刷新闸门。请设置非高峰时段、cache_ttl 周期或探测型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指标 '{{metric}}' 已删除",

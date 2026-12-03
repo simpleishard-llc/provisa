@@ -388,6 +388,7 @@
       "invalid_calendar": "अमान्य कैलेंडर: {{error}}",
       "invalid_cardinality": "अमान्य कार्डिनैलिटी: '{{cardinality}}'",
       "invalid_relation_kind": "अमान्य संबंध प्रकार: '{{kind}}'",
+      "hierarchical_one_to_one": "संबंध '{{relationship}}' एक-से-एक है, इसलिए यह पदानुक्रमित नहीं हो सकता: इसका कोई भी छोर वह एक पक्ष नहीं है जो पैरेंट हो।",
       "invalid_off_peak_window": "अमान्य ऑफ़-पीक विंडो: {{error}}",
       "load_protection_gate_required": "{{who}}: लोड सुरक्षा के लिए कम से कम एक रिफ़्रेश गेट आवश्यक है। ऑफ़-पीक विंडो, cache_ttl कैडेंस या प्रोबिंग change_signal (probe/ttl_probe) सेट करें",
       "metric_deleted": "मेट्रिक '{{metric}}' हटाया गया",

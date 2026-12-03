@@ -40,6 +40,17 @@
     "blocksTitle": "Blocchi troppo grandi",
     "blocksCount": "Blocchi mai confrontati",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} righe, limite {{limit}}"
+    "blocksSize": "{{size}} righe, limite {{limit}}",
+    "relationshipsTitle": "Relazioni sospette",
+    "relationshipsCount": "Risultati da esaminare",
+    "relationshipsCheck_name_kinds_disagree": "Le relazioni chiamate {{name}} non concordano sul tipo: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "Chiavi di lookup con più di una riga referenziata: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "Valori di lookup senza riga referenziata: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "Cicli nella gerarchia: {{count}}",
+    "relationshipsCheck_two_parents": "Chiavi padre che danno a un figlio due padri: {{count}}",
+    "relationshipsMore": "e altri {{count}}",
+    "relationshipsUnread_one": "{{count}} controllo su dati che non puoi leggere non è stato eseguito",
+    "relationshipsUnread_other": "{{count}} controlli su dati che non puoi leggere non sono stati eseguiti",
+    "relationshipsUnread_many": "{{count}} controlli su dati che non puoi leggere non sono stati eseguiti"
   }
 }

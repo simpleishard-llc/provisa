@@ -174,9 +174,9 @@ views:
   - {name: shipments, data_type: bigint, description: Its shipments, visible_to: [data_steward, shop_analyst]}
   - {name: late, data_type: bigint, description: Those delivered after the date promised, visible_to: [data_steward, shop_analyst]}
 relationships:
-- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: order-to-items, relation_kind: association, alias: HAS_ITEM, cardinality: one-to-many, source_table_id: orders, source_column: id, target_table_id: order_items, target_column: order_id}
-- {id: item-to-product, relation_kind: association, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: order-to-items, relation_kind: related, alias: HAS_ITEM, cardinality: one-to-many, source_table_id: orders, source_column: id, target_table_id: order_items, target_column: order_id}
+- {id: item-to-product, relation_kind: related, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: product_id}
 - {id: order-to-shipment, relation_kind: identity, alias: SHIPPED_AS, cardinality: one-to-one, source_table_id: orders, source_column: id, target_table_id: shipments, target_column: order_id}
 rls_rules:
 # The signed-in customer reads their own orders, the lines and shipments of those, and their own

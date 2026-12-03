@@ -56,7 +56,7 @@ from provisa.core.schema_org import (
 )
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.glossary import key_role, name_role
-from provisa.core.models import RelationKind
+from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key
 from provisa.entities.model import MATCHED_ROLES, ROLES, SURVIVORSHIP, EntityRefused
 from provisa.security.masking import is_text_type
@@ -443,14 +443,14 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
 # -- relationships between groundings (REQ-2281, amended 2026-12-02) -----------------------------
 
 
-async def _column_relationships(conn: "Connection", kind: RelationKind) -> list[dict]:
-    """The relationships in service of ``kind`` that join one column to another directly (no
-    function target, no junction)."""
+async def _column_relationships(conn: "Connection", *kinds: RelationKind) -> list[dict]:
+    """The relationships in service of one of ``kinds`` that join one column to another directly
+    (no function target, no junction)."""
     from provisa.core.repositories.relationship_kind import relationships_of_kind
 
     return [
         r
-        for r in await relationships_of_kind(conn, kind)
+        for r in await relationships_of_kind(conn, *kinds)
         if r["target_table_id"] is not None
         and r["target_column"] is not None
         and r["via_table_id"] is None
@@ -493,12 +493,12 @@ async def surrogate_spaces(conn: "Connection", rows: list[dict]) -> dict[tuple[i
 
 async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], dict]:
     """The groundings of ``rows`` (one entity's groundings) whose column references another of
-    them through an association relationship: a foreign key, which references the entity's hub
-    row through that relationship rather than being a source. Each with the relationship and the
-    column it references."""
+    them through a hierarchical or related relationship: a foreign key, which references the
+    entity's hub row through that relationship rather than being a source. Each with the
+    relationship and the column it references."""
     grounded = {(r["table_id"], r["column_name"]): r for r in rows}
     out: dict[tuple[int, str], dict] = {}
-    for rel in await _column_relationships(conn, RelationKind.association):
+    for rel in await _column_relationships(conn, *EDGE_KINDS):
         source = (rel["source_table_id"], rel["source_column"])
         target = (rel["target_table_id"], rel["target_column"])
         if source == target or source in out or source not in grounded or target not in grounded:

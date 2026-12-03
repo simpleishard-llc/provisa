@@ -388,6 +388,7 @@
       "invalid_calendar": "無効なカレンダーです：{{error}}",
       "invalid_cardinality": "無効なカーディナリティです：「{{cardinality}}」",
       "invalid_relation_kind": "無効なリレーションシップの種類: '{{kind}}'",
+      "hierarchical_one_to_one": "リレーションシップ '{{relationship}}' は一対一のため階層にできません: どちらの端も親となる一側ではありません。",
       "invalid_off_peak_window": "無効なオフピークウィンドウです：{{error}}",
       "load_protection_gate_required": "{{who}}: 負荷保護には少なくとも 1 つの更新ゲートが必要です。オフピークの時間帯、cache_ttl の周期、またはプローブする change_signal(probe/ttl_probe)を設定してください",
       "metric_deleted": "メトリクス「{{metric}}」を削除しました",

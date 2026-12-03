@@ -11776,7 +11776,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11793,7 +11793,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11812,7 +11812,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11831,7 +11831,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11850,7 +11850,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11869,7 +11869,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11886,7 +11886,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11903,7 +11903,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11922,7 +11922,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: product_id
   via_target_column: command_name
@@ -11943,7 +11943,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11962,7 +11962,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11979,7 +11979,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -11996,7 +11996,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12015,7 +12015,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: product_id
   via_target_column: table_id
@@ -12038,7 +12038,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12057,7 +12057,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12074,7 +12074,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12093,7 +12093,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12112,7 +12112,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12129,7 +12129,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12146,7 +12146,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12163,7 +12163,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12182,7 +12182,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12199,7 +12199,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12216,7 +12216,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12235,7 +12235,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12254,7 +12254,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12273,7 +12273,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12292,7 +12292,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12311,7 +12311,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12330,7 +12330,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12349,7 +12349,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12368,7 +12368,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12387,7 +12387,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12406,7 +12406,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12425,7 +12425,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12443,7 +12443,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12462,7 +12462,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12481,7 +12481,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12500,7 +12500,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12517,7 +12517,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12536,7 +12536,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12553,7 +12553,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12572,7 +12572,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12591,7 +12591,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12610,7 +12610,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: table_id
   via_target_column: product_id
@@ -12633,7 +12633,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12652,7 +12652,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12671,7 +12671,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12690,7 +12690,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12707,7 +12707,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12726,7 +12726,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12743,7 +12743,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12762,7 +12762,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12781,7 +12781,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12800,7 +12800,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12819,7 +12819,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12838,7 +12838,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12857,7 +12857,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12874,7 +12874,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12891,7 +12891,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12908,7 +12908,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12925,7 +12925,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12942,7 +12942,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12961,7 +12961,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12978,7 +12978,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -12995,7 +12995,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13014,7 +13014,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13031,7 +13031,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13050,7 +13050,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13069,7 +13069,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13088,7 +13088,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13107,7 +13107,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13125,7 +13125,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13144,7 +13144,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13163,7 +13163,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13181,7 +13181,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13200,7 +13200,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13217,7 +13217,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13234,7 +13234,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13253,7 +13253,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13272,7 +13272,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13291,7 +13291,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13310,7 +13310,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13329,7 +13329,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13348,7 +13348,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13367,7 +13367,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13386,7 +13386,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13405,7 +13405,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13424,7 +13424,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13443,7 +13443,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13460,7 +13460,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13479,7 +13479,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: command_name
   via_target_column: product_id
@@ -13500,7 +13500,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13518,7 +13518,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13536,7 +13536,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13554,7 +13554,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13571,7 +13571,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13589,7 +13589,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13607,7 +13607,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13624,7 +13624,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13648,7 +13648,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: term_id
   via_target_column: column_key
@@ -13669,7 +13669,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13693,7 +13693,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13711,7 +13711,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13729,7 +13729,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13748,7 +13748,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13765,7 +13765,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13788,7 +13788,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13811,7 +13811,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13835,7 +13835,7 @@ relationships:
   disable_cypher: true
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13852,7 +13852,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13875,7 +13875,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13898,7 +13898,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -13923,7 +13923,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13942,7 +13942,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   parameters: {}
   version: 1
@@ -13960,7 +13960,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: term_id
   via_target_column: domain_id
@@ -13981,7 +13981,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id
@@ -14004,7 +14004,7 @@ relationships:
   disable_cypher: false
   hide_target_meta: false
   same_entity: false
-  relation_kind: association
+  relation_kind: related
   relation_kind_confirmed: false
   via_source_column: from_term_id
   via_target_column: to_term_id

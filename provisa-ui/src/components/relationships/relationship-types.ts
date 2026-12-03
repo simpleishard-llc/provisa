@@ -95,10 +95,15 @@ export const EMPTY_FORM = {
 export type RelForm = typeof EMPTY_FORM;
 
 /** REQ-2371: a relationship kind as the page names it. */
+const KIND_LABEL_KEYS: Record<RelationKind, string> = {
+  identity: "relationshipRow.relationKindIdentity",
+  lookup: "relationshipRow.relationKindLookup",
+  hierarchical: "relationshipRow.relationKindHierarchical",
+  related: "relationshipRow.relationKindRelated",
+};
+
 export function kindLabel(t: TFunction, kind: RelationKind): string {
-  return kind === "identity"
-    ? t("relationshipRow.relationKindIdentity")
-    : t("relationshipRow.relationKindAssociation");
+  return t(KIND_LABEL_KEYS[kind]);
 }
 
 /** REQ-2371: a relationship's kind as its detail reads it, marked suggested until confirmed. */

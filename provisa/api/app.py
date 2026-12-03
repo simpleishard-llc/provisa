@@ -6100,6 +6100,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(context_views_router)
+    from provisa.api.admin.relationship_checks_router import (  # REQ-2371
+        router as relationship_checks_router,
+    )
+
+    app.include_router(relationship_checks_router)
     from provisa.api.admin.term_finding_router import (  # REQ-2179
         router as term_finding_router,
     )

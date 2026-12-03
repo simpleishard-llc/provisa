@@ -601,7 +601,7 @@ async def test_a_foreign_key_references_the_entity_and_takes_no_role(control_pla
             conn, orders, "customer_id", role="surrogate", key_space=None, by="s"
         )
         await _relationship(
-            conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "association"
+            conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "related"
         )
         await store.create_entity(conn, term_id, by="steward")
         sources = {

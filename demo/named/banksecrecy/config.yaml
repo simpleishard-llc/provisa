@@ -194,14 +194,14 @@ views:
   - {name: account_numbers, data_type: varchar, description: The accounts they went into, visible_to: [data_steward, compliance_officer]}
   - {name: cash_total, data_type: decimal, description: The cash together in US dollars, visible_to: [data_steward, compliance_officer]}
 relationships:
-- {id: account-to-customer, relation_kind: association, alias: HELD_BY, cardinality: many-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: account-to-branch, relation_kind: association, alias: OPENED_AT, cardinality: many-to-one, source_table_id: accounts, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: teller-to-branch, relation_kind: association, alias: WORKS_AT, cardinality: many-to-one, source_table_id: tellers, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: cash-to-account, relation_kind: association, alias: ON_ACCOUNT, cardinality: many-to-one, source_table_id: cash_transactions, source_column: account_id, target_table_id: accounts, target_column: id}
-- {id: cash-to-branch, relation_kind: association, alias: AT_BRANCH, cardinality: many-to-one, source_table_id: cash_transactions, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: cash-to-teller, relation_kind: association, alias: TAKEN_BY, cardinality: many-to-one, source_table_id: cash_transactions, source_column: teller_id, target_table_id: tellers, target_column: id}
-- {id: cash-conducted-by, relation_kind: association, alias: CONDUCTED_BY, graphql_alias: conductedByCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: conducted_by, target_table_id: customers, target_column: id}
-- {id: cash-on-behalf-of, relation_kind: association, alias: ON_BEHALF_OF, graphql_alias: onBehalfOfCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: on_behalf_of, target_table_id: customers, target_column: id}
+- {id: account-to-customer, relation_kind: related, alias: HELD_BY, cardinality: many-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: account-to-branch, relation_kind: related, alias: OPENED_AT, cardinality: many-to-one, source_table_id: accounts, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: teller-to-branch, relation_kind: related, alias: WORKS_AT, cardinality: many-to-one, source_table_id: tellers, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: cash-to-account, relation_kind: related, alias: ON_ACCOUNT, cardinality: many-to-one, source_table_id: cash_transactions, source_column: account_id, target_table_id: accounts, target_column: id}
+- {id: cash-to-branch, relation_kind: related, alias: AT_BRANCH, cardinality: many-to-one, source_table_id: cash_transactions, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: cash-to-teller, relation_kind: related, alias: TAKEN_BY, cardinality: many-to-one, source_table_id: cash_transactions, source_column: teller_id, target_table_id: tellers, target_column: id}
+- {id: cash-conducted-by, relation_kind: related, alias: CONDUCTED_BY, graphql_alias: conductedByCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: conducted_by, target_table_id: customers, target_column: id}
+- {id: cash-on-behalf-of, relation_kind: related, alias: ON_BEHALF_OF, graphql_alias: onBehalfOfCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: on_behalf_of, target_table_id: customers, target_column: id}
 # The regulation's words, as the scans of 31 CFR 1010.311, 1010.313 and 1010.100 find them,
 # grounded on the bank's tables: each through an edge from the term a table or column derives,
 # or holding the column of its own name (business day, on behalf of, multiple transactions). The

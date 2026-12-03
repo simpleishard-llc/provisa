@@ -388,6 +388,7 @@
       "invalid_calendar": "calendário inválido: {{error}}",
       "invalid_cardinality": "Cardinalidade inválida: '{{cardinality}}'",
       "invalid_relation_kind": "Tipo de relacionamento inválido: '{{kind}}'",
+      "hierarchical_one_to_one": "A relação '{{relationship}}' é um-para-um, por isso não pode ser hierárquica: nenhuma de suas extremidades é o lado um que é o pai.",
       "invalid_off_peak_window": "janela fora de pico inválida: {{error}}",
       "load_protection_gate_required": "{{who}}: a proteção de carga exige pelo menos uma condição de atualização. Defina uma janela fora do pico, uma cadência cache_ttl ou um change_signal de sondagem (probe/ttl_probe)",
       "metric_deleted": "Métrica '{{metric}}' excluída",

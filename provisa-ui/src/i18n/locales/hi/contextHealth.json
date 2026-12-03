@@ -36,6 +36,16 @@
     "blocksTitle": "बहुत बड़े ब्लॉक",
     "blocksCount": "कभी तुलना न किए गए ब्लॉक",
     "blocksBlock": "{{domain}} में {{entity}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} पंक्तियाँ, सीमा {{limit}}"
+    "blocksSize": "{{size}} पंक्तियाँ, सीमा {{limit}}",
+    "relationshipsTitle": "संदिग्ध संबंध",
+    "relationshipsCount": "समीक्षा के लिए निष्कर्ष",
+    "relationshipsCheck_name_kinds_disagree": "{{name}} नाम वाले संबंध प्रकार पर असहमत हैं: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "एक से अधिक संदर्भित पंक्ति वाली लुकअप कुंजियाँ: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "बिना संदर्भित पंक्ति वाले लुकअप मान: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "पदानुक्रम में चक्र: {{count}}",
+    "relationshipsCheck_two_parents": "किसी चाइल्ड को दो पैरेंट देने वाली पैरेंट कुंजियाँ: {{count}}",
+    "relationshipsMore": "और {{count}} अधिक",
+    "relationshipsUnread_one": "उस डेटा पर {{count}} जाँच नहीं चलाई गई जिसे आप पढ़ नहीं सकते",
+    "relationshipsUnread_other": "उस डेटा पर {{count}} जाँचें नहीं चलाई गईं जिसे आप पढ़ नहीं सकते"
   }
 }

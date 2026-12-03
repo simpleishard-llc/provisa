@@ -94,3 +94,32 @@ export const fetchTagsLost = () =>
     "fetchTagsLost",
     "/admin/context/tags/lost",
   );
+
+/** REQ-2371 (amended 2026-12-03): what lists a relationship as suspicious -- a Cypher name whose
+ * relationships disagree on kind, a lookup key with no single referenced row (repeated, or
+ * missing), a cycle in a hierarchy, a child with two parents in a many-to-one hierarchy. */
+export type RelationshipCheck =
+  | "name_kinds_disagree"
+  | "lookup_key_repeats"
+  | "lookup_key_missing"
+  | "hierarchy_cycle"
+  | "two_parents";
+
+/** One suspicious finding: the relationships it concerns, the Cypher name (the name check's) and
+ * its kinds, how many offending values or cycles there are, and the first of them. */
+export interface SuspiciousRelationship {
+  check: RelationshipCheck;
+  relationships: string[];
+  name: string | null;
+  count: number;
+  sample: unknown[];
+  kinds: string[];
+}
+
+/** REQ-2371 (Context Health): the suspicious relationships; ``unread`` counts the data checks
+ * not run over a table or column the caller does not read. */
+export const fetchSuspiciousRelationships = () =>
+  get<{ suspicious: SuspiciousRelationship[]; unread: number }>(
+    "fetchSuspiciousRelationships",
+    "/admin/relationships/suspicious",
+  );

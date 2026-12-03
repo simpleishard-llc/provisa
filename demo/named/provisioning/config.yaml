@@ -253,10 +253,10 @@ rls_rules:
 # Data science builds features from product orders: service orders are not its to see.
 - {description: "Data science builds features from product orders: service orders are not its to see.", table_id: view_order_margins, role_id: data_science, filter: "category <> 'services'"}
 relationships:
-- {id: order-to-product, relation_kind: association, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
+- {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
 - {id: stock-to-product, relation_kind: identity, alias: STOCK_OF, cardinality: one-to-one, source_table_id: inventory, source_column: sku, target_table_id: products, target_column: sku}
 - {id: price-to-product, relation_kind: identity, alias: PRICE_OF, cardinality: one-to-one, source_table_id: prices, source_column: sku, target_table_id: products, target_column: sku}
-- {id: pull-to-notice, relation_kind: association, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}
+- {id: pull-to-notice, relation_kind: related, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}
 # The notices, inside the dataset's window (01:00-23:59 UTC): finance every five minutes, data
 # science two minutes after it. A customization built from scheduled triggers and the notices
 # table's Kafka output, not a feature of its own. A notice's version time is the newest recorded

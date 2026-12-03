@@ -131,7 +131,7 @@ async def plane(monkeypatch, control_plane):
         ):
             await conn.execute_core(
                 insert(relationships).values(
-                    relation_kind="association",  # REQ-2371
+                    relation_kind="related",  # REQ-2371
                     id=rel_id,
                     source_table_id=ids["level2"],
                     target_table_id=ids["level1"],
@@ -282,7 +282,7 @@ async def test_the_stating_list_needs_the_entities_domain(plane):
 async def test_an_identity_relationship_yields_no_edges_and_a_changed_kind_rederives(plane):
     await _set_kind("level2_region", "identity")
     assert await _stating() == [("level2_parent", "BELONGS_TO_PARENT", "own")]
-    await _set_kind("level2_region", "association")
+    await _set_kind("level2_region", "related")
     assert await _stating() == [
         ("level2_parent", "BELONGS_TO_PARENT", "own"),
         ("level2_region", "BELONGS_TO_KIND", "own"),
@@ -402,7 +402,7 @@ async def test_the_thresholds_are_an_org_setting_saved_by_its_administrators(pla
 async def test_a_relationships_form_reads_its_kind_and_the_edges_it_yields(plane):
     shown = await router.relationship_edges(_request("gleif_steward"), "level2_region")  # type: ignore[arg-type]
     assert (shown["relation_kind"], shown["edges"]["state"], shown["edges"]["edge_type"]) == (
-        "association",
+        "related",
         "own",
         "BELONGS_TO_KIND",
     )

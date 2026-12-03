@@ -44,6 +44,18 @@
     "blocksTitle": "Слишком большие блоки",
     "blocksCount": "Блоки, которые не сравниваются",
     "blocksBlock": "{{entity}} в {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "Строк: {{size}}, предел {{limit}}"
+    "blocksSize": "Строк: {{size}}, предел {{limit}}",
+    "relationshipsTitle": "Подозрительные связи",
+    "relationshipsCount": "Находки для проверки",
+    "relationshipsCheck_name_kinds_disagree": "Связи с именем {{name}} расходятся в виде: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "Ключи справочника, которым соответствует более одной строки: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "Значения справочника без соответствующей строки: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "Циклы в иерархии: {{count}}",
+    "relationshipsCheck_two_parents": "Родительские ключи, дающие потомку двух родителей: {{count}}",
+    "relationshipsMore": "и ещё {{count}}",
+    "relationshipsUnread_one": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "relationshipsUnread_few": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "relationshipsUnread_many": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "relationshipsUnread_other": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}"
   }
 }

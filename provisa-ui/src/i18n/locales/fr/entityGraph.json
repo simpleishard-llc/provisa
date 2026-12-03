@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "Arêtes d'entité",
       "identity": "Une relation d'identité : elle alimente la résolution des entités et ne produit aucune arête.",
+      "lookup": "Une relation de recherche : elle alimente les attributs de l'entité qui la référence et ne produit aucune arête.",
       "unresolved": "Ses extrémités ne se résolvent pas toutes deux en entités : elle ne produit aucune arête.",
       "reviewLink": "revue des relations d'entité",
       "own": "De {{from}} à {{to}}, sous son propre nom :",

@@ -36,6 +36,16 @@
     "blocksTitle": "过大的分块",
     "blocksCount": "从未比较的分块",
     "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
-    "blocksSize": "{{size}} 行，上限 {{limit}}"
+    "blocksSize": "{{size}} 行，上限 {{limit}}",
+    "relationshipsTitle": "可疑关系",
+    "relationshipsCount": "待审查的发现",
+    "relationshipsCheck_name_kinds_disagree": "名为 {{name}} 的关系类型不一致：{{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "对应多个被引用行的查找键：{{count}}",
+    "relationshipsCheck_lookup_key_missing": "没有被引用行的查找值：{{count}}",
+    "relationshipsCheck_hierarchy_cycle": "层级中的循环：{{count}}",
+    "relationshipsCheck_two_parents": "使子项有两个父项的父键：{{count}}",
+    "relationshipsMore": "以及另外 {{count}} 个",
+    "relationshipsUnread_one": "针对您无法读取的数据的 {{count}} 项检查未运行",
+    "relationshipsUnread_other": "针对您无法读取的数据的 {{count}} 项检查未运行"
   }
 }

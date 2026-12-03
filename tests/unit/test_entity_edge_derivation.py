@@ -79,7 +79,7 @@ def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column:
         "target_column": target_column,
         "cardinality": "many-to-one",
         "alias": None,
-        "relation_kind": "association",
+        "relation_kind": "related",
         "relation_kind_confirmed": False,
         "table_name": f"t{table_id}",
         "source_id": "pg",
