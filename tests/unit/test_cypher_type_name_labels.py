@@ -107,6 +107,16 @@ def test_a_label_that_is_both_a_type_name_and_a_table_label_is_served():
     parse_cypher("MATCH (p:Products) RETURN p.id AS id", lm)
 
 
+def test_a_served_label_is_never_a_type_name_without_nodes_by_table():
+    """A hand-built map (no nodes_by_table, no domains) keyed by its served label: no refusal."""
+    lm = _store_map()
+    nm = lm.nodes.pop("S__Products")
+    lm.nodes["Products"] = nm
+    lm.nodes_by_table = {}
+    lm.domains = {}
+    assert lm.type_name_label("Products") is None
+
+
 @pytest.fixture
 def prefixed(graph):  # noqa: F811
     """The stand-in's Sales:Orders under a prefixed internal type name, as naming.domain_prefix
