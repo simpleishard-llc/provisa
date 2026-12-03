@@ -43,9 +43,11 @@
     "sameEntityHint": "Le righe unite sono la stessa cosa: un termine ancora entrambe le tabelle, unite 1:1 su chiavi",
     "relationKind": "Tipo",
     "relationKindIdentity": "Identità",
-    "relationKindAssociation": "Associazione",
+    "relationKindLookup": "Lookup",
+    "relationKindHierarchical": "Gerarchica",
+    "relationKindRelated": "Correlata",
     "relationKindSuggested": "Suggerito: {{kind}}",
-    "relationKindHint": "Identità: la colonna di origine indica la stessa cosa della colonna di destinazione. Associazione: collega due cose diverse. Sceglierne uno lo conferma.",
+    "relationKindHint": "Identità: la colonna di origine nomina la stessa cosa della colonna di destinazione. Lookup: la riga di destinazione è un valore della riga di origine, come l'etichetta di un codice. Gerarchica: la riga del lato uno è il padre della riga del lato molti. Correlata: due cose diverse. Sceglierne una la conferma.",
     "cardinalityOneToOne": "uno-a-uno",
     "resolverNote": "Parte del resolver di codice {{resolver}}. La sua vista delle corrispondenze e le sue tre relazioni vengono modificate e ritirate insieme.",
     "changeResolver": "Modifica resolver di codice",
@@ -72,7 +74,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "Conta {{name}} in Cypher",

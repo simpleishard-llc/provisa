@@ -681,11 +681,11 @@ async def test_a_table_with_no_key_is_unresolvable_and_no_source(control_plane):
 
 
 @pytest.mark.asyncio
-async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_association(
+async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_relationship(
     control_plane,
 ):
     # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the party, only
-    # customer_id; the association orders.customer_id -> customers.id (customers' key, no
+    # customer_id; the related relationship orders.customer_id -> customers.id (customers' key, no
     # grounding) makes it reference the party's hub row, never merge. The foreign-key column is
     # no source and takes no role.
     async with _conn(control_plane) as conn:
@@ -703,7 +703,7 @@ async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_
         await _ground(conn, term_id, orders, "customer_id")
         await groundings.confirm_role(conn, customers, "name", role="name", key_space=None, by="s")
         await _relationship(
-            conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "association"
+            conn, "orders-customers", (orders, "customer_id"), (customers, "id"), "related"
         )
         await store.create_entity(conn, term_id, by="steward")
         sources = {

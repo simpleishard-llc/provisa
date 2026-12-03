@@ -265,7 +265,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
         {
             "id": "pets-to-orders",
             "cardinality": "one-to-many",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
             "source_table_id": 35,  # int in DB → must resolve to "pets"
             "target_table_id": 37,  # → "orders"
@@ -313,7 +313,7 @@ async def test_table_id_resolves_to_alias_when_set():
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         }
     ]
@@ -351,7 +351,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         },
         {
@@ -361,7 +361,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_column": "id",
             "target_column": "id",
             "cardinality": "many-to-one",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
         },
     ]
@@ -591,7 +591,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
         {
             "id": "pets-littermate",
             "cardinality": "one-to-many",
-            "relation_kind": "association",  # REQ-2371
+            "relation_kind": "related",  # REQ-2371
             "relation_kind_confirmed": False,
             "source_table_id": 35,
             "target_table_id": 35,

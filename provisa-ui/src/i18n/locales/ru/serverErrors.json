@@ -388,6 +388,7 @@
       "invalid_calendar": "недействительный календарь: {{error}}",
       "invalid_cardinality": "Недопустимая кардинальность: '{{cardinality}}'",
       "invalid_relation_kind": "Недопустимый вид связи: '{{kind}}'",
+      "hierarchical_one_to_one": "Связь '{{relationship}}' — «один к одному», поэтому она не может быть иерархической: ни один её конец не является стороной «один», то есть родителем.",
       "invalid_off_peak_window": "недопустимое окно внепиковой нагрузки: {{error}}",
       "load_protection_gate_required": "{{who}}: защита от нагрузки требует хотя бы одного условия обновления. Задайте окно непиковых часов, периодичность cache_ttl или опрашивающий change_signal (probe/ttl_probe)",
       "metric_deleted": "Метрика '{{metric}}' удалена",

@@ -51,7 +51,13 @@ const PARENT: EdgeType = {
   cypher_type: "PARENT_OF",
 };
 
-const SCAN = { state: "built" as const, refreshed_at: null, domains: [], error: null };
+const SCAN = {
+  state: "built" as const,
+  refreshed_at: null,
+  built_at: null,
+  domains: [],
+  error: null,
+};
 
 function serve(canCreate: boolean) {
   api.fetchEdgeTypes.mockResolvedValue({ can_create: canCreate, types: [PARENT], scan: SCAN });

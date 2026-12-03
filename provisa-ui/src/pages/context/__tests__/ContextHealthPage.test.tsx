@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   fetchEntityVetoes: vi.fn(),
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
+  fetchSuspiciousRelationships: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -44,6 +45,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/contextViews")>()),
   fetchClassificationAwaiting: api.fetchClassificationAwaiting,
   fetchTagsLost: api.fetchTagsLost,
+  fetchSuspiciousRelationships: api.fetchSuspiciousRelationships,
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
@@ -168,6 +170,35 @@ beforeEach(() => {
       entry("purview", { last_run: null }),
       entry("owl", { type: "ontology", direction: "import", role: null }),
     ],
+  });
+  api.fetchSuspiciousRelationships.mockResolvedValue({
+    suspicious: [
+      {
+        check: "name_kinds_disagree",
+        relationships: ["org-parent", "team-org"],
+        name: "REPORTS_TO",
+        count: 2,
+        sample: [],
+        kinds: ["hierarchical", "related"],
+      },
+      {
+        check: "hierarchy_cycle",
+        relationships: ["org-parent"],
+        name: null,
+        count: 1,
+        sample: [[1, 2, 3]],
+        kinds: [],
+      },
+      {
+        check: "lookup_key_missing",
+        relationships: ["order-status"],
+        name: null,
+        count: 12,
+        sample: ["X1", "X2"],
+        kinds: [],
+      },
+    ],
+    unread: 1,
   });
   api.fetchEntityVetoes.mockResolvedValue({
     vetoes: [
@@ -562,6 +593,39 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
     expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
+  });
+});
+
+describe("Context Health's suspicious relationships (REQ-2371)", () => {
+  it("lists each finding with its relationships to a holder of table_registration", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    render(<ContextHealthPage />);
+    expect(await count("health-relationships-total")).toHaveTextContent("3");
+    const names = screen.getByTestId("health-relationships-finding-0");
+    expect(names).toHaveTextContent(
+      "Relationships named REPORTS_TO disagree on kind: hierarchical, related",
+    );
+    expect(screen.getByTestId("health-relationships-finding-0-team-org")).toHaveTextContent(
+      "team-org",
+    );
+    expect(screen.getByTestId("health-relationships-finding-1")).toHaveTextContent(
+      "Cycles in the hierarchy: 1",
+    );
+    expect(screen.getByTestId("health-relationships-finding-1")).toHaveTextContent("1 → 2 → 3");
+    const missing = screen.getByTestId("health-relationships-finding-2");
+    expect(missing).toHaveTextContent("Lookup values with no referenced row: 12");
+    expect(missing).toHaveTextContent("X1; X2 and 10 more");
+    expect(screen.getByTestId("health-relationships-unread")).toHaveTextContent(
+      "1 check over data you cannot read was not run",
+    );
+  });
+
+  it("is not drawn for a viewer without table_registration", async () => {
+    api.fetchSuspiciousRelationships.mockClear();
+    render(<ContextHealthPage />);
+    await count("health-terms-agent-visible");
+    expect(screen.queryByTestId("health-relationships")).not.toBeInTheDocument();
+    expect(api.fetchSuspiciousRelationships).not.toHaveBeenCalled();
   });
 });
 

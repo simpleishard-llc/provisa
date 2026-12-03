@@ -3,11 +3,10 @@
     "role": {
       "name": "Name",
       "identifier": "Kennung",
-      "attribute": "Attribut"
+      "attribute": "Attribut",
+      "alias": "Alias"
     },
     "none": "Keine Quelle",
-    "noSuggestion": "keine Rolle",
-    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung.",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
     "typeUnknown": "Typ unbekannt",
     "kindLabel": "Kennungsart",
@@ -18,8 +17,16 @@
     "attributeLabel": "Attributname",
     "attributeHelp": "Der Name, unter dem die Hub-Zeile diesen Wert führt.",
     "survivorshipLabel": "Gewählt nach",
+    "separatorLabel": "Trennzeichen",
+    "separatorPlaceholder": "Keines: ein Alias pro Wert",
+    "separatorHelp": "Jeder Wert ist eine Liste von Aliassen des Namens in derselben Zeile, getrennt an genau diesem Text; jedes Stück wird getrimmt, leere Stücke werden verworfen. Leer lassen, wenn jeder Wert ein Alias ist.",
+    "aliasReadAs": "Gelesen als",
+    "aliasList": "Eine Liste: ein Alias pro Element",
+    "aliasListHelp": "Die Spalte enthält Text-Arrays: Jedes Element ist ein Alias des Namens in derselben Zeile.",
     "references": "Verweist über {{relationship}} auf {{entity}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Ein Fremdschlüssel: Er verweist über seine Beziehung auf die Hub-Zeile der Entität und erhält keine Rolle.",
-    "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können."
+    "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
+    "noSuggestion": "keine Rolle",
+    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung."
   }
 }

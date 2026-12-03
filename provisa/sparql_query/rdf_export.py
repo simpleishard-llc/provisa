@@ -60,6 +60,16 @@ _AXIOM_PREDICATES = (
 )
 _OWL_KINDS = (f"{OWL}Class", f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty")
 
+#: REQ-2371 (amended 2026-12-03, four kinds for inference): what each relationship kind lets a
+#: reasoner infer from its edge predicate. Identity is equivalence (a sub-property of
+#: owl:sameAs); lookup is functional (one referenced row per row); hierarchical is transitive (a
+#: part-of chain read at any depth); related states nothing beyond the edge.
+_KIND_AXIOMS: dict[str | None, tuple[tuple[str, str], ...]] = {
+    "identity": ((f"{RDFS}subPropertyOf", f"{OWL}sameAs"),),
+    "lookup": ((RDF_TYPE, f"{OWL}FunctionalProperty"),),
+    "hierarchical": ((RDF_TYPE, f"{OWL}TransitiveProperty"),),
+}
+
 #: The Graph Store request body: N-Triples, which every store reads and which one request's
 #: batch serializes to without prefixes.
 NTRIPLES = "application/n-triples"
@@ -138,6 +148,7 @@ def _declarations(vocab: Vocabulary, labels: list[str]) -> list[tuple[str, str, 
             out.add((iri, RDF_TYPE, f"{OWL}ObjectProperty"))
             out.add((iri, f"{RDFS}domain", own))
             out.add((iri, f"{RDFS}range", vocab.classes_of[ep.target][0]))
+            out.update((iri, p, o) for p, o in _KIND_AXIOMS.get(ep.relation_kind, ()))
     return sorted(out)
 
 

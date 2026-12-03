@@ -413,6 +413,17 @@ async def blocks(name: str, domains: list[str]) -> list[dict]:
     return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
+async def column_aliases(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2281 (amended 2026-12-03): entity ``name``'s column aliases in the column alias tables
+    of ``domains``, each with the name it maps to and whether it maps to two, read as the system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_column_aliases
+
+    return await read_column_aliases(
+        entity_store(state, f"column aliases of {name}"), name, domains
+    )
+
+
 async def governed_links(name: str, domains: list[str], role_id: str) -> "list[Link]":
     """REQ-2281 GOVERNANCE: entity ``name``'s links in the link tables of ``domains``, each read
     through the governed pipeline as ``role_id``: the rules, masks and column visibility derived

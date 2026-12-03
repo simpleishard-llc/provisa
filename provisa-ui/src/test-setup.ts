@@ -123,3 +123,11 @@ if (typeof HTMLElement !== "undefined") {
     });
   }
 }
+
+// REQ-2281: every column cell asks /admin/entities/columns which entity it feeds. jsdom cannot parse
+// the relative URL, so a test rendering a column cell without its own stub would log an unhandled
+// failure. Each test reads an empty map unless it mocks ../api/entities itself.
+vi.mock("./api/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api/entities")>()),
+  fetchEntityColumns: vi.fn().mockResolvedValue({}),
+}));

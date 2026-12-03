@@ -43,9 +43,11 @@
     "sameEntityHint": "結合する行は同じものです: 1 つの用語が両テーブルに紐づき、キーで 1:1 に結合",
     "relationKind": "種類",
     "relationKindIdentity": "同一性",
-    "relationKindAssociation": "関連",
+    "relationKindLookup": "ルックアップ",
+    "relationKindHierarchical": "階層",
+    "relationKindRelated": "関連",
     "relationKindSuggested": "提案: {{kind}}",
-    "relationKindHint": "同一性: ソース列はターゲット列と同じものを指します。関連: 2 つの異なるものを関連付けます。選択すると確定します。",
+    "relationKindHint": "同一性: ソース列はターゲット列と同じものを指します。ルックアップ: ターゲット行はソース行の値です (コードのラベルなど)。階層: 一側の行が多側の行の親です。関連: 異なる 2 つのもの。選択すると確定します。",
     "cardinalityOneToOne": "一対一",
     "resolverNote": "コードリゾルバー {{resolver}} の一部です。一致ビューと 3 つのリレーションシップはまとめて変更・廃止されます。",
     "changeResolver": "コードリゾルバーを変更",
@@ -72,7 +74,8 @@
         "rest": "REST",
         "grpc": "gRPC",
         "jsonapi": "JSON:API",
-        "odata": "OData"
+        "odata": "OData",
+        "mcp": "MCP"
       },
       "aggregate": {
         "cypher": "{{name}} を Cypher で数える",

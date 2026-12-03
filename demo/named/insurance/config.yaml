@@ -186,10 +186,10 @@ views:
   - {name: wildfire_direct_exposure, data_type: double, description: The share of its buildings a wildfire could reach directly, visible_to: [data_steward, insurance_analyst]}
   - {name: storm_damage_5y, data_type: double, description: Storm property damage in the county since 2020 in USD, visible_to: [data_steward, insurance_analyst]}
 relationships:
-- {id: policy-to-county, relation_kind: association, alias: WRITTEN_IN, cardinality: many-to-one, source_table_id: policies, source_column: county_fips, target_table_id: counties, target_column: county_fips}
+- {id: policy-to-county, relation_kind: related, alias: WRITTEN_IN, cardinality: many-to-one, source_table_id: policies, source_column: county_fips, target_table_id: counties, target_column: county_fips}
 - {id: county-to-hazard-risk, relation_kind: identity, alias: RISK_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: hazard_risk, target_column: county_fips}
 - {id: county-to-wildfire-risk, relation_kind: identity, alias: WILDFIRE_RISK_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: wildfire_risk, target_column: county_fips}
-- {id: county-to-storm-damage, relation_kind: association, alias: STORMS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: storm_damage, target_column: county_fips}
+- {id: county-to-storm-damage, relation_kind: related, alias: STORMS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: storm_damage, target_column: county_fips}
 # The insurer's vocabulary: abstract terms. Grounding runs down from a broader term to a narrower one
 # (KIND_OF, PART_OF, VALID_VALUE_OF, read from the narrower term) and across a synonym, never across
 # RELATED_TO (REQ-1387). Total insured value is the policies' insured value (tiv, summed), and a

@@ -33,12 +33,22 @@
     "vetoesTitle": "Bezeichnerkonflikte",
     "vetoesCount": "Getrennt gehaltene Zeilenpaare",
     "vetoesPair": "{{entity}} in {{domain}}: unterschiedliche {{kind}}",
-    "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
-    "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel",
     "blocksTitle": "Übergroße Blöcke",
     "blocksCount": "Nie verglichene Blöcke",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} Zeilen, Grenze {{limit}}"
+    "blocksSize": "{{size}} Zeilen, Grenze {{limit}}",
+    "relationshipsTitle": "Verdächtige Beziehungen",
+    "relationshipsCount": "Zu prüfende Befunde",
+    "relationshipsCheck_name_kinds_disagree": "Beziehungen namens {{name}} widersprechen sich in der Art: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "Lookup-Schlüssel mit mehr als einer referenzierten Zeile: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "Lookup-Werte ohne referenzierte Zeile: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "Zyklen in der Hierarchie: {{count}}",
+    "relationshipsCheck_two_parents": "Elternschlüssel, die einem Kind zwei Eltern geben: {{count}}",
+    "relationshipsMore": "und {{count}} weitere",
+    "relationshipsUnread_one": "{{count}} Prüfung über Daten, die Sie nicht lesen können, wurde nicht ausgeführt",
+    "relationshipsUnread_other": "{{count}} Prüfungen über Daten, die Sie nicht lesen können, wurden nicht ausgeführt",
+    "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
+    "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
   }
 }

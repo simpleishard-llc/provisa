@@ -60,6 +60,7 @@ from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, Grounded
 from provisa.entities.references import REFERENCE_LINKS, Link
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
+    ALIASES_TABLE,
     BLOCKS_TABLE,
     EDGE_OBS_TABLE,
     OBS_TABLE,
@@ -96,6 +97,12 @@ def weights_table(domain_id: str) -> ServedTable:
 def blocks_table(domain_id: str) -> ServedTable:
     """REQ-2374: domain ``domain_id``'s blocks table: a store table, never served."""
     return ServedTable(0, domain_id, domain_id, BLOCKS_TABLE, (), None, "", None)
+
+
+def aliases_table(domain_id: str) -> ServedTable:
+    """REQ-2281 (amended 2026-12-03): domain ``domain_id``'s column alias table: a store table,
+    never served."""
+    return ServedTable(0, domain_id, domain_id, ALIASES_TABLE, (), None, "", None)
 
 
 def edge_obs_table(domain_id: str) -> ServedTable:
@@ -289,12 +296,14 @@ class BrokerStore(_Addressed):
 @dataclass(frozen=True)
 class ScanStatus:
     """An entity's last refresh: ``never``, ``running``, ``built`` or ``failed``, when, the domains
-    whose links it rebuilt, and why it failed."""
+    whose links it rebuilt, and why it failed. ``refreshed_at`` is the last attempt's time;
+    ``built_at`` the last attempt that built, which a failure leaves."""
 
     state: str
     refreshed_at: str | None = None
     domains: tuple[str, ...] = ()
     error: str | None = None
+    built_at: str | None = None
 
 
 NEVER = ScanStatus("never")
@@ -352,6 +361,7 @@ def targets_of(store: EntityStore, plan_terms: dict[str, int]) -> BuildTargets:
         veto_ref=lambda d: store.ref(veto_table(d)),
         weights_ref=lambda d: store.ref(weights_table(d)),
         blocks_ref=lambda d: store.ref(blocks_table(d)),
+        aliases_ref=lambda d: store.ref(aliases_table(d)),
     )
 
 
@@ -383,7 +393,9 @@ async def refresh_plan(
     entity = plan.entity
     name = entity.name
     hub = hub_table(name, plan.term_id)
-    book.statuses[name] = ScanStatus("running", book.status(name).refreshed_at)
+    book.statuses[name] = ScanStatus(
+        "running", book.status(name).refreshed_at, (), None, book.status(name).built_at
+    )
     try:
         newly_built = not await store.exists(hub)
         await store.prepare()
@@ -421,6 +433,7 @@ async def refresh_plan(
                 veto_table(domain_id),
                 weights_table(domain_id),
                 blocks_table(domain_id),
+                aliases_table(domain_id),
             ):
                 if await store.exists(gone):
                     await store.run(f"DELETE FROM {store.ref(gone)} WHERE entity = {_lit(name)}")
@@ -437,9 +450,9 @@ async def refresh_plan(
         )
         await _resolve(resolution, store)
     except Exception as exc:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc))
+        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
         raise
-    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.statuses[name] = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
@@ -480,7 +493,7 @@ async def refresh_edges(
     hierarchical type whose edges, across every domain's edge table, form a cycle is refused by
     name: the edges of that type the domains just rebuilt are removed, and the refresh fails with
     :class:`EdgeCycle`."""
-    book.edges = ScanStatus("running", book.edges.refreshed_at)
+    book.edges = ScanStatus("running", book.edges.refreshed_at, (), None, book.edges.built_at)
     rebuilt: list[str] = []
     try:
         tables = [edge_table(d) for d in sorted(plan.domains | book.edge_fed)]
@@ -529,9 +542,11 @@ async def refresh_edges(
         book.edge_fed = set(plan.domains)
         await _refuse_cycles(plan, store, book, rebuilt)
     except Exception as exc:
-        book.edges = ScanStatus("failed", now, tuple(sorted(rebuilt)), str(exc))
+        book.edges = ScanStatus(
+            "failed", now, tuple(sorted(rebuilt)), str(exc), book.edges.built_at
+        )
         raise
-    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)))
+    book.edges = ScanStatus("built", now, tuple(sorted(rebuilt)), None, now)
     return RefreshResult(newly_built=newly_built)
 
 
@@ -704,5 +719,39 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
                 "size_limit": int(limit),
             }
             for key, value, size, limit in rows
+        )
+    return out
+
+
+async def read_column_aliases(
+    store: EntityStore, entity_name: str, domains: list[str]
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-03): ``entity_name``'s column aliases in the column alias tables
+    of ``domains`` that stand in the store, each with the name it maps to, its column, a spelling
+    of it and whether it maps to two different names (resolving to neither). Read as the system;
+    the caller names only the domains its reader reaches."""
+    name = entity_name.replace("'", "''")
+    out: list[dict] = []
+    for domain_id in domains:
+        table = aliases_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            "SELECT alias, canonical, source_table, source_column, raw_value, conflict "
+            f"FROM {store.ref(table)} WHERE entity = '{name}' "
+            "ORDER BY alias, canonical, source_table, source_column"
+        )
+        out.extend(
+            {
+                "entity": entity_name,
+                "domain_id": domain_id,
+                "alias": alias,
+                "canonical": canonical,
+                "table_name": table_name,
+                "column_name": column_name,
+                "raw_value": raw,
+                "conflict": bool(conflict),
+            }
+            for alias, canonical, table_name, column_name, raw, conflict in rows
         )
     return out

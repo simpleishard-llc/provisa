@@ -167,6 +167,9 @@ class JoinMeta:
     #: REQ-1586: True where a registered relationship row declares this join; False on a
     #: synthetic one (HAS_TABLE, an ops link), which no relationship of a table's own declares.
     registered: bool = False
+    #: REQ-2371: the declaring relationship's kind (identity, lookup, hierarchical, related);
+    #: None on a join no relationship row with a kind declares (a synthetic or generated one).
+    relation_kind: str | None = None
 
 
 @dataclass

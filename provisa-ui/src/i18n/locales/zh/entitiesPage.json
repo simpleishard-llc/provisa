@@ -42,6 +42,18 @@
     "nameFrequencyLabel": "常见名称阈值",
     "nameFrequencyHelp": "如此常见的名称不会合并。如果实体中占比超过此值（0.01 = 1%）的行具有相同名称，这些行将保持分开，并作为可能的匹配项提供。留空则合并所有名称完全相同的行，名称越常见，评分越低。",
     "nameFrequencyNone": "无",
+    "blockingKeysLabel": "分块键",
+    "blockingKeysHelp": "模糊匹配只将一行与和它共享分块的行比较：即这些键之一的值相同。未选择时：名称的语音键和第一个词。",
+    "blockingKeysDefault": "语音键和第一个词",
+    "blockSizeLimitLabel": "分块大小上限",
+    "blockSizeLimitHelp": "行数超过此值的分块永远不会被比较；它会列在 Context Health 上，以便收窄其键。",
+    "blockingKey": {
+      "phonetic": "语音键",
+      "first_token": "第一个词",
+      "last_token": "最后一个词",
+      "prefix": "前 {{n}} 个字符",
+      "identifierPrefix": "{{kind}} 的前 {{n}} 个字符"
+    },
     "edit": "编辑",
     "definitionLabel": "定义",
     "referencesTitle": "引用",
@@ -70,6 +82,7 @@
       "built": "已构建",
       "failed": "失败"
     },
+    "lastBuilt": "上次构建 {{at}}",
     "tabs": "实体页面的分区",
     "tab": {
       "entities": "实体",
@@ -116,18 +129,6 @@
     "hiddenEdges": "在您无法读取的域中：{{count}}",
     "saved": "已保存。",
     "savedRequested_one": "已保存。{{count}} 项角色更改已发送给其域的数据管理员。",
-    "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。",
-    "blockingKeysLabel": "分块键",
-    "blockingKeysHelp": "模糊匹配只将一行与和它共享分块的行比较：即这些键之一的值相同。未选择时：名称的语音键和第一个词。",
-    "blockingKeysDefault": "语音键和第一个词",
-    "blockSizeLimitLabel": "分块大小上限",
-    "blockSizeLimitHelp": "行数超过此值的分块永远不会被比较；它会列在 Context Health 上，以便收窄其键。",
-    "blockingKey": {
-      "phonetic": "语音键",
-      "first_token": "第一个词",
-      "last_token": "最后一个词",
-      "prefix": "前 {{n}} 个字符",
-      "identifierPrefix": "{{kind}} 的前 {{n}} 个字符"
-    }
+    "savedRequested_other": "已保存。{{count}} 项角色更改已发送给各自域的数据管理员。"
   }
 }

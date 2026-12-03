@@ -24,8 +24,10 @@ import {
 } from "../../components/admin/termListFilters";
 import {
   fetchClassificationAwaiting,
+  fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
+  type SuspiciousRelationship,
   type TagLoss,
 } from "../../api/contextViews";
 import {
@@ -558,6 +560,78 @@ export function OversizedBlocksCard() {
             {hidden_count > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-blocks-hidden">
                 {t("contextViews.hiddenPlaces", { count: hidden_count })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** A finding's offending value or cycle as text: a cycle's rows joined by arrows. */
+function sampleText(value: unknown): string {
+  return Array.isArray(value) ? value.map(String).join(" → ") : String(value);
+}
+
+function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: number }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={0} data-testid={`health-relationships-finding-${index}`}>
+      <Text size="sm" fw={500}>
+        {t(`contextHealth.relationshipsCheck_${item.check}`, {
+          name: item.name,
+          kinds: item.kinds.join(", "),
+          count: item.count,
+        })}
+      </Text>
+      <Group gap="xs">
+        {item.relationships.map((rid) => (
+          <EntityLink
+            key={rid}
+            kind="relationship"
+            id={rid}
+            testId={`health-relationships-finding-${index}-${rid}`}
+          >
+            {rid}
+          </EntityLink>
+        ))}
+      </Group>
+      {item.sample.length > 0 && (
+        <Text size="xs" c="dimmed">
+          {item.sample.map(sampleText).join("; ")}
+          {item.count > item.sample.length &&
+            ` ${t("contextHealth.relationshipsMore", { count: item.count - item.sample.length })}`}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
+ * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
+ * with two parents in a many-to-one hierarchy -- each linking to its relationships; the data checks
+ * over what the viewer does not read are counted. */
+export function SuspiciousRelationshipsCard() {
+  const { t } = useTranslation();
+  const read = useRead(fetchSuspiciousRelationships);
+  return (
+    <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
+      <Body read={read} testId="health-relationships">
+        {({ suspicious, unread }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
+              <Text size="sm" fw={600} data-testid="health-relationships-total">
+                {suspicious.length}
+              </Text>
+            </Group>
+            {suspicious.map((item, i) => (
+              <SuspiciousRow key={i} item={item} index={i} />
+            ))}
+            {unread > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-relationships-unread">
+                {t("contextHealth.relationshipsUnread", { count: unread })}
               </Text>
             )}
           </Stack>

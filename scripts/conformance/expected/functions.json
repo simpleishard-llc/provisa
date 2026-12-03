@@ -253,9 +253,9 @@
     "refused_by_name": 391
    },
    "edge": {
-    "served": 1575,
+    "served": 1577,
     "wrong_answer": 0,
-    "engine_error": 191,
+    "engine_error": 189,
     "documented_limit": 0
    }
   },
@@ -13791,8 +13791,6 @@
   {"case": "trino::min(timestamp without time zone)", "at": "edge", "kind": "engine_error", "calls": 4, "statement": "SELECT pg_catalog.\"min\"(c1) AS v FROM (VALUES ('4713-01-01 00:00:00 BC'::timestamp without time zone), ('4713-01-01 00:00:00 BC'::timestamp without time zone)) AS t(c1) LIMIT 1001", "edge": "timestamp without time zone least", "said": "ERROR:  [FlightSQL] Text '-4712-01-0T 00:00:0' could not be parsed at index 9 (Unavailable; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])", "sqlstate": "XX000", "postgres": "answers", "job": "J1388b", "since": "2026-11-16"},
   {"case": "trino::mod(numeric, numeric)", "at": "edge", "kind": "engine_error", "calls": 3, "statement": "SELECT pg_catalog.\"mod\"(2.5::numeric, '0'::numeric) AS v LIMIT 1001", "edge": "numeric zero", "said": "ERROR:  [FlightSQL] Division by zero (InvalidArgument; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])", "sqlstate": "XX000", "postgres": "22012 ERROR:  division by zero", "job": "J1388b", "since": "2026-11-20"},
   {"case": "trino::money(bigint)", "at": "edge", "kind": "engine_error", "calls": 3, "statement": "SELECT pg_catalog.\"money\"('-9223372036854775808'::bigint) AS v LIMIT 1001", "edge": "bigint least", "said": "ERROR:  [FlightSQL] Cannot cast VARCHAR '-9223372036854775808' to DECIMAL(21, 4). Value too large. (InvalidArgument; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])", "sqlstate": "XX000", "postgres": "22003 ERROR:  bigint out of range", "job": "J1388b", "since": "2026-11-16"},
-  {"case": "trino::money(integer)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('2147483648'::integer) AS v LIMIT 1001", "edge": "integer past the type", "said": "ERROR:  [FlightSQL] Cannot cast '2147483648' to INT (InvalidArgument; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])", "sqlstate": "XX000", "postgres": "22003 ERROR:  value \"2147483648\" is out of range for type integer", "job": "J1388b", "since": "2026-11-16"},
-  {"case": "trino::money(numeric)", "at": "edge", "kind": "engine_error", "calls": 1, "statement": "SELECT pg_catalog.\"money\"('NaN'::numeric) AS v LIMIT 1001", "edge": "numeric special", "said": "ERROR:  [FlightSQL] Cannot cast VARCHAR 'NaN' to DECIMAL(38, 0). Value is not a number. (InvalidArgument; DoGet: endpoint 0: [uri:\"arrow-flight-reuse-connection://?\"])", "sqlstate": "XX000", "postgres": "0A000 ERROR:  cannot convert NaN to bigint", "job": "J1388b", "since": "2026-11-16"},
   {"case": "trino::path_out(path)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"path_out\"('((0,0),(NaN,1),(1,1))'::path) AS v LIMIT 1001", "edge": "path special", "said": "ERROR:  path_in does not read this value", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "trino::path_send(path)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"path_send\"('((0,0),(NaN,1),(1,1))'::path) AS v LIMIT 1001", "edge": "path special", "said": "ERROR:  path_in does not read this value", "sqlstate": "0A000", "postgres": "answers", "job": "FUNCTIONS-MAIN-REBASE2", "since": "2026-11-23"},
   {"case": "trino::phraseto_tsquery(regconfig, text)", "at": "edge", "kind": "engine_error", "calls": 2, "statement": "SELECT pg_catalog.\"phraseto_tsquery\"('english'::regconfig, '日本語テキスト😀'::text) AS v LIMIT 1001", "edge": "text multi-byte", "said": "ERROR:  phraseto_tsquery() has no form on trino", "sqlstate": "0A000", "postgres": "answers", "job": "J1388b", "since": "2026-11-16"},
