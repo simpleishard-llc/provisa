@@ -1072,3 +1072,196 @@ class TestDataChanges:
         assert answer(
             "clear_graph_session", await call(st, "analyst", "clear_graph_session", {})
         ) == {"cleared": True}
+
+
+# -- the catalog reads on SQL and MCP (MCP-CMD-META-READS) ---------------------------------------
+
+_SCHEMAS = [{"schema": "sales", "description": "Sales.", "table_count": 2}]
+_TABLES = [{"table": "orders", "description": "Orders.", "column_count": 3}]
+_DESCRIBED = {
+    "schema": "sales",
+    "table": "orders",
+    "description": "Orders.",
+    "columns": [{"name": "id", "type": "integer", "description": "", "state": "plain"}],
+    "foreign_keys": [
+        {
+            "column": "customer_id",
+            "references_schema": "sales",
+            "references_table": "customers",
+            "references_column": "id",
+        }
+    ],
+    "unique_constraints": [{"name": "uq", "columns": ["id"]}],
+    "time_travel": None,
+}
+_COMMANDS = [
+    {
+        "name": "provisa.list_schemas",
+        "command": "provisa.list_schemas",
+        "domain": "meta",
+        "kind": "query",
+        "set_returning": False,
+        "void": False,
+        "arguments": [{"name": "schema", "type": "text", "default": ""}],
+        "description": "Schemas.",
+    }
+]
+_ROLE = {
+    "role": {"id": "analyst", "description": "Queries sales."},
+    "members": [{"id": "viewer", "description": "Reads."}],
+    "can_switch_to": [{"id": "analyst", "description": "Queries sales."}],
+}
+_GRAPHQL = {
+    "table_field": "salesOrders",
+    "grpc_query_method": "QuerySalesOrders",
+    "grpc_aggregate_method": "QuerySalesOrdersAggregate",
+    "jsonapi_path": "/data/jsonapi/sales/orders?page[size]=20",
+    "openapi_path": "GET /data/rest/sales/orders?limit=20",
+    "columns": [{"name": "order_id", "graphql_name": "orderId"}],
+}
+_CYPHER = {
+    "label": "Sales:Orders",
+    "node_pattern": "(n:Sales:Orders)",
+    "id_property": "id",
+    "columns": [{"name": "order_id", "cypher_property": "orderId"}],
+    "relationships": ["(:Sales:Orders)-[:PLACED_BY]->(:Sales:Customers)"],
+}
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    """The catalog implementations, each answering one fixed result and noting who called."""
+    from provisa.api import catalog_commands
+
+    calls: list[tuple] = []
+
+    async def list_schemas(state, role):
+        calls.append(("list_schemas", role))
+        return _SCHEMAS
+
+    async def list_tables(state, role, schema):
+        calls.append(("list_tables", role, schema))
+        return _TABLES
+
+    async def describe_table(state, role, schema, table):
+        calls.append(("describe_table", role, schema, table))
+        return _DESCRIBED
+
+    def list_commands(state, role):
+        calls.append(("list_commands", role))
+        return _COMMANDS
+
+    def describe_role(state, role, switchable):
+        calls.append(("describe_role", role, sorted(switchable)))
+        return _ROLE
+
+    async def graphql_field_names(state, role, schema, table):
+        calls.append(("graphql_field_names", role, schema, table))
+        return _GRAPHQL
+
+    async def cypher_field_names(state, role, schema, table):
+        calls.append(("cypher_field_names", role, schema, table))
+        return _CYPHER
+
+    for fn in (
+        list_schemas,
+        list_tables,
+        describe_table,
+        list_commands,
+        describe_role,
+        graphql_field_names,
+        cypher_field_names,
+    ):
+        monkeypatch.setattr(catalog_commands, fn.__name__, fn)
+    return calls
+
+
+# tool, SQL call, MCP arguments, the call the implementation sees, the tool's answer from the rows
+_CATALOG_READS = [
+    ("list_schemas", "SELECT * FROM provisa.list_schemas()", {}, ("list_schemas", "analyst"), None),
+    (
+        "list_tables",
+        "SELECT * FROM provisa.list_tables('sales')",
+        {"schema": "sales"},
+        ("list_tables", "analyst", "sales"),
+        None,
+    ),
+    (
+        "describe_table",
+        "SELECT * FROM provisa.describe_table('sales', 'orders')",
+        {"schema": "sales", "table": "orders"},
+        ("describe_table", "analyst", "sales", "orders"),
+        ("describe_from_rows", _DESCRIBED),
+    ),
+    (
+        "list_commands",
+        "SELECT * FROM provisa.list_commands()",
+        {},
+        ("list_commands", "analyst"),
+        ("commands_from_rows", _COMMANDS),
+    ),
+    (
+        "describe_role",
+        "SELECT * FROM provisa.describe_role()",
+        {},
+        ("describe_role", "analyst", ["analyst"]),
+        ("role_from_rows", _ROLE),
+    ),
+    (
+        "graphql_field_names",
+        "SELECT * FROM provisa.graphql_field_names('sales', 'orders')",
+        {"schema": "sales", "table": "orders"},
+        ("graphql_field_names", "analyst", "sales", "orders"),
+        ("graphql_from_rows", _GRAPHQL),
+    ),
+    (
+        "cypher_field_names",
+        "SELECT * FROM provisa.cypher_field_names('sales', 'orders')",
+        {"schema": "sales", "table": "orders"},
+        ("cypher_field_names", "analyst", "sales", "orders"),
+        ("cypher_from_rows", _CYPHER),
+    ),
+]
+
+
+class TestCatalogReads:
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "seen", "read"), _CATALOG_READS)
+    async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
+        self, state, catalog, tool, sql, arguments, seen, read
+    ):
+        from provisa.api import catalog_commands
+
+        in_sql = await _sql(sql, "analyst", state)
+        in_mcp = await tool_commands.call(state, "analyst", tool, arguments)
+        assert in_sql == in_mcp and in_sql
+        assert catalog == [seen, seen]
+        if read is None:
+            assert in_mcp == {"list_schemas": _SCHEMAS, "list_tables": _TABLES}[tool]
+        else:
+            reader, answer = read
+            assert getattr(catalog_commands, reader)(in_mcp) == answer
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "seen", "read"), _CATALOG_READS)
+    @pytest.mark.parametrize("role", ["outsider", "no_meta"])
+    async def test_a_role_without_the_command_is_refused_on_both(
+        self, state, catalog, tool, sql, arguments, seen, read, role
+    ):
+        from provisa.api.errors import ApiError
+
+        assert await _sql(sql, role, state) is None
+        with pytest.raises(ApiError, match="Unknown command"):
+            await tool_commands.call(state, role, tool, arguments)
+        assert catalog == []
+
+    def test_a_role_that_is_no_meta_role_has_no_members(self):
+        from provisa.api import catalog_commands
+
+        row = {
+            "role": '{"id": "a", "description": "d"}',
+            "members": "null",
+            "can_switch_to": "[]",
+        }
+        assert catalog_commands.role_from_rows([row]) == {
+            "role": {"id": "a", "description": "d"},
+            "can_switch_to": [],
+        }

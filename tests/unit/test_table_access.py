@@ -53,7 +53,7 @@ def served(monkeypatch):
             ],
         }
 
-    monkeypatch.setattr("provisa.api.mcp.tools.graphql_field_names", _names)
+    monkeypatch.setattr("provisa.api.catalog_commands.graphql_field_names", _names)
     ctx = CompilationContext(tables={"s__orders": _ORDERS})
     state = SimpleNamespace(
         contexts={"analyst": ctx}, surfaces={"analyst": RoleSurface(context=ctx)}

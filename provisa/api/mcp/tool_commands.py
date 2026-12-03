@@ -42,6 +42,14 @@ COMMAND_OF: dict[str, str] = {
     "search_reference_library": "provisa.search_reference_library",
     "generate_explore_queries": "provisa.generate_explore_queries",
     "search_text": "provisa.search_text",
+    # The catalog reads (MCP-CMD-META-READS), each a SELECT.
+    "list_schemas": "provisa.list_schemas",
+    "list_tables": "provisa.list_tables",
+    "describe_table": "provisa.describe_table",
+    "list_commands": "provisa.list_commands",
+    "describe_role": "provisa.describe_role",
+    "graphql_field_names": "provisa.graphql_field_names",
+    "cypher_field_names": "provisa.cypher_field_names",
     # The data changes (MCP-CMD-DATA-CHANGES), each a CALL.
     "refresh_mv": "provisa.refresh_mv",
     "clear_graph_session": "provisa.graph_clear",
@@ -179,16 +187,6 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "discover_relationships",
     ),
     "MCP-CMD-EXTERNAL": ("jev_evaluate", "search_govdata_subjects", "search_kaggle_datasets"),
-    # The catalog reads SQL already reads through the meta views; each still gets its command.
-    "MCP-CMD-META-READS": (
-        "list_schemas",
-        "list_tables",
-        "describe_table",
-        "list_commands",
-        "describe_role",
-        "graphql_field_names",
-        "cypher_field_names",
-    ),
 }
 
 PENDING: dict[str, str] = {tool: job for job, tools in _JOBS.items() for tool in tools}
