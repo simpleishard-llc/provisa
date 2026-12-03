@@ -41,6 +41,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
+    from sqlglot import exp
+
     from provisa.compiler.view_expand import ViewNames
 
 
@@ -56,12 +58,13 @@ def lowered_view_catalog(state: Any) -> str:
     return lowered_catalog(state.source_catalogs, DERIVED_SOURCE_ID)
 
 
-def _input_tables(sql: str) -> list[Any]:
-    """The tables ``sql`` reads, as references (a CTE it names is no input)."""
-    import sqlglot  # noqa: PLC0415
+def _input_tables(sql: "str | exp.Expr") -> list[Any]:
+    """The tables a view's body ``sql`` reads, as references (a CTE it names is no input)."""
     from sqlglot import exp  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+
+    tree = parsed_view(sql)
     ctes = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
     return [t for t in tree.find_all(exp.Table) if t.name and t.name not in ctes]
 
@@ -80,7 +83,7 @@ def _narrowed(table_id: int, gov: "GovernanceContext") -> bool:
 
 def sees_everything(
     view: str,
-    view_sql_map: dict[str, str],
+    view_sql_map: Mapping[str, "str | exp.Expr"],
     gov: "GovernanceContext",
     view_catalog: str,
     _seen: frozenset = frozenset(),
@@ -110,14 +113,16 @@ def sees_everything(
     return True
 
 
-def _stored_rows(view: str, state: Any) -> str | None:
+def _stored_rows(view: str, state: Any) -> "exp.Select | None":
     """A read of ``view``'s stored rows, when it is materialized and its build is fresh."""
+    from sqlglot import exp  # noqa: PLC0415
+
     from provisa.mv.models import MVStatus  # noqa: PLC0415
 
     mv = _build_of(view, state)
     if mv is None or not mv.enabled or mv.status != MVStatus.FRESH or not mv.target_table:
         return None
-    return f"SELECT * FROM {mv.stored_ref()}"
+    return exp.select("*").from_(mv.stored_table())
 
 
 def _home_copy(view: str, state: Any) -> str | None:
@@ -139,12 +144,14 @@ def _build_of(view: str, state: Any) -> Any:
     return state.mv_registry.get(f"view-{view_table(view)}")
 
 
-def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> str:
+def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> "str | exp.Expr":
     """``body`` under the rules declared on the view's own table (its row filter, masks and
     column visibility), when it has any."""
     from provisa.compiler.sql_validator import served_columns  # noqa: PLC0415
     from provisa.compiler.stage2 import govern_fragment  # noqa: PLC0415
-    from provisa.compiler.view_expand import _expand_one, view_table  # noqa: PLC0415
+    from sqlglot import exp  # noqa: PLC0415
+
+    from provisa.compiler.view_expand import expand_view_tree, view_table  # noqa: PLC0415
 
     # The view map keys a view by its STORED schema and name; the reader's table map has that
     # name qualified (every registered table's, served or not), and bare only the SEMANTIC name of
@@ -162,9 +169,9 @@ def _with_own_rules(view: str, body: str, gov: "GovernanceContext") -> str:
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
     if not _narrowed(table_id, gov):
         return body
-    own = govern_fragment(f"SELECT * FROM {named}", gov)
+    own = govern_fragment(exp.select("*").from_(exp.to_table(named)), gov)
     # The fragment reads only this view, by the name chosen here: bare, it is this view.
-    return _expand_one(own, view, body, unqualified=True)
+    return expand_view_tree(own, {view: body}, unqualified=True)
 
 
 def _registered_view_name(view: str, gov: "GovernanceContext") -> str | None:
@@ -204,10 +211,10 @@ def require_inputs_in_service(view_sql: str, state: Any) -> None:
     once its input is put back.
 
     A name a table in service also answers to is that table's."""
-    import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.definitions import TableIsWithdrawn  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
     withdrawn = state.role_build_inputs["withdrawn_tables"]
     if not withdrawn:
@@ -218,7 +225,7 @@ def require_inputs_in_service(view_sql: str, state: Any) -> None:
     out_of_service = {
         said: row["table_name"] for row in withdrawn for said in _said_names(row) - served
     }
-    for table in sqlglot.parse_one(view_sql, read="postgres").find_all(exp.Table):
+    for table in parsed_view(view_sql).find_all(exp.Table):
         qualified = f"{table.db}.{table.name}" if table.db else table.name
         if qualified in out_of_service:
             raise TableIsWithdrawn(out_of_service[qualified])
@@ -235,12 +242,12 @@ def require_inputs_reached(view_sql: str, gov: "GovernanceContext") -> None:
     Judged from the reader's own governance context: a table it holds with no visible column,
     and that publishes none to it (REQ-1959). A table the reader sees some columns of is
     governed as ever — the hidden ones removed."""
-    import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(view_sql, read="postgres")
+    tree = parsed_view(view_sql)
     for table in tree.find_all(exp.Table):
         named = f"{table.db}.{table.name}" if table.db else table.name
         table_id = table_id_of(table, gov.table_map)
@@ -332,55 +339,31 @@ def view_names(
     return names
 
 
-def _mentions(text: str, view: str, unqualified: Collection[str], names: ViewNames | None) -> bool:
-    """Whether ``text`` reads the view keyed ``view``: a reference to it as a table, quoted or
-    not, which is what its expansion replaces (``compiler.view_expand.reads_view``) -- by its name
-    alone too when it is among ``unqualified``, and by the names ``names`` gives it. A column
-    named like the view (a shared dimension is named for its column, REQ-413) is not a read of
-    it."""
-    from provisa.compiler.view_expand import reads_view  # noqa: PLC0415
-
-    return reads_view(text, view, unqualified=view in unqualified, names=names)
-
-
 def views_read(
     sql: str, view_sql_map: dict[str, str], names: ViewNames | None = None
 ) -> dict[str, str]:
     """Every view ``sql`` reads, directly or through another view, with its SQL; ``names``, each
-    view's other qualified names (:func:`view_names`)."""
-    from provisa.compiler.view_expand import unqualified_keys  # noqa: PLC0415
-
-    unqualified = unqualified_keys(view_sql_map)
-    read: dict[str, str] = {}
-    pending = [sql]
-    while pending:
-        text = pending.pop()
-        for view, view_sql in view_sql_map.items():
-            if view not in read and _mentions(text, view, unqualified, names):
-                read[view] = view_sql
-                pending.append(view_sql)
-    return read
+    view's other qualified names (:func:`view_names`). A column named like a view (a shared
+    dimension is named for its column, REQ-413) is not a read of it."""
+    return _views_read_here(sql, view_sql_map, set(), names)
 
 
 def _views_read_here(
-    sql: str, view_sql_map: dict[str, str], home_copies: set[str], names: ViewNames
+    sql: str, view_sql_map: dict[str, str], home_copies: set[str], names: ViewNames | None
 ) -> dict[str, str]:
-    """``views_read`` stopping at a view another region keeps: what its SQL reads is read there."""
-    from provisa.compiler.view_expand import unqualified_keys  # noqa: PLC0415
+    """``views_read`` stopping at a view in ``home_copies`` (another region keeps it): what its
+    SQL reads is read there."""
+    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
 
-    unqualified = unqualified_keys(view_sql_map)
     read: dict[str, str] = {}
-    pending = [sql]
+    pending = [parse_marked(sql)]
     while pending:
-        text = pending.pop()
-        for view, view_sql in view_sql_map.items():
-            if view in read or view in home_copies:
-                continue
-            if not _mentions(text, view, unqualified, names):
-                continue
-            read[view] = view_sql
-            pending.append(view_sql)
-    return read
+        tree = pending.pop()
+        for view in sorted(read_views(tree, view_sql_map, names=names) - read.keys()):
+            read[view] = view_sql_map[view]
+            if view not in home_copies:
+                pending.append(parsed_view(view_sql_map[view]))
+    return {view: read[view] for view in view_sql_map if view in read and view not in home_copies}
 
 
 def semantic_statement(
@@ -411,7 +394,7 @@ def semantic_statement(
         for view in views_read(sql, definitions, names)
         if _home_copy(view, state) or view in owned
     }
-    bodies: dict[str, str] = {}
+    bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(sql, definitions, home_copies, names).items():
         require_inputs_in_service(view_sql, state)
         if not _answered_after_governance(view, view_sql_map, state, gov):
@@ -525,36 +508,28 @@ def _definitions(view_sql_map: dict[str, str], state: Any) -> dict[str, str]:
 
 def unnarrowed_view_bodies(
     sql: str, view_sql_map: dict[str, str], state: Any, *, as_of: str | None = None
-) -> dict[str, str]:
+) -> dict[str, "str | exp.Expr"]:
     """Optimization: what replaces each view ``sql`` still references, directly or through another
     view -- its region's copy, an as-of read of a bitemporal view's append log, its stored rows
     when it is materialized and its build is fresh, else its own SQL. For a governed statement
     these are the views :func:`semantic_statement` kept; for a read that acts for no role (an MV
     refresh builds a view whole) every view."""
-    from provisa.compiler.view_expand import (  # noqa: PLC0415
-        reads_view,
-        unqualified_keys,
-        view_table,
-    )
+    from provisa.compiler.view_expand import parse_marked, parsed_view, read_views  # noqa: PLC0415
     from provisa.mv.bitemporal import as_of_view_map  # noqa: PLC0415
 
     # A bitemporal view is read from its log: as of the request's time, else its current state
     # (its entry in the view map). Never its stored rows, which are the log itself.
     bitemporal = _bitemporal_reads(state)
     as_of_reads = as_of_view_map(view_sql_map, bitemporal, as_of) if as_of else view_sql_map
-    unqualified = unqualified_keys(view_sql_map)
     catalog = lowered_view_catalog(state)
-    bodies: dict[str, str] = {}
-    pending = [sql]
+    bodies: dict[str, str | exp.Expr] = {}
+    pending = [parse_marked(sql)]
     while pending:
-        text = pending.pop()
-        for view, view_sql in view_sql_map.items():
-            if view in bodies or view_table(view) not in text:
-                continue
-            # A lowered statement: every catalog in it is a real one (no reader's names), its
-            # views under the org's derived catalog.
-            if not reads_view(text, view, unqualified=view in unqualified, view_catalog=catalog):
-                continue
+        tree = pending.pop()
+        # A lowered statement: every catalog in it is a real one (no reader's names), its views
+        # under the org's derived catalog.
+        for view in sorted(read_views(tree, view_sql_map, view_catalog=catalog) - bodies.keys()):
+            view_sql = view_sql_map[view]
             if view in bitemporal:
                 bodies[view] = as_of_reads[view]
                 continue
@@ -564,7 +539,7 @@ def unnarrowed_view_bodies(
             stored = _home_copy(view, state) or _stored_rows(view, state)
             if stored is None:
                 bodies[view] = view_sql
-                pending.append(view_sql)
+                pending.append(parsed_view(view_sql))
             else:
                 bodies[view] = stored
     return bodies
@@ -575,7 +550,7 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
     per-alias times, REQ-1163) replaced by the view's read over its append log at that time,
     under the reference's alias. A reference that says none is answered at the request's time by
     :func:`unnarrowed_view_bodies`."""
-    from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
+    from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read_sql  # noqa: PLC0415
     from provisa.mv.time_travel import as_travel  # noqa: PLC0415
 
@@ -586,7 +561,7 @@ def read_views_at(sql: str, state: Any, travel: Any) -> str:
     import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = parse_marked(sql)
     changed = False
     catalog = lowered_view_catalog(state)
     for node in list(tree.find_all(exp.Table)):
@@ -630,7 +605,6 @@ async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> s
     views = _stored_views(state)
     if not views:
         return sql
-    import sqlglot  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.mv.transform_view_rules import (  # noqa: PLC0415
@@ -639,12 +613,12 @@ async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> s
         reader_rows,
         stored_rule_inputs,
     )
-    from provisa.compiler.view_expand import view_of, view_table  # noqa: PLC0415
+    from provisa.compiler.view_expand import parse_marked, view_of, view_table  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
     commands = view_commands(state)
     definitions = _definitions(state.view_sql_map, state)
-    tree = sqlglot.parse_one(sql, read="postgres")
+    tree = parse_marked(sql)
     for column in tree.find_all(exp.Column):
         if column.name.startswith(RULE_INPUT_PREFIX):
             # The input columns a build keeps for row rules are no column of any view.
