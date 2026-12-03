@@ -27,7 +27,7 @@ import duckdb
 import pytest
 
 from provisa.federation.duckdb_pg_functions import register
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 #: String literal casts match the conformance measure's edge-call format (function_edges.py).
 _INT_MIN = "'-2147483648'::integer"
@@ -48,6 +48,12 @@ def _run(con: duckdb.DuckDBPyConnection, pg_select: str) -> list:
     """Transpile ``pg_select`` to DuckDB and return all result rows, as the conformance
     measure does (bounded at 1001 rows)."""
     sql = transpile(f"SELECT {pg_select} LIMIT 1001", "duckdb", generated=False)
+    return [r[0] for r in con.execute(sql).fetchall()]
+
+
+def _duckdb(con: duckdb.DuckDBPyConnection, pg_select: str) -> list:
+    """As :func:`_run`, through the DuckDB statement form the engine serves."""
+    sql = transpile_to_duckdb(f"SELECT {pg_select} LIMIT 1001", generated=False)
     return [r[0] for r in con.execute(sql).fetchall()]
 
 
@@ -207,3 +213,23 @@ def test_pad_normal_fill_still_answers(con):
     """Sanity: lpad/rpad still answer correctly for non-empty fill after the fix."""
     assert _run(con, "pg_catalog.\"lpad\"('hi'::text, 5::integer, '.'::text)") == ["...hi"]
     assert _run(con, "pg_catalog.\"rpad\"('hi'::text, 5::integer, '.'::text)") == ["hi..."]
+
+
+# ---------------------------------------------------------------------------
+# bpchar / varchar length casts: INT_MIN as the typmod
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fn", ["bpchar", "varchar"])
+def test_length_cast_int_min_typmod_is_the_text(con, fn):
+    """bpchar / varchar with the least typmod: a typmod below the header says no length, so
+    PostgreSQL answers the text; DuckDB used to overflow on ``typmod - 4`` (K26, REQ-2236)."""
+    arg = "'abc'::character" if fn == "bpchar" else "'abc'::text"
+    want = "a" if fn == "bpchar" else "abc"  # character is character(1)
+    assert _duckdb(con, f'pg_catalog."{fn}"({arg}, {_INT_MIN}, true::boolean)') == [want]
+
+
+def test_bpchar_length_cast_still_pads_and_cuts(con):
+    """Sanity: a declared length still pads (typmod 8 is 4 characters) and cuts (typmod 6 is 2)."""
+    assert _duckdb(con, "pg_catalog.\"bpchar\"('abc'::text, 8::integer, true::boolean)") == ["abc "]
+    assert _duckdb(con, "pg_catalog.\"bpchar\"('abc'::text, 6::integer, true::boolean)") == ["ab"]

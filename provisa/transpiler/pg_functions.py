@@ -645,16 +645,17 @@ def _sized(name: str, value: str, typmod: str, explicit: str) -> str:
     XX000 past MAX_ALLOC_SIZE. The pad is 0 there: an engine folds a constant RPAD whether or not
     its branch is taken."""
     null = f"WHEN ({typmod}) IS NULL OR ({explicit}) IS NULL THEN NULL"
+    # The length without the header. An engine evaluates every branch of a CASE, so INT_MIN - 4
+    # would overflow in a branch the < 4 test excludes: the typmod is raised to the header first.
+    length = f"(GREATEST(({typmod}), 4) - 4)"
     if name == "varchar":
-        return (
-            f"CASE {null} WHEN ({typmod}) < 4 THEN {value} ELSE LEFT({value}, ({typmod}) - 4) END"
-        )
+        return f"CASE {null} WHEN ({typmod}) < 4 THEN {value} ELSE LEFT({value}, {length}) END"
     alloc = raising("XX000", f"'invalid memory alloc request size ' || CAST(({typmod}) AS TEXT)")
     past = f"({typmod}) > {MAX_ALLOC_SIZE}"
-    pad = f"CASE WHEN {past} THEN 0 ELSE ({typmod}) - 4 END"
+    pad = f"CASE WHEN {past} THEN 0 ELSE {length} END"
     return (
         f"CASE {null} WHEN ({typmod}) < 4 THEN {value} "
-        f"WHEN {past} AND LENGTH({value}) <> ({typmod}) - 4 THEN {alloc} "
+        f"WHEN {past} AND LENGTH({value}) <> {length} THEN {alloc} "
         f"ELSE RPAD({value}, {pad}, ' ') END"
     )
 
