@@ -262,7 +262,7 @@ export function EntityEditForm({
           />
         </FormField>
         <FormChecks>
-          <FormField size="medium" help={t("entitiesPage.closedHelp")}>
+          <FormField size="medium" help={t("entitiesPage.closedHelp")} docs="ontology/#closed-entities-and-canonical-sources">
             <Switch
               label={t("entitiesPage.closedLabel")}
               checked={closed}

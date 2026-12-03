@@ -32,7 +32,7 @@
     "all": "alle"
   },
   "dropdown": {
-    "moreMatch_one": "Nog 1 optie komt overeen. Typ om de lijst te verkleinen.",
+    "moreMatch_one": "Nog {{count}} optie komt overeen. Typ om de lijst te verkleinen.",
     "moreMatch_other": "Nog {{count}} opties komen overeen. Typ om de lijst te verkleinen."
   },
   "roleSelector": {

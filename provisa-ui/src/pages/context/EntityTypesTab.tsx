@@ -247,7 +247,7 @@ function TypeForm({
   return (
     <FormLayout data-testid="entity-graph-type-form">
       <FormIdentifiers>
-        <FormField size="medium" hint={t("entityGraph.nameHelp")}>
+        <FormField size="medium" help={t("entityGraph.nameHelp")} docs="ontology/#relationship-types-between-entities">
           <TextInput
             label={t("entityGraph.nameLabel")}
             value={name}
@@ -256,7 +256,7 @@ function TypeForm({
             {...required.field("name")}
           />
         </FormField>
-        <FormField size="medium" hint={t("entityGraph.inverseHelp")}>
+        <FormField size="medium" help={t("entityGraph.inverseHelp")} docs="ontology/#relationship-types-between-entities">
           <TextInput
             label={t("entityGraph.inverseLabel")}
             value={inverse}
