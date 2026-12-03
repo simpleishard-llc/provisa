@@ -237,19 +237,20 @@ views:
   - {name: status, data_type: varchar, description: The invoices' status, visible_to: [data_steward, realcustomers_analyst]}
   - {name: amount, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, realcustomers_analyst]}
 # The relationships between the tables, each with its kind (REQ-2371). Identity: the billing account
-# is the CRM record (one to one on its key). Every other relationship here relates two different
-# things: a status code to its label, an account to the account it rolls up to, a ticket to the
-# record it was raised against, an invoice to the products its lines charge for.
+# is the CRM record (one to one on its key). Lookup: a status code to its label. Hierarchical: an
+# account to the account it rolls up to. Every other relationship is related: two different things,
+# such as a ticket and the record it was raised against, or an invoice and the products its lines
+# charge for.
 relationships:
 - {id: account-is-customer, relation_kind: identity, relation_kind_confirmed: true, alias: IS_CUSTOMER, cardinality: one-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: customer_id}
-- {id: invoice-status, relation_kind: association, relation_kind_confirmed: true, alias: HAS_STATUS, cardinality: many-to-one, source_table_id: invoices, source_column: state_code, target_table_id: payment_states, target_column: state_code}
-- {id: account-parent, relation_kind: association, relation_kind_confirmed: true, alias: ROLLS_UP_TO, cardinality: many-to-one, source_table_id: accounts, source_column: parent_account_id, target_table_id: accounts, target_column: account_id}
-- {id: ticket-customer, relation_kind: association, relation_kind_confirmed: true, alias: RAISED_BY, cardinality: many-to-one, source_table_id: tickets, source_column: customer_id, target_table_id: customers, target_column: customer_id}
-- {id: invoice-account, relation_kind: association, relation_kind_confirmed: true, alias: BILLED_TO, cardinality: many-to-one, source_table_id: invoices, source_column: account_id, target_table_id: accounts, target_column: account_id}
-- {id: invoice-products, relation_kind: association, relation_kind_confirmed: true, alias: CONTAINS, cardinality: one-to-many, source_table_id: invoices, source_column: invoice_id, target_table_id: products, target_column: product_id, via_table: invoice_lines, via_source_column: invoice_id, via_target_column: product_id, via_label_source: fixed}
-- {id: billing-address-account, relation_kind: association, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
-- {id: shipping-address-account, relation_kind: association, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
-- {id: document-ticket, relation_kind: association, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
+- {id: invoice-status, relation_kind: lookup, relation_kind_confirmed: true, alias: HAS_STATUS, cardinality: many-to-one, source_table_id: invoices, source_column: state_code, target_table_id: payment_states, target_column: state_code}
+- {id: account-parent, relation_kind: hierarchical, relation_kind_confirmed: true, alias: ROLLS_UP_TO, cardinality: many-to-one, source_table_id: accounts, source_column: parent_account_id, target_table_id: accounts, target_column: account_id}
+- {id: ticket-customer, relation_kind: related, relation_kind_confirmed: true, alias: RAISED_BY, cardinality: many-to-one, source_table_id: tickets, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: invoice-account, relation_kind: related, relation_kind_confirmed: true, alias: BILLED_TO, cardinality: many-to-one, source_table_id: invoices, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: invoice-products, relation_kind: related, relation_kind_confirmed: true, alias: CONTAINS, cardinality: one-to-many, source_table_id: invoices, source_column: invoice_id, target_table_id: products, target_column: product_id, via_table: invoice_lines, via_source_column: invoice_id, via_target_column: product_id, via_label_source: fixed}
+- {id: billing-address-account, relation_kind: related, relation_kind_confirmed: true, alias: BILLS, cardinality: many-to-one, source_table_id: billing_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: shipping-address-account, relation_kind: related, relation_kind_confirmed: true, alias: SHIPS_TO, cardinality: many-to-one, source_table_id: shipping_addresses, source_column: account_id, target_table_id: accounts, target_column: account_id}
+- {id: document-ticket, relation_kind: related, relation_kind_confirmed: true, alias: FILED_WITH, cardinality: many-to-one, source_table_id: documents, source_column: ticket_id, target_table_id: tickets, target_column: ticket_id}
 # The terms the tables mean. Customer and Document become entities (build_entities.py); a billing
 # address and a shipping address are two kinds of address, two meanings between the same concepts.
 glossary_terms:

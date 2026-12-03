@@ -144,7 +144,7 @@ def _write_joins(conn, ctx: Any) -> None:
             target_table_id=join.target.table_id,
             target_column=join.target_column,
             cardinality=join.cardinality,
-            relation_kind="association",
+            relation_kind="related",
         )
 
 

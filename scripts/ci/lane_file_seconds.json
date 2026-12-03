@@ -405,6 +405,7 @@
   "tests/integration/test_oauth_store_pg.py": 2.2,
   "tests/integration/test_odata_e2e.py": 30.0,
   "tests/integration/test_off_peak_window_refresh_e2e.py": 109.7,
+  "tests/integration/test_openapi_command_hang.py": 120.0,
   "tests/integration/test_openapi_pet_by_status.py": 1.2,
   "tests/integration/test_openapi_source.py": 90.7,
   "tests/integration/test_openapi_spec.py": 0.2,

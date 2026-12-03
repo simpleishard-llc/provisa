@@ -30,7 +30,7 @@ RESOLUTION. Every other statement reads and writes the store alone. A source row
 identifier values are nodes: a normalized name, an identifier in its kind. So is each value of a
 column through which an identity relationship joins its rows to another source table's, in the
 space the relationships give it (a row locator, ``groundings.row_locators``; amended 2026-12-02:
-rows joined by an identity relationship are one entity and merge, an association never joins two,
+rows joined by an identity relationship are one entity and merge, no other kind ever joins two,
 and there is no surrogate role). Two rows sharing a node are one hub row, and the hub rows are the
 connected components, found by label propagation (:class:`Resolution`): each row takes the least
 node it reaches until no label moves. A component reached only through row locators is no hub

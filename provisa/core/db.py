@@ -372,6 +372,8 @@ async def init_schema(
     _validate_org_id(org_id)
     schema_name = org_schema(org_id, env, region=region)
     stepped = f"layout of {schema_name}"
+    if pool.search_path != schema_name:
+        pool = pool.laying_out(schema_name)
     engine = getattr(pool, "engine", None)
     if engine is not None:
         # REQ-2006: the server-side default that binds a store behind PgBouncer (see pg_engine).
@@ -399,11 +401,7 @@ async def init_schema(
                 from provisa.core import model_change
 
                 async with model_change.layout():  # REQ-1524: the layout is not a model change
-                    # REQ-1488/REQ-828: the control-plane Database scopes each standalone statement
-                    # to its OWN search_path (SET LOCAL), which overrides the session SET above: an
-                    # environment laid out through the org's handle ran this script in prod's
-                    # schema. The script names its schema itself, inside its own transaction.
-                    await conn.execute(f'SET LOCAL search_path TO "{schema_name}";\n{schema_sql}')
+                    await conn.execute(schema_sql)
     # Whatever schema.sql's hand-written ADD COLUMN blocks missed, the metadata supplies: a
     # column added to schema_org reaches an org schema created before it (see add_missing_columns).
     if engine is not None:
@@ -436,9 +434,6 @@ async def init_schema(
 
                 await conn.execute(f'SET search_path TO "{schema_name}"')
                 async with model_change.layout(), conn.transaction():
-                    # The transaction opens on the handle's own search_path (REQ-828); this one
-                    # is the schema being laid out (REQ-1488).
-                    await conn.execute(f'SET LOCAL search_path TO "{schema_name}"')
                     await relationship_kind.suggest_unstated(conn)
                     await conn.execute(
                         "ALTER TABLE relationships ALTER COLUMN relation_kind SET NOT NULL"

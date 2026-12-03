@@ -250,13 +250,60 @@ class Cardinality(str, Enum):
 
 
 class RelationKind(str, Enum):  # REQ-2371
-    """What a relationship means. ``identity``: its referencing column names the same thing the
-    column it references names (a crosswalk, or billing.customer_id naming the customer
-    crm.customers.id names). ``association``: it relates two different things (customers.sub to
-    customers.id, two customers; an order that is itself an entity to its customer)."""
+    """What a relationship means, each kind standardizing what may be inferred from it (REQ-2371,
+    amended 2026-12-03, four kinds for inference).
+
+    ``identity``: its referencing column names the same thing the column it references names (a
+    crosswalk, or billing.customer_id naming the customer crm.customers.id names): equivalence,
+    symmetric and transitive. ``lookup``: many-to-one onto the referenced table's key, the
+    referenced row a value of the referencing row (a status code to its label): functional, never
+    an edge. ``hierarchical``: the row on the one side is the parent or container of the row on
+    the many side (:func:`hierarchy_parent_end`): transitive and acyclic. ``related``: two
+    different things, with nothing inferred beyond the edge."""
 
     identity = "identity"
-    association = "association"
+    lookup = "lookup"
+    hierarchical = "hierarchical"
+    related = "related"
+
+
+#: REQ-2371 (amended 2026-12-03): the kinds whose relationships relate two different things, the
+#: two association used to be: entity resolution offers them as entity edges.
+EDGE_KINDS: frozenset[RelationKind] = frozenset({RelationKind.hierarchical, RelationKind.related})
+
+
+class HierarchyRefused(ValueError):
+    """REQ-2371 (amended 2026-12-03): a one-to-one relationship cannot be hierarchical, since
+    neither end is the one side; refused by name."""
+
+    def __init__(self, relationship_id: str) -> None:
+        self.relationship_id = relationship_id
+        super().__init__(
+            f"relationship {relationship_id!r}: a one-to-one relationship cannot be "
+            "hierarchical, since neither end is the one side that is the parent"
+        )
+
+
+def hierarchy_refused(kind: "RelationKind | None", cardinality: "Cardinality | str") -> bool:
+    """Whether ``kind`` is refused for a relationship of ``cardinality``: hierarchical on a
+    one-to-one."""
+    return kind is RelationKind.hierarchical and Cardinality(cardinality) is Cardinality.one_to_one
+
+
+def hierarchy_parent_end(cardinality: "Cardinality | str", *, junction: bool) -> str:
+    """REQ-2371 (amended 2026-12-03, cardinality gives the hierarchy's direction): which end of a
+    hierarchical relationship holds the parent, ``"source"`` or ``"target"``. The one side is the
+    parent whichever way the relationship is declared: the target of a many-to-one, the source of
+    a one-to-many. A junction-backed one's via target column is the parent, so its target end.
+    A one-to-one has no one side and is refused (:class:`HierarchyRefused`)."""
+    if junction:
+        return "target"
+    card = Cardinality(cardinality)
+    if card is Cardinality.many_to_one:
+        return "target"
+    if card is Cardinality.one_to_many:
+        return "source"
+    raise ValueError("a one-to-one relationship has no parent end")
 
 
 _SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
@@ -2683,6 +2730,9 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
             raise ValueError(
                 f"relationship {self.id!r}: relation_kind_confirmed needs a relation_kind"
             )
+        # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent.
+        if hierarchy_refused(self.relation_kind, self.cardinality):
+            raise HierarchyRefused(self.id)
         return self
 
     @property

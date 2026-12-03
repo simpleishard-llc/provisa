@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "Aristas de entidad",
       "identity": "Una relación de identidad: alimenta la resolución de entidades y no genera aristas.",
+      "lookup": "Una relación de búsqueda: alimenta los atributos de la entidad que la referencia y no genera aristas.",
       "unresolved": "Sus extremos no se resuelven ambos en entidades, así que no genera aristas.",
       "reviewLink": "revisión de relaciones de entidad",
       "own": "De {{from}} a {{to}}, con su propio nombre:",
