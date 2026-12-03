@@ -95,7 +95,11 @@ async def semantic_ref(row: dict) -> str:
 
 
 def _view_ref(view: ServedTable) -> str:
-    return _quote(VIEW_SCHEMA, view.table_name)
+    # REQ-2281: reference the physical storage table (target_table = mv_{table_name}) so the
+    # reference resolves in ModelIndex, which indexes MV target_table names.  Using table_name
+    # (no prefix) left the reference unresolvable, causing require_readable_inputs to raise
+    # ViewInputNotReadable and refresh_mv to return without calling entity_build.
+    return _quote(VIEW_SCHEMA, view.target_table)
 
 
 def _none(columns: Iterable[tuple[str, str]]) -> str:

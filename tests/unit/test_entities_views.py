@@ -119,9 +119,11 @@ async def test_a_views_definition_names_the_inputs_its_build_reads(control_plane
     assert ("pg", "public", "party_customers") in link_inputs
     # A hub is a view over its link views; a values view over its hub.
     hub_inputs = table_refs(held[(served.HUB, "party")]["view_sql"])
-    assert hub_inputs == [(served.VIEW_SCHEMA, served.link_table("crm").table_name)]
+    # Hub SQL reads the LINK view by its physical storage name (mv_{table_name}), so it resolves
+    # in ModelIndex which indexes MV target_table names (REQ-2281 bug fix).
+    assert hub_inputs == [(served.VIEW_SCHEMA, served.link_table("crm").target_table)]
     values_inputs = table_refs(held[(served.VALUES, "party")]["view_sql"])
-    assert values_inputs == [(served.VIEW_SCHEMA, served.hub_table("party").table_name)]
+    assert values_inputs == [(served.VIEW_SCHEMA, served.hub_table("party").target_table)]
 
 
 @pytest.mark.asyncio
@@ -152,7 +154,7 @@ async def test_a_grounding_change_registers_the_new_domains_link_view_and_the_hu
     hub_before, hub_after = before[(served.HUB, "party")], after[(served.HUB, "party")]
     assert hub_after["id"] == hub_before["id"]
     assert hub_after["view_sql"] != hub_before["view_sql"]
-    assert (served.VIEW_SCHEMA, served.link_table("billing").table_name) in table_refs(
+    assert (served.VIEW_SCHEMA, served.link_table("billing").target_table) in table_refs(
         hub_after["view_sql"]
     )
 
@@ -248,6 +250,84 @@ async def test_an_entity_views_refresh_through_the_view_machinery_is_its_entity_
         current_org.reset(token)
     assert built == [(served.HUB, "party")]
     assert (mv.status, mv.row_count, mv.last_error) == (MVStatus.FRESH, 7, None)
+
+
+def test_hub_and_values_view_sql_inputs_resolve_in_the_model_index(monkeypatch):
+    """The HUB view's SQL reads LINK views and the VALUES view reads the HUB view.  Those
+    references must resolve in ModelIndex, which indexes MV ``target_table`` names (with the
+    ``mv_`` prefix).  Before the fix, ``_view_ref`` used ``view.table_name`` (no prefix), so
+    ModelIndex could not resolve them and ``require_readable_inputs`` raised
+    ``ViewInputNotReadable``, leaving scan state as ``'never'``."""
+    from types import SimpleNamespace
+
+    from provisa.mv.models import MVDefinition
+    from provisa.mv.readable_inputs import unresolved_inputs
+    from provisa.mv.registry import MVRegistry
+
+    link = served.link_table("crm")
+    hub = served.hub_table("party")
+    vals = served.values_table("party")
+
+    # Minimal plan matching what views.hub_definition / values_definition need.
+    plan = SimpleNamespace(entity=SimpleNamespace(name="party"), domains={"crm"})
+    hub_sql = views.hub_definition(plan)
+    values_sql = views.values_definition("party")
+
+    # Populate the registry exactly as app_rebuild does: target_table = mv_{table_name}.
+    registry = MVRegistry()
+    registry.register(
+        MVDefinition(
+            id=link.mv_id,
+            source_tables=[],
+            target_catalog="mat_store",
+            target_schema=served.VIEW_SCHEMA,
+            target_table=link.target_table,
+            sql="SELECT 1",
+        )
+    )
+    registry.register(
+        MVDefinition(
+            id=hub.mv_id,
+            source_tables=[],
+            target_catalog="mat_store",
+            target_schema=served.VIEW_SCHEMA,
+            target_table=hub.target_table,
+            sql=hub_sql,
+        )
+    )
+
+    state = SimpleNamespace(
+        tables=[],
+        mv_registry=registry,
+        source_catalogs={},
+        view_context=None,
+        tracked_functions={},
+    )
+
+    hub_mv = MVDefinition(
+        id=hub.mv_id,
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema=served.VIEW_SCHEMA,
+        target_table=hub.target_table,
+        sql=hub_sql,
+    )
+    vals_mv = MVDefinition(
+        id=vals.mv_id,
+        source_tables=[],
+        target_catalog="mat_store",
+        target_schema=served.VIEW_SCHEMA,
+        target_table=vals.target_table,
+        sql=values_sql,
+    )
+
+    assert unresolved_inputs(hub_mv, state) == [], (
+        "Hub view inputs must resolve: SQL must reference target_table names (mv_...) "
+        "that ModelIndex indexes, not bare table_name (no prefix)"
+    )
+    assert unresolved_inputs(vals_mv, state) == [], (
+        "Values view inputs must resolve: SQL must reference hub target_table (mv_...)"
+    )
 
 
 def test_the_event_loop_builds_an_entity_view_by_its_entity_build_and_no_other_view():
