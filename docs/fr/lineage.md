@@ -226,12 +226,12 @@ La vue lit les enregistrements de rafraîchissement dans `"ops"."traces"` et ré
 
 ## Une vue telle qu'elle était, et telle qu'elle a été enregistrée {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-Une lecture simple répond l'état actuel. Deux arguments de la vue, écrits là où l'instruction la nomme, lisent son passé :
+Une vue qui associe les colonnes de sa source à `business_key`, `valid_time` et `recorded_time` conserve chaque version qu'elle a détenue. Chaque actualisation ajoute, et aucune version n'est réécrite, sur tout magasin. Une lecture simple répond l'état actuel. Deux arguments de la vue, écrits là où l'instruction la nomme, lisent son passé :
 
 - `as_of` lit la vue à un moment, ou sur une plage : `"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`.
 - `as_recorded` la lit telle que Provisa l'avait enregistrée à un moment. Les versions enregistrées après ce moment sont écartées, de sorte qu'une correction enregistrée plus tard ne change pas une relecture du passé.
 
-Au 30 septembre et enregistrée le 1er octobre donne le chiffre d'origine ; enregistrée le 5 octobre donne la correction. L'enregistrement d'audit de chaque instruction conserve les deux dates (`as_of`, `as_recorded`), de sorte qu'un rapport peut être reproduit tel qu'il a été produit la première fois. [Vues avec historique](configuration.md#views-with-history-time-travel) décrit les trois déclarations, avec des exemples, et chaque surface qui accepte les deux valeurs.
+Au 30 septembre et enregistrée le 1er octobre donne le chiffre d'origine ; enregistrée le 5 octobre donne la correction. L'enregistrement d'audit de chaque instruction conserve les dates auxquelles elle a lu (`as_of`, `as_recorded`), de sorte qu'un rapport peut être reproduit tel qu'il a été produit la première fois. [Vues avec historique](configuration.md#views-with-history-time-travel) décrit les trois déclarations, avec des exemples, et chaque surface qui accepte les deux valeurs.
 
 ## Ce que renommer ou supprimer une colonne casserait {: #what-a-column-rename-or-drop-would-break }
 

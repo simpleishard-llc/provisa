@@ -1,16 +1,18 @@
 # Créer une vue bitemporelle {: #create-a-bitemporal-view }
 
-Une vue bitemporelle conserve les deux : quand une chose est arrivée et quand elle a été enregistrée. Vous pouvez alors la lire à une date, ou telle qu'elle était enregistrée à une date, et une correction faite plus tard ne masque jamais ce qui était connu avant elle.
+Une vue bitemporelle conserve les deux : quand une chose est arrivée et quand elle a été enregistrée. Vous pouvez la lire à une date, ou telle qu'elle était enregistrée à une date. Une correction faite plus tard ne masque jamais ce qui était connu avant elle.
 
-Une vue devient bitemporelle quand vous associez trois de ses colonnes :
+Une vue devient bitemporelle quand vous associez trois de ses colonnes.
 
-- **Clé métier** : la ou les colonnes qui identifient le même enregistrement d'une version à l'autre, comme `transaction_id`. Un paiement corrigé reste le même paiement, donc ses deux versions portent la même clé.
-- **Temps de validité** : la colonne qui porte la date que votre activité donne à l'enregistrement, par exemple quand il a été convenu, comptabilisé ou est entré en vigueur.
-- **Temps d'enregistrement** : la colonne qui porte le moment où cette version a été saisie ou modifiée, comme `updated_at`.
+| Colonne | Ce qu'elle contient |
+| ------ | ------------- |
+| **Clé métier** | La ou les colonnes qui identifient le même enregistrement d'une version à l'autre, comme `transaction_id`. Un paiement corrigé reste le même paiement, donc ses deux versions portent la même clé. |
+| **Temps de validité** | La date que votre activité donne à l'enregistrement, par exemple quand il a été convenu, comptabilisé ou est entré en vigueur. |
+| **Temps d'enregistrement** | Le moment où cette version a été saisie ou modifiée, comme `updated_at`. |
 
-Le temps d'enregistrement s'appelle temps de transaction dans la littérature sur les bases de données temporelles et temps système dans SQL:2011 ; le temps de validité s'appelle temps applicatif dans SQL:2011, ou date d'effet.
+La littérature sur les bases de données temporelles appelle le temps d'enregistrement temps de transaction, et SQL:2011 l'appelle temps système. Le temps de validité est le temps applicatif dans SQL:2011, ou la date d'effet.
 
-Les trois valeurs associent des colonnes que votre source possède déjà. Provisa décide comment les versions sont conservées ; il n'y a pas de mode de stockage à choisir.
+Les trois associent des colonnes que votre source possède déjà. Provisa décide comment les versions sont conservées, donc vous n'avez pas de mode de stockage à choisir.
 
 ## Trois exemples {: #three-examples }
 
@@ -28,8 +30,8 @@ Une vue qui conserve un historique est matérialisée, pour que ses versions soi
 
 1. Ouvrez **Views** et cliquez sur **+ View**.
 2. Définissez la vue dans l'un des deux onglets :
-    - **Metrics** : nommez la vue, choisissez son domaine, ses métriques et ses dimensions, puis cliquez sur **Continue**.
-    - **SQL** : ouvrez l'éditeur SQL, écrivez et exécutez le `SELECT`, cliquez sur **+ View** dans l'éditeur, nommez la vue et cliquez sur **Continue**.
+    - **Metrics** : nommez la vue et choisissez son domaine, ses métriques et ses dimensions. Cliquez ensuite sur **Continue**.
+    - **SQL** : écrivez et exécutez le `SELECT` dans l'éditeur SQL. Cliquez sur **+ View** dans l'éditeur. Nommez la vue, puis cliquez sur **Continue**.
 3. Les réglages de la vue s'ouvrent dans les mêmes sections que son éditeur. Dans **Load and timeliness**, cochez **Materialized View**. La section **Time Travel** apparaît.
 4. Réglez **Keep history** sur **Bitemporal**.
 5. Choisissez les colonnes **Business key**, **Valid time** et **Recorded time**.
@@ -37,18 +39,19 @@ Une vue qui conserve un historique est matérialisée, pour que ses versions soi
 
 Les trois se déclarent ensemble ou pas du tout. Provisa refuse une vue qui n'en nomme que certaines et indique celles qui manquent.
 
-Une table reçoit les mêmes sections quand vous l'enregistrez : choisissez-la sous **+ Table**, cliquez sur **Continue**, et sa section Time Travel se trouve dans **Load and timeliness**. Un modèle reçoit la section quand vous le créez (**+ Model**). Pour un modèle, sa clé est la clé métier, donc la section ne demande que les deux temps.
+Les tables reçoivent les mêmes sections quand vous les enregistrez. Choisissez-en une sous **+ Table** et cliquez sur **Continue** ; sa section Time Travel se trouve dans **Load and timeliness**. Un modèle reçoit la section quand vous le créez (**+ Model**). Sa clé est la clé métier, donc pour un modèle la section ne demande que les deux temps.
 
 ## Une table mise à jour sur place {: #a-table-updated-in-place }
 
-Certaines tables gardent chaque version dans sa propre ligne : une correction ajoute une ligne avec la même clé métier. D'autres gardent une ligne par clé et l'écrasent ; leur clé métier est donc leur clé primaire. Pour une table du second type, Provisa garde lui-même les versions dans un journal des versions :
+Certaines tables gardent chaque version dans sa propre ligne : une correction ajoute une ligne avec la même clé métier. D'autres gardent une ligne par clé et l'écrasent. Leur clé métier est leur clé primaire. Pour une table du second type, Provisa garde lui-même les versions, dans un journal des versions.
 
-- Chaque capture lit les lignes enregistrées depuis la dernière heure d'enregistrement que contient le journal, et ajoute celles qui ont changé.
-- Le retard admis du journal élargit cette fenêtre : une ligne validée en retard avec une heure d'enregistrement antérieure est quand même lue.
-- Une capture ne voit pas une ligne que la source a supprimée. **Full capture** relit toute la table et note chaque ligne supprimée comme disparue.
-- Le journal commence à sa première capture : avant elle, chaque ligne n'a que la version qu'elle avait alors.
+Chaque capture lit les lignes enregistrées depuis la dernière heure d'enregistrement que contient le journal, et ajoute celles qui ont changé. Une ligne peut être validée en retard avec une heure d'enregistrement antérieure. Le retard admis du journal élargit la fenêtre pour que cette ligne soit quand même lue.
 
-Le journal figure sous **Cache**, dans l'onglet **Materialized Store**, comme **Version log of** la table. Ses **Settings** fixent la fréquence de capture et le retard admis ; **Full capture** est à côté. Une lecture simple de la table lit la table ; une lecture à une date, ou telle qu'enregistrée à une date, lit son journal.
+Les lignes supprimées demandent plus. Une capture ne voit pas une ligne que la source a supprimée, donc **Full capture** relit toute la table et note chaque ligne supprimée comme disparue.
+
+L'historique commence à la première capture. Avant elle, chaque ligne n'a que la version qu'elle avait alors.
+
+Vous trouvez le journal sous **Cache**, dans l'onglet **Materialized Store**, listé comme **Version log of** la table. Ses **Settings** fixent la fréquence de capture et le retard admis, et **Full capture** se trouve à côté. Une lecture simple de la table lit la table. Une lecture à une date, ou telle qu'enregistrée à une date, lit son journal.
 
 ## La lire {: #read-it }
 
@@ -65,4 +68,4 @@ Les en-têtes HTTP, les arguments de `resolve` et les paramètres REST sont déc
 
 ## La modifier plus tard {: #change-it-later }
 
-L'éditeur affiche la section Time Travel dans l'onglet **Load and timeliness** de la vue. Une fois la vue construite, ses versions sont enregistrées sous sa clé métier et son temps de validité ; l'éditeur ne propose alors plus ces deux valeurs, ni l'interrupteur qui désactive Time Travel. Le temps d'enregistrement peut encore changer. Pour organiser l'historique sous une autre clé, créez une nouvelle vue.
+L'éditeur affiche la section Time Travel dans l'onglet **Load and timeliness** de la vue. Une fois la vue construite, ses versions sont enregistrées sous sa clé métier et son temps de validité. L'éditeur ne propose alors plus ces deux valeurs, ni l'interrupteur qui désactive Time Travel. Vous pouvez encore modifier le temps d'enregistrement. Pour organiser l'historique sous une autre clé, créez une nouvelle vue.

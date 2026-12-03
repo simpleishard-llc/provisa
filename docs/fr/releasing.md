@@ -1,6 +1,6 @@
 # Publication des versions {: #releasing }
 
-Les publications sont déclenchées par l'envoi (push) d'une étiquette git. Le nom de l'étiquette détermine le canal.
+Les publications sont déclenchées par l'envoi (push) d'une étiquette git. Le nom de l'étiquette détermine le canal. Pour savoir comment une modification parvient à une version, et quelles étapes sont en usage aujourd'hui, voir [Processus de publication](release-process.md).
 
 ## Conventions d'étiquetage {: #tag-conventions }
 
@@ -38,7 +38,17 @@ Le workflow de CI (`build-dmg.yml`, nommé « Build Provisa Packages ») se déc
 7. **Build Windows Container-tier installer** — WSL2 + Trino, récupère les images à la demande (sans VirtualBox/OVA)
 8. **Build JDBC driver** — JAR shaded Maven
 9. **Build and test Python client**, puis **Publish to PyPI**
-10. **Publish GitHub Release** — téléverse tous les assets, définit l'indicateur pre-release pour alpha/beta/rc
+10. **Publish GitHub Release** — vérifie que le brouillon de la version porte chaque asset, puis le publie et définit l'indicateur pre-release pour beta/rc
+
+## Comment les assets parviennent à la version {: #how-assets-reach-the-release }
+
+Chaque job qui construit un asset de version l'attache lui-même au brouillon de la version, juste après l'avoir construit, avec l'action `attach-release-assets` (`.github/actions/attach-release-assets`). L'action crée le brouillon de l'étiquette s'il n'existe pas encore (par `ensure-release`, qui ne publie jamais le brouillon) et exécute `gh release upload <tag> <files> --clobber`. Chaque fichier n'est téléversé qu'une fois. GitHub n'offre aucune copie côté serveur d'un artefact de workflow vers un asset de version, et la conception précédente, qui téléchargeait chaque artefact dans le job de publication puis le téléversait de nouveau, a pris plus de 30 minutes pour v0.1.0-alpha.510.
+
+L'étape d'attache ne s'exécute que pour une vraie version : son `if: inputs.publish` n'est vrai que lorsque l'exécution a été lancée sur l'étiquette qu'elle nomme avec `publish` coché. Une exécution à blanc n'attache rien. Elle téléverse à la place chaque asset vers l'exécution comme artefact de workflow, et ce téléversement échoue si le fichier est absent, de sorte qu'une exécution à blanc verte montre que chaque asset a été construit. Pour une version, un job ne conserve un artefact de workflow que si un autre job de la même exécution le lit : les jobs PyPI lisent les wheels du client et du notebook, et les installeurs lisent la construction de l'UI, les archives d'images et les plugins Trino.
+
+Le job de publication (« Release: attach and publish », `release-publish.yml`) ne télécharge rien et n'attache rien. Il lit la liste des assets du brouillon et refuse de le publier s'il manque un installeur, une archive d'image, un JAR ou un wheel attendu (un wheel `provisa` par plateforme, le client et le notebook). Il publie ensuite la version. L'attestation Sigstore du JAR JDBC est établie dans le job qui construit le JAR.
+
+Pour publier une version dont le job de publication ne s'est pas exécuté, lancez « Release: attach and publish » à la main avec la `version` de la version et `publish` coché. Les assets sont déjà sur le brouillon : le lancement les vérifie, publie la version et pousse les images du moteur et du proxy Flight.
 
 ## Assets de la version {: #release-assets }
 
@@ -53,7 +63,7 @@ Chaque version publie les assets suivants, tous attachés au GitHub Release (le 
 | `Provisa-<tag>-linux-x86_64.AppImage` | Core Linux x86_64 (sans connexion) |
 | `Provisa-<tag>-windows-x64.exe` | Installateur natif Windows x64 (Python embarqué, sans Docker) |
 | `Provisa-Container-<tag>-windows-x64.exe` | Mise à niveau vers le palier conteneur Windows x64 (WSL2 + Trino) |
-| `provisa-jdbc-<tag>.jar` | Pilote JDBC — Tableau, PowerBI, DBeaver |
+| `provisa-jdbc-<tag>.jar` | Pilote JDBC pour Tableau, PowerBI et DBeaver |
 | `provisa_client-<pep440>-py3-none-any.whl` | Client Python (également sur PyPI) |
 | `provisa-core-images-<arch>-<tag>.sha256` | Manifeste des images Core Services (arm64, amd64) : chaque asset d'image et son sha256 |
 | `provisa-core-image-<name>-<arch>-<tag>.tar.gz` | Une image Core Services (arm64, amd64 ; sans connexion) ; une image de 1 Gio ou plus est publiée en `.part1`, `.part2`, ... |

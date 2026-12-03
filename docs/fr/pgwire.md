@@ -155,7 +155,7 @@ Les mêmes instructions fonctionnent sur chaque surface SQL : elles sont traité
 Les lignes d'une table enregistrée existante s'écrivent par pgwire comme sur toute autre surface SQL, via l'unique admission des écritures (`provisa/compiler/write_admission.py`) :
 
 1. **Le droit.** Le rôle détient `write`.
-2. **L'autorisation.** Le rôle détient une autorisation d'écriture sur la table pour l'opération : un `INSERT` demande une autorisation `insert`, un `UPDATE` une autorisation `update`, un `DELETE` une autorisation `delete`. Un `MERGE` demande une autorisation `insert` et une autorisation `update` sur toutes les lignes, et un `INSERT ... ON CONFLICT DO UPDATE` une autorisation `update` sur toutes les lignes.
+2. **L'autorisation.** Le rôle détient une restriction d'écriture sur la table pour l'opération : un `INSERT` demande une autorisation `insert`, un `UPDATE` une autorisation `update`, un `DELETE` une autorisation `delete`. Un `MERGE` demande une autorisation `insert` et une autorisation `update` sur toutes les lignes, et un `INSERT ... ON CONFLICT DO UPDATE` une autorisation `update` sur toutes les lignes.
 3. **Les colonnes.** Chaque colonne qu'écrit l'instruction est une colonne que l'autorisation nomme. Une colonne que l'autorisation prédéfinit revient à l'autorisation : l'instruction ne peut pas la fournir, et la valeur de l'autorisation (une variable de session, un littéral ou l'instant de l'écriture) est ajoutée.
 4. **Les lignes qu'elle peut toucher.** Le prédicat `rows` de l'autorisation est ajouté au `WHERE` d'un `UPDATE` ou d'un `DELETE`. Une autorisation qui n'en indique pas prend le filtre de lignes du rôle, le même prédicat que portent ses lectures.
 5. **Les lignes qu'elle laisse.** Les lignes d'un `INSERT`, et les nouvelles valeurs d'un `UPDATE` qui définit une colonne que lit le `check` de l'autorisation, sont vérifiées par rapport au `check` avant que quoi que ce soit soit envoyé à la source. Une autorisation qui n'indique pas de `check` prend le filtre de lignes du rôle.
@@ -163,6 +163,22 @@ Les lignes d'une table enregistrée existante s'écrivent par pgwire comme sur t
 `TRUNCATE` est aussi une écriture de données, exécutée comme telle et jamais réécrite en `DELETE`. Il demande le droit `write`, une autorisation `delete` sur toutes les lignes de la table et une source qui accepte les suppressions. Il vide une table à la fois, et un rôle dont l'autorisation limite les lignes (un prédicat `rows`, ou le filtre de lignes du rôle lorsque l'autorisation n'en indique pas) est refusé, car un `TRUNCATE` ne peut pas appliquer le prédicat : utilisez `DELETE`, qui l'applique.
 
 Ce qui ne peut pas être décidé est refusé nommément plutôt qu'admis dans le doute (un `INSERT … SELECT`, une valeur qui n'est ni un littéral ni un paramètre lié, un filtre qui lit une colonne que l'instruction ne fournit pas).
+
+### lastval() et fonctions de séquence {: #lastval-and-sequence-functions }
+
+`lastval()` répond la dernière valeur d'identité ou de série qu'un `INSERT` de **cette session pgwire** a fait générer à sa source. C'est Provisa qui répond, et non la source : une connexion de source est mise en pool, de sorte que le `lastval` propre à la source appartiendrait à la dernière session qui a utilisé cette connexion. Avant tout insert de ce genre dans la session, `lastval()` lève l'erreur propre à PostgreSQL, SQLSTATE 55000 `lastval is not yet defined in this session`. La valeur survit à un `ROLLBACK`, comme celle de PostgreSQL.
+
+Les colonnes générées sont lues dans le catalogue propre à la source au moment de l'insert : sur PostgreSQL, une colonne d'identité, une colonne serial (`pg_get_serial_sequence`) ou une colonne dont la valeur par défaut appelle `nextval` ; sur MySQL, une colonne marquée `AUTO_INCREMENT`. L'insert est ensuite écrit pour rapporter la valeur, et les lignes et l'étiquette de commande du client n'en sont pas modifiées :
+
+| Type de source | Comment la valeur est rapportée | Quelle valeur |
+| --- | --- | --- |
+| PostgreSQL (et CockroachDB, YugabyteDB, Greenplum : le pilote PostgreSQL) | `RETURNING` des colonnes générées est ajouté après le `RETURNING` propre au client, et retiré des lignes renvoyées | La dernière colonne générée de la dernière ligne, comme le `lastval()` de PostgreSQL |
+| MySQL (et MariaDB, TiDB, SingleStore : le pilote MySQL) | `LAST_INSERT_ID()` lu sur la connexion propre à l'écriture, mis à 0 juste avant pour qu'une valeur laissée par une autre instruction ne soit jamais lue | Celle de MySQL : pour un insert de plusieurs lignes, la valeur de la **première** ligne |
+| Toute autre source, et une source écrite par son propre serveur pgwire | Aucune | `lastval()` reste indéfini après ses inserts (55000) |
+
+Une ligne qui donne sa propre valeur à la colonne générée n'en génère aucune, et la session garde la valeur qu'elle avait. Sur PostgreSQL, un `INSERT … ON CONFLICT` n'est pas réécrit : la source tire une valeur pour une ligne qu'elle ignore ou met ensuite à jour, ce que rien de ce qu'elle renvoie ne montre, de sorte que la session garde la valeur qu'elle avait.
+
+`nextval`, `currval` et `setval` sont refusés par leur nom sur toutes les sources (Provisa ne modélise pas les séquences d'une source).
 
 ### COPY
 
@@ -188,6 +204,23 @@ SET, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, DISCARD, RESET et DEALLOCATE s
 
 ---
 
+## Polyfills {: #polyfills }
+
+Un client PostgreSQL attend les réponses de PostgreSQL, et la plupart des moteurs derrière pgwire ne sont pas PostgreSQL. Lorsqu'un moteur n'a pas une fonctionnalité de PostgreSQL ou la tient différemment, Provisa la fournit : c'est un polyfill. Votre client voit le comportement de PostgreSQL et n'écrit aucun SQL propre au moteur.
+
+Une fonctionnalité a un polyfill de lecture, un polyfill d'écriture, ou les deux.
+
+- **Polyfill de lecture.** La façon dont Provisa calcule les valeurs et les opérations de la fonctionnalité sur le moteur et les renvoie. `array_length` sur DuckDB, par exemple, s'exécute avec les fonctions de liste propres à DuckDB.
+- **Polyfill d'écriture.** La façon dont les valeurs de la fonctionnalité parviennent au moteur : dans les littéraux, les paramètres, les prédicats, et dans `INSERT` et `UPDATE`.
+
+Un polyfill peut avoir des limitations, chacune étant une différence déclarée par rapport à PostgreSQL. Une fonctionnalité que Provisa ne peut pas polyfiller sur un moteur est refusée par son nom, et votre client reçoit le SQLSTATE et le message que la grille énonce pour elle.
+
+Les [pages de polyfills](conformance/polyfill/index.md) contiennent la grille, une page par moteur. Chacune liste chaque fonctionnalité qui a un polyfill ou une limitation sur ce moteur, avec son polyfill de lecture, son polyfill d'écriture et leurs limitations. Une fonctionnalité qu'un moteur fait nativement, sans différence, est omise et comptée en haut de la page. Les pages sont générées à partir de la même grille que lit le traducteur, de sorte que ce qu'elles impriment est ce qui s'exécute.
+
+Un prédicat qu'un moteur pousse vers une source, et une lecture à source unique envoyée directement, sont évalués par cette source avec sa propre sémantique. Une différence qui vient de la source n'est pas une lacune de polyfill.
+
+---
+
 ## Interception de catalogue {: #catalog-intercept }
 
 Les requêtes sur `information_schema` et `pg_catalog` sont traitées localement sans aller-retour vers Trino. La couche d'interception construit une base de données DuckDB en mémoire par requête, alimentée à partir du contexte de compilation du rôle.
@@ -203,6 +236,22 @@ Tables interceptées :
 Une relation adossée à une jonction ne produit pas de ligne FK. C'est une arête passant par une table associative, et `pg_constraint` n'a pas de forme pour deux sauts ; le modèle de domaine la laisse donc hors de `joins`, et la table de jonction apparaît comme une table ordinaire avec ses propres clés étrangères vers chaque extrémité. Les clients SQL l'atteignent en joignant cette table ; les clients Cypher la parcourent comme une seule relation.
 
 `pg_index` est alimentée avec une ligne par contrainte de clé primaire et UNIQUE (`indrelid` = oid de la table, `indkey` = attnums de clé ordonnés, `indisprimary`/`indisunique` définis). Les clients qui résolvent les colonnes clés via `pg_index.indkey` plutôt que via `pg_constraint` — DataGrip, par exemple — découvrent les bonnes colonnes via la jointure standard `pg_index` → `pg_attribute`.
+
+**Fonctions et leurs descriptions.** `pg_proc` liste chaque fonction que PostgreSQL 17 livre dans `pg_catalog` et `information_schema`, et `pg_description` contient la description propre à PostgreSQL de chacune. Un client qui parcourt les fonctions, ou demande la signature de l'une d'elles, obtient la réponse de PostgreSQL. `pg_get_function_arguments`, `pg_get_function_identity_arguments`, `pg_get_function_result`, `pg_get_function_arg_default`, `pg_get_function_sqlbody` et `pg_get_functiondef` écrivent une fonction livrée comme le fait PostgreSQL 17, et `to_regproc`, `to_regprocedure` et `obj_description` la retrouvent :
+
+```sql
+SELECT pg_get_function_arguments('pg_catalog.lpad(text,integer,text)'::regprocedure),
+       obj_description('pg_catalog.lpad(text,integer,text)'::regprocedure, 'pg_proc');
+```
+
+**Les types enum d'une source.** Un type enum déclaré dans une source PostgreSQL est un type du catalogue. Il est listé dans `pg_type` avec la catégorie `E`, ses étiquettes sont des lignes de `pg_enum` dans leur ordre déclaré, et son schéma est dans `pg_namespace`. Un client qui résout le type d'une colonne par son oid trouve l'enum par son nom. `'mood'::regtype` le résout, et `enum_in` lit l'une de ses étiquettes comme le fait PostgreSQL. Les enums sont lus dans chaque source PostgreSQL au chargement du modèle :
+
+```sql
+SELECT t.typname, e.enumlabel
+FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+WHERE t.typcategory = 'E'
+ORDER BY t.typname, e.enumsortorder;
+```
 
 Les expressions scalaires suivantes sont également interceptées :
 
@@ -261,7 +310,7 @@ Certains outils de BI basés sur JDBC envoient, à la connexion, une rafale de r
 
 ## Mises en garde et contraintes {: #caveats-and-constraints }
 
-**SQL uniquement.** L'écouteur pgwire analyse et exécute du SQL ; il n'accepte pas de chaînes GraphQL ou Cypher. Les écritures de données dans des tables existantes sont admises par les droits du rôle, ses autorisations de colonnes et son filtre de lignes ; voir [Écritures de données](#data-writes-insert-update-delete-merge-copy-from-stdin).
+**SQL uniquement.** L'écouteur pgwire analyse et exécute du SQL ; il n'accepte pas de chaînes GraphQL ou Cypher. Les écritures de données dans des tables existantes sont admises par les droits du rôle, ses restrictions d'écriture et son filtre de lignes ; voir [Écritures de données](#data-writes-insert-update-delete-merge-copy-from-stdin).
 
 **Aucune définition.** `CREATE`, `ALTER` et `DROP` sont refusés avec SQLSTATE 0A000 quoi que détienne le rôle, sauf la table temporaire propre à une session ; voir [Tables temporaires](#temporary-tables). `TRUNCATE` est une écriture de données.
 
@@ -275,4 +324,4 @@ Certains outils de BI basés sur JDBC envoient, à la connexion, une rafale de r
 
 **DECLARE SCROLL met en tampon le résultat complet.** Un curseur `SCROLL` accumule dans le tas Python chaque ligne qu'il récupère du moteur afin de pouvoir servir `FETCH BACKWARD`, `ABSOLUTE`, `FIRST` et `LAST` à la demande. Sur un grand résultat, le résultat entier vit en mémoire tant que le curseur est ouvert. Utilisez la valeur par défaut `NO SCROLL` pour un streaming uniquement vers l'avant.
 
-**`pg_stat_activity`, `pg_stat_user_tables`, `pg_extension`, `pg_enum`, `pg_attrdef`, `pg_proc`.** Ces tables existent dans la couche de catalogue mais sont des stubs vides. Les outils de surveillance qui les interrogent recevront zéro ligne plutôt que des erreurs. (`pg_index` est alimentée ; voir Interception de catalogue.)
+**`pg_stat_user_tables`, `pg_extension`.** Ces tables existent dans la couche de catalogue mais sont des stubs vides. Les outils de surveillance qui les interrogent recevront zéro ligne plutôt que des erreurs. (`pg_index`, `pg_proc`, `pg_enum`, `pg_attrdef` et `pg_stat_activity` sont alimentées ; voir Interception de catalogue.)

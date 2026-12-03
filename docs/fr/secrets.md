@@ -1,8 +1,8 @@
 # Secrets
 
-**Les noms entrent. Les valeurs ne ressortent jamais.**
+**Les noms de secrets entrent, et les valeurs ne ressortent jamais.**
 
-Aucun point de terminaison de l'API ne renvoie la valeur d'un secret stocké, et aucune interface ne propose de bouton « afficher ». Qui a perdu une valeur la remplace, avec le même appel et le même formulaire que ceux qui l'ont créée. Ce n'est pas un choix de politique : le chemin de lecture n'existe tout simplement pas dans le code.
+Aucun point de terminaison de l'API ne renvoie la valeur d'un secret stocké, et aucune interface ne propose de bouton « afficher ». Qui a perdu une valeur la remplace, avec le même appel et le même formulaire que ceux qui l'ont créée. Ce n'est pas un choix de politique. Le chemin de lecture n'existe tout simplement pas dans le code.
 
 ---
 
@@ -100,7 +100,7 @@ Un déploiement à une seule organisation lit une référence exactement telle q
 
 ## Le magasin intégré de Provisa {: #provisas-built-in-store }
 
-C'est le comportement par défaut quand aucun service central n'est configuré. Chaque ligne de `secrets_store` contient un blob d'enveloppe chiffré. La colonne `value` est binaire, et la clé de déchiffrement vit dans l'environnement du processus, hors de la base de données. Une copie du plan de contrôle sans la clé maîtresse du déploiement ne contient que du texte chiffré.
+C'est le comportement par défaut quand aucun service central n'est configuré. Chaque ligne de `secrets_store` contient un blob d'enveloppe chiffré. La colonne `value` est binaire, et la clé de déchiffrement vit dans l'environnement du processus, hors de la base de données. Une copie du magasin du modèle sans la clé maîtresse du déploiement ne contient que du texte chiffré.
 
 Le chiffrement n'est jamais facultatif. Sans clé de chiffrement configurée pour tout le processus, le magasin utilise un trousseau local. Si l'hôte n'a pas de trousseau pour conserver une clé, le magasin refuse d'écrire, et la valeur n'est jamais stockée en clair.
 
@@ -170,6 +170,80 @@ vendor key field → ${secret:OPENAI_KEY}
 ```
 
 La référence est stockée chiffrée dans `org_secrets`. Au moment de la requête, Provisa résout `${secret:OPENAI_KEY}` dans le coffre-fort de l'organisation et remet la clé littérale au SDK du fournisseur. La rotation de l'entrée du coffre-fort prend effet immédiatement, sans changement de configuration côté paramètres de l'organisation.
+
+---
+
+## D'où vient une clé d'IA {: #where-an-ai-key-comes-from }
+
+La clé qu'utilise un appel d'IA dépend du nombre d'organisations que contient votre serveur.
+
+### Sur un serveur de plusieurs organisations {: #on-a-server-of-many-organizations }
+
+Avec `multitenancy: true`, l'IA d'une organisation ne s'exécute qu'avec les clés que cette organisation a stockées sous **Admin → AI Models**. Cela vaut pour la clé de chaque fournisseur de modèles et pour la clé Jev. Cela vaut pour chaque usage, de la liste du sélecteur de modèle à la découverte de relationships, à l'assistant de chat, à la recherche de tables et aux outils MCP. Provisa ne lit jamais une clé d'IA dans l'environnement du serveur pour une organisation de ce serveur.
+
+Une organisation sans clé stockée pour un fournisseur n'obtient aucune IA de ce fournisseur. La page AI Models montre le fournisseur comme n'ayant aucune clé. Un appel est refusé avec le HTTP 409 avant que quoi que ce soit soit envoyé :
+
+```json
+{
+  "detail": "anthropic has no API key. Add one under Admin, AI Models.",
+  "code": "ai.key_required",
+  "params": {"vendor": "anthropic"}
+}
+```
+
+La recherche de tables renvoie le même refus.
+
+Les adresses et les serveurs de modèles locaux suivent la même règle. Chaque refus ci-dessous est un 409 qui nomme le point de terminaison ou le modèle et indique où corriger.
+
+| Ce que l'organisation a configuré | Réponse | Correction |
+|---|---|---|
+| Un point de terminaison d'IA dont la clé est un nom de variable seul ou `${env:NAME}` | `ai.endpoint_key_from_server` | Donnez au point de terminaison une clé `${secret:NAME}` provenant du coffre de votre organisation |
+| Un point de terminaison d'IA dont l'adresse est `${env:NAME}` | `ai.endpoint_address_from_server` | Écrivez l'adresse propre du point de terminaison |
+| Un modèle d'embedding dont la clé est un nom de variable seul ou `${env:NAME}` | `ai.vector_model_key_from_server` | Donnez au modèle une clé `${secret:NAME}` |
+| Un modèle d'embedding dont l'adresse est `${env:NAME}` | `ai.vector_model_address_from_server` | Écrivez le `base_url` propre du modèle |
+| Un modèle d'embedding Ollama sans `base_url` | `ai.vector_model_local_server` | Donnez au modèle l'adresse de votre propre Ollama |
+| Ollama ou LM Studio comme fournisseur | `ai.local_server_from_environment` | Déclarez un point de terminaison d'IA à l'adresse de votre propre serveur de modèles |
+| Un fournisseur joint avec les identifiants cloud du serveur lui-même, comme Vertex AI ou Bedrock | `ai.vendor_uses_server_credentials` | Choisissez un fournisseur qui prend une clé, ou un point de terminaison d'IA |
+
+Le point de terminaison du palier sandbox est la seule exception. L'opérateur l'attribue, et sa clé est un secret du coffre de l'organisation de déploiement, nommé par le paramètre `sandbox.ai_api_key` ; voir [L'IA dans le sandbox](hosted-sandbox.md#ai-in-the-sandbox). Tout autre point de terminaison dont la clé est une variable d'environnement est refusé avec `ai.endpoint_key_from_server`. Cela inclut un point de terminaison déclaré dans la configuration du déploiement.
+
+Deux SDK de fournisseurs lisent des paramètres dans l'environnement lorsqu'on ne les leur donne pas : ceux d'Anthropic et d'OpenAI. Provisa construit chaque client sur ces SDK en donnant chaque valeur. Cela couvre Anthropic, OpenAI et les fournisseurs compatibles OpenAI DeepSeek, Nebius, SambaNova et Inception. Chaque client reçoit la clé, l'adresse propre du fournisseur et, pour un client OpenAI, aucun en-tête d'organisation ni de projet. Leurs SDK ne lisent rien de tout cela dans l'environnement du serveur. Un modèle Hugging Face local est téléchargé sans le `HF_TOKEN` du serveur.
+
+**Pour l'opérateur.** Laissez `ANTHROPIC_CUSTOM_HEADERS` et `OPENAI_CUSTOM_HEADERS` non définis sur un serveur de plusieurs organisations. Le SDK du fournisseur envoie ces en-têtes quoi qu'on lui donne ; tant que l'un des deux est défini, chaque appel passant par ce SDK est donc refusé avec `ai.server_environment_sets`.
+
+### Sur une installation d'une seule organisation {: #on-an-install-of-one-organization }
+
+La valeur par défaut est `multitenancy: false`. Une clé que l'organisation a stockée passe toujours en premier. Lorsqu'elle n'en a stocké aucune, Provisa lit la variable d'environnement du déploiement pour ce fournisseur :
+
+| Fournisseur | Variable |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Cohere | `CO_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Together | `TOGETHER_API_KEY` |
+| Fireworks | `FIREWORKS_API_KEY` |
+| Nebius | `NEBIUS_API_KEY` |
+| SambaNova | `SAMBANOVA_API_KEY` |
+| Inception | `INCEPTION_API_KEY` |
+| Jev | `TYPESAFEAI_API_KEY` |
+
+Mettez la variable dans le `.env` du déploiement, et chaque appel Anthropic l'utilise jusqu'à ce qu'un administrateur stocke une clé :
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Sans clé stockée ni variable, l'appel reçoit le même refus `ai.key_required`.
+
+Ollama et LM Studio ne prennent aucune clé. Provisa les joint à l'adresse de `OLLAMA_API_URL` ou `LMSTUDIO_API_URL`, ou sur le localhost du serveur lui-même.
+
+L'`api_key_env` d'un point de terminaison d'IA est lu tel qu'il est écrit. Un nom seul ou `${env:NAME}` vient de l'environnement du serveur ; `${secret:NAME}` vient du coffre de votre organisation.
+
+Dans les deux modes, un point de terminaison ou un modèle d'embedding dont la clé ne se résout en rien est refusé avec un `409` : `ai.endpoint_key_unset` pour un point de terminaison, `ai.vector_model_key_unset` pour un modèle d'embedding. Le message nomme le champ qui n'est pas défini.
 
 ---
 
