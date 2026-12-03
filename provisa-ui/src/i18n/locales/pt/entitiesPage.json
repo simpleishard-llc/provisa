@@ -77,6 +77,13 @@
       "review": "Revisão",
       "settings": "Configurações"
     },
+    "panelTabs": "Seções da entidade",
+    "panelTab": {
+      "overview": "Visão geral",
+      "sources": "Fontes",
+      "matching": "Correspondência",
+      "references": "Referências"
+    },
     "emptyOntology": "Crie uma a partir do painel de um termo na página Ontologia.",
     "closedLabel": "Fechada",
     "closedYes": "Sim: só as fontes canônicas criam linhas do hub",

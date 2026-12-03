@@ -77,6 +77,13 @@
       "review": "レビュー",
       "settings": "設定"
     },
+    "panelTabs": "エンティティのセクション",
+    "panelTab": {
+      "overview": "概要",
+      "sources": "ソース",
+      "matching": "一致",
+      "references": "参照"
+    },
     "emptyOntology": "オントロジーページで用語のパネルから作成してください。",
     "closedLabel": "クローズ",
     "closedYes": "はい：ハブ行を作るのは正規ソースのみ",

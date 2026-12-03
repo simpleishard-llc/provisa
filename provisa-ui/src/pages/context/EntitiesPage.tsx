@@ -189,6 +189,8 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
     ) : open !== null ? (
       <EntityPanel
         entity={open}
+        tab={detail.tab ?? "overview"}
+        onTab={detail.setTab}
         onEdit={() => setEditing(true)}
         onChanged={() => loadDetail(open.name)}
       />

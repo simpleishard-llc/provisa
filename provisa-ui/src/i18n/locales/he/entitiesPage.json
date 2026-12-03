@@ -77,6 +77,13 @@
       "review": "בדיקה",
       "settings": "הגדרות"
     },
+    "panelTabs": "מקטעי הישות",
+    "panelTab": {
+      "overview": "סקירה",
+      "sources": "מקורות",
+      "matching": "התאמה",
+      "references": "הפניות"
+    },
     "emptyOntology": "צרו ישות מחלונית של מונח בדף האונטולוגיה.",
     "closedLabel": "סגורה",
     "closedYes": "כן: רק מקורות קנוניים יוצרים שורות מרכז",
