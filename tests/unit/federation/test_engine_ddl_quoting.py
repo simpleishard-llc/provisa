@@ -823,10 +823,7 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         # clickhouse_runtime.py
         ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
         ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
-        ("clickhouse_runtime.py", "attach_source", "phys"),  # ch_ident()
-        ("clickhouse_runtime.py", "attach_source", "remote"),  # ch_ident()
         ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
-        ("clickhouse_runtime.py", "insert_arrow", "names"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
         ("custom_connectors.py", "details", "_pg_options(self._server_options, fields)"),  # pg_lit
@@ -990,16 +987,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("clickhouse_http_scan.py", "rewrite", "replacement"),
         ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
         # clickhouse_store.py
-        ("clickhouse_store.py", "create_ddl", "cols"),
-        ("clickhouse_store.py", "create_ddl", "order_clause"),
-        ("clickhouse_store.py", "create_ddl", "qualified(parts)"),
-        ("clickhouse_store.py", "ensure_namespace", "database"),
-        ("clickhouse_store.py", "existing_columns", "_lit(database)"),
-        ("clickhouse_store.py", "existing_columns", "_lit(table)"),
-        ("clickhouse_store.py", "land_clickhouse_native", "collist"),
-        ("clickhouse_store.py", "land_clickhouse_native", "fq"),
-        ("clickhouse_store.py", "land_clickhouse_native", "values"),
-        ("clickhouse_store.py", "reconcile_clickhouse_native", "qualified(parts)"),
         # codehost_connectors.py
         ("codehost_connectors.py", "details", "DATABASE"),
         ("codehost_connectors.py", "details", "USER"),
@@ -1181,15 +1168,12 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_source.py", "batches", "self._ref"),
         ("replica_source.py", "batches", "self._where"),
         # replica_target.py
-        ("replica_target.py", "__init__", "_lit(schema)"),
-        ("replica_target.py", "_begin", "qualified(build)"),
         ("replica_target.py", "_build", "_q(spec.name)"),
         ("replica_target.py", "_build", "cols"),
         ("replica_target.py", "_build", "index"),
         ("replica_target.py", "_build", "mark"),
         ("replica_target.py", "_build", "replica"),
         ("replica_target.py", "_build", "unique"),
-        ("replica_target.py", "_drop", "qualified((self._database, name))"),
         ("replica_target.py", "_pg_index_vectors", "_q(_hnsw_index_name(table, column))"),
         ("replica_target.py", "_pg_index_vectors", "_q(column)"),
         ("replica_target.py", "_pg_index_vectors", "replica"),
@@ -1201,13 +1185,10 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("replica_target.py", "_swap", "previous"),
         ("replica_target.py", "_swap", "quote(self._table)"),
         ("replica_target.py", "_swap", "replica"),
-        ("replica_target.py", "_table_engine", "_lit(name)"),
-        ("replica_target.py", "_table_engine", "_lit(self._database)"),
         ("replica_target.py", "_write", "', '.join('?' * len(names))"),
         ("replica_target.py", "_write", "', '.join((quote(name) for name in names))"),
         ("replica_target.py", "_write", "quote(self._build)"),
         ("replica_target.py", "_write", "quote(self._schema)"),
-        ("replica_target.py", "abort", "build"),
         ("replica_target.py", "begin", "_q(self._build)"),
         ("replica_target.py", "begin", "_q(self._schema)"),
         ("replica_target.py", "begin", "names"),

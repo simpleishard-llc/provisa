@@ -244,7 +244,7 @@ class ClickHouseStoreTarget:
         columns: list[tuple[str, str]],
         pk_columns: list[str],
     ) -> None:
-        from provisa.federation.clickhouse_store import _lit, ensure_namespace
+        from provisa.federation.clickhouse_store import ensure_namespace, system_rows
 
         self._backend = backend
         self._run = run
@@ -255,7 +255,7 @@ class ClickHouseStoreTarget:
         self._build = build_table_name(table)
         self._begun = False
         ensure_namespace(backend, schema)
-        rows, _ = backend.query(f"SELECT engine FROM system.databases WHERE name = {_lit(schema)}")
+        rows = system_rows(backend, "databases", "engine", name=schema)
         self.database_engine = str(rows[0][0]) if rows else ""
         self.caps = TargetCaps(
             frozenset({TargetWrite.BULK_BATCH}),
@@ -264,16 +264,13 @@ class ClickHouseStoreTarget:
         )
 
     def _table_engine(self, name: str) -> str | None:
-        from provisa.federation.clickhouse_store import _lit
+        from provisa.federation.clickhouse_store import system_rows
 
-        rows, _ = self._backend.query(
-            "SELECT engine FROM system.tables WHERE database = "
-            f"{_lit(self._database)} AND name = {_lit(name)}"
-        )
+        rows = system_rows(self._backend, "tables", "engine", database=self._database, name=name)
         return str(rows[0][0]) if rows else None
 
     def _begin(self) -> None:
-        from provisa.federation.clickhouse_store import create_ddl, qualified
+        from provisa.federation.clickhouse_store import create_ddl, drop_table_ddl, qualified
         from provisa.federation.replica_guard import ReplicaTargetError
 
         standing = self._table_engine(self._table)
@@ -284,7 +281,7 @@ class ClickHouseStoreTarget:
                 "build the replica at",
             )
         build = (self._database, self._build)
-        self._backend.command(f"DROP TABLE IF EXISTS {qualified(build)}")
+        self._backend.command(drop_table_ddl(build))
         self._backend.command(create_ddl(build, self._columns, self._pk))
 
     async def begin(self) -> None:
@@ -301,15 +298,19 @@ class ClickHouseStoreTarget:
         )
 
     def _swap(self) -> None:
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_quoting import ch_ident
+        from provisa.federation.clickhouse_store import drop_table_ddl
 
-        build = qualified((self._database, self._build))
-        replica = qualified((self._database, self._table))
+        build = ch_ident(self._database, self._build)
+        replica = ch_ident(self._database, self._table)
         if self._table_engine(self._table) is None:
-            self._backend.command(f"RENAME TABLE {build} TO {replica}")
+            # REQ-913: writer, SQLGlot reads RENAME TABLE only as a command; names are ch_ident.
+            self._backend.command("RENAME TABLE " + build + " TO " + replica)
             return
-        self._backend.command(f"EXCHANGE TABLES {build} AND {replica}")
-        self._backend.command(f"DROP TABLE IF EXISTS {build}")  # the previous rows
+        # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
+        exchange = "EXCHANGE TABLES " + build + " AND " + replica
+        self._backend.command(exchange)
+        self._backend.command(drop_table_ddl((self._database, self._build)))  # the previous rows
 
     async def swap(self) -> None:
         await self._run(self._swap)
@@ -317,24 +318,24 @@ class ClickHouseStoreTarget:
 
     async def drop(self) -> None:
         """Remove the replica and any build table left beside it."""
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_store import drop_table_ddl
         from provisa.federation.replica_guard import require_replicas_schema
 
         require_replicas_schema(self._database, self._table, action="drop the replica at")
 
         def _drop() -> None:
             for name in (self._build, self._table):
-                self._backend.command(f"DROP TABLE IF EXISTS {qualified((self._database, name))}")
+                self._backend.command(drop_table_ddl((self._database, name)))
 
         await self._run(_drop)
 
     async def abort(self) -> None:
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_store import drop_table_ddl
 
         if self._begun:
             self._begun = False
-            build = qualified((self._database, self._build))
-            await self._run(lambda: self._backend.command(f"DROP TABLE IF EXISTS {build}"))
+            build = drop_table_ddl((self._database, self._build))
+            await self._run(lambda: self._backend.command(build))
 
 
 #: How a finished build replaces the replica, per SQLAlchemy dialect.
