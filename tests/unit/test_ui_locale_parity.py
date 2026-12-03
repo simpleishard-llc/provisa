@@ -54,6 +54,17 @@ def _placeholders(text) -> list[str]:
 
 
 _ENGLISH = _strings("en")
+# i18next plural forms: English has _one/_other; a locale's CLDR categories add _two/_few/_many
+# (es many, he two, ru few/many). Such a key is allowed when English carries the same key's _other.
+_PLURAL_EXTRA = re.compile(r"_(zero|two|few|many)$")
+
+
+def _extra_keys(theirs: dict[str, str]) -> list[str]:
+    extra = set(theirs) - set(_ENGLISH)
+    return sorted(
+        k for k in extra
+        if not (_PLURAL_EXTRA.search(k) and _PLURAL_EXTRA.sub("_other", k) in _ENGLISH)
+    )
 _OTHERS = sorted(p.name for p in _LOCALES.iterdir() if p.is_dir() and p.name != "en")
 
 
@@ -65,7 +76,7 @@ def test_there_are_locales_to_check():
 def test_a_locale_has_the_keys_english_has(locale):
     theirs = _strings(locale)
     assert sorted(set(_ENGLISH) - set(theirs)) == [], f"{locale} is missing keys"
-    assert sorted(set(theirs) - set(_ENGLISH)) == [], f"{locale} has keys English does not"
+    assert _extra_keys(theirs) == [], f"{locale} has keys English does not"
 
 
 @pytest.mark.parametrize("locale", _OTHERS)
