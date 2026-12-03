@@ -426,7 +426,8 @@ EOF
 
 render_env_file() {
   # $1 config dir, $2 data dir, $3 trino port, $4 pg port, $5 pg password, $6 minio port,
-  # $7 minio password, $8 zaychik port, $9 org id. Holds the core services' secrets: written root-only.
+  # $7 minio password, $8 zaychik port, $9 org id, ${10} duckdb-ext wheels dir (optional).
+  # Holds the core services' secrets: written root-only.
   local pg_url="postgresql+psycopg://provisa:$5@127.0.0.1:$4/provisa"
   local s3="http://127.0.0.1:$6"
   # REQ-2269: Trino's materializations land in this PostgreSQL. Named here because `provisa run`
@@ -455,6 +456,12 @@ PROVISA_REDIRECT_SECRET_KEY=$7
 ZAYCHIK_HOST=127.0.0.1
 ZAYCHIK_PORT=$8
 EOF
+  # REQ-294: when --assets-dir carries provisa-duckdb-ext wheels (packaging dry run), the service's
+  # pip_download needs --find-links to resolve the wheel locally before PyPI is asked; in a
+  # published install this arg is absent and only the configured index (PyPI/Artifactory) is used.
+  if [ -n "${10:-}" ]; then
+    printf 'PROVISA_DUCKDB_EXT_WHEELS=%s\n' "${10}"
+  fi
 }
 
 render_postgres_env() {
@@ -794,6 +801,27 @@ plugin_dirs() {
   done
 }
 
+stage_duckdb_ext_wheels() {
+  # REQ-294: when --assets-dir carries provisa_duckdb_ext-*.whl (packaging dry run), copy them to
+  # a stable directory under $IH_PREFIX so the service finds them at first start. Sets
+  # IH_DUCKDB_EXT_WHEELS_DIR to that directory; empty when no wheels are in --assets-dir.
+  IH_DUCKDB_EXT_WHEELS_DIR=""
+  [ -n "$IH_ASSETS_DIR" ] || return 0
+  local wheel dest
+  for wheel in "$IH_ASSETS_DIR"/provisa_duckdb_ext-*.whl; do
+    [ -f "$wheel" ] || return 0  # no glob match
+    break
+  done
+  dest="$IH_PREFIX/duckdb-ext-wheels"
+  rm -rf "$dest"
+  install -d -m 0755 "$dest"
+  for wheel in "$IH_ASSETS_DIR"/provisa_duckdb_ext-*.whl; do
+    install -m 0644 "$wheel" "$dest/"
+  done
+  IH_DUCKDB_EXT_WHEELS_DIR="$dest"
+  info "duckdb-ext wheels staged from --assets-dir to $dest"
+}
+
 write_files() {
   local cfg="$IH_CONFIG_DIR" data="$IH_DATA_DIR" side
   # The setup wizard and the admin UI write provisa.yaml (and its .bak beside it) as the service
@@ -819,7 +847,8 @@ write_files() {
     render_postgres_env "$IH_PG_PASSWORD" >"$cfg/core/postgres.env"
     render_minio_env "$IH_MINIO_PASSWORD" >"$cfg/core/minio.env"
     render_env_file "$cfg" "$data" "$IH_TRINO_PORT" "$IH_PG_PORT" "$IH_PG_PASSWORD" \
-      "$IH_MINIO_PORT" "$IH_MINIO_PASSWORD" "$IH_ZAYCHIK_PORT" "$org_id" >"$cfg/provisa.env"
+      "$IH_MINIO_PORT" "$IH_MINIO_PASSWORD" "$IH_ZAYCHIK_PORT" "$org_id" \
+      "${IH_DUCKDB_EXT_WHEELS_DIR:-}" >"$cfg/provisa.env"
   )
   # An earlier release wrote provisa.env world-readable; it holds the core services' secrets now.
   chmod 0600 "$cfg/provisa.env" "$cfg/core/postgres.env" "$cfg/core/minio.env"
@@ -1040,6 +1069,7 @@ install_local() {
   install_provisa "$assets" "${names[@]}"
   install_trino_plugins "$tarball"
   load_zaychik_image "$assets"
+  stage_duckdb_ext_wheels
   write_files
   start_core
   start_trino
