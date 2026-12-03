@@ -253,6 +253,39 @@ class TestInitSchema:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("env", "expected"),
+        [(None, "org_myorg"), ("dev", "org_myorg_env_dev")],
+    )
+    async def test_the_layout_names_its_schema_inside_each_transaction(self, env, expected):
+        # REQ-1488/REQ-828: the control-plane Database scopes every standalone statement and every
+        # transaction it opens to ITS OWN search_path (SET LOCAL), so a session-level SET issued
+        # before the script is overridden: an environment laid out through the org's handle ran
+        # schema.sql in prod's schema and never got the built-in domains and roles. The script and
+        # the relationship-kind transaction each name the schema being laid out themselves.
+        from provisa.core.db import init_schema
+
+        mock_conn = _conn_with_advisory_lock()
+        mock_pool = _engine_backed_pool(mock_conn)
+        with (
+            patch("provisa.core.db.add_missing_columns"),
+            patch("provisa.core.config_stamp.install"),
+            patch("provisa.core.repositories.standard_roles.assert_standard_roles"),
+            patch("provisa.core.database.set_role_idle_txn_timeout"),
+            patch("provisa.core.database.bounded_connection"),
+        ):
+            await init_schema(
+                mock_pool, "CREATE TABLE t (id INT); SELECT 1", org_id="myorg", env=env
+            )
+
+        executed = [c.args[0] for c in mock_conn.execute.await_args_list if c.args]
+        scoped = f'SET LOCAL search_path TO "{expected}"'
+        script = next(s for s in executed if "CREATE TABLE t" in s)
+        assert script.startswith(scoped + ";"), script
+        alter = executed.index("ALTER TABLE relationships ALTER COLUMN relation_kind SET NOT NULL")
+        assert executed[alter - 1] == scoped, executed
+
+    @pytest.mark.asyncio
     async def test_create_org_role_grants_each_environment_to_the_one_org_role(self):  # REQ-1488
         # REQ-1487 keeps identity at the org, so an environment gets no DB role of its own.
         from provisa.core.db import create_org_role
