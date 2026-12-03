@@ -68,9 +68,6 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
-    # REQ-2281 (amended 2026-12-03): an entity's file. Not ``entities``: that is the Entities
-    # domain's id, whose directory holds its domain file and its hubs' tables.
-    "entities": "entity-models",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -404,6 +401,24 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     # but an abstract term's are DECLARED and exist nowhere else -- projecting them is what keeps
     # a copied environment's terms scoped to the domains their author named.
     term_domains = await _rows(conn, org.glossary_term_domains, schema)
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): a term's entity block is
+    # written in the term's file, naming its canonical sources' tables by their paths, with its
+    # aliases nested in it. At most one -- a list only because every child is.
+    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
+    entity_of_term: dict[int, list[dict[str, Any]]] = {}
+    for row in await _rows(conn, org.entities, schema):
+        block = dict(row)
+        block["canonical"] = [
+            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
+            for c in row["canonical"] or []
+        ]
+        block["aliases"] = [
+            {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
+            for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])
+        ]
+        if not block["aliases"]:
+            del block["aliases"]
+        entity_of_term[row["term_id"]] = [block]
     for row in terms:
         tree[term_paths[row["id"]]] = entity(
             "glossary_terms",
@@ -436,6 +451,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 [t for t in tagged if t["owner_term_id"] == row["id"]],
                 table="tag_assignments",
             ),
+            entity=Child("name", "term_id", entity_of_term.get(row["id"], []), table="entities"),
         )
 
     tag_values = await _rows(conn, org.tag_param_values, schema)
@@ -634,24 +650,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
 
     for row in await _rows(conn, org.column_rules, schema):  # REQ-2278
         tree[column_rule_path(row)] = entity("column_rules", row)
-
-    # REQ-2281 (amended 2026-12-03): each entity's file, naming its term by the term's path and its
-    # canonical sources' tables by theirs, with its aliases.
-    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
-    for row in await _rows(conn, org.entities, schema):
-        own = {k: v for k, v in row.items() if k != "term_id"}
-        own["term"] = term_paths[row["term_id"]]
-        own["canonical"] = [
-            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
-            for c in row["canonical"] or []
-        ]
-        tree[kind_path(KIND_DIRS["entities"], row["name"])] = entity(
-            "entities",
-            own,
-            aliases=Child(
-                "alias", "entity", aliases_by_entity.get(row["name"], []), table="entity_aliases"
-            ),
-        )
 
     rules = await _rows(conn, org.naming_rules, schema)
     if rules:

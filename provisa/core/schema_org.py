@@ -1101,6 +1101,9 @@ entities = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-03): the kind in the term's entity block, resolved or keyed.
+    Column("kind", Text, nullable=False, server_default="resolved"),
+    CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",

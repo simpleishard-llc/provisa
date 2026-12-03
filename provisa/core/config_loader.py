@@ -1425,8 +1425,9 @@ async def _load_after_tables(  # REQ-1919
     # 10.8 Term statuses (REQ-2144): what the config asserts of each declared term's status,
     # once its edges, refs and class groundings make its admission what it will be.
     await _declare_term_statuses(conn, config)
-    # 10.9 Entities (REQ-2281, amended 2026-12-03): once every table, term and term edge is in
-    # place, and before the settle, so a ref a grounding moves leaves its derived term to it.
+    # 10.9 Entities (REQ-2281, amended 2026-12-03): each term's entity block, once every table,
+    # term and term edge is in place, and before the settle, so a ref a grounding moves leaves its
+    # derived term to it.
     await _declare_entities(conn, config)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
@@ -1441,15 +1442,18 @@ async def _load_after_tables(  # REQ-1919
 
 
 async def _declare_entities(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-2281
-    """Write each entity the configuration declares through the entities store, the path the
-    admin API takes (:func:`provisa.entities.declared.declare`); a refusal names the entity."""
+    """Write the entity block of each term the configuration declares with one through the
+    entities store, the path the admin API takes (:func:`provisa.entities.declared.declare`); a
+    refusal names the entity. REQ-2281 (amended 2026-12-03): an entity is a property of its term."""
     from provisa.entities.declared import declare
 
-    named = [decl.term.strip().lower() for decl in config.entities]
+    # Entity names are org-wide, though a term's name is unique only within its domains.
+    named = [t.name.strip().lower() for t in config.glossary_terms if t.entity is not None]
     for twice in sorted({n for n in named if named.count(n) > 1}):
         raise ValueError(f"entity {twice!r} is declared more than once")
-    for decl in config.entities:
-        await declare(conn, decl)
+    for term in config.glossary_terms:
+        if term.entity is not None:
+            await declare(conn, term.name, term.entity)
 
 
 async def _resolve_tag_assignment_rule(

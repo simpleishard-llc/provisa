@@ -754,9 +754,27 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             )
 
         elif table == "glossary_terms":
-            own, nested = _split(body, "edges", "experts", "domains", "tags")
+            own, nested = _split(body, "edges", "experts", "domains", "tags", "entity")
             gid = term_id[path]
             rows["glossary_terms"].append({**own, "id": gid})
+            for block in nested["entity"]:  # REQ-2281 (amended 2026-12-03): the term's entity
+                block_own, block_nested = _split(block, "aliases")
+                # The entity's name is its term's, which a rename of the term may not change.
+                name = block_own.pop("name")
+                if name != _name_of(path)[0]:
+                    problems.append(
+                        f"{path!r} holds the entity {name!r}, which is not its term's name"
+                    )
+                block_own["canonical"] = [
+                    {
+                        "table_id": resolve_table(c["table"], path, "canonical source"),
+                        "column_name": c["column_name"],
+                    }
+                    for c in block_own.get("canonical") or []
+                ]
+                rows["entities"].append({**block_own, "name": name, "term_id": gid})
+                for alias in block_nested["aliases"]:
+                    rows["entity_aliases"].append({**alias, "entity": name})
             for edge in nested["edges"]:
                 rows["glossary_term_edges"].append(
                     {
@@ -869,21 +887,6 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "term_id": resolve_term(ref["term"], path),
                     }
                 )
-
-        elif table == "entities":  # REQ-2281 (amended 2026-12-03)
-            own, nested = _split(body, "aliases")
-            name = _name_of(path)[0]
-            term = own.pop("term")
-            own["canonical"] = [
-                {
-                    "table_id": resolve_table(c["table"], path, "canonical source"),
-                    "column_name": c["column_name"],
-                }
-                for c in own.get("canonical") or []
-            ]
-            rows["entities"].append({**own, "name": name, "term_id": resolve_term(term, path)})
-            for alias in nested["aliases"]:
-                rows["entity_aliases"].append({**alias, "entity": name})
 
         elif table == "column_rules":  # REQ-2278
             rows["column_rules"].append(_column_rule(path, body, roles, problems))

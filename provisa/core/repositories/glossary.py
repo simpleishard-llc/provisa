@@ -2022,6 +2022,15 @@ async def _mark_retired(
         )
     )
     await conn.execute_core(as_delete(stmt) if deleted else stmt)
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): retiring or deleting a
+    # term takes its entity with it, retired with the same who, when and why.
+    from provisa.core.schema_org import entities
+
+    await conn.execute_core(
+        update(entities)
+        .where((entities.c.term_id == term_id) & entities.c.retired.is_(False))
+        .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
+    )
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524

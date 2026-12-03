@@ -217,6 +217,8 @@ def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
         "term_id": entity["term_id"],
+        # REQ-2281 (amended 2026-12-03): the kind in the term's entity block.
+        "kind": entity["kind"],
         "definition": entity["definition"],
         "normalization": entity["normalization"],
         "canonical": entity["canonical"],

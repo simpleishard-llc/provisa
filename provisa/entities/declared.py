@@ -8,8 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG): an entity as a configuration
-declares it (:class:`provisa.core.models.EntityConfig`), written into the store and read back.
+"""REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG; AN ENTITY IS A PROPERTY OF ITS
+TERM): an entity as a configuration declares it, the entity block of its class term
+(:class:`provisa.core.models.EntityBlockConfig`), written into the store and read back.
 
 Writing goes through the functions the admin API calls -- :func:`groundings.move_grounding`,
 :func:`groundings.confirm_role`, :func:`store.create_entity`, :func:`store.update_entity`,
@@ -35,7 +36,7 @@ from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
-    from provisa.core.models import EntityConfig, EntityGroundingConfig
+    from provisa.core.models import EntityBlockConfig, EntityGroundingConfig
 
 
 class EntityDeclarationRefused(ValueError):
@@ -121,7 +122,7 @@ async def _ground(
     )
 
 
-async def _canonical(conn: "Connection", entity: str, decl: "EntityConfig") -> list[dict]:
+async def _canonical(conn: "Connection", entity: str, decl: "EntityBlockConfig") -> list[dict]:
     out = []
     for item in decl.canonical:
         table = await _table(conn, entity, item.table)
@@ -129,7 +130,7 @@ async def _canonical(conn: "Connection", entity: str, decl: "EntityConfig") -> l
     return out
 
 
-def _settings(decl: "EntityConfig") -> dict[str, Any]:
+def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
     """What :func:`store.update_entity` sets from the declaration: every setting, an unset one
     reset to the design's (no fuzzy matching, every equal name merging, the roles' blocking keys,
     the design's block size limit)."""
@@ -151,14 +152,18 @@ def _settings(decl: "EntityConfig") -> dict[str, Any]:
     }
 
 
-async def declare(conn: "Connection", decl: "EntityConfig") -> str:
-    """Make the store hold entity ``decl`` as declared: its groundings confirmed, the entity
-    created or updated, its canonical sources, closed setting and aliases set. Returns its name.
-    Within the caller's transaction."""
-    entity = decl.term.strip().lower()
+async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> str:
+    """Make the store hold the entity block ``decl`` of term ``term`` as declared: its groundings
+    confirmed, the entity created or updated, its canonical sources, closed setting and aliases
+    set. Returns its name, the term's. Within the caller's transaction."""
+    entity = term.strip().lower()
+    if decl.kind != "resolved":
+        # REQ-2281 (amended 2026-12-03, keyed entities: amendment cddda6318b): the block holds the
+        # kind, and a keyed entity's build path is its own job; until it lands it is refused.
+        raise EntityDeclarationRefused(entity, f"kind {decl.kind!r} is not built yet")
     tables = {g.table: await _table(conn, entity, g.table) for g in decl.groundings}
     near = {ENTITIES_DOMAIN_ID} | {str(t["domain_id"]) for t in tables.values()}
-    term_id = await _term(conn, entity, decl.term, near)
+    term_id = await _term(conn, entity, term, near)
     settings = _settings(decl)
     try:
         held = await store.get_entity(conn, entity)
@@ -182,7 +187,7 @@ async def declare(conn: "Connection", decl: "EntityConfig") -> str:
             )
             if created != entity:
                 raise EntityDeclarationRefused(
-                    entity, f"its term {decl.term!r} is named {created!r}, the entity's name"
+                    entity, f"its term {term!r} is named {created!r}, the entity's name"
                 )
         await store.update_entity(
             conn, entity, canonical=await _canonical(conn, entity, decl), closed=decl.closed
@@ -218,21 +223,21 @@ async def _confirmed(conn: "Connection", term_ids: list[int]) -> list[Any]:
     ).fetchall()
 
 
-async def declared(conn: "Connection", name_of: dict[int, str]) -> list[dict[str, Any]]:
-    """Every entity in service as a configuration declares it, by term; ``name_of`` names each
-    registered table by its virtual name. A grounding of a narrower term is listed under the
-    entity it feeds, naming that term."""
-    from provisa.core.models import EntityConfig
+async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
+    """Every entity in service as a configuration declares it, the entity block of its term, by
+    the term's id; ``name_of`` names each registered table by its virtual name. A grounding of a
+    narrower term is listed under the entity it feeds, naming that term."""
+    from provisa.core.models import EntityBlockConfig
 
     terms = await _term_names(conn)
-    out: list[dict[str, Any]] = []
+    out: dict[int, dict[str, Any]] = {}
     for entity in await store.list_entities(conn):
         closure = await groundings.kind_of_closure(conn, entity["term_id"])
         listed = await store.aliases(conn, entity["name"])
         normalization = entity["normalization"]
-        decl = EntityConfig.model_validate(
+        decl = EntityBlockConfig.model_validate(
             dict(
-                term=entity["name"],
+                kind=entity["kind"],
                 groundings=[
                     {
                         "table": name_of[g.table_id],
@@ -271,5 +276,5 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> list[dict[str
                 closed=bool(entity["closed"]),
             )
         )
-        out.append(decl.model_dump(exclude_defaults=True))
+        out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)
     return out
