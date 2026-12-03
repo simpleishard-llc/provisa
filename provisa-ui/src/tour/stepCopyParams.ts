@@ -16,7 +16,7 @@ import { SOURCE_TYPES } from "../pages/sources/constants";
  * plural form (`title_one`, `title_other`).
  */
 export function stepCopyParams(stepKey: string): { count: number; categories: number } | null {
-  if (stepKey !== "step3") return null;
+  if (stepKey !== "step2" && stepKey !== "step3") return null;
   return {
     count: SOURCE_TYPES.length,
     categories: new Set(SOURCE_TYPES.map((s) => s.category)).size,

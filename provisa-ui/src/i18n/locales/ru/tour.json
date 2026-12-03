@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "Зарегистрируйте источник",
-        "description": "➕ Новые подключения начинаются с этой кнопки: PostgreSQL, Snowflake, MongoDB, REST API, CSV и остальные из 82 коннекторов."
+        "description": "➕ Новые подключения начинаются с этой кнопки: PostgreSQL, Snowflake, MongoDB, REST API, CSV и остальные из {{count}} коннекторов."
       },
       "step3": {
         "title_one": "Типы источников: {{count}}, категории: {{categories}}",

@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "एक स्रोत रजिस्टर करें",
-        "description": "➕ नए कनेक्शन इस बटन से शुरू होते हैं: PostgreSQL, Snowflake, MongoDB, एक REST API, एक CSV, और बाकी 82 कनेक्टर।"
+        "description": "➕ नए कनेक्शन इस बटन से शुरू होते हैं: PostgreSQL, Snowflake, MongoDB, एक REST API, एक CSV, और बाकी {{count}} कनेक्टर।"
       },
       "step3": {
         "title_one": "{{count}} स्रोत प्रकार, {{categories}} श्रेणियाँ",

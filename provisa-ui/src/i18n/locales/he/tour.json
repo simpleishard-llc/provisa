@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "רישום מקור",
-        "description": "➕ חיבורים חדשים מתחילים בכפתור הזה: PostgreSQL, Snowflake, MongoDB, REST API, קובץ CSV, ושאר 82 המחברים."
+        "description": "➕ חיבורים חדשים מתחילים בכפתור הזה: PostgreSQL, Snowflake, MongoDB, REST API, קובץ CSV, ושאר {{count}} המחברים."
       },
       "step3": {
         "title_one": "סוגי מקורות: {{count}}, קטגוריות: {{categories}}",
