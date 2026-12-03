@@ -220,6 +220,8 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         killer = self._open()
         try:
             # query_id is this driver's own uuid4 hex, never caller text.
+            # REQ-913: writer ClickHouse's KILL QUERY ... ASYNC is a driver call SQLGlot cannot
+            # parse or build (its Kill node takes a connection id, not a WHERE).
             killer.command(f"KILL QUERY WHERE query_id = '{query_id}' ASYNC")
         finally:
             killer.close()

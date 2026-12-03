@@ -619,7 +619,8 @@ def _fold_where_into_optional_joins(
             continue
         # The join of the last of the match's variables it names, where they are all in scope;
         # one naming none of them conditions the match's last join.
-        named = [a for a in order if re.search(rf"\b{re.escape(a)}\b", text)]
+        idents = {i.name for i in cond.find_all(exp.Identifier)}
+        named = [a for a in order if a in idents]
         target = max(named, key=lambda a: order[a]) if named else last
         by_target.setdefault(target, []).append(cond)
     if not by_target:

@@ -650,6 +650,8 @@ def refuse_writes_in_definition(sql: str, commands: dict, what: str) -> None:
     if not any(_writes(c) for c in commands.values()):
         return  # no write operation is registered, so there is none a definition could call
     try:
+        # REQ-913: admin-rule the view definition an administrator submitted, read where the
+        # admin endpoint receives it, before it is stored.
         tree = sqlglot.parse_one(sql, read="postgres")
     except sqlglot.errors.ParseError as exc:
         # A definition that cannot be read cannot be shown to call no write: refused.
