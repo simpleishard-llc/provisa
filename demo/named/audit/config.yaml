@@ -312,17 +312,17 @@ views:
   - {name: expended, data_type: double, description: What the auditees spent in USD, visible_to: [data_steward, partner, vermont_team, new_hampshire_team, maine_team]}
   - {name: obligated, data_type: double, description: What USAspending recorded obligating to them in USD, visible_to: [data_steward, partner, vermont_team, new_hampshire_team, maine_team]}
 relationships:
-- {id: schedule-line-to-client, relation_kind: association, alias: SCHEDULED_BY, cardinality: many-to-one, source_table_id: grant_schedule, source_column: client_id, target_table_id: clients, target_column: client_id}
-- {id: award-notice-to-client, relation_kind: association, alias: AWARDED_TO, cardinality: many-to-one, source_table_id: award_notices, source_column: client_id, target_table_id: clients, target_column: client_id}
-- {id: schedule-line-to-award-notices, relation_kind: association, alias: RECORDED_AS, cardinality: one-to-many, source_table_id: grant_schedule, source_column: award_number, target_table_id: award_notices, target_column: award_number}
-- {id: client-to-county-obligations, relation_kind: association, alias: OBLIGATED_IN, cardinality: one-to-many, source_table_id: clients, source_column: county_fips, target_table_id: county_obligations, target_column: county_fips}
+- {id: schedule-line-to-client, relation_kind: related, alias: SCHEDULED_BY, cardinality: many-to-one, source_table_id: grant_schedule, source_column: client_id, target_table_id: clients, target_column: client_id}
+- {id: award-notice-to-client, relation_kind: related, alias: AWARDED_TO, cardinality: many-to-one, source_table_id: award_notices, source_column: client_id, target_table_id: clients, target_column: client_id}
+- {id: schedule-line-to-award-notices, relation_kind: related, alias: RECORDED_AS, cardinality: one-to-many, source_table_id: grant_schedule, source_column: award_number, target_table_id: award_notices, target_column: award_number}
+- {id: client-to-county-obligations, relation_kind: related, alias: OBLIGATED_IN, cardinality: one-to-many, source_table_id: clients, source_column: county_fips, target_table_id: county_obligations, target_column: county_fips}
 # The public record of the same program: an award's Assistance Listing to what USAspending
 # obligated under it in each county, and to the state's filed award lines of it; a client's state
 # to that state's filings. readiness joins on each.
-- {id: schedule-line-to-county-obligations, relation_kind: association, alias: LISTING_OBLIGATED_IN, cardinality: one-to-many, source_table_id: grant_schedule, source_column: aln, target_table_id: county_obligations, target_column: assistance_listing}
-- {id: award-notice-to-county-obligations, relation_kind: association, alias: LISTING_OBLIGATED_IN, cardinality: one-to-many, source_table_id: award_notices, source_column: aln, target_table_id: county_obligations, target_column: assistance_listing}
-- {id: schedule-line-to-filed-awards, relation_kind: association, alias: LISTING_FILED_AS, cardinality: one-to-many, source_table_id: grant_schedule, source_column: aln, target_table_id: filed_awards, target_column: aln}
-- {id: client-to-state-filings, relation_kind: association, alias: STATE_FILINGS, cardinality: one-to-many, source_table_id: clients, source_column: state, target_table_id: filed_awards, target_column: auditee_state}
+- {id: schedule-line-to-county-obligations, relation_kind: related, alias: LISTING_OBLIGATED_IN, cardinality: one-to-many, source_table_id: grant_schedule, source_column: aln, target_table_id: county_obligations, target_column: assistance_listing}
+- {id: award-notice-to-county-obligations, relation_kind: related, alias: LISTING_OBLIGATED_IN, cardinality: one-to-many, source_table_id: award_notices, source_column: aln, target_table_id: county_obligations, target_column: assistance_listing}
+- {id: schedule-line-to-filed-awards, relation_kind: related, alias: LISTING_FILED_AS, cardinality: one-to-many, source_table_id: grant_schedule, source_column: aln, target_table_id: filed_awards, target_column: aln}
+- {id: client-to-state-filings, relation_kind: related, alias: STATE_FILINGS, cardinality: one-to-many, source_table_id: clients, source_column: state, target_table_id: filed_awards, target_column: auditee_state}
 # The words of a Single Audit, grounded through their edges in the terms the firm's and the public
 # tables' columns derive (expended, obligated, Assistance Listing).
 glossary_terms:

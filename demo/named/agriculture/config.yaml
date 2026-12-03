@@ -257,13 +257,13 @@ views:
   - {name: corn_yield, data_type: double, description: 'The county''s corn yield in bushels an acre, from NASS', visible_to: [data_steward, agriculture_analyst]}
   - {name: soybean_yield, data_type: double, description: 'The county''s soybean yield in bushels an acre, from NASS', visible_to: [data_steward, agriculture_analyst]}
 relationships:
-- {id: farm-to-county, relation_kind: association, alias: FARMED_IN, cardinality: many-to-one, source_table_id: farms, source_column: county_fips, target_table_id: counties, target_column: county_fips}
-- {id: policy-to-farm, relation_kind: association, alias: COVERS, cardinality: many-to-one, source_table_id: policies, source_column: farm_id, target_table_id: farms, target_column: farm_id}
-- {id: claim-to-farm, relation_kind: association, alias: PAID_TO, cardinality: many-to-one, source_table_id: claims, source_column: farm_id, target_table_id: farms, target_column: farm_id}
-- {id: county-to-market-losses, relation_kind: association, alias: MARKET_LOSSES_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: crop_losses, target_column: county_fips}
-- {id: county-to-weather, relation_kind: association, alias: WEATHER_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: daily_weather, target_column: county_fips}
-- {id: county-to-yields, relation_kind: association, alias: YIELDS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: crop_yields, target_column: county_fips}
-- {id: county-to-answer, relation_kind: association, alias: SEASONS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: view_losses_and_weather, target_column: county_fips}
+- {id: farm-to-county, relation_kind: related, alias: FARMED_IN, cardinality: many-to-one, source_table_id: farms, source_column: county_fips, target_table_id: counties, target_column: county_fips}
+- {id: policy-to-farm, relation_kind: related, alias: COVERS, cardinality: many-to-one, source_table_id: policies, source_column: farm_id, target_table_id: farms, target_column: farm_id}
+- {id: claim-to-farm, relation_kind: related, alias: PAID_TO, cardinality: many-to-one, source_table_id: claims, source_column: farm_id, target_table_id: farms, target_column: farm_id}
+- {id: county-to-market-losses, relation_kind: related, alias: MARKET_LOSSES_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: crop_losses, target_column: county_fips}
+- {id: county-to-weather, relation_kind: related, alias: WEATHER_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: daily_weather, target_column: county_fips}
+- {id: county-to-yields, relation_kind: related, alias: YIELDS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: crop_yields, target_column: county_fips}
+- {id: county-to-answer, relation_kind: related, alias: SEASONS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: view_losses_and_weather, target_column: county_fips}
 # A crop insurer's vocabulary: abstract terms, grounded through their edges in the terms the
 # portfolio's and the public tables' columns derive (loss ratio, indemnity, premium, liability).
 glossary_terms:

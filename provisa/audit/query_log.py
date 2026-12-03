@@ -98,6 +98,8 @@ async def init_audit_schema(
     # REQ-1488: an environment is a schema of its own, so its query audit log is the one in its
     # own schema — an environment's reads are not entries in prod's log.
     schema_name = org_schema(org_id, env, region=region)
+    if pool.search_path != schema_name:
+        pool = pool.laying_out(schema_name)
     async with pool.acquire() as conn:
         # Same advisory lock id as init_schema (provisa/core/db.py) — both bootstrap relations into
         # org_<id>, and two callers can run them concurrently for one org (provision_org runs

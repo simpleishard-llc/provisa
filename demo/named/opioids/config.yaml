@@ -245,7 +245,7 @@ views:
   - {name: treatment_per_resident, data_type: decimal, description: That spending for each resident in USD, visible_to: [data_steward, staff]}
   - {name: deaths_per_million_spent, data_type: double, description: 'Overdose deaths for each million dollars of it, from the death rate: the higher, the less treatment the deaths are meeting', visible_to: [data_steward, staff]}
 relationships:
-- {id: allocation-to-county, relation_kind: association, alias: PAID_TO, cardinality: many-to-one, source_table_id: allocations, source_column: county_fips, target_table_id: counties, target_column: county_fips}
+- {id: allocation-to-county, relation_kind: related, alias: PAID_TO, cardinality: many-to-one, source_table_id: allocations, source_column: county_fips, target_table_id: counties, target_column: county_fips}
 - {id: county-to-overdose-deaths, relation_kind: identity, alias: DEATHS_IN, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: overdose_deaths, target_column: fips}
 - {id: county-to-overdose-rate, relation_kind: identity, alias: DEATH_RATE_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: overdose_rates, target_column: geoid}
 - {id: county-to-population, relation_kind: identity, alias: RESIDENTS_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: population, target_column: county_fips}

@@ -85,6 +85,7 @@ MODEL_SECTIONS: tuple[str, ...] = (
     "tag_assignments",
     "rls_rules",
     "column_rules",  # REQ-2278
+    "entities",  # REQ-2281 (amended 2026-12-03)
     "functions",
     "webhooks",
     "scheduled_triggers",
@@ -327,6 +328,13 @@ async def _glossary_terms(conn: "Connection") -> list[dict[str, Any]]:
     ]
 
 
+async def _entities(conn: "Connection", name_of: dict[int, str]) -> list[dict[str, Any]]:
+    """REQ-2281 (amended 2026-12-03): every entity in service as a configuration declares it."""
+    from provisa.entities.declared import declared
+
+    return await declared(conn, name_of)
+
+
 async def _class_terms(conn: "Connection") -> dict[int, str]:
     """Each table's class term, by name, as a configuration states it (REQ-2141): every grounding
     a configuration declared or a person made. A draft sync derived, on a term no one has
@@ -378,6 +386,8 @@ def item_identity(section: str, item: dict[str, Any]) -> str:  # REQ-2222
         key = item.get("tag_id") or item["classification"]
         kind = "tag" if item.get("tag_id") else "classification"
         return f"{item['role_id']}/{kind}:{key}"
+    if section == "entities":  # REQ-2281: an entity is named by its term
+        return str(item["term"])
     for name in ("id", "name"):
         if name in item:
             return str(item[name])
@@ -578,6 +588,7 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
             _written(ColumnRuleModel.model_validate(_fields(ColumnRuleModel, row)))
             for row in await column_rule_repo.list_all(conn)
         ],
+        "entities": await _entities(conn, name_of),  # REQ-2281 (amended 2026-12-03)
         "functions": [
             _written(Function.model_validate(_fields(Function, row)))
             for row in await function_repo.list_functions(conn)
@@ -661,6 +672,8 @@ def _in_a_stable_order(model: dict[str, Any]) -> dict[str, Any]:
             out[section] = _roles_parents_first(items)
         elif section == "tables":
             out[section] = sorted(items, key=lambda t: (t["source_id"], t["schema"], t["table"]))
+        elif section == "entities":  # REQ-2281: by the term each is named by
+            out[section] = sorted(items, key=lambda e: e["term"])
         elif section != "naming_rules":  # the order rules are tried in is theirs
             out[section] = sorted(items, key=_key)
     return out

@@ -786,6 +786,7 @@ async def request_entity_grounding(
     grounding_role: str | None = None,
     key_space: str | None = None,
     survivorship: str | None = None,
+    separator: str | None = None,
     requested_by: str,
 ) -> dict:
     """Ask the stewards of a column's domain to make the column a source of entity ``entity``: an
@@ -814,7 +815,7 @@ async def request_entity_grounding(
         require_domain_request(request, domain)
         try:
             if grounding_role is not None:
-                groundings.check_role(grounding_role, key_space, survivorship)
+                groundings.check_role(grounding_role, key_space, survivorship, separator)
             term_id = await groundings._grounded_term(c, table_id, column)
             if term_id is None:
                 raise EntityRefused(
@@ -837,7 +838,12 @@ async def request_entity_grounding(
         except EntityRefused as exc:
             raise _refused(exc) from exc
         if grounding_role is not None:
-            payload.update(role=grounding_role, key_space=key_space, survivorship=survivorship)
+            payload.update(
+                role=grounding_role,
+                key_space=key_space,
+                survivorship=survivorship,
+                separator=separator,
+            )
         payload["reason"] = why
         request_id = await raise_request(
             c, groundings.REQUEST_TYPE, payload, requested_by, state=state

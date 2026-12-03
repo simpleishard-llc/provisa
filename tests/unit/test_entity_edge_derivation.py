@@ -80,7 +80,7 @@ def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column:
         "target_column": target_column,
         "cardinality": "many-to-one",
         "alias": None,
-        "relation_kind": "association",
+        "relation_kind": "related",
         "relation_kind_confirmed": False,
         "table_name": f"t{table_id}",
         "source_id": "pg",
@@ -160,7 +160,7 @@ def test_an_association_between_grounded_entities_is_an_edge_under_its_own_name(
 
 def test_a_row_with_only_a_foreign_key_to_a_tables_key_reaches_its_hub_row():
     # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the company,
-    # only company_id, referencing t1's key (no grounding); through the association it references
+    # only company_id, referencing t1's key (no grounding); through the relationship it references
     # the company's hub row, located by that key, and yields an edge.
     order = _src("order", 5, "order_no", "identifier")
     rel = _rel("order_company", 5, "company_id", 1, "id")

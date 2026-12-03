@@ -33,12 +33,22 @@
     "vetoesTitle": "Identificatieconflicten",
     "vetoesCount": "Gescheiden gehouden rijparen",
     "vetoesPair": "{{entity}} in {{domain}}: verschillende {{kind}}",
-    "unresolvableTitle": "Entiteitstabellen zonder sleutel",
-    "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
-    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel",
     "blocksTitle": "Te grote blokken",
     "blocksCount": "Nooit vergeleken blokken",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} rijen, limiet {{limit}}"
+    "blocksSize": "{{size}} rijen, limiet {{limit}}",
+    "relationshipsTitle": "Verdachte relaties",
+    "relationshipsCount": "Te beoordelen bevindingen",
+    "relationshipsCheck_name_kinds_disagree": "Relaties met de naam {{name}} verschillen van soort: {{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "Opzoeksleutels met meer dan één gerefereerde rij: {{count}}",
+    "relationshipsCheck_lookup_key_missing": "Opzoekwaarden zonder gerefereerde rij: {{count}}",
+    "relationshipsCheck_hierarchy_cycle": "Cycli in de hiërarchie: {{count}}",
+    "relationshipsCheck_two_parents": "Oudersleutels die een kind twee ouders geven: {{count}}",
+    "relationshipsMore": "en nog {{count}}",
+    "relationshipsUnread_one": "{{count}} controle over gegevens die u niet kunt lezen is niet uitgevoerd",
+    "relationshipsUnread_other": "{{count}} controles over gegevens die u niet kunt lezen zijn niet uitgevoerd",
+    "unresolvableTitle": "Entiteitstabellen zonder sleutel",
+    "unresolvableCount": "Tabellen waarvan de rijen niet te lokaliseren zijn",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) heeft geen sleutel"
   }
 }

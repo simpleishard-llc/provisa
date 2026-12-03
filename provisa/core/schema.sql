@@ -495,12 +495,15 @@ CREATE TABLE IF NOT EXISTS relationships (
     -- REQ-2141: the rows this edge joins are the same entity (both tables grounded in one class
     -- term, joined one-to-one on a key of each; repositories/identity.py holds the rule).
     same_entity      BOOLEAN NOT NULL DEFAULT FALSE,
-    -- REQ-2371: what the edge means. 'identity': the referencing column names the same thing the
-    -- referenced column names (billing.customer_id naming the customer crm.customers.id names);
-    -- 'association': it relates two different things (customers.sub to customers.id). Suggested
-    -- when the relationship is created (repositories/relationship_kind.py) until a steward confirms
-    -- or changes it; relation_kind_confirmed says a steward has.
-    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'association')),
+    -- REQ-2371: what the edge means (amended 2026-12-03, four kinds for inference). 'identity':
+    -- the referencing column names the same thing the referenced column names (billing.customer_id
+    -- naming the customer crm.customers.id names); 'lookup': many-to-one onto the referenced key,
+    -- the referenced row a value of the referencing row (a status code to its label);
+    -- 'hierarchical': the one side's row is the parent of the many side's; 'related': two
+    -- different things. Suggested when the relationship is created
+    -- (repositories/relationship_kind.py) until a steward confirms or changes it;
+    -- relation_kind_confirmed says a steward has.
+    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related')),
     relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     -- The Cypher type name a steward pinned on this edge; also what the 'fixed' junction
     -- nomination below reads, which is why it is declared here rather than added by the
@@ -597,8 +600,23 @@ DO $$ BEGIN
     -- and db.py then sets NOT NULL (the CREATE above declares it NOT NULL for a new plane). No DEFAULT:
     -- the kind is never invented here.
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
-        CHECK (relation_kind IN ('identity', 'association'));
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+END $$;
+
+-- REQ-2371 (amended 2026-12-03, four kinds for inference): association split into hierarchical
+-- and related, and lookup joined them. A relationships table whose check predates them: a
+-- confirmed association is related (a steward said the two rows are different things), and a
+-- suggested one is emptied, so relationship_kind.suggest_unstated suggests it again by the four
+-- kinds' rule and db.py then restores NOT NULL.
+DO $$ BEGIN
+    ALTER TABLE relationships DROP CONSTRAINT IF EXISTS relationships_relation_kind_check;
+    ALTER TABLE relationships ALTER COLUMN relation_kind DROP NOT NULL;
+    UPDATE relationships SET relation_kind = 'related'
+        WHERE relation_kind = 'association' AND relation_kind_confirmed;
+    UPDATE relationships SET relation_kind = NULL WHERE relation_kind = 'association';
+    ALTER TABLE relationships ADD CONSTRAINT relationships_relation_kind_check
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
 END $$;
 
 -- REQ-1586: the junction CHECKs the CREATE TABLE above declares, for a table that predates them.
@@ -1418,23 +1436,43 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
     term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
-    role          TEXT NOT NULL CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute')),
+    role          TEXT NOT NULL CONSTRAINT entity_groundings_role_check
+        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias')),
     key_space     TEXT,
     survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
+    -- REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
+    -- on (NULL: one alias per value, or per element of an array column).
+    separator     TEXT,
     confirmed_by  TEXT,
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
-        CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
+        CHECK ((role = 'attribute') = (survivorship IS NOT NULL)),
+    CONSTRAINT entity_groundings_alias_separator
+        CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''))
 );
 
 -- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
 -- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
 -- surrogates' stored key spaces stay and are never read (entities/groundings.py).
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
+
+-- REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): a column grounded with the role alias holds
+-- aliases of the name in the same row, split on its grounding's separator where it states one. A
+-- plane laid out before the amendment has the narrower role and key space checks and no separator.
+ALTER TABLE entity_groundings ADD COLUMN IF NOT EXISTS separator TEXT;
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_check;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_check
+    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias'));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_key_space;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_key_space
+    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias') = (key_space IS NULL));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_alias_separator;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_alias_separator
+    CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''));
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
@@ -1466,7 +1504,8 @@ CREATE TABLE IF NOT EXISTS entity_column_rules (
 -- reversal is recorded on the row. A refresh never recreates what an active exclusion names.
 CREATE TABLE IF NOT EXISTS entity_exclusions (
     id              SERIAL PRIMARY KEY,
-    entity          TEXT NOT NULL REFERENCES entities(name),
+    -- DEFERRABLE: a deploy clears then re-inserts entities in one transaction; exclusions survive.
+    entity          TEXT NOT NULL REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED,
     hub_key         TEXT NOT NULL,
     domain_id       TEXT,
     table_name      TEXT,
@@ -3617,3 +3656,21 @@ CREATE TABLE IF NOT EXISTS access_review_rows (
     reason        TEXT,
     UNIQUE (review_id, user_id, role_id, domain_id)
 );
+
+-- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
+-- entities within one transaction without violating the constraint on the intermediate state.
+-- Exclusions are environment-local (NEVER_RUNTIME) and must survive a deploy unchanged.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'entity_exclusions'
+          AND constraint_name = 'entity_exclusions_entity_fkey'
+    ) THEN
+        ALTER TABLE entity_exclusions DROP CONSTRAINT entity_exclusions_entity_fkey;
+    END IF;
+    -- The constraint may have been created with a different name on some backends; remove any FK
+    -- on entity_exclusions.entity before adding the deferred one.
+    ALTER TABLE entity_exclusions ADD CONSTRAINT entity_exclusions_entity_fkey
+        FOREIGN KEY (entity) REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

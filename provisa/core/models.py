@@ -250,13 +250,60 @@ class Cardinality(str, Enum):
 
 
 class RelationKind(str, Enum):  # REQ-2371
-    """What a relationship means. ``identity``: its referencing column names the same thing the
-    column it references names (a crosswalk, or billing.customer_id naming the customer
-    crm.customers.id names). ``association``: it relates two different things (customers.sub to
-    customers.id, two customers; an order that is itself an entity to its customer)."""
+    """What a relationship means, each kind standardizing what may be inferred from it (REQ-2371,
+    amended 2026-12-03, four kinds for inference).
+
+    ``identity``: its referencing column names the same thing the column it references names (a
+    crosswalk, or billing.customer_id naming the customer crm.customers.id names): equivalence,
+    symmetric and transitive. ``lookup``: many-to-one onto the referenced table's key, the
+    referenced row a value of the referencing row (a status code to its label): functional, never
+    an edge. ``hierarchical``: the row on the one side is the parent or container of the row on
+    the many side (:func:`hierarchy_parent_end`): transitive and acyclic. ``related``: two
+    different things, with nothing inferred beyond the edge."""
 
     identity = "identity"
-    association = "association"
+    lookup = "lookup"
+    hierarchical = "hierarchical"
+    related = "related"
+
+
+#: REQ-2371 (amended 2026-12-03): the kinds whose relationships relate two different things, the
+#: two association used to be: entity resolution offers them as entity edges.
+EDGE_KINDS: frozenset[RelationKind] = frozenset({RelationKind.hierarchical, RelationKind.related})
+
+
+class HierarchyRefused(ValueError):
+    """REQ-2371 (amended 2026-12-03): a one-to-one relationship cannot be hierarchical, since
+    neither end is the one side; refused by name."""
+
+    def __init__(self, relationship_id: str) -> None:
+        self.relationship_id = relationship_id
+        super().__init__(
+            f"relationship {relationship_id!r}: a one-to-one relationship cannot be "
+            "hierarchical, since neither end is the one side that is the parent"
+        )
+
+
+def hierarchy_refused(kind: "RelationKind | None", cardinality: "Cardinality | str") -> bool:
+    """Whether ``kind`` is refused for a relationship of ``cardinality``: hierarchical on a
+    one-to-one."""
+    return kind is RelationKind.hierarchical and Cardinality(cardinality) is Cardinality.one_to_one
+
+
+def hierarchy_parent_end(cardinality: "Cardinality | str", *, junction: bool) -> str:
+    """REQ-2371 (amended 2026-12-03, cardinality gives the hierarchy's direction): which end of a
+    hierarchical relationship holds the parent, ``"source"`` or ``"target"``. The one side is the
+    parent whichever way the relationship is declared: the target of a many-to-one, the source of
+    a one-to-many. A junction-backed one's via target column is the parent, so its target end.
+    A one-to-one has no one side and is refused (:class:`HierarchyRefused`)."""
+    if junction:
+        return "target"
+    card = Cardinality(cardinality)
+    if card is Cardinality.many_to_one:
+        return "target"
+    if card is Cardinality.one_to_many:
+        return "source"
+    raise ValueError("a one-to-one relationship has no parent end")
 
 
 _SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
@@ -1003,6 +1050,61 @@ class GlossaryTermConfig(BaseModel):  # REQ-1641
                 "declared -- a term with no column refs and no grounded tables is a Concept"
             )
         return data
+
+
+class EntityGroundingConfig(BaseModel):  # REQ-2281
+    """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
+    (alias, else table name, as a relationship names it), the column, the role, the key space (an
+    identifier's kind, an attribute's name) and an attribute's survivorship rule. ``term`` names a
+    narrower term (a kind of the entity's) the column grounds instead; unset, the entity's own."""
+
+    table: str
+    column: str
+    role: str
+    key_space: str | None = None
+    survivorship: str | None = None
+    term: str | None = None
+
+
+class EntityColumnConfig(BaseModel):  # REQ-2281
+    """A canonical source of an entity: one of its name or identifier groundings."""
+
+    table: str
+    column: str
+
+
+class EntityAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    canonical: str
+
+
+class EntityNegativeAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    reason: str
+
+
+class EntityConfig(BaseModel):  # REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG)
+    """An entity as a configuration declares it: its term (whose name it shares), its groundings
+    and their roles, canonical sources, normalization rules, aliases and negative aliases,
+    thresholds, blocking and closed setting. A load writes it through the entities store, the
+    path the admin API takes (provisa.entities.declared)."""
+
+    term: str
+    groundings: list[EntityGroundingConfig] = Field(default_factory=list)
+    canonical: list[EntityColumnConfig] = Field(default_factory=list)
+    # {"name": [rules], "identifier": {kind: [rules]}}; a role left out keeps the requirement's.
+    normalization: dict[str, Any] | None = None
+    aliases: list[EntityAliasConfig] = Field(default_factory=list)
+    negative_aliases: list[EntityNegativeAliasConfig] = Field(default_factory=list)
+    disclosure: str = "count"
+    survivorship: str = "most_complete"
+    fuzzy_threshold: float | None = None
+    name_frequency_threshold: float | None = None
+    # REQ-2374: unset blocks by the roles' default keys.
+    blocking_keys: list[str] | None = None
+    # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
+    block_size_limit: int | None = None
+    closed: bool = False
 
 
 # REQ-2208: a reference library document, and a section of one, carry registry tags as columns and
@@ -2628,6 +2730,9 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
             raise ValueError(
                 f"relationship {self.id!r}: relation_kind_confirmed needs a relation_kind"
             )
+        # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent.
+        if hierarchy_refused(self.relation_kind, self.cardinality):
+            raise HierarchyRefused(self.id)
         return self
 
     @property
@@ -4436,6 +4541,8 @@ class ProvisaConfig(BaseModel):
     # REQ-2278: the column rules keyed on a tag or a classification, as the row rules on a tag are
     # declared beside them.
     column_rules: list[ColumnRuleModel] = Field(default_factory=list)
+    # REQ-2281 (amended 2026-12-03): entities, declared as tables and relationships are.
+    entities: list[EntityConfig] = Field(default_factory=list)
     event_triggers: list[EventTrigger] = Field(default_factory=list)
     scheduled_triggers: list[ScheduledTrigger] = Field(default_factory=list)
     functions: list[Function] = Field(default_factory=list)

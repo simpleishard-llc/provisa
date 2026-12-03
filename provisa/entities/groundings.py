@@ -18,9 +18,9 @@ a role, and those of every term that is a kind of it.
   role. Each row is located by its table's key, declared or inferred (REQ-2141,
   :func:`table_keys`); a table with no key is unresolvable (:func:`unresolvable_tables`, reported
   on Context Health). A row with no name or identifier of its own reaches a hub row only through
-  relationships: an identity relationship merges the rows it joins (:func:`row_locators`), and an
-  association makes the referencing row reference the hub row (:func:`foreign_keys`) and yields an
-  entity edge (:mod:`provisa.entities.edge_derivation`). Integer key columns are never groundings.
+  relationships: an identity relationship merges the rows it joins (:func:`row_locators`), and a
+  hierarchical or related relationship makes the referencing row reference the hub row
+  (:func:`foreign_keys`) and yields an entity edge (:mod:`provisa.entities.edge_derivation`). Integer key columns are never groundings.
   A grounding stored with the retired role before the amendment is read as unconfirmed, so it
   feeds no build (V1: no migration rewrites it), and confirming the role is refused by name.
 * The role is suggested from the column: a column classified as an identifier kind an identifier,
@@ -59,8 +59,9 @@ from provisa.core.schema_org import (
     tag_assignments,
 )
 from provisa.compiler.sql_types import is_integer_type
+from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
-from provisa.core.models import RelationKind
+from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
 from provisa.entities.model import (
     MATCHED_ROLES,
@@ -154,11 +155,14 @@ def _grounding_select(term_ids: list[int]):
             registered_tables.c.watermark_column,
             registered_tables.c.unique_constraints,
             table_columns.c.data_type,
+            table_columns.c.array_depth,
+            table_columns.c.element_type,
             table_columns.c.is_primary_key,
             table_columns.c.is_alternate_key,
             g.c.role,
             g.c.key_space,
             g.c.survivorship,
+            g.c.separator,
             g.c.confirmed_by,
         )
         .join(glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id)
@@ -187,7 +191,25 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     if not term_ids:
         return []
     rows = (await conn.execute_core(_grounding_select(term_ids))).fetchall()
-    return [_without_retired_role(dict(r._mapping)) for r in rows]
+    return [_with_text_array(_without_retired_role(dict(r._mapping))) for r in rows]
+
+
+def _with_text_array(row: dict) -> dict:
+    """``row`` with ``text_array``: whether its column holds arrays of text (one level deep), what
+    an alias column is read as a list for (REQ-2281, amended 2026-12-03)."""
+    return {**row, "text_array": is_text_array(row)}
+
+
+def is_text_array(row: dict) -> bool:
+    """Whether a column (its ``data_type``, ``array_depth`` and ``element_type``) holds arrays of
+    text, one level deep: its typed array where its hidden attributes record one (REQ-1965), else
+    the array its type spells (``text[]``, ``varchar[]``)."""
+    typed = column_array_type(row.get("array_depth"), row.get("element_type"))
+    if typed is not None:
+        return typed.depth == 1 and is_text_type(typed.element)
+    spelled = (row.get("data_type") or "").strip().lower()
+    element = spelled.removesuffix(ARRAY_SUFFIX).rstrip()
+    return element != spelled and not element.endswith(ARRAY_SUFFIX) and is_text_type(element)
 
 
 def _without_retired_role(row: dict) -> dict:
@@ -481,14 +503,14 @@ async def with_suggestions(conn: "Connection", rows: list[dict]) -> list[dict]:
 # -- relationships between groundings (REQ-2281, amended 2026-12-02) -----------------------------
 
 
-async def _column_relationships(conn: "Connection", kind: RelationKind) -> list[dict]:
-    """The relationships in service of ``kind`` that join one column to another directly (no
-    function target, no junction)."""
+async def _column_relationships(conn: "Connection", *kinds: RelationKind) -> list[dict]:
+    """The relationships in service of one of ``kinds`` that join one column to another directly
+    (no function target, no junction)."""
     from provisa.core.repositories.relationship_kind import relationships_of_kind
 
     return [
         r
-        for r in await relationships_of_kind(conn, kind)
+        for r in await relationships_of_kind(conn, *kinds)
         if r["target_table_id"] is not None
         and r["target_column"] is not None
         and r["via_table_id"] is None
@@ -538,16 +560,16 @@ async def row_locators(
 
 
 async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], dict]:
-    """The groundings of ``rows`` (one entity's groundings) whose column references, through an
-    association relationship, a table another of them grounds -- its key (declared or inferred)
-    or a grounded column: a foreign key, which references the entity's hub row through that
+    """The groundings of ``rows`` (one entity's groundings) whose column references, through a
+    hierarchical or related relationship, a table another of them grounds -- its key (declared or
+    inferred) or a grounded column: a foreign key, which references the entity's hub row through that
     relationship rather than being a source (REQ-2281 amended 2026-12-02). Each with the
     relationship and the column it references."""
     grounded = {(r["table_id"], r["column_name"]): r for r in rows}
     names = {r["table_id"]: r["table_name"] for r in rows}
     keys = await table_keys(conn, sorted(names))
     out: dict[tuple[int, str], dict] = {}
-    for rel in await _column_relationships(conn, RelationKind.association):
+    for rel in await _column_relationships(conn, *EDGE_KINDS):
         source = (rel["source_table_id"], rel["source_column"])
         target = (rel["target_table_id"], rel["target_column"])
         if source == target or source in out or source not in grounded:
@@ -605,6 +627,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
                     "role": g["role"],
                     "key_space": g["key_space"],
                     "survivorship": g["survivorship"],
+                    "separator": g["separator"],
+                    "text_array": g["text_array"],
                     "key_columns": keys[g["table_id"]],
                     "locators": locators.get(g["table_id"], ()),
                 }
@@ -654,10 +678,13 @@ async def _grounded_term(conn: "Connection", table_id: int, column_name: str) ->
     return None if row is None else row.term_id
 
 
-def check_role(role: str, key_space: str | None, survivorship: str | None) -> None:
-    """Refuse a role, key space and attribute rule that do not fit together, by name: the retired
-    surrogate role (REQ-2281 amended 2026-12-02), a name with a key space, an identifier with no
-    kind or one not in :data:`KIND_FORM`, and an attribute without its name and rule."""
+def check_role(
+    role: str, key_space: str | None, survivorship: str | None, separator: str | None = None
+) -> None:
+    """Refuse a role, key space, attribute rule and separator that do not fit together, by name:
+    the retired surrogate role (REQ-2281 amended 2026-12-02), a name or an alias with a key space
+    (amended 2026-12-03), an identifier with no kind or one not in :data:`KIND_FORM`, an attribute
+    without its name and rule, and a separator on any role but an alias, or an empty one."""
     if role == RETIRED_ROLE:
         raise EntityRefused(
             "There is no surrogate role: a row is located by its table's key, and integer key "
@@ -675,9 +702,10 @@ def check_role(role: str, key_space: str | None, survivorship: str | None) -> No
             "entity.identifier_without_kind",
             role=role,
         )
-    if (role == "name") != (key_space is None):
+    if (role in ("name", "alias")) != (key_space is None):
         raise EntityRefused(
-            "A name has no key space; an identifier names its kind and an attribute its name",
+            "A name and an alias have no key space; an identifier names its kind and an "
+            "attribute its name",
             "entity.bad_key_space",
             role=role,
         )
@@ -692,6 +720,19 @@ def check_role(role: str, key_space: str | None, survivorship: str | None) -> No
         raise EntityRefused(
             "An attribute, and only an attribute, names the survivorship rule that chooses it",
             "entity.bad_attribute_rule",
+            role=role,
+        )
+    if separator is not None and role != "alias":
+        raise EntityRefused(
+            "Only an alias column states a separator",
+            "entity.separator_without_alias",
+            role=role,
+        )
+    if separator == "":
+        raise EntityRefused(
+            "A separator is the text an alias column's values are split on; an empty one splits "
+            "nothing",
+            "entity.empty_separator",
             role=role,
         )
     if survivorship is not None and survivorship not in SURVIVORSHIP:
@@ -718,6 +759,7 @@ async def confirm_role(
     role: str,
     key_space: str | None,
     survivorship: str | None = None,
+    separator: str | None = None,
     by: str | None,
 ) -> int:
     """Confirm the role of the column's grounding. Refused by name when the column is grounded to
@@ -732,9 +774,11 @@ async def confirm_role(
             tableId=table_id,
             column=column_name,
         )
-    check_role(role, key_space, survivorship)
+    check_role(role, key_space, survivorship, separator)
     await refuse_foreign_key(conn, table_id, column_name, term_id)
     await refuse_by_type(conn, table_id, column_name, role, key_space)
+    if role == "alias":
+        await refuse_alias_type(conn, table_id, column_name, separator)
     if role in MATCHED_ROLES:
         await refuse_prose(conn, table_id, column_name, role)
     if role == "identifier":
@@ -750,6 +794,7 @@ async def confirm_role(
             "role": role,
             "key_space": key_space,
             "survivorship": survivorship,
+            "separator": separator,
             "confirmed_by": by,
             "confirmed_at": _now(),
         },
@@ -759,6 +804,7 @@ async def confirm_role(
             "role",
             "key_space",
             "survivorship",
+            "separator",
             "confirmed_by",
             "confirmed_at",
         ],
@@ -778,6 +824,29 @@ async def remove_role(conn: "Connection", table_id: int, column_name: str) -> bo
         )
     )
     return (result.rowcount or 0) > 0
+
+
+async def move_grounding(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> list[str]:
+    """Move the column's grounding to term ``to_term_id``, refusing the last name or identifier
+    grounding of an entity; the entities the move touches."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    await refuse_last_grounding(conn, table_id, column_name)
+    before = await _grounded_term(conn, table_id, column_name)
+    moved = await glossary_repo.move_ref(conn, table_id, column_name, to_term_id)
+    if moved is None:
+        raise EntityRefused(
+            f"Column {column_name!r} of table {table_id} is grounded to no term",
+            "entity.not_grounded",
+            tableId=table_id,
+            column=column_name,
+        )
+    touched = set(await entities_fed_by_term(conn, to_term_id))
+    if before is not None:
+        touched |= set(await entities_fed_by_term(conn, before))
+    return sorted(touched)
 
 
 # -- the refusals ----------------------------------------------------------------------------------
@@ -833,6 +902,41 @@ async def refuse_by_type(
             "entity.integer_identifier_kind",
             column=column_name,
             kind=kind,
+        )
+
+
+async def refuse_alias_type(
+    conn: "Connection", table_id: int, column_name: str, separator: str | None
+) -> None:
+    """Refuse, naming the column, an alias role on a column that holds neither text nor arrays of
+    text, and a separator on an array column, whose elements are its aliases already (REQ-2281,
+    amended 2026-12-03)."""
+    row = (
+        await conn.execute_core(
+            select(
+                table_columns.c.data_type, table_columns.c.array_depth, table_columns.c.element_type
+            ).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    column = {} if row is None else dict(row._mapping)
+    if is_text_array(column):
+        if separator is not None:
+            raise EntityRefused(
+                f"Column {column_name!r} holds arrays of text, read one alias per element; it "
+                "states no separator",
+                "entity.separator_on_array",
+                column=column_name,
+            )
+        return
+    if not is_text(column.get("data_type")):
+        raise EntityRefused(
+            f"Column {column_name!r} holds neither text nor arrays of text, so it cannot be an "
+            "alias grounding",
+            "entity.alias_not_text",
+            column=column_name,
         )
 
 

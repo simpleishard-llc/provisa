@@ -372,6 +372,8 @@ async def init_schema(
     _validate_org_id(org_id)
     schema_name = org_schema(org_id, env, region=region)
     stepped = f"layout of {schema_name}"
+    if pool.search_path != schema_name:
+        pool = pool.laying_out(schema_name)
     engine = getattr(pool, "engine", None)
     if engine is not None:
         # REQ-2006: the server-side default that binds a store behind PgBouncer (see pg_engine).

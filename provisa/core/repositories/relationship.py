@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete, func, or_, select, update
 
 from provisa.compiler.sql_types import key_list
-from provisa.core.models import RelationKind, Relationship
+from provisa.core.models import RelationKind, Relationship, hierarchy_refused
 from provisa.core.repositories import retirement
 from provisa.core.repositories import table as table_repo
 from provisa.core.relationship_naming import RelationshipNameTaken
 from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
-from provisa.core.repositories.relationship_kind import suggested_kind
+from provisa.core.repositories.relationship_kind import name_kind, suggested_kind
 from provisa.core.schema_org import registered_tables, relationships, table_columns
 
 if TYPE_CHECKING:
@@ -184,19 +184,40 @@ async def upsert(
         relation_kind, kind_confirmed = rel.relation_kind.value, rel.relation_kind_confirmed
     elif held is not None:
         relation_kind, kind_confirmed = held["relation_kind"], held["relation_kind_confirmed"]
-    elif proposed_kind is not None:
-        relation_kind, kind_confirmed = proposed_kind.value, False
     else:
-        relation_kind = (
-            await suggested_kind(
-                conn,
-                source_table_id=source_tbl["id"],
-                source_column=rel.source_column,
-                target_table_id=target_tbl_id,
-                cardinality=rel.cardinality,
-                junction=via_tbl_id is not None,
+        # REQ-2371 (amended 2026-12-03): a Cypher name already in use gives its kind first, so
+        # every relationship served under one name means one thing.
+        from provisa.core.relationship_names import effective_cypher_type
+
+        cypher_type = (
+            None
+            if rel.disable_cypher
+            else effective_cypher_type(
+                alias=rel.alias,
+                source_column=rel.source_column or "",
+                cardinality=rel.cardinality.value,
+                via_label_source=rel.via_label_source or None,
+                via_type_value=rel.via_type_value,
+                via_table_name=rel.via_table or None,
             )
-        ).value
+        )
+        named = await name_kind(conn, cypher_type, rel.id)
+        if named is not None and not hierarchy_refused(named, rel.cardinality):
+            relation_kind = named.value
+        elif proposed_kind is not None:
+            relation_kind = proposed_kind.value
+        else:
+            relation_kind = (
+                await suggested_kind(
+                    conn,
+                    source_table_id=source_tbl["id"],
+                    source_column=rel.source_column,
+                    target_table_id=target_tbl_id,
+                    target_column=rel.target_column or None,
+                    cardinality=rel.cardinality,
+                    junction=via_tbl_id is not None,
+                )
+            ).value
         kind_confirmed = False
 
     vals = {
@@ -656,6 +677,7 @@ async def seed(  # REQ-1919
         source_table_id=row["source_table_id"],
         source_column=row["source_column"],
         target_table_id=row["target_table_id"],
+        target_column=row["target_column"],
         cardinality=row["cardinality"],
         junction=row["via_table_id"] is not None,
     )
@@ -681,13 +703,26 @@ async def insert_discovered(  # REQ-399, REQ-413, REQ-415, REQ-1919
     """Insert a relationship a foreign key was found for; True when it is new, False when a
     relationship with its id was already there (which is left as it is). REQ-2371: given the kind
     its measured cardinality suggests, unconfirmed."""
+    from provisa.core.relationship_names import effective_cypher_type
+
     kind = await suggested_kind(
         conn,
         source_table_id=src_id,
         source_column=src_col,
         target_table_id=tgt_id,
+        target_column=tgt_col,
         cardinality=cardinality,
         junction=False,
+        # REQ-2371 (amended 2026-12-03): a name already in use gives its kind.
+        cypher_type=effective_cypher_type(
+            alias=alias,
+            source_column=src_col,
+            cardinality=cardinality,
+            via_label_source=None,
+            via_type_value=None,
+            via_table_name=None,
+        ),
+        relationship_id=rel_id,
     )
     result = await conn.execute(
         """

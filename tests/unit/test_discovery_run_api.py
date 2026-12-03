@@ -2466,11 +2466,11 @@ async def test_a_many_to_many_pair_is_accepted_as_a_shared_dimension_both_sides_
         (1, "hood", 4, "one-to-many", 101),
     }
     assert {e.graphql_alias for e in made.edges if not e.via_table} == {"neighborhood_dimension"}
-    # REQ-2371: a shared dimension is never identity: each side's edge is proposed association,
-    # and the junction-backed join between the sides is suggested association by the rule.
+    # REQ-2371: a shared dimension is never identity: each side's edge is proposed related,
+    # and the junction-backed join between the sides is suggested related by the rule.
     assert sorted((e.via_table != "", made.kinds[e.id]) for e in made.edges) == [
-        (False, RelationKind.association),
-        (False, RelationKind.association),
+        (False, RelationKind.related),
+        (False, RelationKind.related),
         (True, None),
     ]
     (joined,) = [e for e in made.edges if e.via_table]
@@ -2636,7 +2636,7 @@ async def test_accepting_a_junction_suggestion_creates_one_relationship_through_
         "customer_id",
         "store_id",
     )
-    # REQ-2371: junction-backed, so no kind is proposed: the rule suggests association.
+    # REQ-2371: junction-backed, so no kind is proposed: the rule suggests related.
     assert made.kinds == {"customers-stores": None}
     remaining = _named((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
     assert [r["via"] for r in remaining] == [None, None]
