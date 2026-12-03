@@ -125,20 +125,20 @@ def schema_and_ctx():
 class TestViewSqlPhysicalRewrite:
     """Regression: user-authored view SQL uses UNQUOTED semantic refs (domain.table).
 
-    view_sql_map is compiled with rewrite_semantic_to_catalog_physical, which only
-    literal-matches QUOTED refs, so an unquoted `sales.orders` survived into the
-    executed SQL → Trino 'Schema sales does not exist'. Normalizing first (sqlglot
-    parse-based) resolves the domain-qualified ref to a quoted physical ref the
-    Trino rewrite can catalog-qualify.
+    view_sql_map is compiled with rewrite_semantic_to_catalog_physical. It once literal-matched
+    QUOTED refs only, so an unquoted `sales.orders` survived into the executed SQL → Trino
+    'Schema sales does not exist'. It renames on the syntax tree now (REQ-913), by the name an
+    unquoted ref folds to; normalizing first still resolves the domain-qualified ref.
     """
 
-    def test_plain_rewrite_misses_unquoted_semantic_ref(self, schema_and_ctx):
+    def test_plain_rewrite_resolves_unquoted_semantic_ref(self, schema_and_ctx):
         from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = "SELECT id FROM sales.orders"
-        # Without normalization the unquoted ref is left untouched (the bug).
-        assert "sales.orders" in rewrite_semantic_to_catalog_physical(sql, ctx)
+        out = rewrite_semantic_to_catalog_physical(sql, ctx)
+        assert "sales.orders" not in out
+        assert '"sales_pg"."public"."orders"' in out
 
     def test_normalize_then_rewrite_resolves_unquoted_ref(self, schema_and_ctx):
         from provisa.compiler.sql_rewrite import (
