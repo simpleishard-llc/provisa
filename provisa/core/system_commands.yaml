@@ -844,3 +844,126 @@ functions:
       name: provisa_remove_source
     sparql:
       exclude: true
+# Tables registered, changed and removed as the caller, who needs table_registration, through the
+# admin mutation the Register Table form sends (api/table_commands.py): registerTable, updateTable,
+# deleteTable. Granted to source_admin, the standard role whose rights name table_registration.
+#
+# A table is named by source_id, schema_name and table_name, its physical address in the source.
+# columns is a JSON list of the admin ColumnInput's fields by their GraphQL names:
+#   [{"name": "id", "visibleTo": ["analyst"], "description": "Bird id", "alias": "bird_id"}, ...]
+# On a registration each column names visibleTo, the roles that see it, as the form always sends;
+# on an update each names a registered column and changes only the fields it gives. settings is a
+# JSON object of the admin TableInput's other fields by their GraphQL names, as the form sends
+# them: alias, description, rootFields ({"selectByPk": ..., "selectAggregate": ...}),
+# rowMaterialize, cacheTtl, roleTtl, replicate, writeGrants, rowRules, uniqueConstraints,
+# watermarkColumn, changeSignal, live, materialize, ... Each is read as the admin GraphQL endpoint
+# reads it: a field the input does not define, or a value of the wrong type, is refused by name.
+- name: provisa.register_table
+  description: 'Registers the table schema_name.table_name of the source source_id in the domain
+    domain_id, as the caller, who needs table_registration, with the checks the Register Table
+    form''s save runs: a table the build would refuse (a name another table of the domain uses,
+    ...) is refused by name before anything is stored. columns is a JSON list of its columns by
+    their admin input names ([{"name": "id", "visibleTo": ["analyst"], "description": "...",
+    "alias": "..."}]); settings a JSON object of the input''s other fields (alias, description,
+    rootFields, rowMaterialize, cacheTtl, governance such as writeGrants and rowRules, ...). One
+    row: source_id, schema_name, table_name, status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: register_table
+  returns: ''
+  binding:
+    callable: provisa.register_table
+  arguments:
+  - name: source_id
+    type: text
+  - name: schema_name
+    type: text
+  - name: table_name
+    type: text
+  - name: domain_id
+    type: text
+  - name: columns
+    type: text
+  - name: settings
+    type: text
+    default: null
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_register_table
+    mcp:
+      name: provisa_register_table
+    sparql:
+      exclude: true
+- name: provisa.update_table
+  description: 'Changes the registered table schema_name.table_name of the source source_id, as
+    the caller, who needs table_registration: the table as stored with what the call names
+    changed. domain_id, given, moves it to that domain; columns names registered columns, each
+    changing only the fields it gives; settings is shaped as for provisa.register_table. Checked
+    as the table editor''s save is and refused by name before anything is stored. One row:
+    source_id, schema_name, table_name, status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: update_table
+  returns: ''
+  binding:
+    callable: provisa.update_table
+  arguments:
+  - name: source_id
+    type: text
+  - name: schema_name
+    type: text
+  - name: table_name
+    type: text
+  - name: domain_id
+    type: text
+    default: null
+  - name: columns
+    type: text
+    default: null
+  - name: settings
+    type: text
+    default: null
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_update_table
+    mcp:
+      name: provisa_update_table
+    sparql:
+      exclude: true
+- name: provisa.remove_table
+  description: 'Removes the registered table schema_name.table_name of the source source_id, as
+    the caller, who needs table_registration; a table other objects depend on is refused by name,
+    as on the Tables page. One row: source_id, schema_name, table_name, status, and the message
+    and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: remove_table
+  returns: ''
+  binding:
+    callable: provisa.remove_table
+  arguments:
+  - name: source_id
+    type: text
+  - name: schema_name
+    type: text
+  - name: table_name
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_remove_table
+    mcp:
+      name: provisa_remove_table
+    sparql:
+      exclude: true

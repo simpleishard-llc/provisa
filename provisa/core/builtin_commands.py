@@ -81,6 +81,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.register_source": "provisa.api.source_commands:register_source",
     "provisa.update_source": "provisa.api.source_commands:update_source",
     "provisa.remove_source": "provisa.api.source_commands:remove_source",
+    # Tables, each the admin mutation the Register Table form sends, run as the caller.
+    "provisa.register_table": "provisa.api.table_commands:register_table",
+    "provisa.update_table": "provisa.api.table_commands:update_table",
+    "provisa.remove_table": "provisa.api.table_commands:remove_table",
 }
 
 # The files the shipped commands are declared in, beside this module.
