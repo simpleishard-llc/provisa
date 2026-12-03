@@ -388,6 +388,7 @@
       "invalid_calendar": "invalid calendar: {{error}}",
       "invalid_cardinality": "Invalid cardinality: '{{cardinality}}'",
       "invalid_relation_kind": "Invalid relationship kind: '{{kind}}'",
+      "hierarchical_one_to_one": "Relationship '{{relationship}}' is one-to-one, so it cannot be hierarchical: neither end is the one side that is the parent.",
       "invalid_off_peak_window": "invalid off-peak window: {{error}}",
       "load_protection_gate_required": "{{who}}: load protection requires at least one refresh gate. Set an off-peak window, a cache_ttl cadence, or a probing change_signal (probe/ttl_probe)",
       "metric_deleted": "Metric '{{metric}}' deleted",

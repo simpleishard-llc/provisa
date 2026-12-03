@@ -22,7 +22,8 @@ entities and builds them. Then:
   the same company more than once;
 * the customer hub holds fewer customers than the CRM holds records: Northwind Traders and
   Northwind Traders Inc. are one customer, and each billing account is the customer its CRM record
-  is (its customer_id a surrogate, through the identity relationship IS_CUSTOMER);
+  is (its customer_id an attribute, one row with its CRM record through the identity relationship
+  IS_CUSTOMER; there is no surrogate role);
 * the customers are queried by entity: in SQL through the hub and the CRM's link table, in Cypher by
   the entity's label, and in GraphQL by the hub's root field.
 
@@ -241,7 +242,7 @@ def test_the_hub_holds_fewer_customers_than_the_crm_holds_records(set_up):
 
 
 def test_each_billing_account_is_the_customer_its_crm_record_is(set_up):
-    """billing.accounts.customer_id is a surrogate of the customer: through the identity
+    """billing.accounts.customer_id is an attribute of the customer: through the identity
     relationship IS_CUSTOMER its row is the hub row its CRM record's name links to."""
     crm = _sql(
         set_up,

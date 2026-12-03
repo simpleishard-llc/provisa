@@ -388,6 +388,7 @@
       "invalid_calendar": "calendario non valido: {{error}}",
       "invalid_cardinality": "Cardinalità non valida: '{{cardinality}}'",
       "invalid_relation_kind": "Tipo di relazione non valido: '{{kind}}'",
+      "hierarchical_one_to_one": "La relazione '{{relationship}}' è uno-a-uno, quindi non può essere gerarchica: nessuna delle sue estremità è il lato uno che è il padre.",
       "invalid_off_peak_window": "finestra fuori picco non valida: {{error}}",
       "load_protection_gate_required": "{{who}}: la protezione dal carico richiede almeno una condizione di aggiornamento. Impostare una finestra fuori picco, una cadenza cache_ttl o un change_signal di sondaggio (probe/ttl_probe)",
       "metric_deleted": "Metrica '{{metric}}' eliminata",

@@ -44,7 +44,7 @@ def _conn_with_advisory_lock() -> AsyncMock:
     return conn
 
 
-def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
+def _engine_backed_pool(conn: AsyncMock, search_path: str) -> MagicMock:
     """A PostgreSQL control-plane ``Database`` double: ``acquire()`` yields ``conn`` and
     ``engine.begin()`` yields the SQLAlchemy connection ``init_schema`` hands to
     ``add_missing_columns``.
@@ -62,6 +62,7 @@ def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
         )
     )
     pool.dialect = "postgresql"
+    pool.search_path = search_path
     return pool
 
 
@@ -145,6 +146,8 @@ class TestInitSchema:
         )
 
         mock_pool.dialect = "postgresql"
+        # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+        mock_pool.search_path = "org_myorg"
         # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which reflects
         # the live schema through an engine, does not apply to it.
         mock_pool.engine = None
@@ -169,6 +172,8 @@ class TestInitSchema:
         )
 
         mock_pool.dialect = "postgresql"
+        # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+        mock_pool.search_path = "org_myorg"
         # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which reflects
         # the live schema through an engine, does not apply to it.
         mock_pool.engine = None
@@ -203,6 +208,8 @@ class TestInitSchema:
                 )
             )
             mock_pool.dialect = "postgresql"
+            # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+            mock_pool.search_path = expected
             # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which
             # reflects the live schema through an engine, does not apply to it.
             mock_pool.engine = None
@@ -228,7 +235,7 @@ class TestInitSchema:
         from provisa.core.db import init_schema
 
         mock_conn = _conn_with_advisory_lock()
-        mock_pool = _engine_backed_pool(mock_conn)
+        mock_pool = _engine_backed_pool(mock_conn, expected)
         with (
             patch("provisa.core.db.add_missing_columns") as add_missing,
             patch("provisa.core.config_stamp.install") as install_stamp,

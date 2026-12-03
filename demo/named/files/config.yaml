@@ -132,9 +132,9 @@ views:
   - {name: complaints, data_type: bigint, description: Complaints made at an address with an active permit, visible_to: [data_steward]}
   - {name: active_permits, data_type: bigint, description: The active permits those complaints are about, visible_to: [data_steward]}
 relationships:
-- {id: permit-complaints, relation_kind: association, alias: DRAWS, cardinality: one-to-many, source_table_id: permits, source_column: address, target_table_id: complaints, target_column: address}
-- {id: inspection-permit, relation_kind: association, alias: INSPECTS, cardinality: many-to-one, source_table_id: inspections, source_column: permit_id, target_table_id: permits, target_column: permit_id}
-- {id: complaint-budget, relation_kind: association, alias: BUDGETED, cardinality: one-to-many, source_table_id: complaints, source_column: neighborhood, target_table_id: budget, target_column: neighborhood}
+- {id: permit-complaints, relation_kind: related, alias: DRAWS, cardinality: one-to-many, source_table_id: permits, source_column: address, target_table_id: complaints, target_column: address}
+- {id: inspection-permit, relation_kind: related, alias: INSPECTS, cardinality: many-to-one, source_table_id: inspections, source_column: permit_id, target_table_id: permits, target_column: permit_id}
+- {id: complaint-budget, relation_kind: related, alias: BUDGETED, cardinality: one-to-many, source_table_id: complaints, source_column: neighborhood, target_table_id: budget, target_column: neighborhood}
 glossary_terms:
 - name: open complaint
   approve: true

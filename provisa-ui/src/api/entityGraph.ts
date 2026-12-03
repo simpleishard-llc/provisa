@@ -16,6 +16,7 @@
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import type { EntityScan } from "./entities";
+import type { RelationKind } from "../types/admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -199,11 +200,11 @@ export const saveEdgeThresholds = (body: { auto_threshold: number; floor: number
     body: JSON.stringify(body),
   });
 
-/** What one relationship yields, for its form: its kind, and as an association whose ends
- * resolve to entities its edges or the review it waits in (null otherwise). */
+/** What one relationship yields, for its form: its kind, and as a hierarchical or related one
+ * whose ends resolve to entities its edges or the review it waits in (null otherwise). */
 export const fetchRelationshipEdges = (relationshipId: string) =>
   call<{
-    relation_kind: "identity" | "association";
+    relation_kind: RelationKind;
     relation_kind_confirmed: boolean;
     edges: EdgeReviewItem | null;
   }>(

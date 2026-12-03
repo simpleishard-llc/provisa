@@ -185,11 +185,11 @@ tables:
   - {name: also_bought_id, data_type: integer, description: Another product its buyers bought, visible_to: [data_steward, store_analyst]}
   - {name: customers, data_type: integer, description: How many of its buyers bought that one too, visible_to: [data_steward, store_analyst]}
 relationships:
-- {id: review-of-product, relation_kind: association, alias: REVIEW_OF, cardinality: many-to-one, source_table_id: reviews, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: review-by-customer, relation_kind: association, alias: WRITTEN_BY, cardinality: many-to-one, source_table_id: reviews, source_column: customer_id, target_table_id: customers, target_column: customer_id}
-- {id: match-of-product, relation_kind: association, alias: COMPLAINS_ABOUT, graphql_alias: product, cardinality: many-to-one, source_table_id: reviews_matching, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: ratings-of-product, relation_kind: association, alias: RATINGS_OF, graphql_alias: product, cardinality: many-to-one, source_table_id: ratings_by_product, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: purchase-by-customer, relation_kind: association, alias: BOUGHT_BY, cardinality: many-to-one, source_table_id: purchases, source_column: customer_id, target_table_id: customers, target_column: customer_id}
-- {id: purchase-of-product, relation_kind: association, alias: PURCHASE_OF, cardinality: many-to-one, source_table_id: purchases, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: together-with-product, relation_kind: association, alias: BOUGHT_WITH, graphql_alias: product, cardinality: many-to-one, source_table_id: bought_together, source_column: product_id, target_table_id: products, target_column: product_id}
-- {id: together-also-bought, relation_kind: association, alias: ALSO_BOUGHT, graphql_alias: alsoBought, cardinality: many-to-one, source_table_id: bought_together, source_column: also_bought_id, target_table_id: products, target_column: product_id}
+- {id: review-of-product, relation_kind: related, alias: REVIEW_OF, cardinality: many-to-one, source_table_id: reviews, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: review-by-customer, relation_kind: related, alias: WRITTEN_BY, cardinality: many-to-one, source_table_id: reviews, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: match-of-product, relation_kind: related, alias: COMPLAINS_ABOUT, graphql_alias: product, cardinality: many-to-one, source_table_id: reviews_matching, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: ratings-of-product, relation_kind: related, alias: RATINGS_OF, graphql_alias: product, cardinality: many-to-one, source_table_id: ratings_by_product, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: purchase-by-customer, relation_kind: related, alias: BOUGHT_BY, cardinality: many-to-one, source_table_id: purchases, source_column: customer_id, target_table_id: customers, target_column: customer_id}
+- {id: purchase-of-product, relation_kind: related, alias: PURCHASE_OF, cardinality: many-to-one, source_table_id: purchases, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: together-with-product, relation_kind: related, alias: BOUGHT_WITH, graphql_alias: product, cardinality: many-to-one, source_table_id: bought_together, source_column: product_id, target_table_id: products, target_column: product_id}
+- {id: together-also-bought, relation_kind: related, alias: ALSO_BOUGHT, graphql_alias: alsoBought, cardinality: many-to-one, source_table_id: bought_together, source_column: also_bought_id, target_table_id: products, target_column: product_id}

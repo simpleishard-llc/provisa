@@ -1911,6 +1911,14 @@ class Database:
         """The shared synchronous engine."""
         return self._engine
 
+    def laying_out(self, schema: str) -> "Database":
+        """A handle on the same engine scoped to ``schema``, holding no side or model: what lays
+        ``schema`` out uses it. Every transaction of this handle sets its own ``search_path``
+        (SET LOCAL, REQ-828) and so overrides a session-level SET the layout script issues: a
+        layout run through a handle scoped to another schema (prod's, laying out an environment's)
+        would land in that other schema."""
+        return Database(self._engine, name="org-layout", search_path=schema)
+
     def _get_listener(self) -> _PgListener:
         with self._listener_lock:
             if self._listener is None:

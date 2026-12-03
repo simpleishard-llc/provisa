@@ -1371,13 +1371,24 @@ def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":
     if input.relation_kind is None:
         return None
     try:
-        RelationKind(input.relation_kind)
+        kind = RelationKind(input.relation_kind)
     except ValueError:
         return MutationResult(
             success=False,
             message=f"Invalid relationship kind: {input.relation_kind!r}",
             code="schema.invalid_relation_kind",
             params={"kind": input.relation_kind},
+        )
+    # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent. The
+    # cardinality was checked first (_cardinality_problem).
+    from provisa.core.models import HierarchyRefused, hierarchy_refused
+
+    if hierarchy_refused(kind, input.cardinality):
+        return MutationResult(
+            success=False,
+            message=str(HierarchyRefused(input.id)),
+            code="schema.hierarchical_one_to_one",
+            params={"relationship": input.id},
         )
     return None
 
@@ -1619,15 +1630,17 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
-        from provisa.core.models import RelationKind
+        from provisa.core.models import EDGE_KINDS, RelationKind
 
         kind_after = await _relationship_kind(_conn, input.id)
+        # REQ-2371 (amended 2026-12-03): hierarchical and related relationships are entity edges
+        # under their own names, so a changed alias of one re-derives them too.
         rederive = (
             kind_after != kind_before
             or (
                 kind_after is not None
                 and kind_before is not None
-                and kind_after[0] == RelationKind.association.value
+                and RelationKind(kind_after[0]) in EDGE_KINDS
                 and kind_after[1] != kind_before[1]
             )
         ) and await _entities_grounded(_conn)

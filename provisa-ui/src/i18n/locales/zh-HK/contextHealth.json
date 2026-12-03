@@ -33,12 +33,22 @@
     "vetoesTitle": "識別碼衝突",
     "vetoesCount": "保持分開的行對",
     "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
-    "unresolvableTitle": "沒有鍵的實體表",
-    "unresolvableCount": "無法定位其列的表",
-    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵",
     "blocksTitle": "過大的分塊",
     "blocksCount": "從未比較的分塊",
     "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
-    "blocksSize": "{{size}} 行，上限 {{limit}}"
+    "blocksSize": "{{size}} 行，上限 {{limit}}",
+    "relationshipsTitle": "可疑關係",
+    "relationshipsCount": "待審查的發現",
+    "relationshipsCheck_name_kinds_disagree": "名為 {{name}} 的關係類型不一致：{{kinds}}",
+    "relationshipsCheck_lookup_key_repeats": "對應多個被引用列的查找鍵：{{count}}",
+    "relationshipsCheck_lookup_key_missing": "沒有被引用列的查找值：{{count}}",
+    "relationshipsCheck_hierarchy_cycle": "層級中的循環：{{count}}",
+    "relationshipsCheck_two_parents": "使子項有兩個父項的父鍵：{{count}}",
+    "relationshipsMore": "以及另外 {{count}} 個",
+    "relationshipsUnread_one": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
+    "relationshipsUnread_other": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
+    "unresolvableTitle": "沒有鍵的實體表",
+    "unresolvableCount": "無法定位其列的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵"
   }
 }

@@ -77,6 +77,7 @@
     "relationshipEdges": {
       "title": "Archi di entità",
       "identity": "Una relazione di identità: alimenta la risoluzione delle entità e non produce archi.",
+      "lookup": "Una relazione di lookup: alimenta gli attributi dell'entità che la referenzia e non produce archi.",
       "unresolved": "Le sue estremità non si risolvono entrambe in entità, quindi non produce archi.",
       "reviewLink": "revisione delle relazioni di entità",
       "own": "Da {{from}} a {{to}}, con il proprio nome:",

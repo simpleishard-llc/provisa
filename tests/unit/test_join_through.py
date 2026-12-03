@@ -291,7 +291,7 @@ async def test_joining_creates_one_via_table_relationship_and_keeps_both_hops(
     # Many-to-many: each product reaches a list of tags through the junction.
     assert given.cardinality == "one-to-many"
     assert (given.via_label_source, given.alias) == ("fixed", "PRODUCT_TAGS")
-    # REQ-2371: no kind is proposed; the save suggests a junction-backed edge association.
+    # REQ-2371: no kind is proposed; the save suggests a junction-backed edge related.
     assert saved.kinds == {made: None}
     async with db.acquire() as conn:
         ids = {r.id for r in (await conn.execute_core(select(so.relationships.c.id))).fetchall()}

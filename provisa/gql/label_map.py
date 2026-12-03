@@ -245,6 +245,8 @@ class RelationshipMapping:
     #: REQ-1586: a registered relationship row declares this edge (JoinMeta.registered); a
     #: synthetic edge (HAS_TABLE) does not. Only a registered edge keeps a junction's node.
     registered: bool = False
+    #: REQ-2371: the declaring relationship's kind (JoinMeta.relation_kind), None when none.
+    relation_kind: str | None = None
 
     @property
     def properties(self) -> dict[str, str]:
@@ -1097,6 +1099,7 @@ def _build_relationship_mappings(
             many=(cardinality == "one-to-many"),
             via=via,
             registered=join_meta.registered,
+            relation_kind=join_meta.relation_kind,
         )
         rel_key = f"{rel_type}::{source_type_name}→{join_meta.target.type_name}"
         relationships[rel_key] = rm

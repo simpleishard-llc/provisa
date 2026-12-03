@@ -1044,7 +1044,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "one-to-many",
         None,
-        "association",
+        "related",
     ),
     (
         "pets-to-shelter-breed",
@@ -1054,7 +1054,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "name",
         "many-to-one",
         "BREED_INFO",
-        "association",
+        "related",
     ),
     (
         "shelter-breed-to-pets",
@@ -1064,7 +1064,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "breed_name",
         "one-to-many",
         "PETS_OF_BREED",
-        "association",
+        "related",
     ),
     (
         "shelter-assignments-to-employees",
@@ -1074,7 +1074,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         None,
-        "association",
+        "related",
     ),
     (
         "gql_remote__graphql-demo__schedules__employee",
@@ -1084,7 +1084,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         "IS_EMPLOYEE",
-        "association",
+        "related",
     ),
 )
 
