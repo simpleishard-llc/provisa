@@ -147,7 +147,10 @@ def _tables(boot, source_id: str, path) -> str:
 
 def _relationships(boot) -> dict[str, dict]:
     held = _admin(
-        boot, "{ relationships { id alias sourceTableName targetTableName " + _FIELDS + " } }"
+        boot,
+        "{ relationships { id alias sourceTableId targetTableId sourceTableName targetTableName "
+        + _FIELDS
+        + " } }",
     )
     return {r["id"]: r for r in held["relationships"]}
 
@@ -196,8 +199,22 @@ def _without_ends(rel: dict) -> dict:
     return {
         k: v
         for k, v in rel.items()
-        if k not in ("id", "alias", "sourceTableName", "targetTableName")
+        if k
+        not in (
+            "id",
+            "alias",
+            "sourceTableId",
+            "targetTableId",
+            "sourceTableName",
+            "targetTableName",
+        )
     }
+
+
+def _table_ids(boot) -> dict[tuple[str, str], int]:
+    """Each registered table's id by its source and table name."""
+    held = _admin(boot, "{ tables { id sourceId tableName } }")["tables"]
+    return {(t["sourceId"], t["tableName"]): t["id"] for t in held}
 
 
 def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page(server, birds):
@@ -254,13 +271,22 @@ def test_a_relationship_created_by_command_reads_back_as_one_created_on_the_page
     assert in_cypher.status_code == 200, in_cypher.text
 
     held = _relationships(server)
+    ids = _table_ids(server)
     page = held["page_sightings"]
-    for name, source_id in (("sql_sightings", "rel_sql"), ("cypher_sightings", "rel_cypher")):
+    # sourceTableName and targetTableName are the registered tables' own names (schema_query
+    # `relationships`), the same for every source here; the ids tell the sources apart.
+    for name, source_id in (
+        ("page_sightings", "rel_page"),
+        ("sql_sightings", "rel_sql"),
+        ("cypher_sightings", "rel_cypher"),
+    ):
         made = held[name]
-        assert (made["sourceTableName"], made["targetTableName"]) == (
-            f"{source_id}_sightings",
-            f"{source_id}_birds",
-        )
+        assert (
+            made["sourceTableId"],
+            made["targetTableId"],
+            made["sourceTableName"],
+            made["targetTableName"],
+        ) == (ids[(source_id, "sightings")], ids[(source_id, "birds")], "sightings", "birds")
         assert _without_ends(made) == _without_ends(page)
     assert page_schema == sql_schema == cypher_schema
 

@@ -139,19 +139,32 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
         registered_tables,
         table_columns,
     )
+    from provisa.api._entity_tables import entity_store
     from provisa.entities import store
+    from provisa.entities.build import vocabulary_aliases
+    from provisa.entities.groundings import entity_sources
+    from provisa.entities.runner import read_column_aliases
     from provisa.entities.text import patterns as pl
 
+    fed: dict[str, set[str]] = {}
+    for s in await entity_sources(conn):
+        fed.setdefault(s["entity"], set()).add(s["domain_id"])
     entities = []
     for e in await store.list_entities(conn):
         built = await store.entity_for_build(conn, e["name"])
         rows, names = await _hub_rows(state, e["name"], e["term_id"])
+        # REQ-2281 (amended 2026-12-03): column aliases join the vocabulary as steward aliases do.
+        column = await read_column_aliases(
+            entity_store(state, f"column aliases of {e['name']}"),
+            e["name"],
+            sorted(fed.get(e["name"], set())),
+        )
         entities.append(
             pl.EntityValues(
                 name=e["name"],
                 rows=rows,
                 names=names,
-                aliases=dict(built.aliases),
+                aliases=vocabulary_aliases(built, column),
                 negative_aliases=built.negative_aliases,
             )
         )

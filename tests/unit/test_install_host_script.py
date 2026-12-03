@@ -390,6 +390,27 @@ def test_the_installed_host_smoke_config_loads_and_runs_on_the_installs_engine(
     assert ("smoke-pg", "smoke_accounts") in {(t.source_id, t.table_name) for t in config.tables}
 
 
+def test_render_env_file_with_ext_wheels_dir_adds_provisa_duckdb_ext_wheels():
+    """When a 10th arg names the duckdb-ext wheels directory (assets-dir install), provisa.env
+    carries PROVISA_DUCKDB_EXT_WHEELS so the service's pip_download finds the wheel locally
+    without reaching PyPI (packaging dry run; REQ-294)."""
+    text = _ok(
+        "render_env_file /srv/etc /srv/data 9080 6432 pgpw 9100 miniopw 9480 root"
+        " /opt/provisa/duckdb-ext-wheels"
+    )
+    env = dict(
+        line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#")
+    )
+    assert env.get("PROVISA_DUCKDB_EXT_WHEELS") == "/opt/provisa/duckdb-ext-wheels"
+
+
+def test_render_env_file_without_ext_wheels_dir_omits_provisa_duckdb_ext_wheels():
+    """Without the 10th arg (published-release install), provisa.env has no
+    PROVISA_DUCKDB_EXT_WHEELS so pip uses only the configured index (PyPI / Artifactory)."""
+    text = _ok("render_env_file /srv/etc /srv/data 9080 6432 pgpw 9100 miniopw 9480")
+    assert "PROVISA_DUCKDB_EXT_WHEELS" not in text
+
+
 def test_the_env_file_names_the_config_and_leaves_the_engine_to_it():
     # REQ-2269: the config's federation_engine wins over the launch profile's default, so the env
     # file sets no PROVISA_ENGINE.
