@@ -328,3 +328,52 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     }
     del expected["disclosure"]  # count is the default, left out
     assert written == expected
+
+
+# --- an environment's tree ----------------------------------------------------------------------
+
+
+async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_back(
+    control_plane, monkeypatch
+):
+    from sqlalchemy import delete
+
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.schema_org import entities, entity_aliases
+    from provisa.core.store_config import store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _raw([ENTITY]))
+        written = (await store_model(conn))["entities"]
+        held = await _grounded(conn)
+        tree = await project(conn, "org_default")
+    body = tree["entity-models/party.yaml"]
+    assert body["term"] == "terms/party.yaml"
+    assert body["canonical"] == [
+        {"table": "sales/tables/customers.yaml", "column_name": "full_name"}
+    ]
+    assert body["closed"] is True and body["disclosure"] == "hidden"
+    assert [(a["alias"], a["negative"]) for a in body["aliases"]] == [
+        ("applepie", True),
+        ("bobby", False),
+    ]
+    assert "term_id" not in body and "created_at" not in body
+    grounded = tree["sales/tables/customers.yaml"]["groundings"]
+    assert [(g["column_name"], g["role"], g["term"]) for g in grounded] == [
+        ("email", "identifier", "terms/party.yaml"),
+        ("full_name", "name", "terms/party.yaml"),
+        ("tier", "attribute", "terms/party.yaml"),
+    ]
+    assert all("table_id" not in g and "term_id" not in g for g in grounded)
+
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(entity_aliases))
+        await conn.execute_core(delete(entity_groundings))
+        await conn.execute_core(delete(entities))
+    report = await deploy_tree(db, "default", None, tree, ref="test")
+    assert "entity-models/party.yaml" in report.delta.added
+    async with _store(control_plane, monkeypatch) as conn:
+        assert await _grounded(conn) == held
+        assert (await store_model(conn))["entities"] == written

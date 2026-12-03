@@ -672,6 +672,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 "row_policies",
                 "write_grants",
                 "glossary",
+                "groundings",
                 "class_term",
                 "meta_links",
                 "tags",
@@ -723,6 +724,11 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "column_name": ref["column_name"],
                         "term_id": resolve_term(ref["term"], path),
                     }
+                )
+            for grounding in nested["groundings"]:  # REQ-2281: a column's confirmed role
+                term = grounding.pop("term")
+                rows["entity_groundings"].append(
+                    {**grounding, "table_id": tid, "term_id": resolve_term(term, path)}
                 )
             for ref in nested["class_term"]:  # REQ-2130: the table's own class_term_id
                 rows["registered_tables"][-1].update(
@@ -863,6 +869,21 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                         "term_id": resolve_term(ref["term"], path),
                     }
                 )
+
+        elif table == "entities":  # REQ-2281 (amended 2026-12-03)
+            own, nested = _split(body, "aliases")
+            name = _name_of(path)[0]
+            term = own.pop("term")
+            own["canonical"] = [
+                {
+                    "table_id": resolve_table(c["table"], path, "canonical source"),
+                    "column_name": c["column_name"],
+                }
+                for c in own.get("canonical") or []
+            ]
+            rows["entities"].append({**own, "name": name, "term_id": resolve_term(term, path)})
+            for alias in nested["aliases"]:
+                rows["entity_aliases"].append({**alias, "entity": name})
 
         elif table == "column_rules":  # REQ-2278
             rows["column_rules"].append(_column_rule(path, body, roles, problems))

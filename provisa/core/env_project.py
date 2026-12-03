@@ -68,6 +68,9 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
+    # REQ-2281 (amended 2026-12-03): an entity's file. Not ``entities``: that is the Entities
+    # domain's id, whose directory holds its domain file and its hubs' tables.
+    "entities": "entity-models",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -275,6 +278,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     meta_links = await _rows(conn, org.table_meta_links, schema)
     assignments = await _rows(conn, org.tag_assignments, schema)
     terms = await _rows(conn, org.glossary_terms, schema)
+    # REQ-2281: a column's confirmed role in its term's entity, written in its table's file beside
+    # the term it grounds, as its glossary ref is.
+    entity_groundings = await _rows(conn, org.entity_groundings, schema)
 
     rel_names = {r["id"]: (r["alias"] or r["id"]) for r in relationships}
     rel_owner = {r["id"]: r["source_table_id"] for r in relationships}
@@ -307,6 +313,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     rels_by_table = _by(relationships, "source_table_id")
     links_by_table = _by(meta_links, "source_table_id")
     refs_by_table = _by(term_refs, "table_id")
+    groundings_by_table = _by(entity_groundings, "table_id")
     rls_by_table = _by(rls, "table_id")
     grants_by_table = _by(write_grants, "table_id")
     tagged_by_table = _by(tagged, "owner_table_id")
@@ -328,6 +335,10 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         own_refs = [
             {"column_name": r["column_name"], "term": term_paths[r["term_id"]]}
             for r in refs_by_table.get(table_id, [])
+        ]
+        own_groundings = [
+            {**{k: v for k, v in g.items() if k != "term_id"}, "term": term_paths[g["term_id"]]}
+            for g in groundings_by_table.get(table_id, [])
         ]
         # REQ-2141: a proposal is marked, so a deploy keeps it a proposal (derived, not declared)
         # REQ-2130: the table's class_term_id, written as the term's path -- the serial means
@@ -373,6 +384,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 table="table_write_grants",
             ),
             glossary=Child("column_name", "table_id", own_refs, table="glossary_term_refs"),
+            groundings=Child(  # REQ-2281
+                "column_name", "table_id", own_groundings, table="entity_groundings"
+            ),
             # REQ-2130: at most one -- a list only because every child is.
             class_term=Child("term", "table_id", own_class),
             meta_links=Child("target", "source_table_id", own_links, table="table_meta_links"),
@@ -620,6 +634,24 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
 
     for row in await _rows(conn, org.column_rules, schema):  # REQ-2278
         tree[column_rule_path(row)] = entity("column_rules", row)
+
+    # REQ-2281 (amended 2026-12-03): each entity's file, naming its term by the term's path and its
+    # canonical sources' tables by theirs, with its aliases.
+    aliases_by_entity = _by(await _rows(conn, org.entity_aliases, schema), "entity")
+    for row in await _rows(conn, org.entities, schema):
+        own = {k: v for k, v in row.items() if k != "term_id"}
+        own["term"] = term_paths[row["term_id"]]
+        own["canonical"] = [
+            {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
+            for c in row["canonical"] or []
+        ]
+        tree[kind_path(KIND_DIRS["entities"], row["name"])] = entity(
+            "entities",
+            own,
+            aliases=Child(
+                "alias", "entity", aliases_by_entity.get(row["name"], []), table="entity_aliases"
+            ),
+        )
 
     rules = await _rows(conn, org.naming_rules, schema)
     if rules:
