@@ -64,7 +64,7 @@ TAGS = (
 def _passages(personal: str):
     texts = [(PERSONAL, 1, personal), (RETENTION, 2, "Records are kept for seven years.")]
     return [
-        store.StoredPassage(ordinal=i, section=s, page=p, text=t, vector=[0.1, 0.9])
+        store.StoredPassage(ordinal=i, section=s, page=p, text=t)
         for i, (s, p, t) in enumerate(texts)
     ]
 
@@ -78,7 +78,6 @@ async def _document(conn, title: str, readers: list[str]) -> int:
         media_type="text/markdown",
         content_sha256="a" * 64,
         status=store.KEPT,
-        embedding_model="m",
         added_by="org_admin",
         domains=readers,
         passages=_passages("Personal data is any information about a person."),
@@ -157,7 +156,6 @@ async def library(control_plane):
             privacy,
             media_type="text/markdown",
             content_sha256="b" * 64,
-            embedding_model="m",
             passages=_passages("Personal data is anything that identifies a person."),
             source=None,
             refreshed=True,

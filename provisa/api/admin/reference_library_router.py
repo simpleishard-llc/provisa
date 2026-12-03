@@ -137,13 +137,8 @@ def _iso(value: Any) -> str | None:
     return None if value is None else value.isoformat()
 
 
-def _document(d: store.DocumentRow, current_model: str | None = None) -> dict[str, Any]:
+def _document(d: store.DocumentRow) -> dict[str, Any]:
     return {
-        "needs_reembedding": (
-            d.index_status == store.READY
-            and current_model is not None
-            and d.embedding_model != current_model
-        ),
         "index_status": d.index_status,
         "index_error": d.index_error,
         "index_step": d.index_step,
@@ -157,7 +152,6 @@ def _document(d: store.DocumentRow, current_model: str | None = None) -> dict[st
         "media_type": d.media_type,
         "status": d.status,
         "domains": list(d.domains),
-        "embedding_model": d.embedding_model,
         "passages": d.passages,
         "added_by": d.added_by,
         "added_at": _iso(d.added_at),
@@ -288,14 +282,10 @@ def _user_id(request: Request) -> str | None:
 @router.get("/documents")
 async def list_documents(request: Request) -> dict:
     scope = _read_scope(request)
-    model = await _current_model()
     async with _pool().acquire() as conn:
         return {
-            "embedding_model": model,
             "documents": [
-                _document(d, model)
-                for d in await store.documents(conn)
-                if _may_read(scope, d.domains)
+                _document(d) for d in await store.documents(conn) if _may_read(scope, d.domains)
             ],
         }
 
@@ -317,7 +307,7 @@ async def get_document(document_id: int, request: Request) -> dict:
         found = await _read_document(conn, document_id, scope)
         passages = await store.passages(conn, document_id)
     return {
-        **_document(found, await _current_model()),
+        **_document(found),
         "passage_list": [
             {"ordinal": o, "section": s, "page": p, "text": t} for o, s, p, t in passages
         ],
@@ -582,21 +572,13 @@ async def uncite_for_term(  # REQ-2208, REQ-2179
     return {"removed": True}
 
 
-async def _job_embedder() -> library.Embedder:
-    """The org's vector model for a background job: an org without one fails the job by name."""
-    try:
-        return await _embedder()
-    except ApiError as exc:
-        raise library.LibraryRefused(str(exc.detail)) from None
-
-
 async def run_index(
     pool: Database, document_id: int, org_id: str, role: str, started_by: str | None
 ) -> None:
     """A document's background job: read it, index it and, once it is ready, look for its terms."""
     from provisa.api.admin import term_finding_router as finding
 
-    document = await library.index_pending(pool, document_id, _job_embedder, org_id)
+    document = await library.index_pending(pool, document_id, org_id)
     if document is not None:
         # REQ-2282: its sections are read now, so its domains' tables take its rows.
         async with pool.acquire() as conn:
@@ -644,7 +626,7 @@ async def add_document(body: dict, request: Request) -> dict:
         raise _refused(exc) from None
     assert found is not None
     _launch(run_index(pool, document_id, org_id, _acting_role(request), _user_id(request)))
-    return _document(found, await _current_model())
+    return _document(found)
 
 
 @router.post("/documents/{document_id}/retry")
@@ -661,7 +643,7 @@ async def retry_document(document_id: int, request: Request) -> dict:
         raise _refused(exc) from None
     assert found is not None
     _launch(run_index(pool, document_id, org_id, _acting_role(request), _user_id(request)))
-    return _document(found, await _current_model())
+    return _document(found)
 
 
 @router.patch("/documents/{document_id}")
@@ -702,7 +684,7 @@ async def change_document(document_id: int, body: dict, request: Request) -> dic
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     await domain_tables.refresh_document(document_id, before)  # REQ-2282
-    return _document(found, await _current_model())
+    return _document(found)
 
 
 @router.post("/documents/{document_id}/refresh")
@@ -713,45 +695,13 @@ async def refresh_document(document_id: int, request: Request) -> dict:
         async with _pool().acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.refresh(conn, document_id, await _embedder(), org_id)
+            await library.refresh(conn, document_id, org_id)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
     await domain_tables.refresh_document(document_id, held)  # REQ-2282
-    return _document(found, await _current_model())
-
-
-@router.post("/documents/{document_id}/reembed")
-async def reembed_document(document_id: int, request: Request) -> dict:
-    """Re-embed a document's stored passages with the org's current vector model."""
-    _guard(request)
-    try:
-        embedder = await _embedder()
-        async with _pool().acquire() as conn:
-            await library.reembed(conn, document_id, embedder)
-            found = await store.document(conn, document_id)
-    except library.LibraryRefused as exc:
-        raise _refused(exc) from None
-    assert found is not None
-    return _document(found, embedder.model)
-
-
-@router.post("/reembed")
-async def reembed_documents(request: Request) -> dict:
-    """Re-embed every document embedded by an earlier model; each failed one is named."""
-    _guard(request)
-    embedder = await _embedder()
-    async with _pool().acquire() as conn:
-        outcome = await library.reembed_all(conn, embedder)
-    return {
-        "embedding_model": embedder.model,
-        "reembedded": outcome.reembedded,
-        "failed": [
-            {"document_id": f.document_id, "title": f.title, "reason": f.reason}
-            for f in outcome.failed
-        ],
-    }
+    return _document(found)
 
 
 @router.post("/documents/{document_id}/version")
@@ -763,13 +713,13 @@ async def upload_version(document_id: int, body: dict, request: Request) -> dict
         async with _pool().acquire() as conn:
             held = await _held_domains(conn, document_id)
             _require_writes(request, held)
-            await library.new_version(conn, document_id, content, await _embedder())
+            await library.new_version(conn, document_id, content)
             found = await store.document(conn, document_id)
     except library.LibraryRefused as exc:
         raise _refused(exc) from None
     assert found is not None
     await domain_tables.refresh_document(document_id, held)  # REQ-2282
-    return _document(found, await _current_model())
+    return _document(found)
 
 
 @router.delete("/documents/{document_id}")

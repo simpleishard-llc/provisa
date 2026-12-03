@@ -70,13 +70,10 @@ async def library(control_plane, monkeypatch):
                 media_type="text/markdown",
                 content_sha256=domain[0] * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by="org_admin",
                 domains=[domain],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=0, section=SCOPE, page=1, text=f"{domain} scope.", vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=0, section=SCOPE, page=1, text=f"{domain} scope.")
                 ],
             )
 

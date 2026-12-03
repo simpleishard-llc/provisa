@@ -31,7 +31,6 @@ import {
 import { DataMultiSelect as MultiSelect } from "../../components/Select";
 import {
   Check,
-  DatabaseZap,
   RefreshCw,
   RotateCw,
   Send,
@@ -43,7 +42,6 @@ import {
   fetchCitedBy,
   fetchLibraryDocument,
   keepLibraryDocument,
-  reembedLibraryDocument,
   refreshLibraryDocument,
   removeLibraryDocument,
   requestLibraryDomains,
@@ -66,7 +64,7 @@ import { detailHref } from "../../components/list/useDetailParam";
 import { Link, useSearchParams } from "react-router-dom";
 import { sectionMark } from "../../lib/entityHref";
 import { Tip } from "../../components/Tip";
-import { IndexBadge, ReaderBadges, StaleBadge, StatusBadge } from "./LibraryBadges";
+import { IndexBadge, ReaderBadges, StatusBadge } from "./LibraryBadges";
 import { ACCEPT, useReaderOptions, when } from "./libraryParts";
 
 function message(e: unknown): string {
@@ -577,18 +575,6 @@ export function LibraryDetail({
                   </ActionIcon>
                 </Tip>
               )}
-              {doc.needs_reembedding && (
-                <Tip text={t("referenceLibrary.reembed")} named>
-                  <ActionIcon
-                    aria-label={t("referenceLibrary.reembed")}
-                    data-testid="reflib-reembed"
-                    loading={busy === "reembed"}
-                    onClick={() => act("reembed", () => reembedLibraryDocument(doc.id))}
-                  >
-                    <DatabaseZap size={14} />
-                  </ActionIcon>
-                </Tip>
-              )}
               {ready &&
                 (doc.source_kind === "url" ? (
                   <Tip text={t("referenceLibrary.refresh")} named>
@@ -715,15 +701,6 @@ export function LibraryDetail({
                 value: <TagControl objectType="document" documentId={doc.id} />,
               },
               { label: t("referenceLibrary.fieldPassages"), value: String(doc.passages) },
-              {
-                label: t("referenceLibrary.fieldModel"),
-                value: (
-                  <Group gap="xs">
-                    <span>{doc.embedding_model}</span>
-                    <StaleBadge doc={doc} />
-                  </Group>
-                ),
-              },
               { label: t("referenceLibrary.fieldAdded"), value: when(doc.added_at, i18n.language) },
               {
                 label: t("referenceLibrary.fieldRefreshed"),

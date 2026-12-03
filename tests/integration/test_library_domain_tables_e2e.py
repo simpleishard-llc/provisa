@@ -54,13 +54,10 @@ async def _add_document(srv) -> int:
                 media_type="text/markdown",
                 content_sha256="b" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by=_ADMIN,
                 domains=["la"],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=i, section=heading, page=None, text=text, vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=i, section=heading, page=None, text=text)
                     for i, (heading, text) in enumerate(_SECTIONS)
                 ],
             )

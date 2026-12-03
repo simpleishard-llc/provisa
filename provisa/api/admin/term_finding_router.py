@@ -216,7 +216,6 @@ async def _new_document(
             source_kind=kind,
             domains=domains,
             status=store.PROPOSED,
-            embedder=await library_api._embedder(),
             added_by=glossary._caller_id(request),
         )
     except library.AlreadyInLibrary as exc:

@@ -41,18 +41,6 @@ export function StatusBadge({ status }: { status: LibraryDocument["status"] }) {
   );
 }
 
-export function StaleBadge({ doc }: { doc: LibraryDocument }) {
-  const { t } = useTranslation();
-  if (!doc.needs_reembedding) return null;
-  return (
-    <Tip text={t("referenceLibrary.needsReembeddingHelp", { model: doc.embedding_model })}>
-      <Badge size="xs" variant="light" color="orange" data-testid={`reflib-stale-${doc.id}`}>
-        {t("referenceLibrary.needsReembedding")}
-      </Badge>
-    </Tip>
-  );
-}
-
 /** A document's index status: indexing with its progress where known, ready, or failed. */
 export function IndexBadge({ doc, testId }: { doc: LibraryDocument; testId?: string }) {
   const { t } = useTranslation();

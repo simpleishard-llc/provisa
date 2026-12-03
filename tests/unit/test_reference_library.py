@@ -36,6 +36,8 @@ from provisa.api.errors import ApiError
 from provisa.core.schema_org import domains, reference_passages
 from provisa.reference_library import extract, library, retrieve, store
 from provisa.reference_library.passages import LIMIT, TARGET, cut
+from provisa.vector.text_search import KEYWORD_WEIGHT, keyword_score, words
+from tests.unit.library_sections_double import caller_library
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -286,7 +288,7 @@ async def test_an_ecfr_api_address_is_read_into_passages_with_their_sections():
     )
     media, charset = extract.media_type_of_response("text/xml", url)
     content = library.Content((ECFR / "31-cfr-1010.311.xml").read_bytes(), media, charset, url)
-    read = await library._read(content, EMBEDDER)
+    read = await library._read(content)
     assert read.title == "§ 1010.311 Filing obligations for reports of transactions in currency."
     assert [p.section for p in read.passages] == [read.title]
     assert read.passages[0].text.startswith("Each financial institution other than a casino")
@@ -363,6 +365,19 @@ async def _embed(texts: list[str]) -> list[list[float]]:
 EMBEDDER = library.Embedder(model="test-embed", embed=_embed)
 
 
+async def _retrieve(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
+    """:func:`retrieve.retrieve` over the sections a role whose domains are ``allowed`` reads."""
+    held = await caller_library(conn, allowed, EMBEDDER)
+    return await retrieve.retrieve(conn, question, held, embedder, **kw)
+
+
+async def _with_neighbours(conn, question, allowed, embedder, **kw) -> list[retrieve.Citation]:
+    """:func:`retrieve.retrieve_with_neighbours` over the sections a role whose domains are
+    ``allowed`` reads."""
+    held = await caller_library(conn, allowed, EMBEDDER)
+    return await retrieve.retrieve_with_neighbours(conn, question, held, allowed, embedder, **kw)
+
+
 @pytest.fixture
 def db(control_plane):
     with control_plane.engine().begin() as c:
@@ -383,7 +398,6 @@ async def _add(conn, name: str, data: bytes, scope: list[str], status: str = sto
         source_kind=store.FILE,
         domains=scope,
         status=status,
-        embedder=EMBEDDER,
         added_by="alice",
     )
 
@@ -394,7 +408,7 @@ async def test_a_role_draws_on_the_documents_whose_domains_it_reads_and_every_wh
         await _add(conn, "spec.md", SPEC, ["finance"])
         whole = await _add(conn, "glossary.txt", b"A contract binds a client.", ["*"])
 
-        sales = await retrieve.retrieve(conn, "What is a client?", frozenset({"sales"}), EMBEDDER)
+        sales = await _retrieve(conn, "What is a client?", frozenset({"sales"}), EMBEDDER)
         assert {c.document_id for c in sales} == {policy, whole}
         top = sales[0]
         assert (top.document_id, top.document_title, top.source, top.section) == (
@@ -405,19 +419,19 @@ async def test_a_role_draws_on_the_documents_whose_domains_it_reads_and_every_wh
         )
         assert top.quote == "A Client is a party that holds an account with the bank."
 
-        finance = await retrieve.retrieve(conn, "client", frozenset({"finance"}), EMBEDDER)
+        finance = await _retrieve(conn, "client", frozenset({"finance"}), EMBEDDER)
         assert policy not in {c.document_id for c in finance}
 
-        everyone = await retrieve.retrieve(conn, "payment currency", None, EMBEDDER, k=1)
+        everyone = await _retrieve(conn, "payment currency", None, EMBEDDER, k=1)
         assert [c.document_title for c in everyone] == ["Payments standard"]
 
 
 async def test_a_proposed_document_is_not_drawn_on_until_it_is_kept(db):
     async with db.acquire() as conn:
         proposed = await _add(conn, "policy.html", POLICY, ["*"], status=store.PROPOSED)
-        assert await retrieve.retrieve(conn, "client", None, EMBEDDER) == []
+        assert await _retrieve(conn, "client", None, EMBEDDER) == []
         await library.keep(conn, proposed)
-        assert {c.document_id for c in await retrieve.retrieve(conn, "client", None, EMBEDDER)} == {
+        assert {c.document_id for c in await _retrieve(conn, "client", None, EMBEDDER)} == {
             proposed
         }
         with pytest.raises(library.LibraryRefused, match="already kept"):
@@ -438,7 +452,7 @@ async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_dom
         document_id = await _add(conn, "policy.html", POLICY, ["sales"])
         before = await store.document(conn, document_id)
         await library.new_version(
-            conn, document_id, _file("policy-v2.md", b"# Policy\n\nA payment settles."), EMBEDDER
+            conn, document_id, _file("policy-v2.md", b"# Policy\n\nA payment settles.")
         )
         after = await store.document(conn, document_id)
         assert after is not None and before is not None
@@ -453,7 +467,7 @@ async def test_a_new_version_replaces_the_content_and_keeps_place_status_and_dom
         texts = [t for _, _, _, t in await store.passages(conn, document_id)]
         assert texts == ["A payment settles."]
         with pytest.raises(library.LibraryRefused, match="uploaded as a file"):
-            await library.refresh(conn, document_id, EMBEDDER, None)
+            await library.refresh(conn, document_id, None)
 
 
 async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
@@ -471,7 +485,6 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
             source_kind=store.URL,
             domains=["finance"],
             status=store.KEPT,
-            embedder=EMBEDDER,
             added_by=None,
         )
         with pytest.raises(library.AlreadyInLibrary):
@@ -481,37 +494,47 @@ async def test_refresh_fetches_a_url_document_again(db, monkeypatch):
                 source_kind=store.URL,
                 domains=["finance"],
                 status=store.KEPT,
-                embedder=EMBEDDER,
                 added_by=None,
             )
         served["body"] = b"# Payments standard\n\nA payment settles on the same day."
-        await library.refresh(conn, document_id, EMBEDDER, None)
+        await library.refresh(conn, document_id, None)
         held = await store.document(conn, document_id)
         assert held is not None and held.refreshed_at is not None and held.source == url
         assert [t for *_, t in await store.passages(conn, document_id)] == [
             "A payment settles on the same day."
         ]
         with pytest.raises(library.LibraryRefused, match="added from its URL"):
-            await library.new_version(conn, document_id, _file("x.txt", b"other"), EMBEDDER)
+            await library.new_version(conn, document_id, _file("x.txt", b"other"))
 
 
 async def test_removing_a_document_takes_its_passages_with_it(db):
     async with db.acquire() as conn:
         document_id = await _add(conn, "policy.html", POLICY, ["*"])
         await library.remove(conn, document_id)
-        assert await retrieve.retrieve(conn, "client", None, EMBEDDER) == []
+        assert await _retrieve(conn, "client", None, EMBEDDER) == []
         held = (await conn.execute_core(select(reference_passages.c.id))).fetchall()
         assert held == []
         with pytest.raises(library.DocumentNotFound):
             await library.remove(conn, document_id)
 
 
-async def test_a_document_embedded_by_another_model_is_named_rather_than_compared(db):
+async def test_sections_embedded_by_another_model_are_ranked_by_keyword_alone(db):
+    """REQ-2282: the sections' companion rows another model made are not compared with this
+    model's question vector until the companion's rebuild replaces them; the question's words
+    still find them."""
     async with db.acquire() as conn:
-        await _add(conn, "policy.html", POLICY, ["*"])
+        policy = await _add(conn, "policy.html", POLICY, ["*"])
         other = library.Embedder(model="other-embed", embed=_embed)
-        with pytest.raises(retrieve.LibraryModelChanged, match="'Client policy'.*'other-embed'"):
-            await retrieve.retrieve(conn, "client", None, other)
+        held = await caller_library(conn, None, EMBEDDER)
+        stale = retrieve.Library(held.tables, held._store, other.model, held._read)
+        found = await retrieve.retrieve(conn, "client records", stale, other)
+        assert {c.document_id for c in found} == {policy}
+        for c in found:
+            assert c.score == pytest.approx(
+                KEYWORD_WEIGHT * keyword_score(c.quote, words("client records")), abs=1e-4
+            )
+        assert await stale.vectors() == {}
+        assert await retrieve._near(stale, retrieve.section_key(policy, 0), 3) == []
 
 
 @pytest.mark.parametrize(
@@ -538,6 +561,57 @@ def test_a_url_is_an_http_address():
     for bad in ("ftp://example.com/a", "example.com/a", "https://", 3):
         with pytest.raises(library.LibraryRefused, match="http"):
             library.check_url(bad)
+
+
+# -- one embedding mechanism (REQ-2282, amended 2026-12-02) -------------------------------------
+
+
+def test_the_library_keeps_no_passage_embeddings_of_its_own():
+    """A document's sections are searched by the companion embeddings of its domains' sections
+    tables, like any natural_language column: no passage embedding, no model a document was
+    embedded by, and no re-embedding of documents."""
+    from provisa.core.schema_org import reference_documents
+
+    assert "vector" not in reference_passages.c
+    assert "embedding_model" not in reference_documents.c
+    for gone in ("nearest_passages", "near_passage", "scored_passages", "replace_vectors"):
+        assert not hasattr(store, gone), gone
+    for gone in ("reembed", "reembed_all", "needing_re_embedding", "EMBED_BATCH"):
+        assert not hasattr(library, gone), gone
+    assert not hasattr(retrieve, "LibraryModelChanged")
+    paths = {getattr(r, "path", "") for r in router.router.routes}
+    assert not any(p.endswith("/reembed") for p in paths)
+    assert (
+        "StoredPassage" in dir(store) and "vector" not in store.StoredPassage.__dataclass_fields__
+    )
+
+
+async def test_search_reads_the_sections_companion_embeddings_through_search_text(db):
+    """The passages nearest a question are the sections search_text ranks over the caller's
+    sections tables: read back by key as the caller, so a section its row rules hide is never
+    given, though its embedding is in the companion."""
+    async with db.acquire() as conn:
+        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        sent: list[str] = []
+        settlement = retrieve.section_key(accounts, 3)
+        held = await caller_library(conn, None, EMBEDDER, reads=sent)
+        (top,) = await retrieve.retrieve(conn, "When does a payment settle?", held, EMBEDDER, k=1)
+        assert (top.document_id, top.ordinal, top.section) == (accounts, 3, "Settlement")
+        assert any('CAST("id" AS TEXT) IN (' in sql for sql in sent)
+        hiding = await caller_library(conn, None, EMBEDDER, hidden={settlement})
+        assert settlement in await hiding.vectors()
+        found = await retrieve.retrieve(conn, "When does a payment settle?", hiding, EMBEDDER)
+        assert (accounts, 3) not in [(c.document_id, c.ordinal) for c in found]
+
+
+async def test_a_section_several_domains_hold_is_one_passage(db):
+    async with db.acquire() as conn:
+        accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        held = await caller_library(conn, None, EMBEDDER, domains=("sales", "finance"))
+        found = await retrieve.retrieve(conn, "When does a payment settle?", held, EMBEDDER, k=3)
+        keys = [(c.document_id, c.ordinal) for c in found]
+        assert len(keys) == len(set(keys)) == 3
+        assert keys[0] == (accounts, 3)
 
 
 # -- the Admin page's API -----------------------------------------------------------------------
@@ -673,6 +747,18 @@ async def test_the_admin_api_uploads_a_new_version(api):
 # -- what an assistant reaches ------------------------------------------------------------------
 
 
+def _role_sections(db, monkeypatch, allowed: frozenset[str]) -> None:
+    """The analyst's sections: those of the domains ``allowed`` it reads (searchable's work,
+    tested in test_mcp_search_text), searched by EMBEDDER's companions."""
+
+    async def sections(state, role, model_id):
+        assert (role, model_id) == ("analyst", EMBEDDER.model)
+        async with db.acquire() as conn:
+            return await caller_library(conn, allowed, EMBEDDER)
+
+    monkeypatch.setattr(retrieve, "caller_library", sections)
+
+
 async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
     from provisa.api.mcp import tools
 
@@ -684,6 +770,7 @@ async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
         return EMBEDDER
 
     monkeypatch.setattr(retrieve, "org_embedder", embedder)
+    _role_sections(db, monkeypatch, frozenset({"sales"}))
     state = types.SimpleNamespace(
         model_db=db,
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"], "capabilities": []}},
@@ -742,82 +829,51 @@ A contract fee is charged.
 """
 
 
-async def test_a_passage_s_adjacent_passages_are_read_from_its_document(db):
+async def test_each_passage_is_placed_in_the_section_the_sections_view_numbers(db):
+    """REQ-2282: a section is a document's passages under one heading and page, numbered in the
+    order of its first passage, as meta.library_sections makes them: the walk and the neighbours
+    name sections by those numbers."""
+    from provisa.api import _meta_views
+
     async with db.acquire() as conn:
         accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
-        other = await _add(conn, "spec.md", SPEC, ["*"])
-        ids = [accounts, other]
-        assert [o for o, *_ in await store.passages(conn, accounts)] == [0, 1, 2, 3, 4]
-
-        async def beside(ordinal: int, n: int = 1) -> list[tuple[int, int]]:
-            found = await store.adjacent_passages(conn, accounts, ordinal, ids, n)
-            return [(p.document_id, p.ordinal) for p in found]
-
-        assert await beside(2) == [(accounts, 1), (accounts, 3)]
-        assert await beside(0) == [(accounts, 1)]
-        assert await beside(4) == [(accounts, 3)]
-        assert await beside(2, 2) == [(accounts, o) for o in (0, 1, 3, 4)]
-        (after,) = [
-            p for p in await store.adjacent_passages(conn, accounts, 2, ids) if p.ordinal == 3
-        ]
-        assert (after.section, after.text) == ("Settlement", "A payment settles in its currency.")
-        with pytest.raises(ValueError, match="not among the documents being searched"):
-            await store.adjacent_passages(conn, accounts, 2, [other])
-        with pytest.raises(ValueError, match="n must be a positive integer"):
-            await store.adjacent_passages(conn, accounts, 2, ids, 0)
-
-        from sqlalchemy.dialects import postgresql
-
-        query = store.adjacent_query(accounts, 2, 1).compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        repeated = await _add(
+            conn, "repeated.md", b"# A\n\nfirst\n\n# B\n\nsecond\n\n# A\n\nthird\n", ["*"]
         )
-        async with conn.transaction():
-            await conn.execute_core(sa.text("SET LOCAL enable_seqscan = off"))
-            explained = await conn.execute_core(sa.text(f"EXPLAIN {query}"))
-            plan = "\n".join(r[0] for r in explained.fetchall())
-        assert "reference_passages_document_id_ordinal" in plan
+        placed = await store.passage_sections(conn, [accounts, repeated])
+        assert [placed[(accounts, o)] for o in range(5)] == [(accounts, o) for o in range(5)]
+        assert [placed[(repeated, o)] for o in range(3)] == [
+            (repeated, 0),
+            (repeated, 1),
+            (repeated, 0),
+        ]
+        assert await store.passage_sections(conn, []) == {}
+        await conn.execute_core(sa.text(_meta_views._library_documents_sql()))
+        await conn.execute_core(sa.text(_meta_views._library_sections_sql()))
+        viewed = (
+            await conn.execute_core(sa.text("SELECT id, body FROM library_sections ORDER BY id"))
+        ).fetchall()
+        assert {r[0] for r in viewed} == {
+            retrieve.section_key(*place) for place in set(placed.values())
+        }
+        assert dict(viewed)[retrieve.section_key(repeated, 0)] == "first\n\nthird"
 
 
-async def test_the_passages_nearest_a_passage_are_those_the_cosine_says_but_itself(db):
+async def test_the_sections_nearest_a_section_are_those_the_cosine_says_but_itself(db):
     async with db.acquire() as conn:
-        ids = [
-            await _add(conn, "accounts.md", ACCOUNTS, ["*"]),
-            await _add(conn, "policy.html", POLICY, ["*"]),
-        ]
-        held = [
-            (document_id, ordinal, text_)
-            for document_id in ids
-            for ordinal, _, _, text_ in await store.passages(conn, document_id)
-        ]
-        for seed_document, seed_ordinal, seed_text in held[:3]:
-            seed = _float4(_vector(seed_text))
+        await _add(conn, "accounts.md", ACCOUNTS, ["*"])
+        await _add(conn, "policy.html", POLICY, ["*"])
+        held = await caller_library(conn, None, EMBEDDER)
+        sections = {r[0]: r[5] for r in await _sections(conn)}
+        for seed in sorted(sections)[:3]:
+            vector = _float4(_vector(sections[seed]))
             expected = sorted(
-                (-_old_cosine(seed, _float4(_vector(t))), d, o, t)
-                for d, o, t in held
-                if (d, o) != (seed_document, seed_ordinal)
+                (-_old_cosine(vector, _float4(_vector(body))), retrieve._place(key), key)
+                for key, body in sections.items()
+                if key != seed
             )[:3]
-            hits = await store.near_passage(conn, seed_document, seed_ordinal, ids, 3)
-            assert [(h.document_id, h.ordinal, h.text) for h in hits] == [
-                (d, o, t) for _, d, o, t in expected
-            ]
-            for hit, (negative, *_rest) in zip(hits, expected, strict=True):
-                assert hit.score == pytest.approx(-negative, rel=FLOAT4)
-
-        # only the documents searched are reached, and the seed's must be one of them
-        only = await store.near_passage(conn, ids[0], 2, [ids[0]], 10)
-        assert {h.document_id for h in only} == {ids[0]}
-        assert [h.ordinal for h in only if h.ordinal == 2] == []
-        with pytest.raises(ValueError, match="not among the documents being searched"):
-            await store.near_passage(conn, ids[0], 2, [ids[1]], 3)
-        with pytest.raises(ValueError, match="has no passage 99"):
-            await store.near_passage(conn, ids[0], 99, ids, 3)
-
-        sql, params = store.near_passage_sql(ids[0], 2, len(VOCABULARY), ids, 3)
-        async with conn.transaction():
-            await conn.execute_core(sa.text("SET LOCAL enable_seqscan = off"))
-            explained = await conn.execute_core(sa.text(f"EXPLAIN {sql}").bindparams(**params))
-            plan = "\n".join(r[0] for r in explained.fetchall())
-        assert f"reference_passages_vector_{len(VOCABULARY)}" in plan
+            assert await retrieve._near(held, seed, 3) == [key for *_, key in expected]
+        assert await retrieve._near(held, "999:0", 3) == []
 
 
 def _keys(found: list[retrieve.Citation]) -> list[tuple[int, int]]:
@@ -828,21 +884,25 @@ async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order
     async with db.acquire() as conn:
         accounts = await _add(conn, "accounts.md", ACCOUNTS, ["*"])
         question = "When does a payment settle?"
-        (hit,) = await retrieve.retrieve(conn, question, None, EMBEDDER, k=1)
+        (hit,) = await _retrieve(conn, question, None, EMBEDDER, k=1)
         assert (hit.ordinal, hit.reached) == (3, retrieve.NEAREST_QUESTION)
-        near = await store.near_passage(conn, accounts, 3, [accounts], retrieve.NEAR_PER_PASSAGE)
+        held = await caller_library(conn, None, EMBEDDER)
+        near = [
+            retrieve._place(key)[1]
+            for key in await retrieve._near(
+                held, retrieve.section_key(accounts, 3), retrieve.NEAR_PER_PASSAGE
+            )
+        ]
         # the passage nearest the settlement passage is the one before it, already given
-        assert near[0].ordinal == 2
+        assert near[0] == 2
 
-        found = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=5
-        )
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=5)
         named = "passage 3 in 'Accounts'"
         assert [(c.ordinal, c.reached) for c in found] == [
             (3, retrieve.NEAREST_QUESTION),
             (4, f"after {named}"),
             (2, f"before {named}"),
-            *[(h.ordinal, f"near {named}") for h in near[1:]],
+            *[(o, f"near {named}") for o in near[1:]],
         ]
         assert found[0] == hit
         assert all(c.score is None for c in found[1:])
@@ -851,9 +911,7 @@ async def test_neighbours_fill_the_budget_after_the_question_s_passages_in_order
         assert found[1].quote == "A contract binds the client." and found[1].section == "Contracts"
 
         # the budget cuts the neighbours, in their order
-        cut_short = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=2
-        )
+        cut_short = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=2)
         assert _keys(cut_short) == _keys(found)[:2]
 
 
@@ -861,22 +919,20 @@ async def test_neighbours_never_displace_the_question_s_passages_nor_repeat_them
     async with db.acquire() as conn:
         await _add(conn, "accounts.md", ACCOUNTS, ["*"])
         question = "payment currency"
-        hits = await retrieve.retrieve(conn, question, None, EMBEDDER, k=2)
+        hits = await _retrieve(conn, question, None, EMBEDDER, k=2)
         # the two nearest the question sit side by side: each is the other's neighbour
         assert sorted(c.ordinal for c in hits) == [2, 3]
 
-        full = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=2, budget=2
-        )
+        full = await _with_neighbours(conn, question, None, EMBEDDER, k=2, budget=2)
         assert full == hits
-        found = await retrieve.retrieve_with_neighbours(conn, question, None, EMBEDDER, k=2)
+        found = await _with_neighbours(conn, question, None, EMBEDDER, k=2)
         assert found[:2] == hits
         assert len(found) == 4
         assert len(set(_keys(found))) == len(found)
         assert {c.ordinal for c in found[2:]} == {1, 4}
         assert all(c.reached != retrieve.NEAREST_QUESTION for c in found[2:])
         with pytest.raises(ValueError, match="cannot hold the 2 nearest the question"):
-            await retrieve.retrieve_with_neighbours(conn, question, None, EMBEDDER, k=2, budget=1)
+            await _with_neighbours(conn, question, None, EMBEDDER, k=2, budget=1)
 
 
 async def test_a_role_never_gets_a_neighbour_from_a_document_it_cannot_read(db):
@@ -885,17 +941,15 @@ async def test_a_role_never_gets_a_neighbour_from_a_document_it_cannot_read(db):
         settlement = await _add(conn, "settlement.md", SETTLEMENT, ["finance"])
         question = "When does a payment settle?"
 
-        everyone = await retrieve.retrieve_with_neighbours(
-            conn, question, None, EMBEDDER, k=1, budget=20
-        )
+        everyone = await _with_neighbours(conn, question, None, EMBEDDER, k=1, budget=20)
         # with both documents readable, the other document's passages are reached
         assert settlement in {c.document_id for c in everyone}
 
-        sales = await retrieve.retrieve_with_neighbours(
+        sales = await _with_neighbours(
             conn, question, frozenset({"sales"}), EMBEDDER, k=2, budget=20
         )
         assert sales and {c.document_id for c in sales} == {accounts}
-        finance = await retrieve.retrieve_with_neighbours(
+        finance = await _with_neighbours(
             conn, question, frozenset({"finance"}), EMBEDDER, k=1, budget=20
         )
         assert finance and {c.document_id for c in finance} == {settlement}
@@ -909,6 +963,7 @@ async def _labelled_state(db, monkeypatch) -> Any:
 
     monkeypatch.setattr(retrieve, "org_embedder", embedder)
     monkeypatch.setattr(tools, "require_role", lambda role, state: role)
+    _role_sections(db, monkeypatch, frozenset({"sales"}))
     return types.SimpleNamespace(
         model_db=db,
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"], "capabilities": []}},
@@ -943,378 +998,28 @@ async def test_the_labels_reach_the_assistant_in_the_tool_result(db, monkeypatch
     assert {f["document_title"] for f in in_chat} == {"Accounts"}
 
 
-# -- re-embedding (REQ-2185, RE-EMBED) ----------------------------------------------------------
-
-
-def _other_vector(text: str) -> list[float]:
-    return [float(len(text)), float(text.count(" ")) + 0.5, 1.0]
-
-
-async def _embed_other(texts: list[str]) -> list[list[float]]:
-    return [_other_vector(t) for t in texts]
-
-
-OTHER = library.Embedder(model="other-embed", embed=_embed_other)
-
-
-async def _unreadable(*_a: Any, **_k: Any) -> Any:
-    raise AssertionError("re-embedding must not read the file or fetch the URL again")
-
-
-def _no_rereading(monkeypatch) -> None:
-    monkeypatch.setattr(library, "fetch", _unreadable)
-    monkeypatch.setattr(extract, "read", _unreadable)
-
-
-async def test_a_document_embedded_by_an_earlier_model_is_named_as_needing_re_embedding(db):
-    async with db.acquire() as conn:
-        old = await _add(conn, "policy.html", POLICY, ["*"])
-        assert [d.id for d in await library.needing_re_embedding(conn, EMBEDDER)] == []
-        assert [d.id for d in await library.needing_re_embedding(conn, OTHER)] == [old]
-
-
-async def test_re_embedding_one_document_rebuilds_its_vectors_from_the_stored_text(db, monkeypatch):
-    async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["sales"])
-        before = await store.document(conn, document_id)
-        texts = [t for _, _, _, t in await store.passages(conn, document_id)]
-        _no_rereading(monkeypatch)
-
-        await library.reembed(conn, document_id, OTHER)
-
-        after = await store.document(conn, document_id)
-        assert before is not None and after is not None
-        assert after.embedding_model == "other-embed"
-        assert (after.title, after.status, after.domains, after.source, after.content_sha256) == (
-            before.title,
-            before.status,
-            before.domains,
-            before.source,
-            before.content_sha256,
-        )
-        assert (after.added_at, after.refreshed_at, after.replaced_at) == (
-            before.added_at,
-            before.refreshed_at,
-            before.replaced_at,
-        )
-        assert [t for _, _, _, t in await store.passages(conn, document_id)] == texts
-        hits = await store.nearest_passages(conn, _other_vector(texts[0]), [document_id], 5)
-        assert [h.text for h in hits][0] == texts[0] and len(hits) == len(texts)
-        assert hits[0].score == pytest.approx(1.0)
-        # the org's current model now draws on it without complaint
-        assert await retrieve.retrieve(conn, "A Client holds an account", None, OTHER)
-
-
-async def test_re_embedding_all_rebuilds_only_the_documents_of_an_earlier_model(db, monkeypatch):
-    async with db.acquire() as conn:
-        first = await _add(conn, "policy.html", POLICY, ["*"])
-        second = await _add(conn, "spec.md", SPEC, ["*"])
-        await library.reembed(conn, second, OTHER)  # already on the current model
-        _no_rereading(monkeypatch)
-
-        outcome = await library.reembed_all(conn, OTHER)
-
-        assert outcome.reembedded == [first]
-        assert outcome.failed == []
-        models = {d.id: d.embedding_model for d in await store.documents(conn)}
-        assert models == {first: "other-embed", second: "other-embed"}
-        assert await library.needing_re_embedding(conn, OTHER) == []
-
-
-async def test_a_failed_embedding_is_reported_by_document_and_leaves_that_document_as_it_was(
-    db, monkeypatch
-):
-    async with db.acquire() as conn:
-        good = await _add(conn, "spec.md", SPEC, ["*"])
-        bad = await _add(conn, "policy.html", POLICY, ["*"])
-        bad_before = await store.passages(conn, bad)
-
-        async def embed(texts: list[str]) -> list[list[float]]:
-            if any("Client" in t for t in texts):
-                raise RuntimeError("quota exceeded")
-            return [_other_vector(t) for t in texts]
-
-        flaky = library.Embedder(model="other-embed", embed=embed)
-        _no_rereading(monkeypatch)
-
-        outcome = await library.reembed_all(conn, flaky)
-
-        assert outcome.reembedded == [good]
-        assert [(f.document_id, f.title) for f in outcome.failed] == [(bad, "Client policy")]
-        assert "quota exceeded" in outcome.failed[0].reason
-        kept = await store.document(conn, bad)
-        assert kept is not None and kept.embedding_model == "test-embed"
-        assert await store.passages(conn, bad) == bad_before
-        with pytest.raises(library.EmbeddingFailed, match="'Client policy'.*quota exceeded"):
-            await library.reembed(conn, bad, flaky)
-
-
-async def test_re_embedding_a_missing_document_is_refused_by_name(db):
-    async with db.acquire() as conn:
-        with pytest.raises(library.DocumentNotFound):
-            await library.reembed(conn, 999, OTHER)
-
-
-def _use_embedder(monkeypatch, embedder: library.Embedder) -> None:
-    async def current():
-        return embedder
-
-    monkeypatch.setattr(router, "_embedder", current)
-
-
-async def test_the_admin_api_names_documents_needing_re_embedding_and_re_embeds_one(
-    api, monkeypatch
-):
-    added = await _added(_upload("policy.html", POLICY, domains=["*"]))
-    assert added["needs_reembedding"] is False
-    _use_embedder(monkeypatch, OTHER)
-
-    listed = await router.list_documents(_request())
-    assert listed["embedding_model"] == "other-embed"
-    assert [(d["id"], d["needs_reembedding"]) for d in listed["documents"]] == [(added["id"], True)]
-
-    _no_rereading(monkeypatch)
-    one = await router.reembed_document(added["id"], _request())
-    assert (one["embedding_model"], one["needs_reembedding"]) == ("other-embed", False)
-
-
-async def test_the_admin_api_re_embeds_all_and_reports_each_failed_document(api, monkeypatch):
-    first = await _added(_upload("spec.md", SPEC, domains=["*"]))
-    second = await _added(_upload("policy.html", POLICY, domains=["*"]))
-    _no_rereading(monkeypatch)
-
-    async def embed(texts: list[str]) -> list[list[float]]:
-        if any("Client" in t for t in texts):
-            raise RuntimeError("quota exceeded")
-        return [_other_vector(t) for t in texts]
-
-    _use_embedder(monkeypatch, library.Embedder(model="other-embed", embed=embed))
-    outcome = await router.reembed_documents(_request())
-    assert outcome["reembedded"] == [first["id"]]
-    assert [(f["document_id"], f["title"]) for f in outcome["failed"]] == [
-        (second["id"], "Client policy")
-    ]
-    assert "quota exceeded" in outcome["failed"][0]["reason"]
-
-    with pytest.raises(ApiError) as failed:
-        await router.reembed_document(second["id"], _request())
-    assert failed.value.status_code == 502 and failed.value.code == "reference_library.embed_failed"
-    with pytest.raises(ApiError) as gone:
-        await router.reembed_document(999, _request())
-    assert gone.value.status_code == 404
-
-
-# -- the passages' vector index (REQ-2185, THE LIBRARY'S STORE AND RETRIEVAL) ---------------------
+# -- cosine helpers ------------------------------------------------------------------------------
 
 
 def _old_cosine(a: list[float], b: list[float]) -> float:
-    """The library's search before the index: cosine similarity, in Python, over every passage."""
+    """Cosine similarity, in Python."""
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
     return 0.0 if norm == 0 else dot / norm
 
 
 def _float4(vector: list[float]) -> list[float]:
-    """A vector as pgvector holds it: each component a single-precision float."""
+    """A vector as a companion holds it (REAL[]): each component a single-precision float."""
     return list(struct.unpack(f"{len(vector)}f", struct.pack(f"{len(vector)}f", *vector)))
 
 
-async def _vector_indexes(conn) -> set[str]:
-    rows = await conn.execute_core(
-        sa.text(
-            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() "
-            "AND tablename = 'reference_passages' AND indexname LIKE 'reference_passages_vector_%'"
-        )
-    )
-    return {r[0] for r in rows.fetchall()}
+async def _sections(conn) -> list[tuple]:
+    from tests.unit.library_sections_double import sections_of
+
+    return await sections_of(conn, None)
 
 
-#: Stored with pgvector's single-precision floats, a similarity agrees with the double-precision
-#: cosine to about float32's epsilon (1.2e-7) per operation, not to 1e-14.
-FLOAT4 = 1e-6
-#: Ordered by the half-precision index, a similarity agrees to half precision's 2**-11 per value.
-HALF = 5e-3
-
-
-async def test_the_passages_vector_is_a_pgvector_column(db):
-    async with db.acquire() as conn:
-        found = await conn.execute_core(
-            sa.text(
-                "SELECT udt_schema, udt_name FROM information_schema.columns "
-                "WHERE table_schema = current_schema() AND table_name = 'reference_passages' "
-                "AND column_name = 'vector'"
-            )
-        )
-        assert tuple(found.fetchone()) == ("public", "vector")
-
-
-async def test_indexed_search_returns_the_passages_the_cosine_did(db):
-    async with db.acquire() as conn:
-        ids = [
-            await _add(conn, "policy.html", POLICY, ["*"]),
-            await _add(conn, "spec.md", SPEC, ["*"]),
-            await _add(
-                conn, "glossary.txt", b"A contract binds a client.\n\nA client pays.", ["*"]
-            ),
-        ]
-        held = [
-            (document_id, ordinal, text_)
-            for document_id in ids
-            for ordinal, _, _, text_ in await store.passages(conn, document_id)
-        ]
-        for question in ("What is a client?", "When does a payment settle?", "contract records"):
-            query = _vector(question)
-            expected = sorted(
-                ((-_old_cosine(query, _float4(_vector(t))), d, o, t) for d, o, t in held),
-            )[:4]
-            hits = await store.nearest_passages(conn, query, ids, 4)
-            assert [(h.document_id, h.ordinal, h.text) for h in hits] == [
-                (d, o, t) for _, d, o, t in expected
-            ]
-            for hit, (negative, *_rest) in zip(hits, expected, strict=True):
-                assert hit.score == pytest.approx(-negative, rel=FLOAT4)
-
-
-async def test_the_search_is_served_by_the_dimension_s_index(db):
-    async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["*"])
-        assert await _vector_indexes(conn) == {f"reference_passages_vector_{len(VOCABULARY)}"}
-        sql, params = store.nearest_sql(_vector("client"), [document_id], 3)
-        async with conn.transaction():
-            await conn.execute_core(sa.text("SET LOCAL enable_seqscan = off"))
-            explained = await conn.execute_core(sa.text(f"EXPLAIN {sql}").bindparams(**params))
-            plan = "\n".join(r[0] for r in explained.fetchall())
-        assert f"reference_passages_vector_{len(VOCABULARY)}" in plan
-
-
-async def test_a_search_only_reads_the_documents_it_is_given(db):
-    async with db.acquire() as conn:
-        policy = await _add(conn, "policy.html", POLICY, ["*"])
-        await _add(conn, "spec.md", SPEC, ["*"])
-        hits = await store.nearest_passages(conn, _vector("payment currency"), [policy], 10)
-        assert {h.document_id for h in hits} == {policy}
-        assert await store.nearest_passages(conn, _vector("payment"), [], 10) == []
-
-
-async def test_a_question_of_another_dimension_is_refused_by_name(db):
-    async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["*"])
-        with pytest.raises(ValueError, match=r"7 dimensions; the question's have 3"):
-            await store.nearest_passages(conn, [1.0, 2.0, 3.0], [document_id], 3)
-
-
-async def test_re_embedding_with_another_dimension_indexes_that_dimension(db, monkeypatch):
-    async with db.acquire() as conn:
-        first = await _add(conn, "policy.html", POLICY, ["*"])
-        second = await _add(conn, "spec.md", SPEC, ["*"])
-        _no_rereading(monkeypatch)
-
-        await library.reembed(conn, first, OTHER)
-        # both dimensions are in use while the second document still has the earlier model's
-        assert await _vector_indexes(conn) == {
-            "reference_passages_vector_3",
-            f"reference_passages_vector_{len(VOCABULARY)}",
-        }
-        await library.reembed(conn, second, OTHER)
-        assert await _vector_indexes(conn) == {"reference_passages_vector_3"}
-
-        texts = [t for _, _, _, t in await store.passages(conn, second)]
-        hits = await store.nearest_passages(conn, _other_vector(texts[-1]), [first, second], 3)
-        assert hits[0].text == texts[-1]
-        assert hits[0].score == pytest.approx(1.0, rel=FLOAT4)
-
-
-async def test_removing_the_last_document_of_a_dimension_drops_its_index(db):
-    async with db.acquire() as conn:
-        document_id = await _add(conn, "policy.html", POLICY, ["*"])
-        await library.remove(conn, document_id)
-        assert await _vector_indexes(conn) == set()
-
-
-async def test_embeddings_beyond_the_half_precision_limit_are_refused_by_name(db):
-    async def wide(texts: list[str]) -> list[list[float]]:
-        return [[1.0] * 4097 for _ in texts]
-
-    async with db.acquire() as conn:
-        with pytest.raises(ValueError, match=r"4097 dimensions.*at most 4000"):
-            await library.add(
-                conn,
-                _file("glossary.txt", b"A contract binds a client."),
-                source_kind=store.FILE,
-                domains=["*"],
-                status=store.KEPT,
-                embedder=library.Embedder(model="wide", embed=wide),
-                added_by="alice",
-            )
-        assert await store.documents(conn) == []
-
-
-WIDE = 3072
-
-
-def _wide_vector(text: str) -> list[float]:
-    """The vocabulary vector in the first dimensions of a 3072-dimension space, the rest zero:
-    cosine between two of them is that of the narrow vectors."""
-    return _vector(text) + [0.0] * (WIDE - len(VOCABULARY))
-
-
-async def _embed_wide(texts: list[str]) -> list[list[float]]:
-    return [_wide_vector(t) for t in texts]
-
-
-async def test_a_3072_dimension_model_is_held_under_a_half_precision_index(db):
-    wide = library.Embedder(model="wide-embed", embed=_embed_wide)
-    async with db.acquire() as conn:
-        ids = [
-            await library.add(
-                conn,
-                _file(name, data),
-                source_kind=store.FILE,
-                domains=["*"],
-                status=store.KEPT,
-                embedder=wide,
-                added_by="alice",
-            )
-            for name, data in (("policy.html", POLICY), ("spec.md", SPEC))
-        ]
-        assert await _vector_indexes(conn) == {f"reference_passages_vector_{WIDE}"}
-        held = [
-            (document_id, ordinal, text_)
-            for document_id in ids
-            for ordinal, _, _, text_ in await store.passages(conn, document_id)
-        ]
-        for question in ("What is a client?", "When does a payment settle?"):
-            query = _wide_vector(question)
-            expected = sorted((-_old_cosine(query, _wide_vector(t)), d, o, t) for d, o, t in held)[
-                :3
-            ]
-            hits = await store.nearest_passages(conn, query, ids, 3)
-            assert [(h.document_id, h.ordinal, h.text) for h in hits] == [
-                (d, o, t) for _, d, o, t in expected
-            ]
-            for hit, (negative, *_rest) in zip(hits, expected, strict=True):
-                assert hit.score == pytest.approx(-negative, rel=HALF)
-
-        sql, params = store.nearest_sql(_wide_vector("client"), ids, 3)
-        async with conn.transaction():
-            await conn.execute_core(sa.text("SET LOCAL enable_seqscan = off"))
-            await conn.execute_core(sa.text("SET LOCAL enable_sort = off"))
-            explained = await conn.execute_core(sa.text(f"EXPLAIN {sql}").bindparams(**params))
-            plan = "\n".join(r[0] for r in explained.fetchall())
-        assert f"reference_passages_vector_{WIDE}" in plan
-        indexed = await conn.execute_core(
-            sa.text(
-                "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
-                f"AND indexname = 'reference_passages_vector_{WIDE}'"
-            )
-        )
-        definition = indexed.scalar()
-        assert "halfvec_cosine_ops" in definition
-        assert f"halfvec({WIDE})" in definition
-
-        await library.remove(conn, ids[0])
-        await library.remove(conn, ids[1])
-        assert await _vector_indexes(conn) == set()
+# -- the control plane needs pgvector for the glossary terms' embeddings ---------------------------
 
 
 def test_the_library_refuses_to_start_without_pgvector(embedded_postgres):

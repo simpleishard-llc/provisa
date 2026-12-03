@@ -29,8 +29,6 @@ const DOCUMENTS = Array.from({ length: COUNT }, (_, i) => ({
   index_total: null,
   terms_note: null,
   domains: ["sales"],
-  embedding_model: "embed-small",
-  needs_reembedding: false,
   passages: 2,
   added_by: "ada",
   added_at: "2026-10-20T09:12:00Z",
