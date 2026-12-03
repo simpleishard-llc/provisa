@@ -111,12 +111,17 @@ def seeded_domains() -> frozenset[str]:
 
 
 async def _sources(conn: "Connection") -> list[dict[str, Any]]:
+    # REQ-1921: the runtime config holds only sources in production (not withdrawn).
+    # list_in_production excludes both retired and withdrawn sources, so a withdrawn
+    # source is never in config.sources and therefore never reaches attach code.
+    # list_all is used only by admin paths that show withdrawn sources so they can be
+    # put back; store_config is not an admin path.
     from provisa.core.db import SEEDED_SOURCE_IDS
     from provisa.core.repositories import source as source_repo
 
     return [
         _written(source_repo.source_from_row(row))
-        for row in await source_repo.list_all(conn)
+        for row in await source_repo.list_in_production(conn)
         if row["id"] not in SEEDED_SOURCE_IDS
     ]
 

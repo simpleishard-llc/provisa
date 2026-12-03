@@ -97,11 +97,13 @@ async def connector_client():
     pin and the previous engine are restored on teardown, leaving the rest of the session on the
     default engine.
 
-    The deployment org's ``source_catalogs`` and ``source_types`` are restored with it. A boot on
+    The deployment org's ``source_catalogs``, ``source_types`` and ``tables`` are restored with it. A boot on
     Trino names a source Trino cannot read in place under Trino's materialize-store catalog
     (``catalog_name_for_source``: ``provisa_admin``), and the next boot fills those maps only for an
     id not already in them (``app.py`` schema build), so a later in-process app on DuckDB would
-    keep the Trino-era name and attach the source under the control plane's catalog.
+    keep the Trino-era name and attach the source under the control plane's catalog. The tables
+    go back with the types: a connector source's tables left behind with its type removed fail the
+    next module's boot (``is_native_read`` types every held table by its source).
     """
     import provisa.api.app as app_mod
     from provisa.federation.engine import build_engine
@@ -115,8 +117,7 @@ async def connector_client():
     # The engine is the deployment org's, set as its boot sets it (REQ-1266).
     with as_deployment_org():
         prior_engine = app_mod.state.federation_engine
-        prior_catalogs = dict(app_mod.state.source_catalogs)
-        prior_types = dict(app_mod.state.source_types)
+        prior_sources = _source_state(app_mod.state)
         # The boot below opens the control-plane stores (startup_seed._init_control_planes): the
         # platform's on the state, the deployment org's on its runtime. Its shutdown closes them, so
         # they are put back after, or a later module inherits a store this app opened and closed.
@@ -133,16 +134,31 @@ async def connector_client():
         with as_deployment_org():
             app_mod.state.federation_engine = prior_engine
             _put_back(app_mod.state, prior_stores)
-            for live, prior in (
-                (app_mod.state.source_catalogs, prior_catalogs),
-                (app_mod.state.source_types, prior_types),
-            ):
-                live.clear()
-                live.update(prior)
+            _put_back_source_state(app_mod.state, prior_sources)
         if prior_env is None:
             os.environ.pop("PROVISA_ENGINE", None)
         else:
             os.environ["PROVISA_ENGINE"] = prior_env
+
+
+def _source_state(state: Any) -> dict[str, Any]:
+    """The deployment org's source state an in-process boot changes: its sources' catalog names
+    and types, and the registered tables typed by them. Read with the deployment org bound."""
+    return {
+        "source_catalogs": dict(state.source_catalogs),
+        "source_types": dict(state.source_types),
+        "tables": list(state.tables),
+    }
+
+
+def _put_back_source_state(state: Any, prior: dict[str, Any]) -> None:
+    """Put back the source state :func:`_source_state` read: the tables together with the types
+    of their sources, so a later module's boot holds no table whose source it has no type for."""
+    for name in ("source_catalogs", "source_types"):
+        live = getattr(state, name)
+        live.clear()
+        live.update(prior[name])
+    state.tables = prior["tables"]
 
 
 #: The store handles the app's boot sets (startup_seed._init_control_planes): on the state, and on
