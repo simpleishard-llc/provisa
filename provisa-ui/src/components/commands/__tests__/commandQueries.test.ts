@@ -24,6 +24,9 @@ import {
   type ServedCommand,
 } from "../commandQueries";
 
+/** The MCP chat's request, as the Query it line words it. */
+const ASK = (tool: string, args: string) => `Call ${tool} with ${args}`;
+
 const scalar = (name: string) => ({ kind: "SCALAR", name });
 const list = (name: string) => ({
   kind: "LIST",
@@ -54,9 +57,10 @@ const reader: MetaReader = {
 const SERVED: ServedCommand = {
   command: "enrich_grpc_set",
   domain_id: "derived",
+  impl_kind: "python",
   graphql_root: "Query",
   graphql_field: "derived__enrichGrpcSet",
-  names: { sql: "enrich_grpc_set", cypher: "enrich_grpc_set", rest: "enrich_grpc_set" },
+  names: { sql: "enrich_grpc_set", cypher: "enrich_grpc_set", rest: "enrich_grpc_set", mcp: null },
 };
 
 const input: ActionArg = { name: "input", type: "String", argKind: "result_set" };
@@ -96,6 +100,22 @@ describe("the surfaces a command is offered on", () => {
     expect(commandSurfaces(served, reader)).not.toContain("jsonapi");
   });
 
+  it("is SQL, Cypher and MCP only for a command its role's GraphQL schema has no field for", () => {
+    const served = {
+      ...SERVED,
+      graphql_root: null,
+      graphql_field: null,
+      names: { ...SERVED.names, rest: null, mcp: "enrich_grpc_set" },
+    };
+    expect(commandSurfaces(served, reader)).toEqual(["cypher", "sql", "mcp"]);
+  });
+
+  it("offers MCP where the command's MCP binding names a tool", () => {
+    const served = { ...SERVED, names: { ...SERVED.names, mcp: "enrich_tool" } };
+    expect(commandSurfaces(served, reader)).toContain("mcp");
+    expect(commandSurfaces(SERVED, reader)).not.toContain("mcp");
+  });
+
   it("is none when the role is not served the command", () => {
     expect(commandSurfaces(null, reader)).toEqual([]);
   });
@@ -108,7 +128,7 @@ describe("the surfaces a command is offered on", () => {
 
 describe("a command's call on each surface", () => {
   it("SQL: the command's SQL name in FROM, its arguments as literals in order", () => {
-    expect(commandQueryLink("sql", ENRICH, SERVED, reader, values(asQuery))).toEqual({
+    expect(commandQueryLink("sql", ENRICH, SERVED, reader, values(asQuery), ASK)).toEqual({
       to: "/sql",
       state: {
         sql: `select * from enrich_grpc_set('${QUERY.replace(/'/g, "''")}', 1.5)`,
@@ -125,12 +145,13 @@ describe("a command's call on each surface", () => {
       SERVED,
       reader,
       values({ kind: "relation", text: JSON.stringify(rows), rows }),
+      ASK,
     );
     expect(link.state.sql).toBe(`select * from enrich_grpc_set('[{"name":"o''neil"}]', 1.5)`);
   });
 
   it("GraphQL: the served field with its arguments and the columns it answers", () => {
-    expect(commandQueryLink("graphql", ENRICH, SERVED, reader, values(asQuery))).toEqual({
+    expect(commandQueryLink("graphql", ENRICH, SERVED, reader, values(asQuery), ASK)).toEqual({
       to: "/query",
       state: {
         query: `query { derived__enrichGrpcSet(input: ${JSON.stringify(QUERY)}, factor: 1.5) { id score } }`,
@@ -141,10 +162,17 @@ describe("a command's call on each surface", () => {
 
   it("Cypher: a CALL of its Cypher name, a quote in a string escaped", () => {
     const call: CommandCall = { ...ENRICH, arguments: [input, label] };
-    const link = commandQueryLink("cypher", call, SERVED, reader, {
-      input: asRows,
-      label: { kind: "scalar", value: "it's" },
-    });
+    const link = commandQueryLink(
+      "cypher",
+      call,
+      SERVED,
+      reader,
+      {
+        input: asRows,
+        label: { kind: "scalar", value: "it's" },
+      },
+      ASK,
+    );
     expect(link).toEqual({
       to: "/graph",
       state: { query: `CALL enrich_grpc_set('[{"id":1},{"id":2}]', 'it\\'s')` },
@@ -152,7 +180,7 @@ describe("a command's call on each surface", () => {
   });
 
   it("REST: a read is a GET with each argument a query parameter", () => {
-    const link = commandQueryLink("rest", ENRICH, SERVED, reader, values(asQuery));
+    const link = commandQueryLink("rest", ENRICH, SERVED, reader, values(asQuery), ASK);
     const params = new URLSearchParams({ input: QUERY, factor: "1.5" });
     expect(link).toEqual({
       to: "/openapi",
@@ -164,7 +192,7 @@ describe("a command's call on each surface", () => {
   });
 
   it("JSON:API: a read hands its REST-named command with each argument as written", () => {
-    expect(commandQueryLink("jsonapi", ENRICH, SERVED, reader, values(asQuery))).toEqual({
+    expect(commandQueryLink("jsonapi", ENRICH, SERVED, reader, values(asQuery), ASK)).toEqual({
       to: "/jsonapi",
       state: {
         jsonapiCommand: "enrich_grpc_set",
@@ -177,13 +205,68 @@ describe("a command's call on each surface", () => {
   });
 
   it("gRPC: the command's call with its arguments, rows as a JSON array", () => {
-    expect(commandQueryLink("grpc", ENRICH, SERVED, reader, values(asRows))).toEqual({
+    expect(commandQueryLink("grpc", ENRICH, SERVED, reader, values(asRows), ASK)).toEqual({
       to: "/grpc",
       state: {
         grpcCommand: "enrich_grpc_set",
         grpcBody: { name: "enrich_grpc_set", args: { input: ROWS, factor: 1.5 } },
         autoRun: true,
       },
+    });
+  });
+});
+
+describe("a SQL expression function, which answers one value (REQ-2168)", () => {
+  const served: ServedCommand = {
+    command: "apoc_convert_to_float",
+    domain_id: "meta",
+    impl_kind: "sql_expression",
+    graphql_root: null,
+    graphql_field: null,
+    names: { sql: "apoc_convert_to_float", cypher: "apoc.convert.toFloat", rest: null, mcp: null },
+  };
+  const call: CommandCall = {
+    name: "apoc_convert_to_float",
+    kind: "query",
+    arguments: [{ name: "value", type: "json" }],
+  };
+  const given = { value: { kind: "scalar", value: "2.5" } } as Record<string, ArgValue>;
+
+  it("SQL selects it rather than reading it in FROM", () => {
+    expect(commandQueryLink("sql", call, served, reader, given, ASK).state.sql).toBe(
+      "select apoc_convert_to_float('2.5')",
+    );
+  });
+
+  it("Cypher returns it rather than calling it as a procedure", () => {
+    expect(commandQueryLink("cypher", call, served, reader, given, ASK).state).toEqual({
+      query: "RETURN apoc.convert.toFloat('2.5')",
+    });
+  });
+});
+
+describe("MCP: the command's tool, asked in the MCP chat", () => {
+  const served = { ...SERVED, names: { ...SERVED.names, mcp: "enrich_tool" } };
+
+  it("a read is sent at once, naming the tool and the arguments given", () => {
+    expect(commandQueryLink("mcp", ENRICH, served, reader, values(asRows), ASK)).toEqual({
+      to: "/explore",
+      state: {
+        mcpQuestion: `Call enrich_tool with {"input":${JSON.stringify(ROWS)},"factor":1.5}`,
+      },
+    });
+  });
+
+  it("a write waits in the draft for Send", () => {
+    const refund: CommandCall = {
+      name: "refund_order",
+      kind: "mutation",
+      arguments: [{ name: "order_id", type: "Int" }],
+    };
+    const given = { order_id: { kind: "scalar", value: 7 } } as Record<string, ArgValue>;
+    expect(commandQueryLink("mcp", refund, served, reader, given, ASK)).toEqual({
+      to: "/explore",
+      state: { mcpDraft: `Call enrich_tool with {"order_id":7}` },
     });
   });
 });
@@ -197,33 +280,36 @@ describe("a command that writes", () => {
   const served: ServedCommand = {
     command: "refund_order",
     domain_id: "sales",
+    impl_kind: "python",
     graphql_root: "Mutation",
     graphql_field: "sales__refundOrder",
-    names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order" },
+    names: { sql: "refund_order", cypher: "refund_order", rest: "refund_order", mcp: null },
   };
   const given = { order_id: { kind: "scalar", value: 7 } } as Record<string, ArgValue>;
 
   it("opens on every surface but Cypher without running", () => {
     for (const surface of commandSurfaces(served, reader).filter((s) => s !== "cypher")) {
-      expect(commandQueryLink(surface, REFUND, served, reader, given).state.autoRun).toBe(false);
+      expect(commandQueryLink(surface, REFUND, served, reader, given, ASK).state.autoRun).toBe(
+        false,
+      );
     }
   });
 
   it("Cypher: held as a write, so the Graph page opens it unrun (REQ-1159)", () => {
-    expect(commandQueryLink("cypher", REFUND, served, reader, given)).toEqual({
+    expect(commandQueryLink("cypher", REFUND, served, reader, given, ASK)).toEqual({
       to: "/graph",
       state: { query: "CALL refund_order(7)", hold: "write" },
     });
   });
 
   it("GraphQL: a mutation, with no selection for a scalar answer", () => {
-    expect(commandQueryLink("graphql", REFUND, served, reader, given).state.query).toBe(
+    expect(commandQueryLink("graphql", REFUND, served, reader, given, ASK).state.query).toBe(
       "mutation { sales__refundOrder(order_id: 7) }",
     );
   });
 
   it("REST: a POST with its arguments as the body", () => {
-    expect(commandQueryLink("rest", REFUND, served, reader, given)).toEqual({
+    expect(commandQueryLink("rest", REFUND, served, reader, given, ASK)).toEqual({
       to: "/openapi",
       state: {
         openApiUrl: "POST /data/rest/sales/commands/refund_order",
@@ -234,7 +320,7 @@ describe("a command that writes", () => {
   });
 
   it("JSON:API: a POST with its arguments, left for Run", () => {
-    expect(commandQueryLink("jsonapi", REFUND, served, reader, given)).toEqual({
+    expect(commandQueryLink("jsonapi", REFUND, served, reader, given, ASK)).toEqual({
       to: "/jsonapi",
       state: {
         jsonapiCommand: "refund_order",
@@ -280,9 +366,10 @@ describe("SQL: each scalar argument a literal of its declared type", () => {
     const served: ServedCommand = {
       command: "greet",
       domain_id: "geo",
+      impl_kind: "python",
       graphql_root: "Query",
       graphql_field: "geo__greet",
-      names: { sql: "greet", cypher: "greet", rest: "greet" },
+      names: { sql: "greet", cypher: "greet", rest: "greet", mcp: null },
     };
     const given: Record<string, ArgValue> = {
       lat1: { kind: "scalar", value: 1 },
@@ -290,7 +377,7 @@ describe("SQL: each scalar argument a literal of its declared type", () => {
       lat2: { kind: "scalar", value: 3 },
       lon2: { kind: "scalar", value: 4 },
     };
-    expect(commandQueryLink("sql", greet, served, reader, given).state.sql).toBe(
+    expect(commandQueryLink("sql", greet, served, reader, given, ASK).state.sql).toBe(
       "select * from greet(1, 2, 3, 4)",
     );
   });
