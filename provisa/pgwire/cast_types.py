@@ -35,6 +35,7 @@ from provisa.core.ir_types import interval_parts, interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.federation.duckdb_pg_xml import xml_out
 from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_forms_json import jsonb_out
 from provisa.transpiler.pg_held_types import HELD_AS
 from provisa.transpiler.pg_type_literals import interval_text
@@ -137,7 +138,7 @@ def _cast_type(data_type: Any) -> CastType | None:  # noqa: PLR0911 -- one retur
     if isinstance(data_type, exp.ObjectIdentifier) and data_type.name.lower() == "oid":
         integers = frozenset({BVType.SMALLINT, BVType.INTEGER, BVType.BIGINT, BVType.OID})
         return CastType(26, -1, BVType.OID, integers)
-    return _HELD_AS_TEXT.get(data_type.sql(dialect="postgres").lower())
+    return _HELD_AS_TEXT.get(pg_type_name(data_type, sized=True))
 
 
 def _to_decimal(value: Any) -> Any:

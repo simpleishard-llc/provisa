@@ -54,6 +54,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
 from provisa.core.source_type_descriptor import types_with
@@ -501,7 +502,7 @@ def _check_registered_relations(  # REQ-001, REQ-266
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            fn = target.sql(dialect="postgres").split("(", 1)[0] if target is not None else "?"
+            fn = pg_call_name(target).upper() if isinstance(target, exp.Func) else "?"
             violations.append(
                 ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
             )
@@ -1184,7 +1185,7 @@ def _source_columns(item: exp.Expr) -> set[str]:
         fn = item.this
         if fn is None:
             return set(listed)
-        fn_name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+        fn_name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         ordinality = {"ordinality"} if item.args.get("ordinality") else set()
         record = _RECORD_FUNCTION_COLUMNS.get(fn_name)
         if record is not None:
@@ -1408,7 +1409,7 @@ def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
             fn = node.this if isinstance(node, exp.Table) else node
             if fn is None:
                 continue
-            name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+            name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         scope = node.find_ancestor(*_SCOPES)
         if name and scope is not None:
             names.setdefault(id(scope), set()).add(name)

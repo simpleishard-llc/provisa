@@ -21,6 +21,7 @@ guessed."""
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from typing import Any
@@ -155,9 +156,9 @@ def graft(replacement: exp.Expr, bindings: Bindings) -> exp.Expr:
 #: lambda parameter ``__body`` reads it by: a list of the one value, mapped and indexed. A NULL is
 #: an element like any other, so the body reads it as it reads the value written in its place.
 _BINDERS = {
-    "duckdb": "list_transform([__x], LAMBDA {name} : __body)[1]",
-    "trino": "transform(ARRAY[__x], {name} -> __body)[1]",
-    "clickhouse": "arrayMap({name} -> __body, [__x])[1]",
+    "duckdb": "list_transform([__x], LAMBDA __name : __body)[1]",
+    "trino": "transform(ARRAY[__x], __name -> __body)[1]",
+    "clickhouse": "arrayMap(__name -> __body, [__x])[1]",
 }
 #: The lambda parameters a binder writes: ``_bound`` and its depth.
 _BOUND_NAME = re.compile(r"^_bound(\d+)$")
@@ -194,12 +195,25 @@ def _depth(nodes: list[exp.Expr]) -> int:
     return max((int(m.group(1)) for m in found if m), default=0)
 
 
+@functools.cache
+def _binder(dialect: str) -> exp.Expr:
+    """The binder of ``dialect`` (_BINDERS), parsed once: a template whose holes are its value
+    (``__x``), its body (``__body``) and its parameter's name (``__name``)."""
+    # REQ-913: template a binder authored as SQL text, parsed once; its holes take argument nodes.
+    return sqlglot.parse_one(_BINDERS[dialect], read=dialect)
+
+
 def _bind(dialect: str, name: str, value: exp.Expr, body: exp.Expr) -> exp.Expr:
-    written = sqlglot.parse_one(_BINDERS[dialect].format(name=name), read=dialect)
     parts = {"__x": value, "__body": body}
-    return written.transform(
-        lambda n: parts[n.name] if isinstance(n, exp.Column) and n.name in parts else n
-    )
+
+    def filled(n: exp.Expr) -> exp.Expr:
+        if isinstance(n, exp.Column) and n.name in parts:
+            return parts[n.name]
+        if isinstance(n, exp.Identifier) and n.name == "__name":
+            return exp.to_identifier(name)
+        return n
+
+    return _binder(dialect).transform(filled)
 
 
 def once(

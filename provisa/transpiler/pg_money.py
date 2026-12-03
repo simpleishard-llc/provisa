@@ -39,6 +39,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import OptimizeError, ParseError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
@@ -677,7 +678,7 @@ class _Lowering:
             return node
         target = node.to.this
         if target not in _CASTS_TO:
-            name = _PG_TYPE_NAMES.get(target) or node.to.sql(dialect="postgres").lower()
+            name = _PG_TYPE_NAMES.get(target) or pg_type_name(node.to, sized=True)
             raise PostgresError("42846", f"cannot cast type money to {name}")
         if target == _T.DECIMAL:
             dollars = _as(value, _DOLLARS_TYPE)

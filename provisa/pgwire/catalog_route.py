@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.compiler.result_shape import _pg_column_name, name_as_postgres
 from provisa.core.pg_enum import SourceEnum
@@ -168,7 +169,7 @@ def _type_name(kind: exp.DataType) -> str | None:
         quoted = isinstance(named, exp.Identifier) and named.quoted
         name = name if quoted or name != "char" else ""  # bare char is character, not "char"
     else:
-        name = kind.sql(dialect="postgres").lower()
+        name = pg_type_name(kind, sized=True)
     return name if name in _ARRAYS_NAMED else None
 
 
@@ -327,8 +328,8 @@ _KIND = {
 _TEXT_TYPES = frozenset({"text", "varchar", "character varying", "name"})
 
 
-def _reg_of(data_type: exp.Expr) -> str:
-    return data_type.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+def _reg_of(data_type: exp.DataType) -> str:
+    return pg_type_name(data_type, sized=True).removeprefix("pg_catalog.")
 
 
 def _literal(text: str) -> str:

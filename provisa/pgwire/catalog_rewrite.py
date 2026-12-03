@@ -25,6 +25,7 @@ from typing import cast
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog_data import (
@@ -441,7 +442,7 @@ def _element_type(to: exp.DataType) -> str | None:
         element = to.expressions[0]
         while element.is_type(exp.DataType.Type.ARRAY) and element.expressions:
             element = element.expressions[0]
-        return element.sql(dialect="postgres").lower()
+        return pg_type_name(element, sized=True)
     kind = to.args.get("kind") if to.this == exp.DataType.Type.USERDEFINED else None
     name = kind.name.lower() if isinstance(kind, exp.Identifier) else ""
     return name[1:] if name.startswith("_") else None
@@ -476,10 +477,10 @@ def _literal_held(node: exp.Expr, tid_read: bool) -> exp.Expr:
             and "}" not in text[1:-1]
         ):
             return _array_literal(text, element)
-        if to.sql(dialect="postgres").lower() == "oidvector" and re.fullmatch(r"[\d ]*", text):
+        if pg_type_name(to, sized=True) == "oidvector" and re.fullmatch(r"[\d ]*", text):
             numbers = [exp.Literal.number(n) for n in text.split()]
             return exp.cast(exp.Array(expressions=numbers), to.copy())
-        if to.sql(dialect="postgres").lower() == "tid" and not tid_read:
+        if pg_type_name(to, sized=True) == "tid" and not tid_read:
             if re.fullmatch(r"\(\d+,\d+\)", text):
                 return exp.cast(exp.Literal.number(0), to.copy())
     if isinstance(value, exp.Array) and element is not None:
@@ -761,7 +762,7 @@ def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
                 expr = args[0]
                 if (
                     isinstance(expr, exp.Cast)
-                    and expr.to.sql(dialect="postgres").lower() == "pg_node_tree"
+                    and pg_type_name(expr.to, sized=True) == "pg_node_tree"
                 ):
                     expr = expr.this  # the cast names the argument's type; adbin is held as text
                 return exp.cast(expr.transform(_transform), "VARCHAR")

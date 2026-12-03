@@ -282,8 +282,10 @@ def _names_a_catalog_object(tree) -> bool:
     a read of meta, as to_regclass's is, or for a number the oid it is, then the engine's."""
     import sqlglot.expressions as exp
 
+    from provisa.transpiler.node_names import pg_type_name
+
     return any(
-        cast.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.").removesuffix("[]")
+        pg_type_name(cast.to, sized=True).removeprefix("pg_catalog.").removesuffix("[]")
         in RESOLVED_REGS
         for cast in tree.find_all(exp.Cast)
     )

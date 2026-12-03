@@ -29,6 +29,7 @@ from typing import Any
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
@@ -507,7 +508,7 @@ def _mixed_signs(step: exp.Expr) -> bool:
 
 
 def _is_kind(node: exp.Expr, *names: str) -> bool:
-    return isinstance(node, exp.Cast) and node.to.sql(dialect="postgres").lower() in names
+    return isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) in names
 
 
 _UNICODE_ESCAPE = re.compile(r"\\(\\|\+[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4})")

@@ -22,6 +22,7 @@ import functools
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import ParseError
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
@@ -375,4 +376,4 @@ def _format_type(data_type) -> str:
     if data_type is None or data_type.is_type("unknown"):
         return ""
     # A type named in pg_catalog is the type of its bare name (pg_catalog.regclass is regclass).
-    return data_type.sql("postgres").lower().removeprefix("pg_catalog.")
+    return pg_type_name(data_type, sized=True).removeprefix("pg_catalog.")

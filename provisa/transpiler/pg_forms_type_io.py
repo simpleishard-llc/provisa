@@ -31,6 +31,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import END, MARK
@@ -1350,7 +1351,7 @@ _NO_ENGINE_TYPE = frozenset({"oid", "regtype", "regclass", "regproc"})
 
 
 def _type_said(node: exp.Cast) -> str:
-    return node.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+    return pg_type_name(node.to, sized=True).removeprefix("pg_catalog.")
 
 
 def _bare(value: exp.Expr) -> exp.Expr:
@@ -1474,7 +1475,7 @@ def _array_kind(value: exp.Expr) -> str | None:
     node = value.unnest()
     if not isinstance(node, exp.Cast) or not node.to.is_type(exp.DataType.Type.ARRAY):
         return None
-    element = node.to.expressions[0].sql(dialect="postgres").lower()
+    element = pg_type_name(node.to.expressions[0], sized=True)
     return {"int": "int", "text": "text", "boolean": "boolean", "decimal": "decimal"}.get(element)
 
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
@@ -59,7 +60,7 @@ def mentioned(sql: str) -> bool:
 
 
 def _written(data_type: exp.DataType) -> str:
-    return data_type.sql(dialect="postgres").lower().removeprefix("pg_catalog.").strip('"')
+    return pg_type_name(data_type, sized=True).removeprefix("pg_catalog.").strip('"')
 
 
 def _is_array(data_type: exp.DataType) -> bool:

@@ -23,6 +23,7 @@ import re
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError
@@ -76,7 +77,7 @@ def _string_cast_to(node: exp.Expr, kind: exp.DType) -> str | None:
 
 
 def _cast_name(cast: exp.Cast) -> str:
-    return cast.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+    return pg_type_name(cast.to, sized=True).removeprefix("pg_catalog.")
 
 
 def _leap(year: int) -> bool:
