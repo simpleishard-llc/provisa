@@ -18,6 +18,7 @@ in-memory DuckDB catalog tables. Extracted from catalog.py; leaf module.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
 
@@ -389,26 +390,39 @@ _TIME_TYPMOD_TEXT: dict[str, str] = {
 }
 
 
+@functools.cache
+def _typmod_form() -> exp.Expr:
+    """format_type's name of a type with its typmod ``:m``, its name without one ``:shown``,
+    authored once from the tables above and parsed once."""
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    cases = [
+        f"WHEN '{internal}' THEN '{name}' || {suffix.replace('{m}', '(:m)')}"
+        for internal, (name, suffix) in _TYPMOD_TEXT.items()
+    ] + [
+        f"WHEN '{internal}' THEN {text.replace('{m}', '(:m)')}"
+        for internal, text in _TIME_TYPMOD_TEXT.items()
+    ]
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    form = (
+        f"CASE WHEN (:m) >= 0 THEN CASE typname {' '.join(cases)} ELSE :shown END "
+        "WHEN typname = 'bpchar' THEN 'bpchar' ELSE :shown END"
+    )
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    return sqlglot.parse_one(form, read="duckdb")
+
+
 def _with_typmod(display_name, typmod):
     """format_type(type, typmod): the type's name with the modifier its typmod gives (REQ-2167);
     a negative typmod gives none, except that bpchar is then named bpchar, as PostgreSQL names
     a character string of no declared length."""
-    import sqlglot
+    holes = {"m": typmod, "shown": display_name}
 
-    m = f"({typmod.sql(dialect='duckdb')})"
-    cases = [
-        f"WHEN '{internal}' THEN '{name}' || {suffix.replace('{m}', m)}"
-        for internal, (name, suffix) in _TYPMOD_TEXT.items()
-    ] + [
-        f"WHEN '{internal}' THEN {text.replace('{m}', m)}"
-        for internal, text in _TIME_TYPMOD_TEXT.items()
-    ]
-    shown = display_name.sql(dialect="duckdb")
-    sql = (
-        f"CASE WHEN {m} >= 0 THEN CASE typname {' '.join(cases)} ELSE {shown} END "
-        f"WHEN typname = 'bpchar' THEN 'bpchar' ELSE {shown} END"
-    )
-    return sqlglot.parse_one(sql, read="duckdb")
+    def put(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Placeholder) and node.name in holes:
+            return holes[node.name].copy()
+        return node
+
+    return _typmod_form().transform(put)
 
 
 # REQ-2167: the sizes a client asks for, each its PostgreSQL type.
@@ -539,15 +553,28 @@ def _input_answer(fn: str, args: list) -> exp.Expr:
     check = input_check(value, type_name)
     if fn == "pg_input_is_valid":
         return check
-    verdict = check.sql(dialect="duckdb")
     message, code = input_failure(value, type_name) if isinstance(value, exp.Literal) else ("", "")
-    said = exp.Literal.string(message).sql(dialect="duckdb")
-    return sqlglot.parse_one(
-        f"struct_pack(message := CASE WHEN {verdict} THEN NULL ELSE {said} END, "
-        "detail := CAST(NULL AS VARCHAR), hint := CAST(NULL AS VARCHAR), "
-        f"sql_error_code := CASE WHEN {verdict} THEN NULL ELSE '{code}' END)",
-        read="duckdb",
-    )
+    holes = {
+        "verdict": check,
+        "said": exp.Literal.string(message),
+        "code": exp.Literal.string(code),
+    }
+
+    def put(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Placeholder) and node.name in holes:
+            return holes[node.name].copy()
+        return node
+
+    return _INPUT_ERROR_INFO.transform(put)
+
+
+# REQ-913: template -- pg_input_error_info's row, parsed once, its holes take argument nodes
+_INPUT_ERROR_INFO = sqlglot.parse_one(
+    "struct_pack(message := CASE WHEN :verdict THEN NULL ELSE :said END, "
+    "detail := CAST(NULL AS VARCHAR), hint := CAST(NULL AS VARCHAR), "
+    "sql_error_code := CASE WHEN :verdict THEN NULL ELSE :code END)",
+    read="duckdb",
+)
 
 
 def _oid_then_star(selected: list[exp.Expr]) -> None:

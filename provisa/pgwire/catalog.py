@@ -362,8 +362,10 @@ def _handle_show(sql: str, settings: Mapping[str, str]):
     from provisa.executor.result import QueryResult
 
     normalized = sql.strip().rstrip(";")
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if re.match(r"^\s*SHOW\s+TRANSACTION\s+ISOLATION\s+LEVEL\s*$", normalized, re.IGNORECASE):
         return QueryResult(rows=[("read committed",)], column_names=["transaction_isolation"])
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if _SHOW_ZONE_RE.match(normalized):
         return QueryResult(rows=[(settings["timezone"],)], column_names=["TimeZone"])
     parts = normalized.split()
@@ -928,6 +930,7 @@ def answer(sql: str, role_id: str, state, session: CatalogSession | None = None,
         return QueryResult(rows=[], column_names=[])
 
     settings = _session_settings(stripped, session)
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if _SHOW_RE.match(stripped):
         return _handle_show(stripped, settings)
 

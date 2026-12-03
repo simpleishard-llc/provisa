@@ -59,7 +59,7 @@ def _literal(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def _name_parts(text: str) -> list[str]:
+def name_parts(text: str) -> list[str]:
     """A possibly qualified name's parts, as PostgreSQL reads them: a quoted part kept as it is,
     an unquoted one folded to lower case."""
     parts: list[str] = []
@@ -195,7 +195,7 @@ def _catalog_class_oids() -> dict[str, int]:
 
 
 def _class_oid(written: str) -> exp.Expr:
-    parts = _name_parts(written)
+    parts = name_parts(written)
     if len(parts) == 1 or parts[-2] == "pg_catalog":
         known = _catalog_class_oids().get(parts[-1])
         if known is not None:
@@ -209,7 +209,7 @@ def _class_oid(written: str) -> exp.Expr:
 
 
 def _namespace_oid(written: str) -> exp.Expr:
-    (name,) = _name_parts(written)[-1:]
+    (name,) = name_parts(written)[-1:]
     return _required(_fill("namespace_lookup", name=exp.Literal.string(name)), "schema", written)
 
 
