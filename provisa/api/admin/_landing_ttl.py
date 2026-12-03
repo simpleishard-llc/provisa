@@ -33,7 +33,7 @@ from typing import Any
 from sqlalchemy import select
 
 from provisa.api.admin.types import MutationResult
-from provisa.core.models import BUILT_IN_SOURCE_IDS
+from provisa.core.models import BUILT_IN_SOURCE_IDS, Table
 from provisa.core.replicate import contradiction
 from provisa.core.schema_org import registered_tables, sources
 from provisa.federation.role_ttl import CLOCKED_SIGNALS, lands_from_config, missing_landing_ttl
@@ -181,12 +181,19 @@ async def _stored_type(conn: Any, source_id: str) -> str | None:
 
 
 async def row_materialize_save_refusal(
-    conn: Any, source_id: str, table_name: str, row_materialize: bool, pk_columns: list[str]
+    conn: Any,
+    source_id: str,
+    table_name: str,
+    row_materialize: bool,
+    pk_columns: list[str],
+    table: Table | None = None,
 ) -> MutationResult | None:
     """A failing MutationResult when a table saved with row_materialize is of a source whose type
     has no row fetch by primary keys, or is refused it for a reason of its own, or -- for a type
     whose fetch is each table's own -- is a table without one (REQ-1865,
-    ``core.source_registry.row_materialize_refusal``); None otherwise."""
+    ``core.source_registry.row_materialize_refusal``); None otherwise. An OpenAPI table (``table``,
+    required for one) is judged by the key fetches its source's held spec gives it, a table not
+    yet registered as well as a registered one."""
     if not row_materialize:
         return None
     from provisa.core.source_registry import (
@@ -207,10 +214,19 @@ async def row_materialize_save_refusal(
             fetches = held_key_fetches(state, source_id, table_name)
         elif source_type == "openapi":  # REQ-2100: read off the source's spec at registration
             from provisa.api_source.openapi_endpoint import (
-                held_key_fetches as openapi_key_fetches,
+                NoDeclaredColumns,
+                NoOperation,
+                spec_key_fetches,
             )
+            from provisa.openapi.mapper import NoRowsField
 
-            fetches = openapi_key_fetches(state, source_id, table_name)
+            assert table is not None  # an OpenAPI table is judged by its own columns
+            try:
+                fetches = spec_key_fetches(state, table)
+            except (NoOperation, NoDeclaredColumns, NoRowsField):
+                # Its registration refuses these by name (persist_openapi_endpoint) in the same
+                # transaction; the table has no endpoint to judge a key fetch of.
+                return None
         else:
             from provisa.api.admin._graphql_table_registration import stored_key_fetches
 
