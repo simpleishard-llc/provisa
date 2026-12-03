@@ -179,6 +179,7 @@ def _scan(name: str) -> dict:
     return {
         "state": status.state,
         "refreshed_at": status.refreshed_at,
+        "built_at": status.built_at,
         "domains": list(status.domains),
         "error": client_value(status.error),
     }
