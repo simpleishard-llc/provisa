@@ -142,10 +142,10 @@ tables:
 - source_id: billing
   domain_id: billing
   schema: public
-  table: invoice_status
-  description: The status codes an invoice can have, and what each means
+  table: payment_states
+  description: The payment states an invoice can be in, by code, and what each means
   columns:
-  - {name: status_code, data_type: varchar, is_primary_key: true, description: The code an invoice carries, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: state_code, data_type: varchar, is_primary_key: true, description: The code an invoice carries, visible_to: [data_steward, realcustomers_analyst]}
   - {name: label, data_type: varchar, description: What the code means, visible_to: [data_steward, realcustomers_analyst]}
 - source_id: billing
   domain_id: billing
@@ -156,7 +156,7 @@ tables:
   columns:
   - {name: invoice_id, data_type: integer, is_primary_key: true, description: The invoice's number, visible_to: [data_steward, realcustomers_analyst]}
   - {name: account_id, data_type: integer, description: The account invoiced, visible_to: [data_steward, realcustomers_analyst]}
-  - {name: status_code, data_type: varchar, description: The invoice's status code, visible_to: [data_steward, realcustomers_analyst]}
+  - {name: state_code, data_type: varchar, description: The invoice's payment state code, visible_to: [data_steward, realcustomers_analyst]}
   - {name: issued_on, data_type: date, description: The day the invoice was issued, visible_to: [data_steward, realcustomers_analyst]}
   - {name: loaded_at, data_type: timestamp, description: When the nightly load wrote the row, visible_to: [data_steward, realcustomers_analyst]}
 - source_id: billing
@@ -202,7 +202,7 @@ views:
   sql: >-
     SELECT c.customer_id, c.customer_name, c.city, a.account_id, a.account_name,
     p.account_name AS parent_account,
-    COUNT(DISTINCT CASE WHEN i.status_code IN ('OP', 'OD') THEN i.invoice_id END) AS unpaid_invoices,
+    COUNT(DISTINCT CASE WHEN i.state_code IN ('OP', 'OD') THEN i.invoice_id END) AS unpaid_invoices,
     COUNT(DISTINCT CASE WHEN t.status = 'open' THEN t.ticket_id END) AS open_tickets
     FROM "crm"."customers" AS c
     JOIN "billing"."accounts" AS a ON a.customer_id = c.customer_id
@@ -227,7 +227,7 @@ views:
     SELECT a.account_name, p.product_name, s.label AS status, SUM(l.amount) AS amount
     FROM "billing"."invoice_lines" AS l
     JOIN "billing"."invoices" AS i ON i.invoice_id = l.invoice_id
-    JOIN "billing"."invoice_status" AS s ON s.status_code = i.status_code
+    JOIN "billing"."payment_states" AS s ON s.state_code = i.state_code
     JOIN "billing"."products" AS p ON p.product_id = l.product_id
     JOIN "billing"."accounts" AS a ON a.account_id = i.account_id
     GROUP BY a.account_name, p.product_name, s.label
@@ -242,7 +242,7 @@ views:
 # record it was raised against, an invoice to the products its lines charge for.
 relationships:
 - {id: account-is-customer, relation_kind: identity, relation_kind_confirmed: true, alias: IS_CUSTOMER, cardinality: one-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: customer_id}
-- {id: invoice-status, relation_kind: association, relation_kind_confirmed: true, alias: HAS_STATUS, cardinality: many-to-one, source_table_id: invoices, source_column: status_code, target_table_id: invoice_status, target_column: status_code}
+- {id: invoice-status, relation_kind: association, relation_kind_confirmed: true, alias: HAS_STATUS, cardinality: many-to-one, source_table_id: invoices, source_column: state_code, target_table_id: payment_states, target_column: state_code}
 - {id: account-parent, relation_kind: association, relation_kind_confirmed: true, alias: ROLLS_UP_TO, cardinality: many-to-one, source_table_id: accounts, source_column: parent_account_id, target_table_id: accounts, target_column: account_id}
 - {id: ticket-customer, relation_kind: association, relation_kind_confirmed: true, alias: RAISED_BY, cardinality: many-to-one, source_table_id: tickets, source_column: customer_id, target_table_id: customers, target_column: customer_id}
 - {id: invoice-account, relation_kind: association, relation_kind_confirmed: true, alias: BILLED_TO, cardinality: many-to-one, source_table_id: invoices, source_column: account_id, target_table_id: accounts, target_column: account_id}

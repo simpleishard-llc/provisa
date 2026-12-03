@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 208eeac8-3de6-4e14-87a0-0cb4c464f47b
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -11,13 +12,14 @@
 server the setup is run on): the customer and document entities, made as an Entities steward makes
 them on the Entities page.
 
-config.yaml declares the sources, tables, relationships and terms. A column's term and an entity are
-not declared there, so this client grounds each column to its entity's term (the glossary's move of
-a column to a term), confirms each grounding's role, makes the entity and builds it:
+config.yaml declares the sources, tables, relationships and terms; an entity is not declared there.
+Each table's key and name columns ground its Class term as the tables load (customers on customer,
+documents on document, and billing.accounts.customer_id, which names a customer, on customer too).
+This client checks each column grounds the entity's term, confirms each grounding's role, makes the
+entity and builds it:
 
   customer  crm.customers.customer_id and billing.accounts.customer_id surrogates, one row through
-            the identity relationship IS_CUSTOMER; crm.customers.customer_name and
-            billing.accounts.account_name names
+            the identity relationship IS_CUSTOMER; crm.customers.customer_name its name
   document  support.documents.document_id a surrogate; support.documents.title its name
 
 Environment: PROVISA_URL (the server, from run_demo_setup.py).
@@ -39,7 +41,6 @@ ENTITIES: dict[str, list[tuple[str, str, str, str]]] = {
         ("crm", "customers", "customer_id", "surrogate"),
         ("crm", "customers", "customer_name", "name"),
         ("billing", "accounts", "customer_id", "surrogate"),
-        ("billing", "accounts", "account_name", "name"),
     ],
     "document": [
         ("support", "documents", "document_id", "surrogate"),
@@ -70,24 +71,14 @@ def _term_id(client: httpx.Client, name: str) -> int:
     return term["id"]
 
 
-def _ground(client: httpx.Client, table_id: int, column: str, term_id: int) -> None:
-    """The column's ref moved to the term, unless it is the term's already (a key column's term is
-    derived from its name: customer_id reaches customer)."""
+def _grounds(client: httpx.Client, table_id: int, column: str, term_id: int) -> None:
+    """The column's ref is on the entity's term: the table load put it there."""
     held = _ok(
         client.get("/admin/glossary/ref", params={"table_id": table_id, "column_name": column}),
         f"term of {table_id}.{column}",
     )
-    if held["id"] == term_id:
-        return
-    moved = _ok(
-        client.post(
-            "/admin/glossary/refs/move",
-            json={"table_id": table_id, "column_name": column, "to_term_id": term_id},
-        ),
-        f"move {table_id}.{column}",
-    )
-    if moved.get("ok") is not True or "requested" in moved:
-        raise SystemExit(f"move {table_id}.{column}: {moved}")
+    if held["id"] != term_id:
+        raise SystemExit(f"{table_id}.{column} grounds {held['name']!r}, not the entity's term")
 
 
 def build(client: httpx.Client, entity: str, tables: dict[tuple[str, str], int]) -> None:
@@ -95,7 +86,7 @@ def build(client: httpx.Client, entity: str, tables: dict[tuple[str, str], int])
     sources = []
     for domain, table, column, role in ENTITIES[entity]:
         table_id = tables[(domain, table)]
-        _ground(client, table_id, column, term_id)
+        _grounds(client, table_id, column, term_id)
         sources.append({"table_id": table_id, "column_name": column, "role": role})
     made = _ok(
         client.post("/admin/entities", json={"term_id": term_id, "sources": sources}),

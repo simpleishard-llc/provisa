@@ -101,17 +101,17 @@ INSERT INTO products VALUES
   (5, 'API calls, 1M (monthly)',     40.00),
   (6, 'Data connector (annual)',    900.00);
 
-CREATE TABLE invoice_status (
-  status_code varchar PRIMARY KEY,
+CREATE TABLE payment_states (
+  state_code varchar PRIMARY KEY,
   label varchar NOT NULL
 );
-INSERT INTO invoice_status VALUES
+INSERT INTO payment_states VALUES
   ('DR', 'Draft'), ('OP', 'Open'), ('PD', 'Paid'), ('OD', 'Overdue'), ('VD', 'Void');
 
 CREATE TABLE invoices (
   invoice_id integer PRIMARY KEY,
   account_id integer NOT NULL REFERENCES accounts (account_id),
-  status_code varchar NOT NULL REFERENCES invoice_status (status_code),
+  state_code varchar NOT NULL REFERENCES payment_states (state_code),
   issued_on date NOT NULL,
   loaded_at timestamp NOT NULL
 );

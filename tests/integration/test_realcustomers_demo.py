@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 9f4c4fe3-e9d4-4fc2-b0e2-47a9711f71f4
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -21,7 +22,7 @@ entities and builds them. Then:
   the same company more than once;
 * the customer hub holds fewer customers than the CRM holds records: Northwind Traders and
   Northwind Traders Inc. are one customer, and each billing account is the customer its CRM record
-  is (the identity relationship IS_CUSTOMER);
+  is (its customer_id a surrogate, through the identity relationship IS_CUSTOMER);
 * the customers are queried by entity: in SQL through the hub and the CRM's link table, in Cypher by
   the entity's label, and in GraphQL by the hub's root field.
 
@@ -240,15 +241,16 @@ def test_the_hub_holds_fewer_customers_than_the_crm_holds_records(set_up):
 
 
 def test_each_billing_account_is_the_customer_its_crm_record_is(set_up):
+    """billing.accounts.customer_id is a surrogate of the customer: through the identity
+    relationship IS_CUSTOMER its row is the hub row its CRM record's name links to."""
     rows = _sql(
         set_up,
         "SELECT lc.hub_key AS crm_hub, lb.hub_key AS billing_hub "
         "FROM crm.customers AS c "
-        "JOIN billing.accounts AS a ON a.customer_id = c.customer_id "
         "JOIN crm.crm_entity_links AS lc ON lc.source_ref = 'customers.customer_name' "
         "AND lc.raw_value = c.customer_name "
-        "JOIN billing.billing_entity_links AS lb ON lb.source_ref = 'accounts.account_name' "
-        "AND lb.raw_value = a.account_name",
+        "JOIN billing.billing_entity_links AS lb ON lb.source_ref = 'accounts.customer_id' "
+        "AND lb.raw_value = CAST(c.customer_id AS VARCHAR)",
     )
     assert len(rows) == _CRM_RECORDS, rows
     assert all(r["crm_hub"] == r["billing_hub"] for r in rows), rows
