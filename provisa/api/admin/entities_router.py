@@ -523,7 +523,9 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
             async with c.transaction():
                 if payload.get("to_term_id") is not None:
                     fed |= set(
-                        await move_grounding(c, table_id, column_name, int(payload["to_term_id"]))
+                        await groundings.move_grounding(
+                            c, table_id, column_name, int(payload["to_term_id"])
+                        )
                     )
                 if payload.get("role") is not None:
                     fed |= set(await _confirm(c, table_id, column_name, _role_payload(payload), by))
@@ -546,29 +548,6 @@ async def carry_out_request(info: Any, payload: dict) -> Any:
         code="entity.grounded",
         params={"tableId": table_id, "column": column_name},
     )
-
-
-async def move_grounding(
-    conn: "Connection", table_id: int, column_name: str, to_term_id: int
-) -> list[str]:
-    """Move the column's grounding to term ``to_term_id``, refusing the last name or identifier
-    grounding of an entity; the entities the move touches."""
-    from provisa.core.repositories import glossary as glossary_repo
-
-    await groundings.refuse_last_grounding(conn, table_id, column_name)
-    before = await groundings._grounded_term(conn, table_id, column_name)
-    moved = await glossary_repo.move_ref(conn, table_id, column_name, to_term_id)
-    if moved is None:
-        raise EntityRefused(
-            f"Column {column_name!r} of table {table_id} is grounded to no term",
-            "entity.not_grounded",
-            tableId=table_id,
-            column=column_name,
-        )
-    touched = set(await groundings.entities_fed_by_term(conn, to_term_id))
-    if before is not None:
-        touched |= set(await groundings.entities_fed_by_term(conn, before))
-    return sorted(touched)
 
 
 @router.get("/{name}")

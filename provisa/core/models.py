@@ -1005,6 +1005,61 @@ class GlossaryTermConfig(BaseModel):  # REQ-1641
         return data
 
 
+class EntityGroundingConfig(BaseModel):  # REQ-2281
+    """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
+    (alias, else table name, as a relationship names it), the column, the role, the key space (an
+    identifier's kind, an attribute's name) and an attribute's survivorship rule. ``term`` names a
+    narrower term (a kind of the entity's) the column grounds instead; unset, the entity's own."""
+
+    table: str
+    column: str
+    role: str
+    key_space: str | None = None
+    survivorship: str | None = None
+    term: str | None = None
+
+
+class EntityColumnConfig(BaseModel):  # REQ-2281
+    """A canonical source of an entity: one of its name or identifier groundings."""
+
+    table: str
+    column: str
+
+
+class EntityAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    canonical: str
+
+
+class EntityNegativeAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    reason: str
+
+
+class EntityConfig(BaseModel):  # REQ-2281 (amended 2026-12-03, ENTITIES ARE DECLARED IN CONFIG)
+    """An entity as a configuration declares it: its term (whose name it shares), its groundings
+    and their roles, canonical sources, normalization rules, aliases and negative aliases,
+    thresholds, blocking and closed setting. A load writes it through the entities store, the
+    path the admin API takes (provisa.entities.declared)."""
+
+    term: str
+    groundings: list[EntityGroundingConfig] = Field(default_factory=list)
+    canonical: list[EntityColumnConfig] = Field(default_factory=list)
+    # {"name": [rules], "identifier": {kind: [rules]}}; a role left out keeps the requirement's.
+    normalization: dict[str, Any] | None = None
+    aliases: list[EntityAliasConfig] = Field(default_factory=list)
+    negative_aliases: list[EntityNegativeAliasConfig] = Field(default_factory=list)
+    disclosure: str = "count"
+    survivorship: str = "most_complete"
+    fuzzy_threshold: float | None = None
+    name_frequency_threshold: float | None = None
+    # REQ-2374: unset blocks by the roles' default keys.
+    blocking_keys: list[str] | None = None
+    # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
+    block_size_limit: int | None = None
+    closed: bool = False
+
+
 # REQ-2208: a reference library document, and a section of one, carry registry tags as columns and
 # terms do (a pii policy section tagged as the pii columns are).
 TAG_OBJECT_TYPES = (
@@ -4436,6 +4491,8 @@ class ProvisaConfig(BaseModel):
     # REQ-2278: the column rules keyed on a tag or a classification, as the row rules on a tag are
     # declared beside them.
     column_rules: list[ColumnRuleModel] = Field(default_factory=list)
+    # REQ-2281 (amended 2026-12-03): entities, declared as tables and relationships are.
+    entities: list[EntityConfig] = Field(default_factory=list)
     event_triggers: list[EventTrigger] = Field(default_factory=list)
     scheduled_triggers: list[ScheduledTrigger] = Field(default_factory=list)
     functions: list[Function] = Field(default_factory=list)

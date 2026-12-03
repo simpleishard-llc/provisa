@@ -1425,6 +1425,9 @@ async def _load_after_tables(  # REQ-1919
     # 10.8 Term statuses (REQ-2144): what the config asserts of each declared term's status,
     # once its edges, refs and class groundings make its admission what it will be.
     await _declare_term_statuses(conn, config)
+    # 10.9 Entities (REQ-2281, amended 2026-12-03): once every table, term and term edge is in
+    # place, and before the settle, so a ref a grounding moves leaves its derived term to it.
+    await _declare_entities(conn, config)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
     # before the upserts above could relink them; runs LAST so a rename that re-registers the
@@ -1435,6 +1438,18 @@ async def _load_after_tables(  # REQ-1919
     for ta in config.tag_assignments:
         if ta.object_type == "term":
             await tag_repo.assign(conn, await _resolve_tag_assignment_term(conn, ta))
+
+
+async def _declare_entities(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-2281
+    """Write each entity the configuration declares through the entities store, the path the
+    admin API takes (:func:`provisa.entities.declared.declare`); a refusal names the entity."""
+    from provisa.entities.declared import declare
+
+    named = [decl.term.strip().lower() for decl in config.entities]
+    for twice in sorted({n for n in named if named.count(n) > 1}):
+        raise ValueError(f"entity {twice!r} is declared more than once")
+    for decl in config.entities:
+        await declare(conn, decl)
 
 
 async def _resolve_tag_assignment_rule(
@@ -2354,6 +2369,24 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
 
     # REQ-1591: taken before the tables go — a term's domains are derived from its refs.
     refs_before = await glossary_repo.before_ref_removal(conn)
+    # REQ-2281 (amended 2026-12-03): entities are declared in a configuration, and a steward's
+    # exclusions and edge types are an admin's; they go first, ahead of the terms they name.
+    from provisa.core.schema_org import (
+        entities,
+        entity_column_rules,
+        entity_edge_types,
+        entity_exclusions,
+        entity_groundings,
+    )
+
+    for entity_table in (
+        entity_exclusions,
+        entity_edge_types,
+        entity_column_rules,
+        entity_groundings,
+        entities,  # its aliases go with it (ON DELETE CASCADE)
+    ):
+        await conn.execute_core(delete(entity_table))
 
     seeded_sources = SEEDED_SOURCE_IDS - {DERIVED_SOURCE_ID}
     internal = select(registered_tables.c.id).where(
