@@ -12,6 +12,7 @@
     "registerOne": "Registrar",
     "registerOneLabel": "Registrar {{table}} separadamente",
     "register_one": "Registrar {{count}} tabela",
+    "register_many": "Registrar {{count}} de tabelas",
     "register_other": "Registrar {{count}} tabelas",
     "refused": "{{table}} não foi registrada: {{message}}",
     "skip": "Pular o registro de tabelas",

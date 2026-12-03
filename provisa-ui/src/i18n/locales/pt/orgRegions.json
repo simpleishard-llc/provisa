@@ -20,6 +20,7 @@
     "noStores": "Ainda não há armazenamentos.",
     "notSaved": "Não salvo",
     "heldStores_one": "{{count}} armazenamento ainda não foi salvo. Ele é salvo com a primeira região.",
+    "heldStores_many": "{{count}} de armazenamentos ainda não foram salvos. Eles são salvos com a primeira região.",
     "heldStores_other": "{{count}} armazenamentos ainda não foram salvos. Eles são salvos com a primeira região.",
     "edit": "Editar",
     "remove": "Remover",

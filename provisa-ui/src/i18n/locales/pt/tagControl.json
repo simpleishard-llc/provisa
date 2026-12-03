@@ -14,6 +14,7 @@
     "piiViaTerm": "Mesmo significado que {{term}}",
     "piiSetHere": "Definido aqui: {{reason}}",
     "piiAlsoTerm_one": "Marcar também a outra {{count}} coluna que significa '{{term}}'?",
+    "piiAlsoTerm_many": "Marcar também as outras {{count}} de colunas que significam '{{term}}'?",
     "piiAlsoTerm_other": "Marcar também as outras {{count}} colunas que significam '{{term}}'?",
     "piiAlsoTermNone": "Marcar '{{term}}', para cobrir cada coluna que o signifique, também as futuras?",
     "piiYes": "Sim",

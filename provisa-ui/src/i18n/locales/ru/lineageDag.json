@@ -4,6 +4,8 @@
     "outsideModel": "вне модели",
     "reportedEdge": "сообщено OpenLineage",
     "columns_one": "Столбцов: {{count}}",
+    "columns_few": "Столбцов: {{count}}",
+    "columns_many": "Столбцов: {{count}}",
     "columns_other": "Столбцов: {{count}}",
     "via": "через {{views}}",
     "unused": "+{{count}} не используется",

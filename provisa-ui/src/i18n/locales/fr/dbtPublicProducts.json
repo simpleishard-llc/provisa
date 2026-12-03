@@ -4,6 +4,7 @@
     "modeTables": "Choisir des tables",
     "modeProducts": "Modèles publics comme produits de données",
     "intro_one": "Chaque modèle public au contrat appliqué est enregistré comme table, et {{count}} produit de données est créé en brouillon pour qu'un intendant le revoie.",
+    "intro_many": "Chaque modèle public au contrat appliqué est enregistré comme table, et {{count}} de produits de données sont créés en brouillon pour qu'un intendant les revoie.",
     "intro_other": "Chaque modèle public au contrat appliqué est enregistré comme table, et {{count}} produits de données sont créés en brouillon pour qu'un intendant les revoie.",
     "none": "Aucun modèle de ce manifeste n'est public avec un contrat appliqué.",
     "groupProduct": "Produit de données {{id}} (groupe dbt)",
@@ -17,6 +18,7 @@
     "alreadyRegistered": "déjà enregistré",
     "ungrouped": "Dans aucun groupe, donc non enregistrés ici : {{models}}. Choisissez-les plutôt comme tables.",
     "confirm_one": "Enregistrer et créer {{count}} brouillon de produit",
+    "confirm_many": "Enregistrer et créer {{count}} de brouillons de produit",
     "confirm_other": "Enregistrer et créer {{count}} brouillons de produit"
   }
 }

@@ -3,6 +3,8 @@
     "endpoint": "Конечная точка",
     "copyEndpoint": "Копировать URL конечной точки",
     "prefixes_one": "Префиксов: {{count}}",
+    "prefixes_few": "Префиксов: {{count}}",
+    "prefixes_many": "Префиксов: {{count}}",
     "prefixes_other": "Префиксов: {{count}}",
     "prefixName": "Префикс",
     "namespace": "Пространство имён",

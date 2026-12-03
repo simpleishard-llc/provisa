@@ -15,6 +15,7 @@
     "deleteTitle": "למחוק את הפריסה {{name}}?",
     "deleteConsequence": "הפריסה תוסר עבור כולם. הטבלאות והקשרים שהיא מציגה אינם משתנים.",
     "newSinceSaved_one": "טבלה {{count}} חדשה מאז שהפריסה נשמרה",
+    "newSinceSaved_two": "{{count}} טבלאות חדשות מאז שהפריסה נשמרה",
     "newSinceSaved_other": "{{count}} טבלאות חדשות מאז שהפריסה נשמרה",
     "place": "מיקום",
     "placeHint": "הוספת הטבלה לפריסה",

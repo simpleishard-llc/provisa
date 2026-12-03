@@ -9,6 +9,7 @@
     "columnsPlaceholder": "— בחרו עמודות —",
     "removeConstraint": "הסרת אילוץ",
     "summary": "אילוץ {{count}}",
+    "summary_two": "{{count}} אילוצים",
     "summary_other": "{{count}} אילוצים"
   }
 }

@@ -9,6 +9,7 @@
     "connected": "מחובר",
     "disconnected": "מנותק",
     "workerCount": "{{count}} worker ({{active}} פעיל)",
+    "workerCount_two": "{{count}} workers ({{active}} פעילים)",
     "workerCount_other": "{{count}} workers ({{active}} פעילים)",
     "metadataDb": "מסד נתוני מטא-דאטה",
     "unpooled": "ללא Pool",

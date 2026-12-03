@@ -1,8 +1,12 @@
 {
   "restrictedToCell": {
     "showInheriting_one": "Показать {{count}} роль, наследующую от {{role}}",
+    "showInheriting_few": "Показать {{count}} роли, наследующие от {{role}}",
+    "showInheriting_many": "Показать {{count}} ролей, наследующих от {{role}}",
     "showInheriting_other": "Показать {{count}} ролей, наследующих от {{role}}",
     "hideInheriting_one": "Скрыть {{count}} роль, наследующую от {{role}}",
+    "hideInheriting_few": "Скрыть {{count}} роли, наследующие от {{role}}",
+    "hideInheriting_many": "Скрыть {{count}} ролей, наследующих от {{role}}",
     "hideInheriting_other": "Скрыть {{count}} ролей, наследующих от {{role}}",
     "inheritsFrom": "Допущена, так как наследует от {{role}}",
     "noRole": "Нет роли"

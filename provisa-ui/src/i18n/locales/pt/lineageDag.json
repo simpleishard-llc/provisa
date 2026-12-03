@@ -4,6 +4,7 @@
     "outsideModel": "fora do modelo",
     "reportedEdge": "reportado pelo OpenLineage",
     "columns_one": "{{count}} coluna",
+    "columns_many": "{{count}} de colunas",
     "columns_other": "{{count}} colunas",
     "via": "via {{views}}",
     "unused": "+{{count}} sem uso",

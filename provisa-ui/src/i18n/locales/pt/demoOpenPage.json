@@ -17,6 +17,7 @@
     "gaveUp": "A demonstração não abriu em {{minutes}} minutos. Tente novamente mais tarde.",
     "queuedHeadline": "Nossas demos estão muito procuradas agora.",
     "queuedPlaceEta_one": "Você é o nº {{position}} na fila — sua demo começa sozinha em cerca de {{count}} minuto.",
+    "queuedPlaceEta_many": "Você é o nº {{position}} na fila — sua demo começa sozinha em cerca de {{count}} de minutos.",
     "queuedPlaceEta_other": "Você é o nº {{position}} na fila — sua demo começa sozinha em cerca de {{count}} minutos.",
     "queuedPlace": "Você é o nº {{position}} na fila — sua demo começa sozinha.",
     "queuedKeepOpen": "Mantenha esta página aberta; você não precisa fazer nada."

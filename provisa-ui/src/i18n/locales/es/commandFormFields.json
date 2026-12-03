@@ -56,6 +56,7 @@
     "writesTable": "Escribe en la tabla",
     "writesTableHint": "La tabla registrada que modifica este comando. Tras cada llamada se actualizan los resultados en caché y las vistas materializadas sobre ella.",
     "routinesOffered_one": "{{count}} rutina de este esquema está disponible",
+    "routinesOffered_many": "{{count}} de rutinas de este esquema están disponibles",
     "routinesOffered_other": "{{count}} rutinas de este esquema están disponibles",
     "outputColumnsTitle": "Columnas del conjunto de datos de salida",
     "addOutputColumn": "+ Agregar columna de salida",

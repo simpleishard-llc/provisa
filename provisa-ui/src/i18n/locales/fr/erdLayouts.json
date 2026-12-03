@@ -15,6 +15,7 @@
     "deleteTitle": "Supprimer la disposition {{name}} ?",
     "deleteConsequence": "La disposition est supprimée pour tout le monde. Les tables et relations qu'elle montre ne sont pas modifiées.",
     "newSinceSaved_one": "{{count}} table nouvelle depuis l'enregistrement de la disposition",
+    "newSinceSaved_many": "{{count}} de tables nouvelles depuis l'enregistrement de la disposition",
     "newSinceSaved_other": "{{count}} tables nouvelles depuis l'enregistrement de la disposition",
     "place": "Placer",
     "placeHint": "Ajouter la table à la disposition",

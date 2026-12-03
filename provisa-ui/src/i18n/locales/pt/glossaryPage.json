@@ -20,6 +20,7 @@
     "empty": "Ainda não há termos aprovados.",
     "noMatch": "Nenhum termo corresponde.",
     "count_one": "{{count}} termo",
+    "count_many": "{{count}} de termos",
     "count_other": "{{count}} termos"
   }
 }

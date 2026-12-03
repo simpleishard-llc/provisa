@@ -9,6 +9,7 @@
     "columnsPlaceholder": "— seleziona colonne —",
     "removeConstraint": "Rimuovi vincolo",
     "summary": "{{count}} vincolo",
+    "summary_many": "{{count}} di vincoli",
     "summary_other": "{{count}} vincoli"
   }
 }

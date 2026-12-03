@@ -9,6 +9,7 @@
     "connected": "Connesso",
     "disconnected": "Disconnesso",
     "workerCount": "{{count}} worker ({{active}} attivo)",
+    "workerCount_many": "{{count}} di worker ({{active}} attivi)",
     "workerCount_other": "{{count}} worker ({{active}} attivi)",
     "metadataDb": "DB dei metadati",
     "unpooled": "Senza pool",

@@ -32,6 +32,7 @@
     "appliesNone": "Nessuna voce si applica: completamente mascherato",
     "none": "Nessuno",
     "entries_one": "{{count}} voce",
+    "entries_many": "{{count}} di voci",
     "entries_other": "{{count}} voci",
     "entryLine": "{{n}}. {{to}}: {{mask}}",
     "regexLabel": "regex {{pattern}} → {{replace}}",

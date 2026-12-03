@@ -12,6 +12,7 @@
     "noRows": "Nessuna riga in questa revisione per i domini di cui sei proprietario.",
     "start": "Avvia una revisione",
     "started_one": "Revisione avviata: {{count}} assegnazione da esaminare",
+    "started_many": "Revisione avviata: {{count}} di assegnazioni da esaminare",
     "started_other": "Revisione avviata: {{count}} assegnazioni da esaminare",
     "export": "Esporta CSV",
     "colDomain": "Dominio",
