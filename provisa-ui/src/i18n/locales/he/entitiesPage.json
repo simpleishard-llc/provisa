@@ -42,6 +42,18 @@
     "nameFrequencyLabel": "סף שם נפוץ",
     "nameFrequencyHelp": "שמות נפוצים כל כך אינם מתמזגים. אם יותר מחלק זה משורות הישות נושאות את אותו שם (0.01 = 1%), השורות עם אותו שם נשארות נפרדות ומוצעות במקום זאת כהתאמות אפשריות. השאירו ריק כדי למזג כל התאמה מדויקת של שם, בציון נמוך יותר ככל שהשם נפוץ יותר.",
     "nameFrequencyNone": "ללא",
+    "blockingKeysLabel": "מפתחות חסימה",
+    "blockingKeysHelp": "התאמה מקורבת משווה שורה רק לשורות שחולקות איתה בלוק: אותו ערך של אחד מהמפתחות האלה. אם לא נבחר אף אחד: המפתח הפונטי והמילה הראשונה של שם.",
+    "blockingKeysDefault": "מפתח פונטי ומילה ראשונה",
+    "blockSizeLimitLabel": "מגבלת גודל בלוק",
+    "blockSizeLimitHelp": "בלוק שמכיל יותר שורות מזה לעולם אינו מושווה; הוא מופיע ב-Context Health כדי שאפשר יהיה לצמצם את המפתח שלו.",
+    "blockingKey": {
+      "phonetic": "מפתח פונטי",
+      "first_token": "מילה ראשונה",
+      "last_token": "מילה אחרונה",
+      "prefix": "{{n}} התווים הראשונים",
+      "identifierPrefix": "{{n}} התווים הראשונים של {{kind}}"
+    },
     "edit": "עריכה",
     "definitionLabel": "הגדרה",
     "referencesTitle": "הפניות",
@@ -70,6 +82,7 @@
       "built": "נבנתה",
       "failed": "נכשלה"
     },
+    "lastBuilt": "נבנה לאחרונה {{at}}",
     "tabs": "מקטעי דף הישויות",
     "tab": {
       "entities": "ישויות",
@@ -108,7 +121,6 @@
     "rulesStated": "{{rules}} (כללי הדרישה)",
     "noRules": "אין",
     "linkCount_one": "קישור {{count}}",
-    "linkCount_two": "{{count}} קישורים",
     "linkCount_other": "{{count}} קישורים",
     "hiddenReferences": "הפניות בתחומים שאין לך הרשאת קריאה בהם: {{count}}",
     "edgesTitle": "קשתות",
@@ -117,19 +129,8 @@
     "hiddenEdges": "בתחומים שאין לך הרשאת קריאה בהם: {{count}}",
     "saved": "נשמר.",
     "savedRequested_one": "נשמר. שינוי תפקיד {{count}} נשלח לאחראי התחום שלו.",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
     "savedRequested_other": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
-    "blockingKeysLabel": "מפתחות חסימה",
-    "blockingKeysHelp": "התאמה מקורבת משווה שורה רק לשורות שחולקות איתה בלוק: אותו ערך של אחד מהמפתחות האלה. אם לא נבחר אף אחד: המפתח הפונטי והמילה הראשונה של שם.",
-    "blockingKeysDefault": "מפתח פונטי ומילה ראשונה",
-    "blockSizeLimitLabel": "מגבלת גודל בלוק",
-    "blockSizeLimitHelp": "בלוק שמכיל יותר שורות מזה לעולם אינו מושווה; הוא מופיע ב-Context Health כדי שאפשר יהיה לצמצם את המפתח שלו.",
-    "blockingKey": {
-      "phonetic": "מפתח פונטי",
-      "first_token": "מילה ראשונה",
-      "last_token": "מילה אחרונה",
-      "prefix": "{{n}} התווים הראשונים",
-      "identifierPrefix": "{{n}} התווים הראשונים של {{kind}}"
-    }
+    "linkCount_two": "{{count}} קישורים",
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
   }
 }

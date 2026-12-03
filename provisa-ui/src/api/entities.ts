@@ -146,6 +146,8 @@ export interface EntityCanonical {
 export interface EntityScan {
   state: "never" | "running" | "built" | "failed";
   refreshed_at: string | null;
+  /** The last refresh that built, which a failed refresh leaves. */
+  built_at: string | null;
   /** The domains whose links the refresh rebuilt. */
   domains: string[];
   error: string | null;
