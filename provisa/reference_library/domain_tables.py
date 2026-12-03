@@ -102,9 +102,9 @@ SECTION_COLUMNS: tuple[tuple[str, str], ...] = (
 SECTION_BODY = "body"
 SECTION_BODY_TAG = "natural_language"
 _DESCRIPTIONS = {
-    DOCUMENTS: "The reference library's kept documents related to this domain (REQ-2282)",
+    DOCUMENTS: "The reference library's kept documents related to this domain",
     SECTIONS: "The sections of the reference library's documents related to this domain: each "
-    "document's text under one heading, or on one page when it has none (REQ-2282)",
+    "document's text under one heading, or on one page when it has none",
 }
 
 
@@ -510,4 +510,4 @@ async def refresh_document(document_id: int, before: Iterable[str]) -> None:
             store=OwnedStore(state.federation_engine, f"library document {document_id} refresh"),
         )
     if changed:
-        await _rebuild_schemas(cause="library document domains changed")
+        await _rebuild_schemas()

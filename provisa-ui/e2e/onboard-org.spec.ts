@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import type { Route } from "@playwright/test";
+import { Kind, parse } from "graphql";
 import { test, expect } from "./coverage";
 
 /**
@@ -22,14 +23,27 @@ import { test, expect } from "./coverage";
 
 const ORG_ID = "carolco";
 
-/** The shell's GraphQL reads, answered empty in the shape each asks: the AuthProvider's role and
- * domain bootstrap, and the admin rail's RegionChoices (REQ-1921: no regions declared). A read
- * answered without a field it asked for is an uncaught Apollo error in the page. */
+/** Root fields whose value is an object, not a list. Every other root field the shell reads
+ * (roles, domains, sources, tables, relationships) is a list, answered empty. */
+const OBJECT_ROOTS: Record<string, unknown> = {
+  regionChoices: { regions: [], connected: null }, // REQ-1921: no regions declared
+};
+
+/** The shell's GraphQL reads (AuthProvider bootstrap, the admin rail's RegionChoices, useOrgHas and
+ * the tour prefetch: Sources/Tables/TableRows/Relationships queries), each answered empty with every
+ * root field its own document selects. A read answered without a field it asked for is an uncaught
+ * Apollo "Missing field" error in the page. */
 function answerShellGraphql(route: Route) {
-  const op = (route.request().postDataJSON() as { operationName?: string } | null)?.operationName;
-  if (op === "RegionChoices")
-    return route.fulfill({ json: { data: { regionChoices: { regions: [], connected: null } } } });
-  return route.fulfill({ json: { data: { roles: [], domains: [] } } });
+  const body = route.request().postDataJSON() as { query: string };
+  const data: Record<string, unknown> = {};
+  for (const def of parse(body.query).definitions) {
+    if (def.kind !== Kind.OPERATION_DEFINITION) continue;
+    for (const sel of def.selectionSet.selections) {
+      if (sel.kind !== Kind.FIELD) continue;
+      data[sel.alias?.value ?? sel.name.value] = OBJECT_ROOTS[sel.name.value] ?? [];
+    }
+  }
+  return route.fulfill({ json: { data } });
 }
 
 test("member-less user onboards a new org with demo data and is routed into the app", async ({

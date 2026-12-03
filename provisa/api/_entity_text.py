@@ -390,7 +390,7 @@ async def _serve_new_link_tables(state: Any) -> bool:
         built = await _entity_tables._built_ids(state, conn)
     if built == {t.id for t in served.served(*_bound())}:
         return False
-    await _rebuild_schemas(cause="entity text scan built a link table")
+    await _rebuild_schemas()
     return True
 
 

@@ -1527,7 +1527,7 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     entity          TEXT,
     score           DOUBLE PRECISION NOT NULL,
     mentions        INTEGER NOT NULL,
-    origin          TEXT NOT NULL DEFAULT 'found' CHECK (origin IN ('found', 'curated', 'excluded')),
+    curation_state  TEXT NOT NULL DEFAULT 'found' CHECK (curation_state IN ('found', 'curated', 'excluded')),
     reason          TEXT,
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
@@ -1535,6 +1535,21 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     tenant_id       UUID,
     UNIQUE (source_table_id, source_column, section_id, target_kind, target_key)
 );
+
+-- REQ-2282: curation_state reaches an entity_text_edges table that predates it. That table's
+-- column was named origin, which the config seed forbids as a column name; a plane laid out with it
+-- keeps each edge's state, then loses the old column (its NOT NULL and CHECK would fail every
+-- insert that no longer sets it).
+ALTER TABLE entity_text_edges ADD COLUMN IF NOT EXISTS curation_state TEXT NOT NULL DEFAULT 'found'
+    CHECK (curation_state IN ('found', 'curated', 'excluded'));
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'entity_text_edges'
+                 AND column_name = 'origin') THEN
+        UPDATE entity_text_edges SET curation_state = origin;
+    END IF;
+END $$;
+ALTER TABLE entity_text_edges DROP COLUMN IF EXISTS origin;
 
 -- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
 -- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
