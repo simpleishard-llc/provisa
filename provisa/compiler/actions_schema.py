@@ -255,10 +255,11 @@ def _build_action_fields(  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-209, REQ-21
         else:
             return_schema = func.get("return_schema")
             if func.get("impl_kind") == "source_operation" or (
-                func.get("impl_kind") == "source_query" and not return_schema
+                func.get("impl_kind") in ("source_query", "builtin") and not return_schema
             ):
                 # REQ-1924: the remote's answer, passed back as it gave it; REQ-1988: a native
-                # query's documents, whose shape may differ from one to the next.
+                # query's documents, whose shape may differ from one to the next; REQ-1008: a
+                # built-in's rows, whose columns the call decides (provisa.query_metric).
                 gql_return = JSONScalar
             elif return_schema:
                 type_name = to_pascal_case(func["name"]) + "ReturnType"

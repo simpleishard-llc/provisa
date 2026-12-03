@@ -13,7 +13,7 @@
 uses (``api_source.openapi_endpoint.register_openapi_endpoint``), so every OpenAPI table is read
 through the one paged caller whichever way it was registered."""
 
-# Requirements: REQ-316, REQ-318
+# Requirements: REQ-316, REQ-318, REQ-2100
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ async def persist_openapi_endpoint(
     from provisa.api_source.openapi_endpoint import (
         NoDeclaredColumns,
         NoOperation,
+        hold_key_fetches,
         register_openapi_endpoint,
     )
     from provisa.openapi.mapper import NoRowsField
@@ -61,7 +62,9 @@ async def persist_openapi_endpoint(
             params={"source_id": model.source_id},
         )
     try:
-        await register_openapi_endpoint(conn, model, spec=entry["spec"], ttl=row.cache_ttl or 300)
+        by_keys = await register_openapi_endpoint(
+            conn, model, spec=entry["spec"], ttl=row.cache_ttl or 300
+        )
     except NoOperation as missing:
         return MutationResult(
             success=False,
@@ -83,4 +86,6 @@ async def persist_openapi_endpoint(
             code="schema.openapi_no_rows_field",
             params={"table": model.table_name, "rows_field": missing.rows_field},
         )
+    # REQ-2100: its key fetches, kept on the source's row, are how this process reads it too.
+    hold_key_fetches(state, model.source_id, model.table_name, by_keys)
     return None

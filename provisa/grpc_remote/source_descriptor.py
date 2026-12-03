@@ -10,7 +10,7 @@
 
 """The remote gRPC source type (REQ-2251)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2100
 from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
@@ -26,6 +26,9 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         adapter_fetch=True,
         materialize_only=True,
         path_columns="resolved",
-        row_materialize_refused="an API source is filtered by its own parameters, not replicated row by row",
+        # REQ-2100, REQ-1865: a table's rows are fetched by a list of its key where its proto has
+        # a method for it (grpc_remote.by_keys); each table's own.
+        row_fetch_by_keys="provisa.events.source_loader:make_grpc_remote_keyed_loader",
+        row_fetch_by_keys_per_table=True,
     ),
 )

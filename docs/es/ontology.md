@@ -40,6 +40,26 @@ Mientras exista una relación de misma entidad sobre una tabla, su clase no pued
 
 Una clase anclada en varias tablas que las relaciones de misma entidad no unen todas se señala en **Por revisar** como *tablas no vinculadas*.
 
+### Entidades cerradas y fuentes canónicas {: #closed-entities-and-canonical-sources }
+
+La fila del hub de una entidad reúne las filas que describen una misma cosa en todas sus tablas. Una fuente canónica es un anclaje de nombre o de identificador que usted ordena por rango. El primer anclaje clasificado vinculado a una fila del hub le da su nombre visible y sus identificadores de referencia. Si ninguno está clasificado, el nombre visible sigue la regla de supervivencia de la entidad.
+
+Una entidad es **abierta** de forma predeterminada: las filas de cualquier fuente pueden crear una fila del hub. Active **Cerrada** y solo las fuentes canónicas crean filas del hub. Las filas de cualquier otra fuente se vinculan a una fila del hub de una fuente canónica o se listan como sin coincidencia.
+
+### Tipos de identificador y claves foráneas {: #identifier-kinds-and-foreign-keys }
+
+Un anclaje toma un rol: nombre, identificador, subrogado o atributo. Un anclaje de identificador toma además un tipo, como `lei` o `email_address`. Los valores de un mismo tipo coinciden exactamente entre fuentes. Elija un tipo conocido o escriba uno nuevo para crearlo. Una columna entera solo admite un tipo de código numérico.
+
+Una columna que es una clave foránea hacia la propia fila del hub de la entidad no toma ningún rol. La página de la entidad la lista como referencia, a través de la relación que lleva la clave.
+
+### Relaciones de identidad y de asociación {: #identity-and-association-relationships }
+
+Una relación entre dos tablas tiene un tipo. **Identidad** indica que la columna de origen nombra lo mismo que la columna de destino. **Asociación** indica que la relación vincula dos cosas distintas. Provisa sugiere un tipo para cada relación, y la sugerencia permanece sin confirmar hasta que usted elige uno. Elegir la confirma, y un guardado sin elección conserva la sugerencia.
+
+### Tipos de relación entre entidades {: #relationship-types-between-entities }
+
+Un tipo de relación de entidad nombra cómo se relacionan dos entidades. Su nombre es un tipo de relación de Cypher: una frase verbal en mayúsculas con guiones bajos, leída desde la entidad de origen hacia la entidad de destino, como `PARENT_OF` o `EMPLOYS`. Su inverso nombra la misma relación leída desde la entidad de destino hacia la de origen, como `CHILD_OF` o `EMPLOYED_BY`. Una consulta de Cypher coincide con cualquiera de los dos nombres.
+
 ## Cómo se derivan los términos {: #how-terms-are-derived }
 
 Provisa crea automáticamente un término en borrador a partir de cada nombre de columna, con una regla de normalización determinista: unificación de mayúsculas y minúsculas, separación por separadores y camelCase, expansión de abreviaturas y eliminación de tokens sustitutos finales.

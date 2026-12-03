@@ -16,6 +16,8 @@ that adds, keeps, rescopes, refreshes, replaces and removes them."""
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 import base64
 import math
 import re
@@ -687,7 +689,9 @@ async def test_the_mcp_tool_searches_for_the_callers_role(db, monkeypatch):
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"], "capabilities": []}},
     )
     monkeypatch.setattr(tools, "require_role", lambda role, state: role)
-    found = await tools.search_reference_library(cast(Any, state), "analyst", "client account")
+    found = await search_commands.search_reference_library(
+        cast(Any, state), "analyst", "client account"
+    )
     assert {f["document_title"] for f in found} == {"Client policy"}
     assert set(found[0]) == {
         "document_id",
@@ -912,15 +916,21 @@ async def _labelled_state(db, monkeypatch) -> Any:
 
 
 async def test_the_labels_reach_the_assistant_in_the_tool_result(db, monkeypatch):
-    from provisa.api.mcp import chat, tools
+    from provisa.api.mcp import chat
 
     async with db.acquire() as conn:
         await _add(conn, "accounts.md", ACCOUNTS, ["sales"])
         await _add(conn, "settlement.md", SETTLEMENT, ["finance"])
-    state = await _labelled_state(db, monkeypatch)
+    from provisa.api.mcp import tool_commands
+    from tests.system_commands import grant_system_commands
+
+    state = grant_system_commands(await _labelled_state(db, monkeypatch), "analyst")
     question = "When does a payment settle?"
 
-    over_mcp = await tools.search_reference_library(state, "analyst", question, k=1)
+    # REQ-1008: the MCP tool and Polly's both call provisa.search_reference_library.
+    over_mcp = await tool_commands.call(
+        state, "analyst", "search_reference_library", {"question": question, "k": 1}
+    )
     in_chat = await chat._execute_tool(
         state, "analyst", "search_reference_library", {"question": question, "k": 1}, scope=None
     )

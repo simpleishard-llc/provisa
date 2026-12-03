@@ -2186,9 +2186,11 @@ def _validate_file_globs(config) -> None:  # REQ-788
 #: filtered by its own parameters (its parameter sets are its row-level reads); govdata is read live
 #: on every request and never replicated; the remaining types have no connector or driver that
 #: reaches them yet (REQ-1874), so nothing can read their rows at all.
-def _table_fetches_by_keys(source: Any, table: Any) -> bool:  # REQ-1865
-    """Whether a remote GraphQL ``table`` fetches its rows by its primary key: the fetch its
-    spec, stored on the source when it was registered, names (graphql_remote.by_keys)."""
+def _table_fetches_by_keys(source: Any, table: Any) -> bool:  # REQ-1865, REQ-2100
+    """Whether a remote GraphQL or gRPC ``table`` fetches its rows by its primary key: the fetch
+    its spec, stored on the source when it was registered, names (graphql_remote.by_keys,
+    grpc_remote.by_keys and an OpenAPI table's, openapi_endpoint.table_key_fetches: one layout,
+    ``mapping["tables"][<table>]["by_keys"][<column>]``)."""
     from provisa.graphql_remote.by_keys import fetches_by_keys
 
     pk_columns = [c.name for c in table.columns if c.is_primary_key]

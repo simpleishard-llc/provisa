@@ -1482,6 +1482,9 @@ export interface EngineRegistryEntry {
   live_source_types?: string[];
   /** Code types this engine reads LIVE in dev mode alone; their built sources land (REQ-2267). */
   dev_live_source_types?: string[];
+  /** The part of `dev_live_source_types` whose built sources the engine refuses by name for want
+   *  of the identity directory shared with its server (a Postgres engine). */
+  identity_gated_source_types?: string[];
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
@@ -1514,6 +1517,7 @@ export interface SourceReach {
     | "label"
     | "live_source_types"
     | "dev_live_source_types"
+    | "identity_gated_source_types"
     | "reachable_source_types"
     | "unavailable"
   >[];

@@ -198,11 +198,17 @@ async def row_materialize_save_refusal(
     source_type = await _stored_type(conn, source_id)
     own = None
     if fetches_by_keys_per_table(source_type):
-        from provisa.api.admin._graphql_table_registration import stored_key_fetches
         from provisa.api.app import state
         from provisa.graphql_remote.by_keys import has_key_fetch
 
-        fetches = await stored_key_fetches(state, source_id, table_name)
+        if source_type == "grpc_remote":  # REQ-2100: read off the source's proto
+            from provisa.api.admin.grpc_remote_router import held_key_fetches
+
+            fetches = held_key_fetches(state, source_id, table_name)
+        else:
+            from provisa.api.admin._graphql_table_registration import stored_key_fetches
+
+            fetches = await stored_key_fetches(state, source_id, table_name)
         own = has_key_fetch(fetches, pk_columns)
         if not own:
             return MutationResult(
@@ -238,7 +244,22 @@ def _engine_reads_in_place(source_type: str | None) -> bool:
 
     if source_type is None:
         return True
-    return engine_attaches(state.federation_engine, source_type)
+    engine = state.federation_engine
+    return engine_attaches(engine, source_type) or source_type in _code_host_built_types(engine)
+
+
+def _code_host_built_types(engine: Any) -> frozenset[str]:
+    """The code source types the bound engine attaches live, built or dev mode alike (REQ-2100,
+    REQ-2267): the picker's own rule (``federation.engine._code_host_reach``), since their
+    connectors are an opt-in reach ``engine_attaches`` does not see. A dev-only engine
+    (ClickHouse) lands a built source, so its types are not here; a Postgres engine sharing no
+    identity directory refuses a built source by name at its attach, which lands nothing, so its
+    types are here too (the picker's gated types)."""
+    from provisa.federation.engine import _code_host_reach
+
+    fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
+    live, _, gated = _code_host_reach(fed)
+    return live | gated
 
 
 def kind_lands(source_type: str) -> bool:
@@ -254,6 +275,34 @@ def kind_lands(source_type: str) -> bool:
         source_type not in NO_REPLICA_TYPES
         and not is_live_only(source_type)  # REQ-2000
         and not _engine_reads_in_place(source_type)
+    )
+
+
+def source_lands(source_type: str, mapping: dict) -> bool:
+    """Whether the tables of one source, of ``source_type`` with ``mapping``, are served from a
+    replica here (REQ-2267). A code source is judged by the rule its attach uses
+    (``CodeHost.attaches``): a dev-mode source's sidecar is always attached, a built source's host
+    only where the engine presents the TLS identity, and one refused for want of it lands nothing.
+    Any other source is judged by its kind (:func:`kind_lands`)."""
+    from types import SimpleNamespace
+
+    from provisa.api.app import state
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.core.source_registry import is_live_only
+    from provisa.federation.codehost_connectors import CodeHost
+    from provisa.federation.replica_routing import NO_REPLICA_TYPES
+    from provisa.federation.strategy import engine_attaches
+
+    engine = state.federation_engine
+    fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
+    host = fed.scan_connectors.get(source_type) if source_type in ATTACHED_CODE_TYPES else None
+    if not isinstance(host, CodeHost):
+        return kind_lands(source_type)
+    return (
+        source_type not in NO_REPLICA_TYPES
+        and not is_live_only(source_type)
+        and not engine_attaches(engine, source_type)
+        and not host.attaches(SimpleNamespace(mapping=mapping))
     )
 
 

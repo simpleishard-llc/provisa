@@ -68,6 +68,12 @@
       "column_value": "valor",
       "table_ref": "referência de tabela",
       "result_set": "conjunto de resultados"
-    }
+    },
+    "system": "Sistema",
+    "systemNote": "Um comando do sistema fornecido com o Provisa. A definição não pode ser editada; conceda-o a funções como qualquer comando.",
+    "editGrantAria": "Editar as funções às quais {{name}} é concedido",
+    "grantDefault": "Funções padrão: {{roles}}",
+    "useDefaultGrant": "Usar funções padrão",
+    "grantResetMessage": "\"{{name}}\" é concedido às suas funções padrão"
   }
 }

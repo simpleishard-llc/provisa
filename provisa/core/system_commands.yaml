@@ -1,0 +1,587 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# The system commands behind the MCP tools (REQ-1008, amended 2026-12-02): each is a built-in named
+# provisa.<name>, a read called SELECT * FROM provisa.<name>(...) and a change CALL provisa.<name>(...),
+# on every protocol the command machinery serves. Its definition ships here and cannot be edited; it
+# is listed on the Commands page marked system and granted to roles as any command is. Inside, every
+# read and change runs as the caller under its own rights. The MCP tool of the same purpose only
+# calls it (provisa/api/mcp/tool_commands.py), so its MCP binding is excluded: the tool is its MCP face.
+#
+# Each sits in the meta domain every role reaches and is granted to viewer, the standard role every
+# data role inherits (REQ-2155), where its tool needs no right; one whose tool needs a right is
+# granted as that right's holders are. GraphQL (and gRPC, which takes its GraphQL name) cannot
+# spell a dotted name, so each names its GraphQL binding provisa_<name>; it answers its rows as
+# JSON there, as the caller already reads them.
+functions:
+- name: provisa.list_metrics
+  description: 'The governed metrics the caller may read: name, description, ai_context (what it
+    means, for AI), datatype and from_fact. Never the expression: evaluate one with provisa.query_metric.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: list_metrics
+  returns: ''
+  binding:
+    callable: provisa.list_metrics
+  arguments: []
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_list_metrics
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.describe
+  description: 'Per-column statistics of the result of sql, read as the caller: count, missing,
+    distinct, mean, sd, min and max over every row; quantiles and most frequent values over the
+    rows read. One row of statistics, never the data rows.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: describe
+  returns: ''
+  binding:
+    callable: provisa.describe
+  arguments:
+  - name: sql
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_describe
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.correlate
+  description: 'Correlation matrix (pearson or spearman) of numeric columns (comma-separated) of
+    the result of sql, read as the caller, with n. One row: the matrix, never the data rows.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: correlate
+  returns: ''
+  binding:
+    callable: provisa.correlate
+  arguments:
+  - name: sql
+    type: text
+  - name: columns
+    type: text
+  - name: method
+    type: text
+    default: pearson
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_correlate
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.regress
+  description: 'Regression of target on features (comma-separated) over the result of sql, read
+    as the caller: kind linear (R squared) or logistic (AUC; two-valued target). One row:
+    coefficients, standard errors, p-values, n.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: regress
+  returns: ''
+  binding:
+    callable: provisa.regress
+  arguments:
+  - name: sql
+    type: text
+  - name: target
+    type: text
+  - name: features
+    type: text
+  - name: kind
+    type: text
+    default: linear
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_regress
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.compare
+  description: 'Whether value differs across the groups of column group in the result of sql,
+    read as the caller: Welch''s t-test (two groups) or one-way ANOVA (more), with effect size.
+    One row of results.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: compare
+  returns: ''
+  binding:
+    callable: provisa.compare
+  arguments:
+  - name: sql
+    type: text
+  - name: value
+    type: text
+  - name: group
+    type: text
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_compare
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.forecast
+  description: 'value forecast horizon steps past the last time in the result of sql, read as the
+    caller, by exponential smoothing (ETS) with 95% prediction intervals; seasonal_periods null
+    for none. One row of results.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: forecast
+  returns: ''
+  binding:
+    callable: provisa.forecast
+  arguments:
+  - name: sql
+    type: text
+  - name: time
+    type: text
+  - name: value
+    type: text
+  - name: horizon
+    type: integer
+  - name: seasonal_periods
+    type: integer
+    default: null
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_forecast
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.query_metric
+  description: 'One governed metric evaluated as the caller, grouped by dimensions (comma-separated
+    column names, empty for one grand-total row) and narrowed by filters (a SQL boolean condition,
+    null for none). One row per group: each dimension, then the metric.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: query_metric
+  returns: ''
+  binding:
+    callable: provisa.query_metric
+  arguments:
+  - name: metric
+    type: text
+  - name: dimensions
+    type: text
+    default: ''
+  - name: filters
+    type: text
+    default: null
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_query_metric
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_catalog
+  description: 'The k catalog tables best matching a natural-language query, by meaning, among
+    those the caller reads: schema, table, breadcrumb, the level and column matched, score, and
+    branch (its columns and foreign keys, as JSON).'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_catalog
+  returns: ''
+  binding:
+    callable: provisa.search_catalog
+  arguments:
+  - name: query
+    type: text
+  - name: k
+    type: integer
+    default: 5
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_catalog
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_terms
+  description: 'Business-glossary terms the caller may see whose name or definition matches query,
+    at most limit: id, name, definition, status, grounding, and refs, bindings, experts, domains
+    and paths down to data, each as JSON.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_terms
+  returns: ''
+  binding:
+    callable: provisa.search_terms
+  arguments:
+  - name: query
+    type: text
+  - name: limit
+    type: integer
+    default: 25
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_terms
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_reference_library
+  description: 'Passages of the reference documents the caller may read that answer question: the
+    k nearest, their neighbours, and passages cited by glossary terms the question reaches. Each:
+    document, source, section or page, quote, score, ordinal, and how it was reached.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_reference_library
+  returns: ''
+  binding:
+    callable: provisa.search_reference_library
+  arguments:
+  - name: question
+    type: text
+  - name: k
+    type: integer
+    default: 5
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_reference_library
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.generate_explore_queries
+  description: 'Ready-to-run queries for one natural-language question on every Explore surface,
+    built by the Natural Language pipeline as the caller, within domains (comma-separated ids, empty
+    for every domain the caller reaches). One row per surface: target, query, cells (the notebook''s,
+    as JSON) and error.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: generate_explore_queries
+  returns: ''
+  binding:
+    callable: provisa.generate_explore_queries
+  arguments:
+  - name: question
+    type: text
+  - name: domains
+    type: text
+    default: ''
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_generate_explore_queries
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.search_text
+  description: 'Prose searched by meaning and by keyword: every natural_language column the caller
+    reads (each domain''s library sections included), narrowed to domains and tables (comma-separated
+    names, empty for all). One row per hit (domain, table, column, row_key, snippet, score, ranked_by,
+    mentions as JSON), then one per column not searched with its reason in not_searched.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: search_text
+  returns: ''
+  binding:
+    callable: provisa.search_text
+  arguments:
+  - name: question
+    type: text
+  - name: k
+    type: integer
+    default: 10
+  - name: domains
+    type: text
+    default: ''
+  - name: tables
+    type: text
+    default: ''
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_search_text
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+# The data changes (MCP-CMD-DATA-CHANGES): each a change, called CALL provisa.<name>(...), granted
+# to the standard role that first holds the right its tool asks for (core/standard_roles.yaml), so
+# every role inheriting it is granted it too; inside, the change asks that right of the caller again.
+- name: provisa.refresh_mv
+  description: 'Refreshes the materialized view mv_id now, as the caller, who needs the table
+    editor''s right. One row: success, and message (the view''s own error when it failed).'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: refresh_mv
+  returns: ''
+  binding:
+    callable: provisa.refresh_mv
+  arguments:
+  - name: mv_id
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_refresh_mv
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.graph_clear
+  description: 'Ends the caller''s graph session: the labels, nodes and relationships its Cypher
+    statements made, on every client, are dropped. One row: cleared.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: graph_clear
+  returns: ''
+  binding:
+    callable: provisa.graph_clear
+  arguments: []
+  # It touches the caller's own graph session alone: every role granted it is admitted, with no
+  # reach into meta.
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_graph_clear
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.profiler_run
+  description: 'Profiles every member table of the Data Profiler source source_id now, as the
+    caller, who needs source_registration. One row per member: table, run_id, error, not_read and
+    requires (the parameters a member not read needs, as JSON).'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: profiler_run
+  returns: ''
+  binding:
+    callable: provisa.profiler_run
+  arguments:
+  - name: source_id
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_profiler_run
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.profile_table
+  description: 'Profiles the registered table table_id now, as the caller, who needs
+    table_registration. One row: runId, rowCount and profiledRows.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: profile_table
+  returns: ''
+  binding:
+    callable: provisa.profile_table
+  arguments:
+  - name: table_id
+    type: integer
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_profile_table
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.synthetic_generate
+  description: 'Generates the synthetic dataset dataset_id''s rows into its store schema, as the
+    caller, who needs environment_management. One row: id and status.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: synthetic_generate
+  returns: ''
+  binding:
+    callable: provisa.synthetic_generate
+  arguments:
+  - name: dataset_id
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_synthetic_generate
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.synthetic_drop
+  description: 'Drops the synthetic dataset dataset_id and its generated tables, as the caller, who
+    needs environment_management. One row: id and dropped.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: synthetic_drop
+  returns: ''
+  binding:
+    callable: provisa.synthetic_drop
+  arguments:
+  - name: dataset_id
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_synthetic_drop
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_generate_model
+  description: 'Generates the Test environment env''s whole model, as the caller, who needs
+    environment_data, in two calls. Without digest it answers the Limitations of Synthetic Data
+    warning (as JSON) and generates nothing; called again with that warning''s digest and the same
+    choices it starts the generation. runs is each table''s profile run by table id as JSON (null:
+    the plan''s); seed and scale shape the rows. One row: status, warning, and tables once started.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_generate_model
+  returns: ''
+  binding:
+    callable: provisa.environment_generate_model
+  arguments:
+  - name: env
+    type: text
+  - name: runs
+    type: text
+    default: null
+  - name: seed
+    type: integer
+    default: 0
+  - name: scale
+    type: double
+    default: 1.0
+  - name: digest
+    type: text
+    default: null
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_generate_model
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_recopy_sources
+  description: 'Replaces the connections of the environment env''s sources (comma-separated ids;
+    null for every source) with its parent''s, as the caller, who needs environment_data. One row:
+    sources (as JSON) and refreshed.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_recopy_sources
+  returns: ''
+  binding:
+    callable: provisa.environment_recopy_sources
+  arguments:
+  - name: env
+    type: text
+  - name: sources
+    type: text
+    default: null
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_recopy_sources
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.environment_reset_mutations
+  description: 'Drops the Reversible environment env''s kept mutations, returning it to its
+    baseline, as the caller, who needs environment_data. One row: tables (as JSON) and refreshed.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: environment_reset_mutations
+  returns: ''
+  binding:
+    callable: provisa.environment_reset_mutations
+  arguments:
+  - name: env
+    type: text
+  visible_to:
+  - org_admin
+  language_bindings:
+    graphql:
+      name: provisa_environment_reset_mutations
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true

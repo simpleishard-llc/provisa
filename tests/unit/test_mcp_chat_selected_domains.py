@@ -26,12 +26,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from provisa.api import search_commands
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import tools
 from provisa.compiler.sql_types import JoinMeta, TableMeta
 from provisa.security import selected_domains
 from tests.role_state import RoleState
+from tests.system_commands import grant_system_commands
 from tests.unit.mcp_described import serve_whole
 
 pytestmark = pytest.mark.asyncio
@@ -169,7 +171,7 @@ async def test_a_selection_never_names_fields_of_a_table_outside_it():
 
 
 async def test_a_selection_never_finds_a_table_outside_it(monkeypatch):
-    state = _state(["*"])
+    state = grant_system_commands(_state(["*"]), "analyst")
     hits = [
         SimpleNamespace(schema="crm", table="customers", column=None, level="table", distance=0.1),
         SimpleNamespace(schema="sales", table="orders", column=None, level="table", distance=0.2),
@@ -192,14 +194,14 @@ async def test_a_selection_never_widens_the_roles_access():
 
 
 async def test_generate_explore_queries_is_handed_the_selection(monkeypatch):
-    state = _state(["*"])
+    state = grant_system_commands(_state(["*"]), "analyst")
     seen = {}
 
     async def _fake(state, role, question, domains=None):
         seen["domains"] = domains
         return {}
 
-    monkeypatch.setattr(tools, "generate_explore_queries", _fake)
+    monkeypatch.setattr(search_commands, "generate_explore_queries", _fake)
     await _tool(state, "generate_explore_queries", {"question": "orders?"}, ["sales"])
     assert seen["domains"] == ["sales"]
     await _tool(state, "generate_explore_queries", {"question": "orders?"}, None)
@@ -286,9 +288,11 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
     monkeypatch.setattr(
         "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
     )
+    from provisa.api.metric_commands import list_metrics
+
     with selected_domains.within(frozenset({"sales"})):
-        assert tools.list_metrics(state, "analyst") == []
-    assert [m["name"] for m in tools.list_metrics(state, "analyst")] == ["revenue"]
+        assert await list_metrics({}, state, "analyst") == []
+    assert [m["name"] for m in await list_metrics({}, state, "analyst")] == ["revenue"]
 
 
 # -- the chat request ---------------------------------------------------------------------------

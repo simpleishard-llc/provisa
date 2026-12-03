@@ -109,6 +109,18 @@
     "hiddenEdges": "En dominios que no puede leer: {{count}}",
     "saved": "Guardado.",
     "savedRequested_one": "Guardado. Se envió {{count}} cambio de rol a los stewards de su dominio.",
-    "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios."
+    "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",
+    "blockingKeysLabel": "Claves de bloqueo",
+    "blockingKeysHelp": "La coincidencia aproximada compara una fila solo con las filas que comparten un bloque con ella: el mismo valor de una de estas claves. Ninguna elegida: la clave fonética y la primera palabra de un nombre.",
+    "blockingKeysDefault": "Clave fonética y primera palabra",
+    "blockSizeLimitLabel": "Límite de tamaño de bloque",
+    "blockSizeLimitHelp": "Un bloque con más filas que este límite nunca se compara; se lista en Context Health para que se pueda acotar su clave.",
+    "blockingKey": {
+      "phonetic": "Clave fonética",
+      "first_token": "Primera palabra",
+      "last_token": "Última palabra",
+      "prefix": "Primeros {{n}} caracteres",
+      "identifierPrefix": "Primeros {{n}} caracteres de {{kind}}"
+    }
   }
 }

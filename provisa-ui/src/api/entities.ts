@@ -162,6 +162,10 @@ export interface EntitySummary {
   /** REQ-2372: the share of the entity's name rows above which an equal name is a scored
    * candidate, never a merge; null: every equal name merges, scored by its frequency. */
   name_frequency_threshold: number | null;
+  /** REQ-2374: the keys fuzzy matching blocks by; null: the roles' defaults. */
+  blocking_keys: string[] | null;
+  /** REQ-2374: the most rows a block may hold and still be compared. */
+  block_size_limit: number;
   owner: string | null;
   created_at: string | null;
   sources: EntitySource[];
@@ -265,6 +269,9 @@ export const updateEntity = (
     fuzzy_threshold?: number | null;
     /** null lets every equal name merge. */
     name_frequency_threshold?: number | null;
+    /** null blocks by the roles' defaults. */
+    blocking_keys?: string[] | null;
+    block_size_limit?: number;
     canonical?: EntityCanonical[];
     closed?: boolean;
   },
@@ -354,4 +361,23 @@ export const fetchEntityVetoes = () =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",
     "/admin/entities/vetoes",
+  );
+
+/** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
+ * declared, its value, how many rows it holds and the limit it passed. */
+export interface OversizedBlock {
+  entity: string;
+  domain_id: string;
+  block_key: string;
+  block_value: string;
+  size: number;
+  size_limit: number;
+}
+
+/** REQ-2374 (Context Health): every entity's blocks past its limit in the domains the caller
+ * reaches; the others are counted in ``hidden_count``. */
+export const fetchEntityBlocks = () =>
+  call<{ blocks: OversizedBlock[]; hidden_count: number }>(
+    "fetchEntityBlocks",
+    "/admin/entities/blocks",
   );

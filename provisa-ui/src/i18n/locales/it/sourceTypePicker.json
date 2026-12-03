@@ -8,6 +8,7 @@
     "browse": "Sfoglia…",
     "reachLive": "Live (letto sul posto)",
     "reachLiveDev": "Live in modalità sviluppo; le sorgenti compilate vengono copiate",
+    "reachLiveDevIdentity": "Live in modalità sviluppo; le sorgenti compilate richiedono la directory di identità del motore",
     "reachReplica": "Replica (copia aggiornata)",
     "reachLiveOn": "Live solo su {{engines}}",
     "reachNone": "Non raggiungibile da questo motore",

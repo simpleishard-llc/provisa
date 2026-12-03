@@ -92,6 +92,8 @@ const PARTY: EntitySummary = {
   survivorship: "most_complete",
   fuzzy_threshold: null,
   name_frequency_threshold: null,
+  blocking_keys: null,
+  block_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   sources: [
@@ -347,6 +349,8 @@ describe("EntitiesPage", () => {
       survivorship: "most_complete",
       fuzzy_threshold: null,
       name_frequency_threshold: null,
+      blocking_keys: null,
+      block_size_limit: 1000,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -385,6 +389,51 @@ describe("EntitiesPage", () => {
     expect(api.updateEntity).toHaveBeenLastCalledWith(
       "party",
       expect.objectContaining({ name_frequency_threshold: null }),
+    );
+  });
+
+  it("shows the blocking keys and block size limit and lets a steward set them (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(true),
+      blocking_keys: ["prefix:4"],
+      block_size_limit: 500,
+    });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    const read = within(panel).getByTestId("entity-read-party");
+    expect(read.textContent).toContain("Blocking keys");
+    expect(read.textContent).toContain("First 4 characters");
+    expect(read.textContent).toContain("500");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const limit = await screen.findByTestId("entity-block-size-limit");
+    expect(limit).toHaveValue("500");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "250");
+    await userEvent.click(screen.getByRole("textbox", { name: "Blocking keys" }));
+    // An identifier kind's prefix is offered for each identifier grounding's kind.
+    expect(
+      screen.getByRole("option", { name: "First 4 characters of email_address", hidden: true }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "First word", hidden: true }));
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({
+        blocking_keys: ["prefix:4", "first_token"],
+        block_size_limit: 250,
+      }),
+    );
+  });
+
+  it("blocks by the roles' defaults when no key is picked (REQ-2374)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    expect(within(panel).getByTestId("entity-read-party").textContent).toContain(
+      "Phonetic key and first word",
     );
   });
 

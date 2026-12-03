@@ -21,6 +21,8 @@ a code source is landed (it has no attach connector for code sources: a warehous
 engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
+A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``).
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from provisa.codesource.source import CODE_SOURCE_TYPES
+from provisa.codesource.languages import ATTACHED_CODE_TYPES
 
 
 def mapping_of(state: Any, source_id: str) -> dict:
@@ -68,7 +70,7 @@ def attached(state: Any, table: dict) -> bool:
     from provisa.codesource.remote_sources import BUILT, mode_of
 
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
-    if source_type not in CODE_SOURCE_TYPES or not engine_attaches(state, source_type):
+    if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
@@ -97,9 +99,12 @@ def answered_live(state: Any, table: dict) -> bool:
     # floored as a whole), or it never expires and has landed (REQ-2031).
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
-    # Only the table's own declared landing TTL decides: the response cache is a request's opt-in
-    # (REQ-544), never a reason to land a table.
+    # The declared landing TTL decides, one rule for every code source (REQ-2267, REQ-1907): the
+    # table's own, else its source's (``role_ttl.declared_cache_ttl``). The response cache is a
+    # request's opt-in (REQ-544), never a reason to land a table.
     declared = table.get("cache_ttl")
+    if declared is None:
+        declared = state.source_cache[table["source_id"]]["cache_ttl"]
     return declared is None or int(declared) <= 0
 
 
@@ -167,7 +172,7 @@ async def _prepare_dev(state: Any) -> None:
     dev = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in CODE_SOURCE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) != BUILT
     }
     attaching = _attaching(state, dev, built=False)
     if not attaching:
@@ -216,7 +221,7 @@ async def _prepare_built(state: Any) -> None:
     built = {
         sid: row
         for sid, row in rows.items()
-        if row.get("type") in CODE_SOURCE_TYPES and mode_of(row.get("mapping") or {}) == BUILT
+        if row.get("type") in ATTACHED_CODE_TYPES and mode_of(row.get("mapping") or {}) == BUILT
     }
     # An engine that never attaches a built host (ClickHouse) lands its built sources; one that
     # cannot be given the identity now (a Postgres engine sharing no directory) refuses each by

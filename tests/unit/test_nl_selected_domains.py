@@ -22,6 +22,8 @@ intersects it with the role's authority.
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -386,7 +388,6 @@ async def test_run_nl_job_without_a_selection_sends_the_role_s_surface():
 
 
 async def _mcp(state, domains):
-    from provisa.api.mcp import tools
 
     seen: list = []
 
@@ -411,7 +412,7 @@ async def _mcp(state, domains):
         patch("provisa.core.org_secrets.read_org_api_keys", AsyncMock(return_value={})),
         patch("provisa.nl.runner.run_nl_job", fake_run_nl_job),
     ):
-        await tools.generate_explore_queries(state, "analyst", "total amount", domains)
+        await search_commands.generate_explore_queries(state, "analyst", "total amount", domains)
     return seen
 
 

@@ -32,6 +32,10 @@
     "syncRunFailed_other": "上次同步：{{count}} 項失敗",
     "vetoesTitle": "識別碼衝突",
     "vetoesCount": "保持分開的行對",
-    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同"
+    "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
+    "blocksTitle": "過大的分塊",
+    "blocksCount": "從未比較的分塊",
+    "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
+    "blocksSize": "{{size}} 行，上限 {{limit}}"
   }
 }

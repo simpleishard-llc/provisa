@@ -109,6 +109,18 @@
     "hiddenEdges": "In domini che non puoi leggere: {{count}}",
     "saved": "Salvato.",
     "savedRequested_one": "Salvato. {{count}} modifica di ruolo è stata inviata agli steward del suo dominio.",
-    "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini."
+    "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini.",
+    "blockingKeysLabel": "Chiavi di blocking",
+    "blockingKeysHelp": "La corrispondenza approssimata confronta una riga solo con le righe che condividono un blocco con essa: lo stesso valore di una di queste chiavi. Nessuna scelta: la chiave fonetica e la prima parola di un nome.",
+    "blockingKeysDefault": "Chiave fonetica e prima parola",
+    "blockSizeLimitLabel": "Limite di dimensione del blocco",
+    "blockSizeLimitHelp": "Un blocco con più righe di questo limite non viene mai confrontato; è elencato in Context Health perché la sua chiave possa essere ristretta.",
+    "blockingKey": {
+      "phonetic": "Chiave fonetica",
+      "first_token": "Prima parola",
+      "last_token": "Ultima parola",
+      "prefix": "Primi {{n}} caratteri",
+      "identifierPrefix": "Primi {{n}} caratteri di {{kind}}"
+    }
   }
 }

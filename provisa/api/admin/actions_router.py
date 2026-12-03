@@ -145,9 +145,26 @@ async def list_actions(request: Request):  # REQ-205, REQ-209
             wh["approved"] = await cr_repo.latest_status(conn, "webhook", wh["name"]) == "executed"
             webhooks.append(wh)
 
+    from provisa.core import builtin_commands
+
+    # REQ-1008 (amended 2026-12-02): the system commands Provisa ships, listed first and marked
+    # system; their definitions are Provisa's and are not edited here. Each is granted as the
+    # org's override row says, else as shipped (defaultVisibleTo); the override row is no command.
+    rows = [dict(r._mapping) for r in fn_rows]
+    grants = builtin_commands.grants_of(rows)
+    shipped = {f["name"]: f["visible_to"] for f in builtin_commands.declared()}
     functions = [
-        _row_to_function({**dict(r._mapping), "product_ids": memberships.get(r.name, [])})
-        for r in fn_rows
+        {
+            **_row_to_function({**f, "product_ids": memberships.get(f["name"], [])}),
+            "system": True,
+            "defaultVisibleTo": list(shipped[f["name"]]),
+            "grantOverridden": f["name"] in grants,
+        }
+        for f in builtin_commands.effective(grants)
+    ] + [
+        _row_to_function({**r, "product_ids": memberships.get(r["name"], [])})
+        for r in rows
+        if r["impl_kind"] != builtin_commands.SYSTEM_GRANT
     ]
     # REQ-2001: a statement command's contract as this build derived it from its statement.
     served = getattr(state, "tracked_functions", None) or {}
@@ -613,6 +630,7 @@ async def _reclassify(request: Request, table, name: str, kind: str) -> dict:  #
 @router.put("/functions/{name}/kind")
 async def reclassify_function(request: Request, name: str, body: KindInput):  # REQ-870, REQ-1944
     """Declare a tracked function read-safe: ``access_config`` in its domain, nothing else."""
+    _refuse_system_definition(name)  # REQ-1008
     return await _reclassify(request, tracked_functions, name, body.kind)
 
 
@@ -632,6 +650,78 @@ def _created_grant(request: Request, named: list[str]) -> list[str]:  # REQ-2154
     return list(named) if named else default_read_grant(acting_role_of_request(request))
 
 
+def _refuse_system_definition(name: str) -> None:  # REQ-1008 (amended 2026-12-02)
+    """A system command's definition is Provisa's: a create, edit or delete of one is refused
+    (409) by name. Only the roles it is granted to change, through its grant."""
+    from provisa.core.builtin_commands import shipped
+
+    if shipped(name) is not None:
+        raise ApiError(
+            409,
+            "actions.system_command_read_only",
+            f"'{name}' is a system command: its definition cannot be edited",
+            name=name,
+        )
+
+
+class GrantInput(BaseModel):  # REQ-1008 (amended 2026-12-02)
+    """The roles a system command is granted to in this org."""
+
+    visibleTo: list[str]
+
+
+def _require_system_command(name: str) -> dict:  # REQ-1008
+    from provisa.core.builtin_commands import shipped
+
+    command = shipped(name)
+    if command is None:
+        raise ApiError(
+            404, "actions.system_command_not_found", f"'{name}' is not a system command", name=name
+        )
+    return command
+
+
+@router.put("/functions/{name}/grant")
+async def set_system_grant(
+    request: Request, name: str, body: GrantInput
+):  # REQ-1008 (amended 2026-12-02)
+    """Grant the system command ``name`` to the roles named, in place of its shipped grant. The
+    command-management right (table_registration) changes it, as it changes any command's."""
+    require_capability_request(request, "table_registration")
+    _require_system_command(name)
+    from provisa.api.app import state
+    from provisa.core.repositories import function as function_repo
+
+    if state.model_db is None:
+        raise ApiError(503, "actions.database_not_connected", "Database not connected")
+    async with state.model_db.acquire() as conn:
+        await function_repo.set_system_grant(conn, name, body.visibleTo)
+    log.info("Granted system command %s to %s", name, body.visibleTo)
+    from provisa.api.app import _rebuild_schemas
+
+    await _rebuild_schemas()
+    return {"success": True, "name": name}
+
+
+@router.delete("/functions/{name}/grant")
+async def remove_system_grant(request: Request, name: str):  # REQ-1008 (amended 2026-12-02)
+    """Drop the org's grant of the system command ``name``: its shipped grant applies again."""
+    require_capability_request(request, "table_registration")
+    _require_system_command(name)
+    from provisa.api.app import state
+    from provisa.core.repositories import function as function_repo
+
+    if state.model_db is None:
+        raise ApiError(503, "actions.database_not_connected", "Database not connected")
+    async with state.model_db.acquire() as conn:
+        await function_repo.remove_system_grant(conn, name)
+    log.info("Reverted system command %s to its shipped grant", name)
+    from provisa.api.app import _rebuild_schemas
+
+    await _rebuild_schemas()
+    return {"success": True, "name": name}
+
+
 @router.post("/functions")
 async def create_function(
     request: Request,
@@ -639,6 +729,7 @@ async def create_function(
 ):  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-253, REQ-304
     """Create a tracked DB function."""
     require_capability_request(request, "table_registration")
+    _refuse_system_definition(body.name)  # REQ-1008
     body.domainId = _saved_domain(request, body.name, body.domainId)
     operation = await _as_source_operation(body)
     await _as_code_command(body)  # REQ-2226
@@ -708,6 +799,7 @@ async def update_function(
 ):  # REQ-205, REQ-253, REQ-304
     """Update a tracked DB function by name."""
     require_capability_request(request, "table_registration")
+    _refuse_system_definition(name)  # REQ-1008
     refuse_host_code(name, body.implKind)  # REQ-2134
     body.domainId = _saved_domain(request, name, body.domainId)
     operation = await _as_source_operation(body)
@@ -860,6 +952,7 @@ async def _require_its_domain(request: Request, conn, table, name: str) -> None:
 async def delete_function(request: Request, name: str):  # REQ-205, REQ-253
     """Delete a tracked DB function by name."""
     require_capability_request(request, "table_registration")
+    _refuse_system_definition(name)  # REQ-1008
     from provisa.api.app import state
 
     if state.model_db is None:

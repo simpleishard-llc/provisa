@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' no es una tabla registrada del origen '{{source_id}}'",
       "function_exists": "La función '{{name}}' ya existe",
       "webhook_exists": "El webhook '{{name}}' ya existe",
-      "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})"
+      "mask_constant_not_text": "Una máscara constante en una columna que no es de texto se lee como NULL; solo se puede guardar NULL: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' es un comando del sistema: su definición no se puede editar",
+      "system_command_not_found": "'{{name}}' no es un comando del sistema"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
