@@ -24,6 +24,7 @@ column order). A table with no key is not embedded; ``search_text`` lists it as 
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +42,7 @@ from provisa.vector.text_embedding import (
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.text.scope import ScanTarget
+    from provisa.vector.text_search import NotSearched, SearchColumn
 
 JOB_ID = "text-embeddings"
 #: How often each org's companions are refreshed.
@@ -311,40 +313,43 @@ def _link_ref(ctx: Any, metas: dict[int, Any], domain_id: str) -> Any:
     return LinkRef(ref=semantic_ref(meta), **names)
 
 
-async def search_as(  # REQ-2282
+@dataclass(frozen=True)
+class Searched:
+    """A ``natural_language`` column the caller may search: its scan target, its table's
+    metadata as the caller's context holds it, and the column as search_text reads it."""
+
+    target: "ScanTarget"
+    meta: Any
+    column: "SearchColumn"
+
+
+async def searchable(  # REQ-2282
     state: Any,
     role: str,
-    question: str,
     *,
     domains: frozenset[str] | None = None,
     tables: frozenset[str] | None = None,
-    k: int = 5,
-) -> dict:
-    """``question`` searched over every ``natural_language`` column ``role`` reads (only those
-    of ``domains`` and ``tables`` when given: a domain by its id or SQL name, a table by its name
-    or ``schema.table``), by meaning and by keyword; the ``k`` best hits and the columns not
-    searched (:func:`provisa.vector.text_search.search`)."""
+    sections_only: bool = False,
+) -> tuple[list[Searched], list["NotSearched"]]:
+    """The ``natural_language`` columns ``role`` may search (only those of ``domains`` and
+    ``tables`` when given: a domain by its id or SQL name, a table by its name or
+    ``schema.table``; only the domains' library sections tables when ``sections_only``), and the
+    columns it reads but cannot search, with why."""
     from provisa.api.mcp.column_state import column_state
-    from provisa.api.mcp.tools import _role_governance, resolve_embedding_model
+    from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_ref, semantic_table_name
     from provisa.entities.text.scope import load_targets
-    from provisa.pgwire._pipeline import execute_sql_batch
     from provisa.security.selected_domains import admits
-    from provisa.vector.providers import get_provider
-    from provisa.vector.text_search import NotSearched, SearchColumn, search
+    from provisa.vector.text_search import NotSearched, SearchColumn
 
-    if not question or not question.strip():
-        raise ValueError("search_text needs a question")
-    if k <= 0:
-        raise ValueError("k must be a positive integer")
     async with state.model_db.acquire() as conn:
-        targets = await load_targets(conn)
+        targets = [t for t in await load_targets(conn) if t.sections or not sections_only]
         keys = await declared_keys(conn, sorted({t.table_id for t in targets}))
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
-    columns: list[SearchColumn] = []
+    columns: list[Searched] = []
     skipped: list[NotSearched] = []
     for target in targets:
         meta = metas.get(target.table_id)
@@ -374,34 +379,68 @@ async def search_as(  # REQ-2282
             skipped.append(NotSearched(domain, table, column, MASKED))
             continue
         columns.append(
-            SearchColumn(
-                companion=companion_of(target),
-                domain=domain,
-                table=table,
-                column=column,
-                table_ref=semantic_ref(meta),
-                column_sql=_quoted(column),
-                key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
-                state="faked" if state_of == "faked" else "plain",
-                link=_link_ref(ctx, metas, target.domain_id),
+            Searched(
+                target,
+                meta,
+                SearchColumn(
+                    companion=companion_of(target),
+                    domain=domain,
+                    table=table,
+                    column=column,
+                    table_ref=semantic_ref(meta),
+                    column_sql=_quoted(column),
+                    key_sql=tuple(_quoted(s) for s in key_sql if s is not None),
+                    state="faked" if state_of == "faked" else "plain",
+                    link=_link_ref(ctx, metas, target.domain_id),
+                ),
             )
         )
-    model = await resolve_embedding_model(state, purpose="search_text")
-    (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
+    return columns, skipped
+
+
+def caller_read(state: Any, role: str) -> Any:
+    """A statement run as ``role`` through the governed pipeline, its rows."""
+    from provisa.pgwire._pipeline import execute_sql_batch
 
     async def read(sql: str) -> list[tuple]:
         result = await execute_sql_batch(sql, role, state, buffered=True)
         return [tuple(r) for r in result.rows]
 
+    return read
+
+
+async def search_as(  # REQ-2282
+    state: Any,
+    role: str,
+    question: str,
+    *,
+    domains: frozenset[str] | None = None,
+    tables: frozenset[str] | None = None,
+    k: int = 5,
+) -> dict:
+    """``question`` searched over every ``natural_language`` column ``role`` reads (only those
+    of ``domains`` and ``tables`` when given, :func:`searchable`), by meaning and by keyword; the
+    ``k`` best hits and the columns not searched (:func:`provisa.vector.text_search.search`)."""
+    from provisa.api.mcp.tools import resolve_embedding_model
+    from provisa.vector.providers import get_provider
+    from provisa.vector.text_search import search
+
+    if not question or not question.strip():
+        raise ValueError("search_text needs a question")
+    if k <= 0:
+        raise ValueError("k must be a positive integer")
+    columns, skipped = await searchable(state, role, domains=domains, tables=tables)
+    model = await resolve_embedding_model(state, purpose="search_text")
+    (question_vector,) = await get_provider(model.provider).embed([question.strip()], model)
     return await search(
         question.strip(),
-        columns,
+        [c.column for c in columns],
         skipped,
         k,
         store=companion_store(state),
         model_id=model.id,
         question_vector=question_vector,
-        read=read,
+        read=caller_read(state, role),
     )
 
 
@@ -471,7 +510,7 @@ def from_rows(rows: list[dict]) -> dict:
 
 
 async def search_text_command(args: dict, state: Any, role_id: str) -> list[dict]:  # REQ-2282
-    """The built-in ``search_text(question, k, domains, tables)``: ``domains`` and ``tables``
+    """The built-in ``provisa.search_text(question, k, domains, tables)``: ``domains`` and ``tables``
     are comma-separated names, empty for every one; run as the calling role."""
     found = await search_as(
         state,

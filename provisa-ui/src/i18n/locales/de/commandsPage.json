@@ -70,6 +70,10 @@
       "result_set": "Ergebnismenge"
     },
     "system": "System",
-    "systemNote": "Ein Systembefehl, den Provisa mitliefert. Seine Definition kann nicht bearbeitet werden; Rollen erhalten ihn wie jeden Befehl."
+    "systemNote": "Ein Systembefehl, den Provisa mitliefert. Seine Definition kann nicht bearbeitet werden; Rollen erhalten ihn wie jeden Befehl.",
+    "editGrantAria": "Rollen bearbeiten, denen {{name}} gewährt ist",
+    "grantDefault": "Standardrollen: {{roles}}",
+    "useDefaultGrant": "Standardrollen verwenden",
+    "grantResetMessage": "\"{{name}}\" ist wieder seinen Standardrollen gewährt"
   }
 }

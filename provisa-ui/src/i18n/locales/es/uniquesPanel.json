@@ -9,6 +9,7 @@
     "columnsPlaceholder": "— seleccionar columnas —",
     "removeConstraint": "Quitar restricción",
     "summary": "{{count}} restricción",
+    "summary_many": "{{count}} de restricciones",
     "summary_other": "{{count}} restricciones"
   }
 }

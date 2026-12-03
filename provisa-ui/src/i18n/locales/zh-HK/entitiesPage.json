@@ -77,6 +77,13 @@
       "review": "審核",
       "settings": "設定"
     },
+    "panelTabs": "實體分區",
+    "panelTab": {
+      "overview": "概覽",
+      "sources": "來源",
+      "matching": "配對",
+      "references": "引用"
+    },
     "emptyOntology": "請在本體頁面的術語面板中建立。",
     "closedLabel": "封閉",
     "closedYes": "是：只有規範來源會產生中心表列",

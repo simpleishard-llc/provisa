@@ -34,6 +34,14 @@ const reach = (engine: string): SourceReach => ({
       reachable_source_types: CODE,
     },
     {
+      key: "pg",
+      label: "PostgreSQL",
+      live_source_types: [],
+      dev_live_source_types: CODE,
+      identity_gated_source_types: CODE,
+      reachable_source_types: CODE,
+    },
+    {
       key: "snowflake",
       label: "Snowflake",
       live_source_types: [],
@@ -56,6 +64,16 @@ describe("the reach of a code source type", () => {
     (t) => {
       const info = reachInfoFor(t, reach("clickhouse"));
       expect(info.tag).toBe("liveDev");
+      expect(info.selectable).toBe(true);
+      expect(reachSuffix(info)).toBe(" · LIVE in dev mode");
+    },
+  );
+
+  it.each(["python", "odata", "sap"])(
+    "%s is live in dev mode, built sources needing the identity directory, on a pg engine without it",
+    (t) => {
+      const info = reachInfoFor(t, reach("pg"));
+      expect(info.tag).toBe("liveDevIdentity");
       expect(info.selectable).toBe(true);
       expect(reachSuffix(info)).toBe(" · LIVE in dev mode");
     },

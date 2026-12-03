@@ -294,7 +294,7 @@ def test_a_get_with_no_row_schema_is_a_reading_command_and_no_table():
     [
         ("ids", {"type": "integer"}),  # not a list
         ("colors", {"type": "array", "items": {"type": "string"}}),  # no key's plural
-        ("ownerIds", {"type": "array", "items": {"type": "integer"}}),  # no row field ownerId
+        ("sitterIds", {"type": "array", "items": {"type": "integer"}}),  # no row field sitter_id
     ],
 )
 def test_a_parameterised_read_that_looks_up_no_list_of_row_keys_is_no_loader(parameter, schema):

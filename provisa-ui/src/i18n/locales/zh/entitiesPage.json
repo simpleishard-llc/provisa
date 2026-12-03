@@ -77,6 +77,13 @@
       "review": "审核",
       "settings": "设置"
     },
+    "panelTabs": "实体分区",
+    "panelTab": {
+      "overview": "概览",
+      "sources": "来源",
+      "matching": "匹配",
+      "references": "引用"
+    },
     "emptyOntology": "请在本体页面的术语面板中创建。",
     "closedLabel": "封闭",
     "closedYes": "是：只有规范来源会生成中心表行",

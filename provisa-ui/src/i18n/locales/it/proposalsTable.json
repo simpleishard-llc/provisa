@@ -23,6 +23,7 @@
     "applyBoth": "Accetta {{accept}}, non suggerire mai {{notAgain}}",
     "applied": "{{accepted}} accettate, {{notAgain}} da non consigliare più.",
     "failed": "{{count}} non è stata applicata:",
+    "failed_many": "{{count}} non sono state applicate:",
     "failed_other": "{{count}} non sono state applicate:",
     "none": "A questa esecuzione non resta alcuna proposta da decidere.",
     "reason": {
@@ -67,6 +68,7 @@
     "likelyCoincidence": "Probabilmente una coincidenza: entrambe le colonne sono gli ID surrogati delle proprie tabelle e il modello non ha proposto la coppia, quindi non parte selezionata.",
     "keyMatchOnly": "Punteggio dato solo dalla corrispondenza di chiavi, quindi non parte selezionata.",
     "hiddenByFilter_one": "{{count}} riga è nascosta dal filtro.",
+    "hiddenByFilter_many": "{{count}} di righe sono nascoste dal filtro.",
     "hiddenByFilter_other": "{{count}} righe sono nascoste dal filtro.",
     "editAria": "Modifica {{name}}",
     "needsColumns": "La sua origine non indica colonne: sceglile in Modifica per accettarla."

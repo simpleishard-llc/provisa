@@ -15,6 +15,7 @@
     "deleteTitle": "Excluir o layout {{name}}?",
     "deleteConsequence": "O layout é removido para todos. As tabelas e relacionamentos que ele mostra não são alterados.",
     "newSinceSaved_one": "{{count}} tabela nova desde que o layout foi salvo",
+    "newSinceSaved_many": "{{count}} de tabelas novas desde que o layout foi salvo",
     "newSinceSaved_other": "{{count}} tabelas novas desde que o layout foi salvo",
     "place": "Posicionar",
     "placeHint": "Adicionar a tabela ao layout",

@@ -18,6 +18,10 @@ through the ``updateTable`` mutation the table editor calls (:mod:`provisa.api.m
 
 Every function takes ``(state, role, request, ...)``; ``role`` is the caller's pinned role, checked
 first by :func:`provisa.api.mcp.tools.require_role`.
+
+A data change (a profiler run, a synthetic dataset generated or dropped, an environment's data
+re-copied, generated or reset) only calls its system command (REQ-1008, api/mcp/tool_commands.py),
+which runs the same route as the caller; the request is not needed for it.
 """
 
 # Requirements: REQ-1934, REQ-1494, REQ-1939, REQ-1919, REQ-1304, REQ-2253
@@ -27,7 +31,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from provisa.api.mcp import table_edit, tag_edit
+from provisa.api.data_change_commands import answer
+from provisa.api.mcp import table_edit, tag_edit, tool_commands
 from provisa.api.mcp.tools import require_role
 
 # The kinds of a profile run get_table_profile returns when the caller names none: the run, each
@@ -114,17 +119,19 @@ async def list_profilers(state: Any, role: str, request: Any) -> list[dict]:
 
 
 async def run_profiler(state: Any, role: str, request: Any, source_id: str) -> list[dict]:
-    require_role(role, state)
-    from provisa.api.admin.profiler_router import run_profiler as route
-
-    return await route(request, source_id)
+    # REQ-1008: the system command provisa.profiler_run, called as the caller.
+    return answer(
+        "run_profiler",
+        await tool_commands.call(state, role, "run_profiler", {"source_id": source_id}),
+    )
 
 
 async def run_table_profile(state: Any, role: str, request: Any, table_id: int) -> dict:
-    require_role(role, state)
-    from provisa.api.admin.profiler_router import run_profile_now
-
-    return await run_profile_now(request, table_id)
+    # REQ-1008: the system command provisa.profile_table, called as the caller.
+    return answer(
+        "run_table_profile",
+        await tool_commands.call(state, role, "run_table_profile", {"table_id": table_id}),
+    )
 
 
 async def declare_table_profile(
@@ -537,10 +544,13 @@ async def define_synthetic_dataset(
 
 
 async def generate_synthetic_dataset(state: Any, role: str, request: Any, dataset_id: str) -> dict:
-    require_role(role, state)
-    from provisa.api.admin.synthetic_router import generate_dataset
-
-    return await generate_dataset(request, dataset_id)
+    # REQ-1008: the system command provisa.synthetic_generate, called as the caller.
+    return answer(
+        "generate_synthetic_dataset",
+        await tool_commands.call(
+            state, role, "generate_synthetic_dataset", {"dataset_id": dataset_id}
+        ),
+    )
 
 
 async def get_synthetic_report(state: Any, role: str, request: Any, dataset_id: str) -> list[dict]:
@@ -551,10 +561,11 @@ async def get_synthetic_report(state: Any, role: str, request: Any, dataset_id: 
 
 
 async def drop_synthetic_dataset(state: Any, role: str, request: Any, dataset_id: str) -> dict:
-    require_role(role, state)
-    from provisa.api.admin.synthetic_router import drop_dataset
-
-    return await drop_dataset(request, dataset_id)
+    # REQ-1008: the system command provisa.synthetic_drop, called as the caller.
+    return answer(
+        "drop_synthetic_dataset",
+        await tool_commands.call(state, role, "drop_synthetic_dataset", {"dataset_id": dataset_id}),
+    )
 
 
 # -- environment data choices (REQ-1942) -------------------------------------------------------
@@ -616,14 +627,15 @@ async def set_source_binding(
 async def recopy_environment_sources(
     state: Any, role: str, request: Any, env: str, sources: list[str] | None = None
 ) -> dict:
-    require_role(role, state)
-    from provisa.api.admin._guards import require_active_org_id
-    from provisa.api.admin.capabilities import require_capability_request
-    from provisa.api.admin.environment_data_router import RecopyBody, recopy_sources
-
-    require_capability_request(request, "environment_data")
-    return await recopy_sources(
-        request, require_active_org_id(request), env, RecopyBody(sources=sources)
+    # REQ-1008: the system command provisa.environment_recopy_sources, called as the caller.
+    return answer(
+        "recopy_environment_sources",
+        await tool_commands.call(
+            state,
+            role,
+            "recopy_environment_sources",
+            {"env": env, "sources": None if sources is None else ",".join(sources)},
+        ),
     )
 
 
@@ -647,35 +659,30 @@ async def generate_environment_model(
     scale: float = 1.0,
     digest: str | None = None,
 ) -> dict:
-    require_role(role, state)
-    from provisa.api.admin._guards import require_active_org_id
-    from provisa.api.admin.capabilities import require_capability_request
-    from provisa.api.admin.environment_data_router import (
-        ConfirmBody,
-        GenerateBody,
-        confirm_generation,
-        generate_model,
+    # REQ-1008: the system command provisa.environment_generate_model, called as the caller.
+    return answer(
+        "generate_environment_model",
+        await tool_commands.call(
+            state,
+            role,
+            "generate_environment_model",
+            {
+                "env": env,
+                "runs": None if runs is None else json.dumps(runs),
+                "seed": seed,
+                "scale": scale,
+                "digest": digest,
+            },
+        ),
     )
-
-    require_capability_request(request, "environment_data")
-    given = {"runs": {int(k): v for k, v in runs.items()}} if runs is not None else {}
-    org_id = require_active_org_id(request)
-    if digest is None:  # REQ-1942: the first step answers the warning and generates nothing
-        return await generate_model(
-            request, org_id, env, GenerateBody(seed=seed, scale=scale, **given)
-        )
-    body = ConfirmBody(seed=seed, scale=scale, digest=digest, **given)
-    return await confirm_generation(request, org_id, env, body)
 
 
 async def reset_environment_mutations(state: Any, role: str, request: Any, env: str) -> dict:
-    require_role(role, state)
-    from provisa.api.admin._guards import require_active_org_id
-    from provisa.api.admin.capabilities import require_capability_request
-    from provisa.api.admin.environment_data_router import reset_mutations
-
-    require_capability_request(request, "environment_data")
-    return await reset_mutations(request, require_active_org_id(request), env)
+    # REQ-1008: the system command provisa.environment_reset_mutations, called as the caller.
+    return answer(
+        "reset_environment_mutations",
+        await tool_commands.call(state, role, "reset_environment_mutations", {"env": env}),
+    )
 
 
 # -- config ------------------------------------------------------------------------------------

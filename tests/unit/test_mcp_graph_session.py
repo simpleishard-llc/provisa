@@ -91,7 +91,14 @@ async def test_what_the_page_makes_mcp_reads(served):
 
 async def test_mcps_clear_tool_ends_the_session_for_every_client(served, ended):  # noqa: F811
     await tools.run_cypher(served.state, "analyst", "CREATE (:Note {text: 'mcp'})", principal=_ADA)
-    assert await tools.clear_graph_session(served.state, _ADA) == {"cleared": True}
+    from provisa.api import data_change_commands
+    from provisa.audit.context import audit_identity_scope
+
+    # REQ-1008: the tool calls provisa.graph_clear, which ends the caller's session.
+    with audit_identity_scope("ada", "mcp"):
+        assert await data_change_commands.graph_clear({}, served.state, "analyst") == [
+            {"cleared": True}
+        ]
     assert ended == [graph_session.session_id("ada")]
     body = json.loads(bytes((await cypher_session.describe(_request())).body))
     assert body == {"labels": [], "types": [], "empty": True}

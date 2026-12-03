@@ -70,12 +70,14 @@ def test_the_native_cache_terminal_uses_the_broker_for_a_duckdb_file_store(
     # The session carries the engine's dialect, which the backend reads off its engine.
     backend.engine = SimpleNamespace(native_store="duckdb", name="duckdb")  # type: ignore[assignment]
     backend._runtime_for = lambda _state: rt  # type: ignore[method-assign]
+    backend._store_runtime = lambda: rt  # type: ignore[method-assign]
     with backend.isolated_sync(None) as session:
         assert isinstance(session, StoreBrokerSession)
         session.execute('CREATE SCHEMA IF NOT EXISTS mat_store."s"')
 
     rt_pg = DuckDBFederationRuntime(materialize_dsn="sqlite:///" + str(tmp_path / "m.db"))
     backend._runtime_for = lambda _state: rt_pg  # type: ignore[method-assign]
+    backend._store_runtime = lambda: rt_pg  # type: ignore[method-assign]
     with backend.isolated_sync(None) as session:
         assert isinstance(session, EngineSession)
         assert (session.dialect, session.placeholder) == ("duckdb", None)

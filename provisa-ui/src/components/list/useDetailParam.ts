@@ -92,7 +92,12 @@ export const DETAIL_VIEWS = {
   // REQ-2277: a tag's panel, on Admin's Tags (where it is changed) and the Context group's.
   tags: { route: "/admin/tags", param: "tag" },
   classification: { route: "/context/classification", param: "kind" },
-  entities: { route: "/context/entities", param: "entity" }, // REQ-2281
+  // REQ-2281: the panel's Overview, Sources, Matching and References tabs.
+  entities: {
+    route: "/context/entities",
+    param: "entity",
+    tab: { param: "section", first: "overview" },
+  },
   sync: { route: "/context/sync", param: "entry" },
   // REQ-2277: the admin pages that manage objects, each a list beside its object's panel.
   secrets: { route: "/admin/secrets", param: "secret" },

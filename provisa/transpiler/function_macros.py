@@ -438,9 +438,10 @@ def outcome(name: str, arity: int, dialect: str) -> str:
 def mentioned(sql: str, dialect: str) -> bool:
     """Whether ``sql`` may call a function of the table that ``dialect`` does not have itself, or
     names one by pg_catalog; a statement that does neither is not parsed."""
-    if dialect in NATIVE:
-        return False
     grid = _grid_mentioned(dialect)
+    if dialect in NATIVE:
+        # REQ-2236: only a function PostgreSQL lacks (a grid rule with a postgres form).
+        return grid is not None and grid.search(sql) is not None
     return (
         _MENTIONED.search(sql) is not None
         or _QUALIFIED.search(sql) is not None
@@ -1464,6 +1465,21 @@ def _of_dimensions_on_duckdb(tree: exp.Expr, dialect: str) -> exp.Expr:
         raise RowRefused(refused.called, dialect, refused.refusal) from refused
 
 
+def _provisa_only(tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` with each call of a function PostgreSQL lacks (REQ-2236: a grid rule that has a
+    form of PostgreSQL's own column, person_name) in that form; a PostgreSQL function has no such
+    form and is left."""
+
+    def rewrite(node: exp.Expr) -> exp.Expr:
+        applied = polyfill.GRID.read(node, dialect)
+        if applied is None or applied.form is None:
+            return node
+        written = _polyfilled_by_rule(node, node, dialect, rewrite)
+        return node if written is None else written
+
+    return tree.transform(rewrite, copy=False)
+
+
 def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
     """``tree`` with each call of a function of the table written in its form for ``dialect``.
     Raises :class:`FunctionRefused` for a call of one it has no form of. A call with no overload
@@ -1473,7 +1489,7 @@ def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
     of lists is a nested list; PostgreSQL's reading of an array of more than one dimension is
     for SQL a client wrote alone (REQ-2236)."""
     if dialect in NATIVE:
-        return tree
+        return _provisa_only(tree, dialect)
     _figure_names(tree)
     # REQ-2236: SQL Provisa generated reads a list of lists as nested lists, never by dimensions.
     skipped = (polyfill_array_dimensions.FEATURE,) if generated else ()

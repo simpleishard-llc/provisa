@@ -118,7 +118,7 @@ def _measured(index: int, p: Proposal) -> str:
         "rules it out). child_beyond_parent_max counts the first column's distinct values read "
         "that are greater than the second's greatest, and child_distinct_share is the share of "
         "the first column's rows read that are distinct values: near 1 a key's spread, near 0 a "
-        "few codes repeated (REQ-413, amended 2026-11-30)."
+        "few codes repeated."
     )
 
 

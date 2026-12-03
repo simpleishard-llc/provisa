@@ -9,6 +9,9 @@
     "columnsPlaceholder": "— выберите столбцы —",
     "removeConstraint": "Удалить ограничение",
     "summary": "{{count}} ограничение",
+    "summary_one": "{{count}} ограничение",
+    "summary_few": "{{count}} ограничения",
+    "summary_many": "{{count}} ограничений",
     "summary_other": "{{count}} ограничений"
   }
 }

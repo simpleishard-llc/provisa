@@ -3,6 +3,7 @@
     "endpoint": "Punto de conexión",
     "copyEndpoint": "Copiar la URL del punto de conexión",
     "prefixes_one": "{{count}} prefijo",
+    "prefixes_many": "{{count}} de prefijos",
     "prefixes_other": "{{count}} prefijos",
     "prefixName": "Prefijo",
     "namespace": "Espacio de nombres",

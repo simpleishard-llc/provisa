@@ -14,7 +14,6 @@
     "invite": "Invite a person by email and choose the roles they hold.",
     "glossaryDomains": "Show only the terms of the domains you pick.",
     "reviewsDue": "Show only the documents whose review date has passed.",
-    "reembedAll": "Recompute the search embeddings of the documents read with an older model.",
     "addDocument": "Add a document whose text the glossary and agents can cite.",
     "addDomain": "Add a domain: a group of tables with its own owners and rights.",
     "addPackageRegistry": "Add a registry that code sources install their packages from.",

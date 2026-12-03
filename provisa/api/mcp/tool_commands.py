@@ -32,6 +32,34 @@ from typing import Any
 COMMAND_OF: dict[str, str] = {
     "list_metrics": "provisa.list_metrics",
     "query_metric": "provisa.query_metric",
+    "describe": "provisa.describe",
+    "correlate": "provisa.correlate",
+    "regress": "provisa.regress",
+    "compare": "provisa.compare",
+    "forecast": "provisa.forecast",
+    "search_catalog": "provisa.search_catalog",
+    "search_terms": "provisa.search_terms",
+    "search_reference_library": "provisa.search_reference_library",
+    "generate_explore_queries": "provisa.generate_explore_queries",
+    "search_text": "provisa.search_text",
+    # The catalog reads (MCP-CMD-META-READS), each a SELECT.
+    "list_schemas": "provisa.list_schemas",
+    "list_tables": "provisa.list_tables",
+    "describe_table": "provisa.describe_table",
+    "list_commands": "provisa.list_commands",
+    "describe_role": "provisa.describe_role",
+    "graphql_field_names": "provisa.graphql_field_names",
+    "cypher_field_names": "provisa.cypher_field_names",
+    # The data changes (MCP-CMD-DATA-CHANGES), each a CALL.
+    "refresh_mv": "provisa.refresh_mv",
+    "clear_graph_session": "provisa.graph_clear",
+    "run_profiler": "provisa.profiler_run",
+    "run_table_profile": "provisa.profile_table",
+    "generate_synthetic_dataset": "provisa.synthetic_generate",
+    "drop_synthetic_dataset": "provisa.synthetic_drop",
+    "generate_environment_model": "provisa.environment_generate_model",
+    "recopy_environment_sources": "provisa.environment_recopy_sources",
+    "reset_environment_mutations": "provisa.environment_reset_mutations",
 }
 
 # The tools whose capability is the query language itself: SQL and Cypher.
@@ -66,16 +94,6 @@ OUT_OF_SCOPE: dict[str, str] = {
 # The backlog: each tool not yet backed by a system command, and the job that converts it
 # (docs/arch/mcp-tool-commands.md, Proposed jobs). A job removes its tools here as it lands.
 _JOBS: dict[str, tuple[str, ...]] = {
-    "MCP-CMD-STATS": ("describe", "correlate", "regress", "compare", "forecast"),
-    "MCP-CMD-SEARCH": (
-        "search_catalog",
-        "search_terms",
-        "search_reference_library",
-        "generate_explore_queries",
-        # backed by the built-in search_text; renamed provisa.search_text and called through
-        # this module by this job
-        "search_text",
-    ),
     "MCP-CMD-ENTITY": (
         "list_entities",
         "describe_entity",
@@ -85,17 +103,6 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "meta_resolve",
         "request_entity_exclusion",
         "request_entity_grounding",
-    ),
-    "MCP-CMD-DATA-CHANGES": (
-        "refresh_mv",
-        "clear_graph_session",
-        "run_profiler",
-        "run_table_profile",
-        "generate_synthetic_dataset",
-        "drop_synthetic_dataset",
-        "generate_environment_model",
-        "recopy_environment_sources",
-        "reset_environment_mutations",
     ),
     "MCP-CMD-GLOSSARY": (
         "list_glossary_terms",
@@ -180,16 +187,6 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "discover_relationships",
     ),
     "MCP-CMD-EXTERNAL": ("jev_evaluate", "search_govdata_subjects", "search_kaggle_datasets"),
-    # The catalog reads SQL already reads through the meta views; each still gets its command.
-    "MCP-CMD-META-READS": (
-        "list_schemas",
-        "list_tables",
-        "describe_table",
-        "list_commands",
-        "describe_role",
-        "graphql_field_names",
-        "cypher_field_names",
-    ),
 }
 
 PENDING: dict[str, str] = {tool: job for job, tools in _JOBS.items() for tool in tools}

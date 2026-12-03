@@ -1,8 +1,10 @@
 {
   "restrictedToCell": {
     "showInheriting_one": "Mostrar a {{count}} função que herda de {{role}}",
+    "showInheriting_many": "Mostrar as {{count}} de funções que herdam de {{role}}",
     "showInheriting_other": "Mostrar as {{count}} funções que herdam de {{role}}",
     "hideInheriting_one": "Ocultar a {{count}} função que herda de {{role}}",
+    "hideInheriting_many": "Ocultar as {{count}} de funções que herdam de {{role}}",
     "hideInheriting_other": "Ocultar as {{count}} funções que herdam de {{role}}",
     "inheritsFrom": "Admitida porque herda de {{role}}",
     "noRole": "Nenhuma função"

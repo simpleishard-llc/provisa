@@ -77,6 +77,13 @@
       "review": "Revue",
       "settings": "Paramètres"
     },
+    "panelTabs": "Sections de l'entité",
+    "panelTab": {
+      "overview": "Aperçu",
+      "sources": "Sources",
+      "matching": "Correspondance",
+      "references": "Références"
+    },
     "emptyOntology": "Créez-en une depuis le panneau d'un terme sur la page Ontologie.",
     "closedLabel": "Fermée",
     "closedYes": "Oui : seules les sources canoniques créent des lignes du hub",
@@ -101,6 +108,7 @@
     "rulesStated": "{{rules}} (les règles de l'exigence)",
     "noRules": "Aucune",
     "linkCount_one": "{{count}} lien",
+    "linkCount_many": "{{count}} de liens",
     "linkCount_other": "{{count}} liens",
     "hiddenReferences": "Références dans des domaines que vous ne pouvez pas lire : {{count}}",
     "edgesTitle": "Arêtes",
@@ -109,6 +117,7 @@
     "hiddenEdges": "Dans des domaines que vous ne pouvez pas lire : {{count}}",
     "saved": "Enregistré.",
     "savedRequested_one": "Enregistré. {{count}} changement de rôle a été envoyé aux intendants de son domaine.",
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "savedRequested_other": "Enregistré. {{count}} changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "blockingKeysLabel": "Clés de blocage",
     "blockingKeysHelp": "La correspondance approximative ne compare une ligne qu'aux lignes qui partagent un bloc avec elle : la même valeur de l'une de ces clés. Aucune choisie : la clé phonétique et le premier mot d'un nom.",

@@ -84,8 +84,8 @@ def test_a_shard_runs_only_its_files():
     cmd = run_lane.command("core", f"2/{total}", [])
     files = run_lane.pack(run_lane.lane_files("core"), run_lane.recorded_seconds("core"), total)[1]
     assert cmd[3 : 3 + len(files)] == files
-    cmd = run_lane.command("app", "2/3", [])
-    files = run_lane.shard(run_lane.test_files(("tests/integration", "tests/steps")), 2, 3)
+    cmd = run_lane.command("app", "2/2", [])
+    files = run_lane.shard(run_lane.test_files(("tests/integration", "tests/steps")), 2, 2)
     assert cmd[3 : 3 + len(files)] == files
     assert "--durations=50" in cmd
 
@@ -98,7 +98,7 @@ def test_all_is_every_suite_lane_with_its_shards(monkeypatch):
     assert [m["shard"] for m in include if m["lane"] == "core"] == [
         f"{k}/{core}" for k in range(1, core + 1)
     ]
-    assert [m["shard"] for m in include if m["lane"] == "app"] == ["1/3", "2/3", "3/3"]
+    assert [m["shard"] for m in include if m["lane"] == "app"] == ["1/2", "2/2"]
     assert {"lane": "kafka", "shard": "", "timeout": 90} in include
     assert not [m for m in include if m["lane"] in ("cluster", *_runner().LIVE)]
 
@@ -1029,9 +1029,12 @@ def test_a_live_lane_runs_only_the_named_tests_of_a_targeted_run(lane):
     # minutes): the live jobs were not handed the run's named tests.
     job = _lanes_workflow()["jobs"][lane]
     assert job["env"]["PROVISA_LANE_TESTS"] == "${{ inputs.tests }}"
-    # microsoft_365 and google_workspace run with PYTEST_NO_DOCKER: they need no plugin jars.
+    # microsoft_365 and google_workspace run with PYTEST_NO_DOCKER: they need no plugin jars. Every
+    # live lane restores the pgwire bundles the run's priming job staged (923ee1179d).
     expected = (
-        "plan" if lane in ("microsoft_365", "google_workspace") else ["plan", "trino-plugins"]
+        ["plan", "pgwire-bundles"]
+        if lane in ("microsoft_365", "google_workspace")
+        else ["plan", "trino-plugins", "pgwire-bundles"]
     )
     assert job["needs"] == expected
     assert job["if"].endswith(f"&& needs.plan.outputs.{lane} == 'true'")

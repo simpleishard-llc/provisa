@@ -1,8 +1,10 @@
 {
   "restrictedToCell": {
     "showInheriting_one": "Afficher le {{count}} rôle qui hérite de {{role}}",
+    "showInheriting_many": "Afficher les {{count}} de rôles qui héritent de {{role}}",
     "showInheriting_other": "Afficher les {{count}} rôles qui héritent de {{role}}",
     "hideInheriting_one": "Masquer le {{count}} rôle qui hérite de {{role}}",
+    "hideInheriting_many": "Masquer les {{count}} de rôles qui héritent de {{role}}",
     "hideInheriting_other": "Masquer les {{count}} rôles qui héritent de {{role}}",
     "inheritsFrom": "Admis parce qu'il hérite de {{role}}",
     "noRole": "Aucun rôle"

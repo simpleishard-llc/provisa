@@ -39,6 +39,14 @@
     "blocksTitle": "Слишком большие блоки",
     "blocksCount": "Блоки, которые не сравниваются",
     "blocksBlock": "{{entity}} в {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "Строк: {{size}}, предел {{limit}}"
+    "blocksSize": "Строк: {{size}}, предел {{limit}}",
+    "documentsReviews_few": "{{count}} проверки",
+    "documentsReviews_many": "{{count}} проверок",
+    "syncWaiting_few": "Ожидает различий: {{count}}",
+    "syncWaiting_many": "Ожидает различий: {{count}}",
+    "syncRunOk_few": "Последняя синхронизация: опубликовано элементов — {{count}}",
+    "syncRunOk_many": "Последняя синхронизация: опубликовано элементов — {{count}}",
+    "syncRunFailed_few": "Последняя синхронизация: сбоев — {{count}}",
+    "syncRunFailed_many": "Последняя синхронизация: сбоев — {{count}}"
   }
 }

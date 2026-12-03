@@ -18,12 +18,15 @@ becomes a silent empty result or an admin default).
 
 from __future__ import annotations
 
+from provisa.api import search_commands
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
+from provisa.api import catalog_commands
 from provisa.api.mcp import tools
 from provisa.compiler.sql_types import JoinMeta, TableMeta
 from provisa.executor.result import QueryResult
@@ -149,7 +152,7 @@ def _no_masks(monkeypatch):
 
 
 async def test_list_schemas(state):
-    result = await tools.list_schemas(state, "analyst")
+    result = await catalog_commands.list_schemas(state, "analyst")
     assert result == [
         {"schema": "crm", "description": "CRM domain", "table_count": 1},
         {"schema": "sales", "description": "Sales domain", "table_count": 2},
@@ -157,7 +160,7 @@ async def test_list_schemas(state):
 
 
 async def test_list_tables(state):
-    result = await tools.list_tables(state, "analyst", "sales")
+    result = await catalog_commands.list_tables(state, "analyst", "sales")
     assert result == [
         {"table": "line_items", "description": "Order lines", "column_count": 1},
         {"table": "orders", "description": "Order records", "column_count": 2},
@@ -166,11 +169,11 @@ async def test_list_tables(state):
 
 async def test_list_tables_unknown_schema(state):
     with pytest.raises(ValueError):
-        await tools.list_tables(state, "analyst", "nope")
+        await catalog_commands.list_tables(state, "analyst", "nope")
 
 
 async def test_describe_table(state):
-    result = await tools.describe_table(state, "analyst", "sales", "orders")
+    result = await catalog_commands.describe_table(state, "analyst", "sales", "orders")
     assert result["schema"] == "sales"
     assert result["table"] == "orders"
     assert result["columns"] == [
@@ -203,13 +206,13 @@ async def test_describe_table_says_how_a_bitemporal_table_travels_in_time(state,
     )
     meta = mcp_tools._find_role_table(state.contexts["analyst"], "sales", "orders")
     monkeypatch.setattr(state, "tables", [{"id": meta.table_id}], raising=False)
-    result = await tools.describe_table(state, "analyst", "sales", "orders")
+    result = await catalog_commands.describe_table(state, "analyst", "sales", "orders")
     assert result["time_travel"] == {"kind": "bitemporal", "arguments": ["as_of", "as_recorded"]}
 
 
 async def test_describe_table_not_found(state):
     with pytest.raises(ValueError):
-        await tools.describe_table(state, "analyst", "sales", "ghost")
+        await catalog_commands.describe_table(state, "analyst", "sales", "ghost")
 
 
 # --- semantic name normalization -------------------------------------------
@@ -288,13 +291,13 @@ async def test_names_are_semantic_not_raw(monkeypatch):
     monkeypatch.setattr(tools, "_build_catalog_tables_async", _fake)
     state = _make_prefixed_state()
 
-    schemas = await tools.list_schemas(state, "analyst")
+    schemas = await catalog_commands.list_schemas(state, "analyst")
     assert schemas == [{"schema": "pet_store", "description": "Pet store", "table_count": 2}]
 
-    tables = await tools.list_tables(state, "analyst", "pet_store")
+    tables = await catalog_commands.list_tables(state, "analyst", "pet_store")
     assert {t["table"] for t in tables} == {"users", "pets"}
 
-    described = await tools.describe_table(state, "analyst", "pet_store", "pets")
+    described = await catalog_commands.describe_table(state, "analyst", "pet_store", "pets")
     assert described["schema"] == "pet_store"
     assert described["table"] == "pets"
     assert described["foreign_keys"] == [
@@ -312,12 +315,12 @@ async def test_names_are_semantic_not_raw(monkeypatch):
 
 async def test_missing_role_raises(state):
     with pytest.raises(ValueError):
-        await tools.list_schemas(state, "")
+        await catalog_commands.list_schemas(state, "")
 
 
 async def test_unknown_role_raises(state):
     with pytest.raises(PermissionError):
-        await tools.list_schemas(state, "intruder")
+        await catalog_commands.list_schemas(state, "intruder")
 
 
 # --- run_sql ----------------------------------------------------------------
@@ -689,7 +692,7 @@ async def test_graphql_field_names_returns_the_compiled_schemas_real_names(state
         "provisa.api.admin._graphql_field_name.resolve_graphql_field_name",
         return_value="s__orders",
     ) as resolver:
-        result = await tools.graphql_field_names(state, "analyst", "sales", "orders")
+        result = await catalog_commands.graphql_field_names(state, "analyst", "sales", "orders")
 
     resolver.assert_called_once_with(domain_id="sales", schema_name="public", table_name="orders")
     assert result["table_field"] == "s__orders"
@@ -729,9 +732,9 @@ async def test_graphql_field_names_jsonapi_openapi_paths_use_the_raw_domain_id(s
             "provisa.api.admin._graphql_field_name.resolve_graphql_field_name",
             return_value="ps__pets",
         ),
-        patch.object(tools, "describe_table", _fake_describe),
+        patch.object(catalog_commands, "describe_table", _fake_describe),
     ):
-        result = await tools.graphql_field_names(state, "analyst", "pet_store", "pets")
+        result = await catalog_commands.graphql_field_names(state, "analyst", "pet_store", "pets")
 
     assert result["jsonapi_path"] == "/data/jsonapi/pet-store/pets?page[size]=20"
     assert result["openapi_path"] == "GET /data/rest/pet-store/pets?limit=20"
@@ -739,7 +742,7 @@ async def test_graphql_field_names_jsonapi_openapi_paths_use_the_raw_domain_id(s
 
 async def test_graphql_field_names_unknown_table_raises(state):
     with pytest.raises(ValueError):
-        await tools.graphql_field_names(state, "analyst", "sales", "ghost")
+        await catalog_commands.graphql_field_names(state, "analyst", "sales", "ghost")
 
 
 async def test_graphql_field_names_not_in_any_compiled_schema_raises(state):
@@ -750,7 +753,7 @@ async def test_graphql_field_names_not_in_any_compiled_schema_raises(state):
         return_value=None,
     ):
         with pytest.raises(ValueError):
-            await tools.graphql_field_names(state, "analyst", "sales", "orders")
+            await catalog_commands.graphql_field_names(state, "analyst", "sales", "orders")
 
 
 # --- REQ-1848: Cypher field-name authority -----------------------------------
@@ -769,7 +772,7 @@ async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(sta
     with patch(
         "provisa.api.rest.cypher_exec._build_label_map", return_value=fake_label_map
     ) as builder:
-        result = await tools.cypher_field_names(state, "analyst", "sales", "orders")
+        result = await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
 
     builder.assert_called_once()
     assert result["label"] == "Sales:Orders"
@@ -784,7 +787,7 @@ async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(sta
 
 async def test_cypher_field_names_unknown_table_raises(state):
     with pytest.raises(ValueError):
-        await tools.cypher_field_names(state, "analyst", "sales", "ghost")
+        await catalog_commands.cypher_field_names(state, "analyst", "sales", "ghost")
 
 
 async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state):
@@ -793,7 +796,7 @@ async def test_cypher_field_names_not_in_compiled_graph_schema_raises(state):
     fake_label_map = SimpleNamespace(nodes={})
     with patch("provisa.api.rest.cypher_exec._build_label_map", return_value=fake_label_map):
         with pytest.raises(ValueError):
-            await tools.cypher_field_names(state, "analyst", "sales", "orders")
+            await catalog_commands.cypher_field_names(state, "analyst", "sales", "orders")
 
 
 # --- REQ-1852: full NL-pipeline generation for all Explore surfaces --------
@@ -835,7 +838,9 @@ async def test_generate_explore_queries_returns_per_target_queries_and_errors(st
         patch("provisa.llm.client.ProvisaLLMClient"),
         patch("provisa.nl.runner.run_nl_job", fake_run_nl_job),
     ):
-        result = await tools.generate_explore_queries(state, "analyst", "top orders by revenue")
+        result = await search_commands.generate_explore_queries(
+            state, "analyst", "top orders by revenue"
+        )
 
     assert result["sql"] == {"query": "SELECT 1", "error": None}
     assert result["graphql"] == {"query": None, "error": "NOT_APPLICABLE"}
@@ -846,7 +851,7 @@ async def test_generate_explore_queries_enforces_the_same_nl_rate_limit(state):
     state.rate_limiter = SimpleNamespace(allow=AsyncMock(return_value=(False, 12.0)))
 
     with pytest.raises(ValueError, match="rate limit"):
-        await tools.generate_explore_queries(state, "analyst", "top orders by revenue")
+        await search_commands.generate_explore_queries(state, "analyst", "top orders by revenue")
 
     state.rate_limiter.allow.assert_called_once_with("rl:nl:analyst", 5, 60.0)
 

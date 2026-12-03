@@ -154,7 +154,14 @@ PAGES: dict[str, PollyPage] = {
         "inputs: product, contract, search, toReviewOnly, creating, editing",
         tags=True,
     ),
-    "/commands": PollyPage("commands", tags=True),
+    "/commands": PollyPage(
+        "commands. A system command (provisa.<name>, marked System) has a definition no one "
+        "edits; a holder of table_registration changes the roles it is granted to with its "
+        "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
+        "and Use default roles returns it to the roles it ships granted to",
+        "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
+        tags=True,
+    ),
     "/actions": PollyPage("redirects to /commands"),
     "/lineage": PollyPage("lineage"),
     "/admin": PollyPage("redirects to the first admin page the role may open"),

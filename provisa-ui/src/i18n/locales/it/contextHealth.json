@@ -39,6 +39,10 @@
     "blocksTitle": "Blocchi troppo grandi",
     "blocksCount": "Blocchi mai confrontati",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
-    "blocksSize": "{{size}} righe, limite {{limit}}"
+    "blocksSize": "{{size}} righe, limite {{limit}}",
+    "documentsReviews_many": "{{count}} di revisioni",
+    "syncWaiting_many": "{{count}} di differenze in attesa",
+    "syncRunOk_many": "Ultima sincronizzazione: {{count}} di elementi pubblicati",
+    "syncRunFailed_many": "Ultima sincronizzazione: {{count}} di errori"
   }
 }

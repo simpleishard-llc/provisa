@@ -77,6 +77,7 @@ import { ANCHOR_WAIT_MS, waitForElement, watchStepStops } from "./waitForElement
 import { keepClearOf } from "./clearOfGraph";
 import { TourRunningContext } from "./tourRunning";
 import { TourStatusOverlay } from "./TourStatusOverlay";
+import { stepCopyParams } from "./stepCopyParams";
 
 /** REQ-2010: the named demo's own track was walked to its end in this browser. Saved per control
  * plane and org (REQ-2008), so each demo, and each fresh start of one, offers its track first. It
@@ -902,10 +903,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
         const landing = scopeRef.current === "demo" && isLast ? landingRef.current : null;
         const ends = landing !== null;
         // A provider the copy names is named as a user sees it: "(beta)" while unproven.
-        const copy = { atlan: exportProviderName("atlan", "Atlan", t) };
+        const copy = {
+          atlan: exportProviderName("atlan", "Atlan", t),
+          ...stepCopyParams(step.key),
+        };
         const clear = step.clearOf ? keepClearOf(step.clearOf, abort.signal) : null;
         const popover: DriverPopover = {
-          title: t(`tour.steps.${step.key}.title`),
+          title: t(`tour.steps.${step.key}.title`, copy),
           description: step.image
             ? `${t(`tour.steps.${step.key}.description`, copy)}<img class="tour-step-image" src="${step.image}" alt="">`
             : t(`tour.steps.${step.key}.description`, copy),

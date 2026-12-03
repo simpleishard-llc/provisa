@@ -57,13 +57,23 @@ vi.mock("../../../api/admin", async (importOriginal) => ({
 
 const { RegisterTableForm } = await import("../RegisterTableForm");
 
-// mongodb: the server says its tables land; postgresql: read in place.
-const LANDS: Record<string, boolean> = { mongodb: true, postgresql: false };
+// The server says, per source, whether its tables land: mongodb: yes; postgresql: read in place;
+// a ClickHouse dev-mode code source: attached live; its built source: landed (REQ-2267).
+const LANDS: Record<string, boolean> = {
+  docs: true,
+  "docs-ttl": true,
+  "docs-push": true,
+  pg: false,
+  "ch-dev": false,
+  "ch-built": true,
+};
 const SOURCES = [
   { id: "docs", type: "mongodb", allowedDomains: [], changeSignal: "ttl", cacheTtl: null },
   { id: "docs-ttl", type: "mongodb", allowedDomains: [], changeSignal: "ttl", cacheTtl: 300 },
   { id: "docs-push", type: "mongodb", allowedDomains: [], changeSignal: "native", cacheTtl: null },
   { id: "pg", type: "postgresql", allowedDomains: [], changeSignal: "ttl", cacheTtl: null },
+  { id: "ch-dev", type: "node", allowedDomains: [], changeSignal: "ttl", cacheTtl: null },
+  { id: "ch-built", type: "node", allowedDomains: [], changeSignal: "ttl", cacheTtl: null },
 ];
 
 function renderForm(sourceId: string) {
@@ -98,12 +108,13 @@ describe("RegisterTableForm Cache TTL", () => {
         { tableName: "orders", result: { success: true, message: "", params: { id: 1 } } },
       ]);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const kind = decodeURIComponent(String(url).split("/admin/source-kinds/")[1]);
+      const path = decodeURIComponent(String(url).split("/admin/source-kinds/")[1]);
+      const source = path.split("/sources/")[1];
       return new Response(
         JSON.stringify({
           cache_ttl_required: false,
           sentinel_path: true,
-          tables_land: LANDS[kind] ?? false,
+          tables_land: source === undefined ? false : (LANDS[source] ?? false),
         }),
       );
     });
@@ -127,10 +138,18 @@ describe("RegisterTableForm Cache TTL", () => {
     expect(registerTables).not.toHaveBeenCalled();
   });
 
+  it("is needed for a code source the engine lands (built, on a dev-only engine)", async () => {
+    renderForm("ch-built");
+    await openTables();
+    await waitFor(() => expect(held("orders")).toBe(true));
+    expect(registerAction("orders")).not.toBeNull();
+  });
+
   it.each([
     ["its source states a Cache TTL", "docs-ttl"],
     ["its source's signal has its own clock", "docs-push"],
     ["the engine reads the source in place", "pg"],
+    ["the engine attaches the code source's dev-mode sidecar live", "ch-dev"],
   ])("is not needed when %s: the table is picked and sends none", async (_why, sourceId) => {
     renderForm(sourceId);
     const user = await openTables();

@@ -76,6 +76,7 @@ def test_a_meta_role_holds_its_members_ancestors_and_its_derived_roles(monkeypat
             "functions": [],
             "webhooks": [],
         },
+        entity_link_inputs=[],  # REQ-2281: no entity link table is served
         masking_rules={(1, "analyst"): {"sender": SimpleNamespace(mask_type="constant")}},
         # REQ-2059: sender is unmasked to developer+region__eu, masked to everyone else.
         masked_columns=[

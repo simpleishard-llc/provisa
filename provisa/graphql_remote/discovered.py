@@ -358,6 +358,16 @@ def plan(config: dict) -> Plan:
         if (config["field_overrides"] or {}).get(mutation["name"], "").lower() == "query":
             continue  # REQ-597: reclassified as a read; the mapping offers it as one
         out.commands[mutation["name"]] = _command(mutation, by_type)
+    # REQ-2267: the bundle manifest validates relationships against TABLE exports only; a
+    # relationship whose end is a query-mapped table (required_args AND its GQL type also has a
+    # plain version) is not a TABLE export and would cause ManifestRefused at startup.
+    table_sql_names = set(out.tables.keys())
+    filtered = tuple(
+        r
+        for r in out.relationships
+        if r["source_table_id"] in table_sql_names and r["target_table_id"] in table_sql_names
+    )
+    object.__setattr__(out, "relationships", filtered)
     return out
 
 

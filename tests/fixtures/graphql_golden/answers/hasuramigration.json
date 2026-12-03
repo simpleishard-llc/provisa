@@ -10,7 +10,7 @@
   "engine": "duckdb",
   "ordered": true,
   "origin": "demo:hasuramigration/1-my-orders.graphql",
-  "root_field": "s__orders",
+  "root_field": "orders",
   "rows": [
    [
     1,
@@ -24,7 +24,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -40,7 +40,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -48,7 +48,7 @@
        "sku": "STV-01"
       },
       "quantity": 3,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      },
      {
       "product": {
@@ -56,7 +56,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -72,7 +72,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -88,7 +88,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -104,7 +104,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      },
      {
       "product": {
@@ -112,7 +112,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -120,7 +120,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -136,7 +136,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -152,7 +152,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -168,7 +168,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 4,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -176,7 +176,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -184,7 +184,7 @@
        "sku": "PCK-55"
       },
       "quantity": 4,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -200,7 +200,7 @@
        "sku": "BAG-40"
       },
       "quantity": 4,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -216,7 +216,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -224,7 +224,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -232,7 +232,7 @@
        "sku": "CHR-01"
       },
       "quantity": 1,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -248,7 +248,7 @@
        "sku": "STV-01"
       },
       "quantity": 3,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -264,7 +264,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -280,7 +280,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -288,7 +288,7 @@
        "sku": "CHR-01"
       },
       "quantity": 1,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -304,7 +304,7 @@
        "sku": "BAG-20"
       },
       "quantity": 3,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -312,7 +312,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -320,7 +320,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -336,7 +336,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -344,7 +344,7 @@
        "sku": "PAD-01"
       },
       "quantity": 3,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -360,7 +360,7 @@
        "sku": "BAG-40"
       },
       "quantity": 4,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      },
      {
       "product": {
@@ -368,7 +368,7 @@
        "sku": "CHR-01"
       },
       "quantity": 3,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -376,7 +376,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -392,7 +392,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -400,7 +400,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -416,7 +416,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -432,7 +432,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      },
      {
       "product": {
@@ -440,7 +440,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -456,7 +456,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      },
      {
       "product": {
@@ -464,7 +464,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -480,7 +480,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -488,7 +488,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -496,7 +496,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -512,7 +512,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -520,7 +520,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 1,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -528,7 +528,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -544,7 +544,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -552,7 +552,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -568,7 +568,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 3,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      }
     ]
    ],
@@ -584,7 +584,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -592,7 +592,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -608,7 +608,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -616,7 +616,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -624,7 +624,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -640,7 +640,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 1,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -648,7 +648,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -656,7 +656,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -672,7 +672,7 @@
        "sku": "BAG-40"
       },
       "quantity": 2,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -688,7 +688,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -704,7 +704,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -712,7 +712,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -720,7 +720,7 @@
        "sku": "STV-01"
       },
       "quantity": 2,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -736,7 +736,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 4,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -744,7 +744,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -760,7 +760,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -768,7 +768,7 @@
        "sku": "STV-01"
       },
       "quantity": 4,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -784,7 +784,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -800,7 +800,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -808,7 +808,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      },
      {
       "product": {
@@ -816,7 +816,7 @@
        "sku": "BAG-40"
       },
       "quantity": 3,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -832,7 +832,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -840,7 +840,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -856,7 +856,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 2,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -864,7 +864,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 4,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -872,7 +872,7 @@
        "sku": "STV-01"
       },
       "quantity": 4,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -888,7 +888,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -904,7 +904,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 4,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -912,7 +912,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -928,7 +928,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -936,7 +936,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -944,7 +944,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -960,7 +960,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 3,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ]
@@ -977,7 +977,7 @@
   "engine": "postgres",
   "ordered": true,
   "origin": "demo:hasuramigration/1-my-orders.graphql",
-  "root_field": "s__orders",
+  "root_field": "orders",
   "rows": [
    [
     1,
@@ -991,7 +991,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -1007,7 +1007,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1015,7 +1015,7 @@
        "sku": "STV-01"
       },
       "quantity": 3,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      },
      {
       "product": {
@@ -1023,7 +1023,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -1039,7 +1039,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1055,7 +1055,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1071,7 +1071,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      },
      {
       "product": {
@@ -1079,7 +1079,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -1087,7 +1087,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1103,7 +1103,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -1119,7 +1119,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -1135,7 +1135,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 4,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1143,7 +1143,7 @@
        "sku": "LMP-01"
       },
       "quantity": 4,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1151,7 +1151,7 @@
        "sku": "PCK-55"
       },
       "quantity": 4,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -1167,7 +1167,7 @@
        "sku": "BAG-40"
       },
       "quantity": 4,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -1183,7 +1183,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1191,7 +1191,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1199,7 +1199,7 @@
        "sku": "CHR-01"
       },
       "quantity": 1,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -1215,7 +1215,7 @@
        "sku": "STV-01"
       },
       "quantity": 3,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1231,7 +1231,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -1247,7 +1247,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1255,7 +1255,7 @@
        "sku": "CHR-01"
       },
       "quantity": 1,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -1271,7 +1271,7 @@
        "sku": "BAG-20"
       },
       "quantity": 3,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1279,7 +1279,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1287,7 +1287,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -1303,7 +1303,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1311,7 +1311,7 @@
        "sku": "PAD-01"
       },
       "quantity": 3,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -1327,7 +1327,7 @@
        "sku": "BAG-40"
       },
       "quantity": 4,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      },
      {
       "product": {
@@ -1335,7 +1335,7 @@
        "sku": "CHR-01"
       },
       "quantity": 3,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -1343,7 +1343,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1359,7 +1359,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1367,7 +1367,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -1383,7 +1383,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1399,7 +1399,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      },
      {
       "product": {
@@ -1407,7 +1407,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1423,7 +1423,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      },
      {
       "product": {
@@ -1431,7 +1431,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -1447,7 +1447,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1455,7 +1455,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1463,7 +1463,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1479,7 +1479,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1487,7 +1487,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 1,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1495,7 +1495,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1511,7 +1511,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1519,7 +1519,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ],
@@ -1535,7 +1535,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 3,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      }
     ]
    ],
@@ -1551,7 +1551,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -1559,7 +1559,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -1575,7 +1575,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1583,7 +1583,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 2,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1591,7 +1591,7 @@
        "sku": "PCK-55"
       },
       "quantity": 1,
-      "unitPriceCents": 21900
+      "unit_price_cents": 21900
      }
     ]
    ],
@@ -1607,7 +1607,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 1,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1615,7 +1615,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -1623,7 +1623,7 @@
        "sku": "LMP-01"
       },
       "quantity": 1,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1639,7 +1639,7 @@
        "sku": "BAG-40"
       },
       "quantity": 2,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -1655,7 +1655,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      }
     ]
    ],
@@ -1671,7 +1671,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      },
      {
       "product": {
@@ -1679,7 +1679,7 @@
        "sku": "LMP-01"
       },
       "quantity": 3,
-      "unitPriceCents": 3900
+      "unit_price_cents": 3900
      },
      {
       "product": {
@@ -1687,7 +1687,7 @@
        "sku": "STV-01"
       },
       "quantity": 2,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1703,7 +1703,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 4,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1711,7 +1711,7 @@
        "sku": "BAG-40"
       },
       "quantity": 1,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -1727,7 +1727,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1735,7 +1735,7 @@
        "sku": "STV-01"
       },
       "quantity": 4,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1751,7 +1751,7 @@
        "sku": "BAG-20"
       },
       "quantity": 4,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -1767,7 +1767,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      },
      {
       "product": {
@@ -1775,7 +1775,7 @@
        "sku": "STV-01"
       },
       "quantity": 1,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      },
      {
       "product": {
@@ -1783,7 +1783,7 @@
        "sku": "BAG-40"
       },
       "quantity": 3,
-      "unitPriceCents": 12900
+      "unit_price_cents": 12900
      }
     ]
    ],
@@ -1799,7 +1799,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1807,7 +1807,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      }
     ]
    ],
@@ -1823,7 +1823,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 2,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1831,7 +1831,7 @@
        "sku": "TNT-2P"
       },
       "quantity": 4,
-      "unitPriceCents": 18900
+      "unit_price_cents": 18900
      },
      {
       "product": {
@@ -1839,7 +1839,7 @@
        "sku": "STV-01"
       },
       "quantity": 4,
-      "unitPriceCents": 6900
+      "unit_price_cents": 6900
      }
     ]
    ],
@@ -1855,7 +1855,7 @@
        "sku": "BAG-20"
       },
       "quantity": 2,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -1871,7 +1871,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 4,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1879,7 +1879,7 @@
        "sku": "CHR-01"
       },
       "quantity": 2,
-      "unitPriceCents": 5900
+      "unit_price_cents": 5900
      }
     ]
    ],
@@ -1895,7 +1895,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 1,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      },
      {
       "product": {
@@ -1903,7 +1903,7 @@
        "sku": "PAD-01"
       },
       "quantity": 1,
-      "unitPriceCents": 8900
+      "unit_price_cents": 8900
      },
      {
       "product": {
@@ -1911,7 +1911,7 @@
        "sku": "BAG-20"
       },
       "quantity": 1,
-      "unitPriceCents": 24900
+      "unit_price_cents": 24900
      }
     ]
    ],
@@ -1927,7 +1927,7 @@
        "sku": "TNT-4P"
       },
       "quantity": 3,
-      "unitPriceCents": 32900
+      "unit_price_cents": 32900
      }
     ]
    ]
@@ -1943,7 +1943,7 @@
   "engine": "duckdb",
   "ordered": false,
   "origin": "demo:hasuramigration/2-my-profile.graphql",
-  "root_field": "s__customers",
+  "root_field": "customers_by_pk",
   "rows": [
    [
     1,
@@ -1963,7 +1963,7 @@
   "engine": "postgres",
   "ordered": false,
   "origin": "demo:hasuramigration/2-my-profile.graphql",
-  "root_field": "s__customers",
+  "root_field": "customers_by_pk",
   "rows": [
    [
     1,
@@ -1974,13 +1974,103 @@
   ]
  },
  {
+  "columns": [
+   "id",
+   "status",
+   "total_cents",
+   "customer",
+   "items"
+  ],
+  "engine": "duckdb",
+  "ordered": false,
+  "origin": "demo:hasuramigration/3-support-order.graphql",
+  "root_field": "orders_by_pk",
+  "rows": [
+   [
+    5,
+    "shipped",
+    169000,
+    {
+     "email": "ana.ruiz@grandhotels.example",
+     "familyName": "Ruiz",
+     "givenName": "Ana"
+    },
+    [
+     {
+      "product": {
+       "name": "Four-person tent"
+      },
+      "quantity": 2
+     },
+     {
+      "product": {
+       "name": "Two-person tent"
+      },
+      "quantity": 4
+     },
+     {
+      "product": {
+       "name": "Camp stove"
+      },
+      "quantity": 4
+     }
+    ]
+   ]
+  ]
+ },
+ {
+  "columns": [
+   "id",
+   "status",
+   "total_cents",
+   "customer",
+   "items"
+  ],
+  "engine": "postgres",
+  "ordered": false,
+  "origin": "demo:hasuramigration/3-support-order.graphql",
+  "root_field": "orders_by_pk",
+  "rows": [
+   [
+    5,
+    "shipped",
+    169000,
+    {
+     "email": "ana.ruiz@grandhotels.example",
+     "familyName": "Ruiz",
+     "givenName": "Ana"
+    },
+    [
+     {
+      "product": {
+       "name": "Four-person tent"
+      },
+      "quantity": 2
+     },
+     {
+      "product": {
+       "name": "Two-person tent"
+      },
+      "quantity": 4
+     },
+     {
+      "product": {
+       "name": "Camp stove"
+      },
+      "quantity": 4
+     }
+    ]
+   ]
+  ]
+ },
+ {
   "answered": false,
   "ordered": true,
-  "origin": "demo:hasuramigration/3-order-with-account.graphql",
+  "origin": "demo:hasuramigration/4-order-with-account.graphql",
   "reads": [
    "crm",
    "outfitters"
   ],
-  "root_field": "s__orders"
+  "root_field": "orders"
  }
 ]

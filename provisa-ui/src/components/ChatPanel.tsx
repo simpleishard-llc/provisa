@@ -36,7 +36,7 @@ import {
   Title,
 } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
-import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useApolloClient } from "@apollo/client/react";
 import {
   Check,
   Copy,
@@ -61,9 +61,8 @@ import {
   useMcpChat,
 } from "../hooks/useMcpChat";
 import { useSpeechToText } from "../hooks/useSpeechToText";
-import { RefreshMv } from "../hooks/admin.graphql";
+import { refreshMvCommand } from "../mcp/refreshMvCommand";
 import { usePolly } from "../context/pollyState";
-import type { MutationResult } from "../types/admin";
 import type {
   ChoiceAnswer,
   ClientToolResult,
@@ -249,19 +248,13 @@ export function ChatPanel() {
     pendingChoiceResolveRef.current = null;
   };
 
-  // REQ-1795: the ONLY place clientTools.ts's `refresh_mv` dispatch actually touches GraphQL —
-  // via useMutation, matching the repo's Apollo-client-usage rule (only App.tsx may import the
-  // raw client). Add a case here for each new admin-mutation client tool.
-  const [refreshMv] = useMutation<{ refreshMv: MutationResult }>(RefreshMv);
+  // REQ-1795: the ONLY place clientTools.ts's `refresh_mv` dispatch makes its change. REQ-1008:
+  // it runs the system command provisa.refresh_mv as the acting role, as every surface does.
   const runMutation = async (
     name: string,
     variables: Record<string, unknown>,
   ): Promise<ClientToolResult> => {
-    if (name === "refresh_mv") {
-      const result = await refreshMv({ variables: { mvId: variables.mvId } });
-      const mr = result.data?.refreshMv;
-      return { success: mr?.success ?? false, message: mr?.message ?? "No result returned." };
-    }
+    if (name === "refresh_mv") return refreshMvCommand(String(variables.mvId), roleId);
     return { success: false, message: `no mutation wired for client tool ${name}` };
   };
 

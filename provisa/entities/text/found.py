@@ -236,7 +236,7 @@ async def store_edges(conn: "Connection", target: ScanTarget, edges: list[FoundE
         for r in (await conn.execute_core(select(entity_text_edges).where(where))).fetchall()
     }
     wanted = {(e.section_id, e.target_kind, e.target_key): e for e in edges}
-    gone = [r.id for k, r in held.items() if k not in wanted and r.origin == FOUND]
+    gone = [r.id for k, r in held.items() if k not in wanted and r.curation_state == FOUND]
     if gone:
         await conn.execute_core(delete(entity_text_edges).where(entity_text_edges.c.id.in_(gone)))
     for k, e in wanted.items():
@@ -254,11 +254,11 @@ async def store_edges(conn: "Connection", target: ScanTarget, edges: list[FoundE
                     entity=e.entity,
                     score=e.score,
                     mentions=e.mentions,
-                    origin=FOUND,
+                    curation_state=FOUND,
                     updated_at=_now(),
                 )
             )
-        elif row.origin != EXCLUDED and (row.score, row.mentions) != (e.score, e.mentions):
+        elif row.curation_state != EXCLUDED and (row.score, row.mentions) != (e.score, e.mentions):
             await conn.execute_core(
                 update(entity_text_edges)
                 .where(entity_text_edges.c.id == row.id)
@@ -269,7 +269,7 @@ async def store_edges(conn: "Connection", target: ScanTarget, edges: list[FoundE
 async def list_edges(conn: "Connection", *, include_excluded: bool = False) -> list[dict]:
     stmt = select(entity_text_edges).order_by(entity_text_edges.c.id)
     if not include_excluded:
-        stmt = stmt.where(entity_text_edges.c.origin != EXCLUDED)
+        stmt = stmt.where(entity_text_edges.c.curation_state != EXCLUDED)
     return [dict(r._mapping) for r in (await conn.execute_core(stmt)).fetchall()]
 
 
@@ -281,22 +281,22 @@ async def get_edge(conn: "Connection", edge_id: int) -> dict | None:
 
 
 async def decide_edge(
-    conn: "Connection", edge_id: int, *, origin: str, reason: str | None, by: str | None
+    conn: "Connection", edge_id: int, *, curation_state: str, reason: str | None, by: str | None
 ) -> None:
     """A steward promotes a found edge to curated, or excludes it (with a reason)."""
-    if origin not in (CURATED, EXCLUDED):
+    if curation_state not in (CURATED, EXCLUDED):
         raise EdgeRefused(
-            f"An edge is promoted to {CURATED} or {EXCLUDED}, not {origin!r}",
-            "entity_text.bad_origin",
-            origin=origin,
+            f"An edge is promoted to {CURATED} or {EXCLUDED}, not {curation_state!r}",
+            "entity_text.bad_curation_state",
+            curation_state=curation_state,
         )
-    if origin == EXCLUDED and not (reason or "").strip():
+    if curation_state == EXCLUDED and not (reason or "").strip():
         raise EdgeRefused("A reason is required", "entity_text.reason_required")
     result = await conn.execute_core(
         update(entity_text_edges)
         .where(entity_text_edges.c.id == edge_id)
         .values(
-            origin=origin,
+            curation_state=curation_state,
             reason=(reason or "").strip() or None,
             decided_by=by,
             decided_at=_now(),

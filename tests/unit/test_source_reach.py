@@ -49,6 +49,7 @@ async def test_a_role_that_registers_sources_reads_the_reach_of_its_orgs_engine(
         "label",
         "live_source_types",
         "dev_live_source_types",
+        "identity_gated_source_types",
         "reachable_source_types",
         "unavailable",
     }

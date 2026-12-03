@@ -174,13 +174,10 @@ async def _add_policy(srv) -> int:
                 media_type="text/markdown",
                 content_sha256="c" * 64,
                 status=store.KEPT,
-                embedding_model="m",
                 added_by=_ADMIN,
                 domains=["policy"],
                 passages=[
-                    store.StoredPassage(
-                        ordinal=0, section="Encryption", page=None, text=_POLICY, vector=[0.1, 0.9]
-                    )
+                    store.StoredPassage(ordinal=0, section="Encryption", page=None, text=_POLICY)
                 ],
             )
     finally:
@@ -336,7 +333,7 @@ async def test_a_policy_section_mentioning_customer_email_links_to_the_column(sc
     ]
     edges = (await _send(srv, "GET", "/admin/entity-text/edges"))["edges"]
     found = [e for e in edges if e["source_domain"] == "policy" and e["target_key"] == key]
-    assert [(e["target_kind"], e["origin"], e["mentions"]) for e in found] == [
+    assert [(e["target_kind"], e["curation_state"], e["mentions"]) for e in found] == [
         ("column", "found", 1)
     ]
 

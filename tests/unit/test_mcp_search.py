@@ -17,6 +17,7 @@ import pytest
 
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api.mcp import search as search_mod
+from provisa.api import search_commands
 from provisa.api.mcp import tools
 from tests.role_state import RoleState
 from tests.unit.mcp_described import metas_for, serve_whole
@@ -153,7 +154,7 @@ class TestSearchCatalogTool:
     async def test_resolves_up_to_table_branch_with_columns(self, monkeypatch):
         state = _state()
         await self._prime(monkeypatch, state)
-        res = await tools.search_catalog(state, "analyst", "customer email address", k=3)
+        res = await search_commands.search_catalog(state, "analyst", "customer email address", k=3)
         assert res
         top = res[0]
         assert top["schema"] == "sales" and top["table"] == "customers"
@@ -165,7 +166,7 @@ class TestSearchCatalogTool:
         state = _state()
         await self._prime(monkeypatch, state)
         # hr_only may not see the sales branch even though the query targets it.
-        res = await tools.search_catalog(state, "hr_only", "customer email address", k=5)
+        res = await search_commands.search_catalog(state, "hr_only", "customer email address", k=5)
         assert all(r["schema"] == "hr" for r in res)
 
     async def test_missing_embedding_model_fails_loud(self, monkeypatch):
@@ -173,13 +174,13 @@ class TestSearchCatalogTool:
         state.config.vector_models = []  # none enabled/registered
         monkeypatch.setattr(tools, "_catalog", lambda _s: _catalog_async())
         with pytest.raises(ValueError, match="embedding model"):
-            await tools.search_catalog(state, "analyst", "anything", k=3)
+            await search_commands.search_catalog(state, "analyst", "anything", k=3)
 
     async def test_blank_query_rejected(self, monkeypatch):
         state = _state()
         await self._prime(monkeypatch, state)
         with pytest.raises(ValueError, match="search text"):
-            await tools.search_catalog(state, "analyst", "   ", k=3)
+            await search_commands.search_catalog(state, "analyst", "   ", k=3)
 
 
 async def _catalog_async():
@@ -194,11 +195,29 @@ class TestSearchCatalogEndpoint:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
 
-        from provisa.api.mcp import tools as tools_mod
+        from provisa.api.mcp import tool_commands
         from provisa.api.mcp.status import router
 
         monkeypatch.setattr(app_mod, "state", SimpleNamespace(), raising=False)
-        monkeypatch.setattr(tools_mod, "search_catalog", fake_search)
+
+        # REQ-1008: the route calls the system command provisa.search_catalog as the caller.
+        async def call(state, role, tool, arguments):
+            assert tool == "search_catalog"
+            found = await fake_search(state, role, arguments["query"], k=arguments["k"])
+            return [
+                {
+                    "schema": r["schema"],
+                    "table": r["table"],
+                    "breadcrumb": f"{r['schema']} > {r['table']}",
+                    "matched_level": "table",
+                    "matched_column": None,
+                    "score": 1.0,
+                    "branch": "{}",
+                }
+                for r in found
+            ]
+
+        monkeypatch.setattr(tool_commands, "call", call)
         app = FastAPI()
         if verified_role is not None:
             # Stand-in for AuthMiddleware setting request.state.role after verifying the caller

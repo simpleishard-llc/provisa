@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Kenneth Stott
+# Copyright (c) 2026 SimpleIsHard LLC
 #
 # Generated from FlightSql.proto (Apache Arrow, Apache-2.0) by scripts/gen_flightsql_proto.py.
 

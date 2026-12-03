@@ -8,6 +8,7 @@
     "browse": "浏览…",
     "reachLive": "实时（就地读取）",
     "reachLiveDev": "开发模式下实时；已构建的源会被复制",
+    "reachLiveDevIdentity": "开发模式下实时；已构建的源需要引擎的身份目录",
     "reachReplica": "副本（定期刷新的副本）",
     "reachLiveOn": "仅在 {{engines}} 上实时",
     "reachNone": "此引擎无法访问",

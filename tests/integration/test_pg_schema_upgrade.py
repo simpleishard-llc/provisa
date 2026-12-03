@@ -131,8 +131,8 @@ async def old_reference_documents(tenant_db):
             await conn.execute(f"ALTER TABLE reference_documents DROP COLUMN {column}")
         await conn.execute(
             "INSERT INTO reference_documents "
-            "(title, source_kind, source, media_type, content_sha256, status, embedding_model) "
-            "VALUES ('Old', 'file', 'old.pdf', 'application/pdf', 'abc', 'kept', 'model')"
+            "(title, source_kind, source, media_type, content_sha256, status) "
+            "VALUES ('Old', 'file', 'old.pdf', 'application/pdf', 'abc', 'kept')"
         )
     yield tenant_db
     async with tenant_db.acquire() as conn:
@@ -578,10 +578,10 @@ _CREATE_ONLY = {
         "reason expires_on purpose bases review_on decided_by decided_at evidence tenant_id"
     ),
     "reference_documents": (
-        "id title source_kind source media_type content_sha256 status embedding_model added_by "
+        "id title source_kind source media_type content_sha256 status added_by "
         "added_at refreshed_at replaced_at tenant_id"
     ),
-    "reference_passages": "id document_id ordinal section page text vector tenant_id",
+    "reference_passages": "id document_id ordinal section page text tenant_id",
     "registered_tables": "id source_id domain_id schema_name table_name",
     "rel_ids": "id composite_id rel_type properties",
     "relationship_candidates": (
@@ -637,6 +637,44 @@ _CREATE_ONLY = {
     "user_directory": "user_id display_name email updated_at",
     "user_idp_attributes": "user_id name value seen_at",
     "user_idp_roles": "user_id role_id domain_id seen_at",
+    "entities": (
+        "name term_id normalization disclosure survivorship fuzzy_threshold canonical "
+        "closed created_by created_at retired status_reason status_by status_at tenant_id"
+    ),
+    "entity_aliases": "entity alias canonical negative reason created_by created_at tenant_id",
+    "entity_column_rules": "table_name column_name rules tenant_id",
+    "entity_edge_exclusions": (
+        "id edge_type from_key to_key domain_id reason excluded_by excluded_at reversed "
+        "reversal_reason reversed_by reversed_at tenant_id"
+    ),
+    "entity_edge_types": (
+        "name from_entity to_entity inverse_name hierarchical transitive description "
+        "created_by created_at tenant_id"
+    ),
+    "entity_exclusions": (
+        "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
+        "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
+    ),
+    "entity_groundings": (
+        "table_id column_name term_id role key_space survivorship confirmed_by "
+        "confirmed_at tenant_id"
+    ),
+    "entity_relationship_edge_log": (
+        "id relationship_id action edge_type score reason acted_by acted_at tenant_id"
+    ),
+    "entity_relationship_edges": (
+        "relationship_id state edge_type guess guess_confidence guess_error options "
+        "signals score auto_undone reason decided_by decided_at tenant_id"
+    ),
+    "entity_text_edges": (
+        "id source_domain source_table_id source_table source_column section_id "
+        "target_kind target_key entity score mentions origin reason decided_by decided_at "
+        "updated_at tenant_id"
+    ),
+    "text_entity_names": (
+        "entity norm_value display_value confidence mentions examples approved rejected "
+        "found_by decided_by decided_at first_found tenant_id"
+    ),
     "user_role_assignments": "id user_id role_id domain_id created_at",
 }
 _NOT_A_COLUMN = {"PRIMARY", "UNIQUE", "CONSTRAINT", "FOREIGN", "CHECK", "EXCLUDE", "LIKE"}

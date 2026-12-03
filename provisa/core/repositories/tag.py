@@ -23,6 +23,7 @@ import datetime as _dt
 from collections.abc import Sequence
 
 from provisa.core import model_change, model_uri
+from provisa.core.ontology_exclusion import excludes
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as _delete, func, select, update
@@ -289,6 +290,19 @@ async def assign(  # REQ-1377, REQ-1919
             "evidence",
         ],
     )
+    await _follow_exclusion(conn, assignment.tag_id, assignment.object_type, assignment.table_id)
+
+
+async def _follow_exclusion(
+    conn: "Connection", tag_id: str, object_type: str, table_id: int | None
+) -> None:
+    """REQ-1387 (THE TECHNICAL TAG EXCLUDES): tagging a column technical, or removing the tag,
+    moves its ontology refs now: the tag is the exclusion, so nothing else records it."""
+    if table_id is None or not excludes(tag_id, object_type):
+        return
+    from provisa.core.repositories import glossary as glossary_repo
+
+    await glossary_repo.resync_table_refs(conn, table_id)
 
 
 async def _stamped_why(conn: "Connection", assignment: TagAssignment) -> dict:
@@ -358,6 +372,16 @@ async def unassign(
     # caller names the parameter or not; (base_tag_id, object_key) is unique, so it is exact.
     model_change.name("unassign", model_change.uri(model_uri.tag_uri, tag_id))  # REQ-1524
     held_in = _held_in(object_type or "")
+    held_table = None
+    if excludes(tag_id, object_type or ""):
+        held_table = (
+            await conn.execute_core(
+                select(held_in.c.table_id).where(
+                    (held_in.c.base_tag_id == base_tag_id(tag_id))
+                    & (held_in.c.object_key == object_key)
+                )
+            )
+        ).scalar()
     result = await conn.execute_core(
         _delete(held_in).where(
             (held_in.c.base_tag_id == base_tag_id(tag_id)) & (held_in.c.object_key == object_key)
@@ -366,6 +390,7 @@ async def unassign(
     removed = (result.rowcount or 0) > 0
     if removed:  # REQ-2208: its citations go with the assignment
         await citations.uncite_all(conn, citations.TAG_ASSIGNMENT, base_tag_id(tag_id), object_key)
+        await _follow_exclusion(conn, tag_id, object_type or "", held_table)
     return removed
 
 

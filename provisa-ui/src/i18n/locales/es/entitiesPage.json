@@ -77,6 +77,13 @@
       "review": "Revisión",
       "settings": "Configuración"
     },
+    "panelTabs": "Secciones de la entidad",
+    "panelTab": {
+      "overview": "Resumen",
+      "sources": "Fuentes",
+      "matching": "Coincidencia",
+      "references": "Referencias"
+    },
     "emptyOntology": "Cree una desde el panel de un término en la página de Ontología.",
     "closedLabel": "Cerrada",
     "closedYes": "Sí: solo las fuentes canónicas crean filas del hub",
@@ -101,6 +108,7 @@
     "rulesStated": "{{rules}} (las reglas del requisito)",
     "noRules": "Ninguna",
     "linkCount_one": "{{count}} vínculo",
+    "linkCount_many": "{{count}} de vínculos",
     "linkCount_other": "{{count}} vínculos",
     "hiddenReferences": "Referencias en dominios que no puede leer: {{count}}",
     "edgesTitle": "Aristas",
@@ -109,6 +117,7 @@
     "hiddenEdges": "En dominios que no puede leer: {{count}}",
     "saved": "Guardado.",
     "savedRequested_one": "Guardado. Se envió {{count}} cambio de rol a los stewards de su dominio.",
+    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
     "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",
     "blockingKeysLabel": "Claves de bloqueo",
     "blockingKeysHelp": "La coincidencia aproximada compara una fila solo con las filas que comparten un bloque con ella: el mismo valor de una de estas claves. Ninguna elegida: la clave fonética y la primera palabra de un nombre.",

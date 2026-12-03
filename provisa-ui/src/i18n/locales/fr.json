@@ -32,7 +32,8 @@
     "all": "tout"
   },
   "dropdown": {
-    "moreMatch_one": "1 autre option correspond. Saisissez du texte pour affiner la liste.",
+    "moreMatch_one": "{{count}} autre option correspond. Saisissez du texte pour affiner la liste.",
+    "moreMatch_many": "{{count}} d'autres options correspondent. Saisissez du texte pour affiner la liste.",
     "moreMatch_other": "{{count}} autres options correspondent. Saisissez du texte pour affiner la liste."
   },
   "roleSelector": {

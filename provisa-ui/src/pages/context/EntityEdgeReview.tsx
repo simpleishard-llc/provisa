@@ -37,6 +37,7 @@ import {
 } from "../../api/entityGraph";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import { Select } from "../../components/Select";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { ListActions, ListRow } from "../../components/list/ListTable";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
@@ -136,6 +137,7 @@ export function EntityEdgeReview() {
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const required = useRequiredFields({ reason });
 
   const load = () =>
     fetchEdgeReview()
@@ -204,6 +206,7 @@ export function EntityEdgeReview() {
               <TextInput
                 label={t("entityGraph.review.reasonLabel")}
                 placeholder={t("entityGraph.review.reasonPlaceholder")}
+                {...required.field("reason")}
                 value={reason}
                 onChange={(e) => setReason(e.currentTarget.value)}
                 data-testid="entity-review-reason"
@@ -231,14 +234,15 @@ export function EntityEdgeReview() {
                 size="xs"
                 variant="light"
                 color="red"
-                disabled={busy || reason.trim() === ""}
+                disabled={busy}
                 data-testid="entity-review-reject"
-                onClick={() =>
+                onClick={() => {
+                  if (!required.validate()) return;
                   act(
                     () => rejectEdgeRelationships(selectedKeys, reason.trim()),
                     t("entityGraph.review.rejected", { count: selectedKeys.length }),
-                  )
-                }
+                  );
+                }}
               >
                 {t("entityGraph.review.reject", { count: selectedKeys.length })}
               </Button>

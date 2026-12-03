@@ -15,7 +15,9 @@
       "written_table_not_registered": "'{{table}}' はソース '{{source_id}}' の登録済みテーブルではありません",
       "function_exists": "関数「{{name}}」はすでに存在します",
       "webhook_exists": "Webhook「{{name}}」はすでに存在します",
-      "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})"
+      "mask_constant_not_text": "テキスト以外の列の定数マスクは NULL として読み取られます。保存できるのは NULL のみです: {{column}} ({{type}})",
+      "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
+      "system_command_not_found": "'{{name}}' はシステムコマンドではありません"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",

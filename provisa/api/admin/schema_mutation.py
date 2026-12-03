@@ -5530,6 +5530,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         model.table_name,
                         model.row_materialize,
                         [c.name for c in model.columns if c.is_primary_key],
+                        model,
                     )
                     if _row_refusal is not None:
                         raise TableSaveRefused(_row_refusal)
@@ -7737,68 +7738,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         view sealed at that business day's close, by the calendar it names (REQ-2120)."""
         require_capability(info, "table_registration")
         from provisa.api.app import state
+        from provisa.api.data_change_commands import refresh_view
 
-        mv = state.mv_registry.get(mv_id)
-        if mv is None:
-            return MutationResult(
-                success=False,
-                message=f"MV {mv_id!r} not found",
-                code="schema.mv_not_found",
-                params={"mv": mv_id},
-            )
-        from provisa.mv.refresh import (
-            SealedBuildNotDone,
-            SealedBuildRefused,
-            refresh_failure,
-            refresh_mv,
-        )
-
-        try:
-            assert state.federation_engine is not None
-            # REQ-879: coordinate the refresh across the fleet via the shared control-plane catalog.
-            await refresh_mv(
-                state.federation_engine,
-                mv,
-                state.mv_registry,
-                store=state.model_db,
-                ledger=state.tenant_db,
-                full=full,
-                window=window,
-            )
-            # refresh_mv records a failed refresh on the view and returns (it runs on the
-            # scheduler too, where there is nobody to raise to). The mutation answers the
-            # caller who asked: a failed refresh is reported as one, with the view's own error
-            # — the text the view list shows as its last error.
-            failure = refresh_failure(mv)
-            if failure is not None:
-                return MutationResult(success=False, message=failure)
-            return MutationResult(
-                success=True,
-                message=f"MV {mv_id!r} refreshed",
-                code="schema.mv_refreshed",
-                params={"mv": mv_id},
-            )
-        except SealedBuildRefused as refused:  # REQ-2120
-            return MutationResult(
-                success=False,
-                message=str(refused),
-                code="schema.mv_window_needs_calendar",
-                params={"mv": mv_id},
-            )
-        except SealedBuildNotDone as unsealed:  # REQ-2120
-            return MutationResult(
-                success=False,
-                message=str(unsealed),
-                code=(
-                    "schema.mv_window_held"
-                    if unsealed.reason == "held"
-                    else "schema.mv_window_unchanged"
-                ),
-                params={"mv": mv_id, "day": unsealed.day.isoformat()},
-            )
-        except Exception as e:
-            logging.getLogger(__name__).exception("refresh_mv %r failed", mv_id)
-            return MutationResult(success=False, message=str(e))
+        # REQ-1008: the one refresh, which provisa.refresh_mv runs too.
+        return MutationResult(**await refresh_view(state, mv_id, full=full, window=window))
 
     @strawberry.mutation
     async def toggle_mv(self, info: StrawberryInfo, mv_id: str, enabled: bool) -> MutationResult:

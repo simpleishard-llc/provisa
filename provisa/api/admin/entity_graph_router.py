@@ -39,6 +39,7 @@ from provisa.api.admin.capabilities import (
     right_domain_refusal,
 )
 from provisa.api.admin.entities_router import _servable, _unservable
+from provisa.api.engine_error_names import client_value
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.entities import edge_derivation, graph_store
@@ -111,7 +112,7 @@ def _scan() -> dict:
         "state": status.state,
         "refreshed_at": status.refreshed_at,
         "domains": list(status.domains),
-        "error": status.error,
+        "error": client_value(status.error),
     }
 
 
@@ -179,6 +180,7 @@ async def list_stating(request: Request) -> dict:
     with its edge type and how it follows (rule, auto or accepted), and how many others there
     are."""
     require_active_org_id(request)
+    require_domain_request(request, ENTITIES_DOMAIN_ID)
     pool = await _pool()
     async with pool.acquire() as conn:
         rows = await edge_derivation.stating_relationships(cast("Connection", conn))

@@ -20,6 +20,7 @@
     "noStores": "Ancora nessuno store.",
     "notSaved": "Non salvato",
     "heldStores_one": "{{count}} store non è ancora salvato. Viene salvato con la prima regione.",
+    "heldStores_many": "{{count}} di store non sono ancora salvati. Vengono salvati con la prima regione.",
     "heldStores_other": "{{count}} store non sono ancora salvati. Vengono salvati con la prima regione.",
     "edit": "Modifica",
     "remove": "Rimuovi",

@@ -25,7 +25,8 @@ Read off the spec when the source is registered (its code is written with the sp
   column: its keys are the rows' ``id``.
 
 A parameter is on a column when it is a list of the column's type and named as the column's
-plural: ``ids`` for ``id``, ``emails`` for ``email``, ``userIds`` / ``user_ids`` for ``User.id``.
+plural, case folded: ``ids`` for ``id``, ``emails`` for ``email``, ``ownerIds`` for ``owner_id``,
+``userIds`` / ``user_ids`` for ``User.id``.
 A query parameter's keys are sent as its ``style`` and ``explode`` say (OpenAPI 3.x) or its
 ``collectionFormat`` (Swagger 2.0): repeated (``ids=1&ids=2``), comma separated (``ids=1,2``),
 pipe, space or tab separated. A deepObject parameter is no list of keys.
@@ -85,22 +86,29 @@ class KeyFetch:
     own: bool = False
 
 
+def folded(name: str) -> str:
+    """``name`` as names are matched: lower case, without underscores, so ``ownerIds`` and
+    ``owner_ids`` are one name (as graphql_remote.by_keys matches a list argument)."""
+    return name.lower().replace("_", "")
+
+
 def _plural_of(parameter: str) -> set[str]:
+    name = folded(parameter)
     forms = set()
-    if parameter.endswith("es"):
-        forms.add(parameter[:-2])
-    if parameter.endswith("s"):
-        forms.add(parameter[:-1])
+    if name.endswith("es"):
+        forms.add(name[:-2])
+    if name.endswith("s"):
+        forms.add(name[:-1])
     return forms
 
 
 def _names_column(parameter: str, column: str, type_name: str | None) -> bool:
-    """Whether ``parameter`` is named as ``column``'s plural: the column's own (``ids``,
-    ``emails``), or the row type's and the column's (``userIds``, ``user_ids`` for ``User.id``)."""
-    names = {column}
+    """Whether ``parameter`` is named as ``column``'s plural, case folded: the column's own
+    (``ids``, ``emails``, ``ownerIds`` for ``owner_id``), or the row type's and the column's
+    (``userIds``, ``user_ids`` for ``User.id``)."""
+    names = {folded(column)}
     if type_name:
-        names.add(type_name[:1].lower() + type_name[1:] + column[:1].upper() + column[1:])
-        names.add(re.sub(r"(?<!^)(?=[A-Z])", "_", type_name).lower() + "_" + column)
+        names.add(folded(type_name + column))
     return bool(_plural_of(parameter) & names)
 
 
@@ -218,15 +226,21 @@ def key_fetches(
     columns: list[dict],
     lookups: list[OpenAPIQuery],
     mutations: list[OpenAPIMutation],
+    *,
+    inputs_are_keys: bool = False,
 ) -> dict[str, KeyFetch]:
     """Each column of the table read from ``table`` (``columns``, its response's) its rows can be
     fetched by, a list of values in one call, with how: ``{column: fetch}``. ``lookups`` are the
     GETs answering its row type that require a parameter. The table's own operation first, then
-    another GET, then a batch POST."""
+    another GET, then a batch POST.
+
+    A column the table takes as an input of its name is that input, not a key -- unless
+    ``inputs_are_keys``: a registered table joined on its parameter is read one call per key,
+    and a fetch by the column batches those calls."""
     keys = _key_columns(columns)
-    taken = {p["name"] for p in [*table.path_params, *table.query_params]}
-    # A column the table already takes as an input of its name is that input, not a key.
-    keys = {c: k for c, k in keys.items() if c not in taken}
+    if not inputs_are_keys:
+        taken = {p["name"] for p in [*table.path_params, *table.query_params]}
+        keys = {c: k for c, k in keys.items() if c not in taken}
     type_name = table.returns_type
     fetches = _by_query(spec, table, keys, type_name, own=True)
     for q in lookups:
@@ -242,12 +256,58 @@ def key_fetches(
 def key_request(fetch: KeyFetch, values: list) -> tuple[dict, Any]:
     """The query parameters and the body a fetch of the rows keyed ``values`` sends: the keys in
     the fetch's parameter as its style says, or in the body."""
-    if fetch.style == BODY:
-        return {}, list(values) if fetch.parameter is None else {fetch.parameter: list(values)}
-    assert fetch.parameter is not None  # a query parameter's fetch names it
-    if fetch.style == REPEATED:
-        return {fetch.parameter: list(values)}, None
-    return {fetch.parameter: _SEPARATOR[fetch.style].join(str(v) for v in values)}, None
+    return keys_sent(fetch.style, fetch.parameter, values)
+
+
+def keys_sent(style: str, parameter: str | None, values: list) -> tuple[dict, Any]:
+    """:func:`key_request` of a fetch sending ``values`` in ``parameter`` as ``style`` says (a
+    fetch as a registered table keeps it, :func:`stored`)."""
+    if style == BODY:
+        return {}, list(values) if parameter is None else {parameter: list(values)}
+    assert parameter is not None  # a query parameter's fetch names it
+    if style == REPEATED:
+        return {parameter: list(values)}, None
+    return {parameter: _SEPARATOR[style].join(str(v) for v in values)}, None
+
+
+def stored(fetch: KeyFetch, table: OpenAPIQuery, spec: dict) -> dict:
+    """``fetch`` as a registered table ``table`` keeps it with its spec (REQ-2100, the source's
+    ``mapping["tables"][<table>]["by_keys"][<column>]``, graphql_remote.by_keys's layout): JSON,
+    everything a later process calls it by. ``input``: the table's own scalar parameter whose
+    value is the key (``id`` for ``id``, ``petId`` for ``Pet.id``), whose calls one per key a
+    join makes are what the fetch batches; None where it takes none."""
+    from provisa.api_source.openapi_endpoint import default_params_from_spec
+    from provisa.core.paging import paging_row
+    from provisa.openapi.mapper import OpenAPIQuery
+
+    op = fetch.operation
+    own = op.operation_id == table.operation_id and op.path == table.path
+    names = {folded(fetch.key)}
+    if table.returns_type:
+        names.add(folded(table.returns_type + fetch.key))
+    inputs = [
+        p["name"]
+        for p in [*table.path_params, *table.query_params]
+        if p.get("type") in _KEY_TYPES and folded(p["name"]) in names
+    ]
+    getting = isinstance(op, OpenAPIQuery)
+    return {
+        "operation_id": op.operation_id,
+        "method": op.method.upper(),
+        "path": op.path if op.server is None else op.server.rstrip("/") + op.path,
+        "rows_field": op.rows_field,
+        "pagination": paging_row(op.pagination) if getting else None,
+        # The table's own operation is called with the table's own defaults and arguments.
+        "default_params": (
+            None if own or not getting else default_params_from_spec(spec, op.path) or None
+        ),
+        "own": own,
+        "key": fetch.key,
+        "parameter": fetch.parameter,
+        "style": fetch.style,
+        "batch": fetch.batch,
+        "input": inputs[0] if inputs else None,
+    }
 
 
 def by_key(rows: list[Any], key: str) -> dict[Any, list[dict]]:

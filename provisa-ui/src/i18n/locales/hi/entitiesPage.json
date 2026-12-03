@@ -77,6 +77,13 @@
       "review": "समीक्षा",
       "settings": "सेटिंग्स"
     },
+    "panelTabs": "एंटिटी के भाग",
+    "panelTab": {
+      "overview": "अवलोकन",
+      "sources": "स्रोत",
+      "matching": "मिलान",
+      "references": "संदर्भ"
+    },
     "emptyOntology": "ऑन्टोलॉजी पेज पर किसी शब्द के पैनल से एक बनाएँ।",
     "closedLabel": "बंद",
     "closedYes": "हाँ: केवल कैनोनिकल स्रोत हब पंक्तियाँ बनाते हैं",
