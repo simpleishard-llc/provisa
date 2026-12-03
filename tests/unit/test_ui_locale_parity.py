@@ -56,16 +56,36 @@ def _placeholders(text) -> list[str]:
 _ENGLISH = _strings("en")
 # i18next plural forms: English has _one/_other; a locale's CLDR categories add _two/_few/_many
 # (es many, he two, ru few/many). Such a key is allowed when English carries the same key's _other.
-_PLURAL_EXTRA = re.compile(r"_(zero|two|few|many)$")
+# English writes a singular as the base key plus _other (no _one), so a locale's _one is allowed
+# when English has the base key or its _other.
+_PLURAL_EXTRA = re.compile(r"_(zero|one|two|few|many)$")
+
+
+def _is_plural_extra(key: str, english: dict[str, str] | set[str]) -> bool:
+    m = _PLURAL_EXTRA.search(key)
+    if not m:
+        return False
+    base = key[: m.start()]
+    if m.group(1) == "one":
+        return base in english or base + "_other" in english
+    return base + "_other" in english
 
 
 def _extra_keys(theirs: dict[str, str]) -> list[str]:
     extra = set(theirs) - set(_ENGLISH)
-    return sorted(
-        k
-        for k in extra
-        if not (_PLURAL_EXTRA.search(k) and _PLURAL_EXTRA.sub("_other", k) in _ENGLISH)
-    )
+    return sorted(k for k in extra if not _is_plural_extra(k, _ENGLISH))
+
+
+def test_plural_extra_rule():
+    en = {"a_other", "b", "b_other", "c"}
+    assert _is_plural_extra("a_one", en)
+    assert _is_plural_extra("b_one", en)
+    assert _is_plural_extra("a_few", en)
+    assert _is_plural_extra("c_one", en)
+    assert not _is_plural_extra("c_few", en)
+    assert not _is_plural_extra("d_one", en)
+    assert not _is_plural_extra("a_other", en)
+    assert not _is_plural_extra("a_bogus", en)
 
 
 _OTHERS = sorted(p.name for p in _LOCALES.iterdir() if p.is_dir() and p.name != "en")
