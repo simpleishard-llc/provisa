@@ -485,7 +485,6 @@ async def test_deleting_a_document_empties_the_scans_link_and_keeps_the_scan(pla
         media_type="application/pdf",
         content_sha256="h",
         status="kept",
-        embedding_model="m",
     )
     scan, _ = await _scan_with_draft(plane, doc)
     ref = ObjectRef("reference_document", doc)

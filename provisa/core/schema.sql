@@ -3277,9 +3277,8 @@ CREATE TABLE IF NOT EXISTS code_source_vectors (
 
 -- REQ-2185: the org's reference library: documents its assistants draw on, each proposed or kept,
 -- with domains (a list, or '*' for the whole org, as a glossary term's). A document's content is
--- held as its passages, each embedded by the org's vector model; vector is the embedding, a pgvector
--- column of any dimension (provisa.core.pgvector), under one partial HNSW index per dimension in use
--- (provisa.reference_library.store). Mirrors schema_org.reference_documents,
+-- held as its passages; each domain's sections table made from them is searched by its
+-- natural_language companion embeddings (REQ-2282). Mirrors schema_org.reference_documents,
 -- reference_document_domains and reference_passages.
 CREATE TABLE IF NOT EXISTS reference_documents (
     id              SERIAL PRIMARY KEY,
@@ -3291,7 +3290,6 @@ CREATE TABLE IF NOT EXISTS reference_documents (
     content_sha256  TEXT NOT NULL,
     status          TEXT NOT NULL CONSTRAINT reference_documents_status_check
                         CHECK (status IN ('proposed', 'kept')),
-    embedding_model TEXT NOT NULL,
     added_by        TEXT,
     added_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     refreshed_at    TIMESTAMPTZ,
@@ -3316,6 +3314,13 @@ ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_launch TEXT;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS index_progress_at TIMESTAMPTZ;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS pending_content BYTEA;
 ALTER TABLE reference_documents ADD COLUMN IF NOT EXISTS terms_note TEXT;
+-- Maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): the library keeps one
+-- embedding, the sections tables' natural_language companion; the per-document model name and the
+-- passage vector are retired. A control plane laid out before still has both columns NOT NULL, so
+-- an insert that omits them fails; dropping them (and, with the vector column, its per-dimension
+-- reference_passages_vector_<n> indexes, which depend on it) is idempotent. This is a design-required
+-- schema change, not a fallback.
+ALTER TABLE reference_documents DROP COLUMN IF EXISTS embedding_model;
 
 CREATE TABLE IF NOT EXISTS reference_document_domains (
     id          SERIAL PRIMARY KEY,
@@ -3332,10 +3337,12 @@ CREATE TABLE IF NOT EXISTS reference_passages (
     section     TEXT,
     page        INTEGER,
     text        TEXT NOT NULL,
-    vector      public.vector NOT NULL,
     tenant_id   UUID,
     UNIQUE (document_id, ordinal)
 );
+-- Same maintainer decision 2026-12-02 (REQ-2185 / REQ-2282, amended 2026-12-02): see
+-- reference_documents above. DROP COLUMN removes the column's per-dimension HNSW indexes with it.
+ALTER TABLE reference_passages DROP COLUMN IF EXISTS vector;
 
 -- REQ-2208: the registry's tags on library documents and their sections. They live with the library,
 -- the environment's own as the documents are (env_classes), never in tag_assignments, which travels

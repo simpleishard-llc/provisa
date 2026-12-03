@@ -14,7 +14,6 @@
     "invite": "Invitez une personne par e-mail et choisissez les rôles qu’elle détient.",
     "glossaryDomains": "Afficher uniquement les termes des domaines choisis.",
     "reviewsDue": "Afficher uniquement les documents dont la date de revue est dépassée.",
-    "reembedAll": "Recalculez les embeddings de recherche des documents lus avec un modèle plus ancien.",
     "addDocument": "Ajoutez un document dont le texte peut être cité par le glossaire et les agents.",
     "addDomain": "Ajoutez un domaine : un groupe de tables avec ses propres propriétaires et droits.",
     "addPackageRegistry": "Ajoutez un registre depuis lequel les sources de code installent leurs paquets.",

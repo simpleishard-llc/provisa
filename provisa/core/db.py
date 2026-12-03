@@ -380,7 +380,7 @@ async def init_schema(
         set_role_idle_txn_timeout(engine)
     with step_clock.step(f"{stepped}: its script"):
         async with pool.acquire() as conn:
-            # REQ-2185: the reference library's passages are a pgvector column under a vector index,
+            # REQ-2185: the glossary terms' embeddings are a pgvector column under a vector index,
             # and schema.sql declares them so; a control plane without pgvector is refused here.
             from provisa.core import pgvector
 

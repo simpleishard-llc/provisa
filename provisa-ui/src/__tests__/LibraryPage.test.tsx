@@ -28,8 +28,6 @@ const api = vi.hoisted(() => ({
   setLibraryDomains: vi.fn(),
   keepLibraryDocument: vi.fn(),
   refreshLibraryDocument: vi.fn(),
-  reembedLibraryDocument: vi.fn(),
-  reembedLibrary: vi.fn(),
   uploadLibraryVersion: vi.fn(),
   removeLibraryDocument: vi.fn(),
   requestLibraryDomains: vi.fn(),
@@ -68,8 +66,6 @@ const URL_DOC = {
   index_total: null,
   terms_note: null,
   domains: ["sales"],
-  embedding_model: "embed-small",
-  needs_reembedding: false,
   passages: 2,
   added_by: "ada",
   added_at: "2026-10-20T09:12:00Z",
@@ -165,7 +161,6 @@ describe("LibraryPage", () => {
         index_status: "indexing",
         index_done: 3,
         index_total: 9,
-        needs_reembedding: true,
       },
     ]);
     render(<LibraryPage />);
@@ -633,50 +628,17 @@ describe("LibraryPage", () => {
     expect(api.addLibraryDocument).not.toHaveBeenCalled();
   });
 
-  it("names a document embedded with another model and re-embeds it from its stored text", async () => {
-    const old = { ...URL_DOC, embedding_model: "embed-old", needs_reembedding: true };
-    api.fetchLibrary.mockResolvedValue([old, PROPOSED]);
-    api.fetchLibraryDocument.mockResolvedValue({ ...old, passage_list: [] });
-    api.reembedLibraryDocument.mockResolvedValue({ ...URL_DOC, embedding_model: "embed-small" });
+  // REQ-2282 (amended 2026-12-02): a document's sections are searched by the companion
+  // embeddings of its domains' sections tables, so a document holds no embedding of its own.
+  it("shows no embedding model and offers no Re-embed", async () => {
+    api.fetchLibraryDocument.mockResolvedValue({ ...URL_DOC, passage_list: [] });
     render(<LibraryPage />);
-    expect(await screen.findByTestId("reflib-stale-3")).toHaveTextContent("Needs re-embedding");
-    expect(screen.queryByTestId("reflib-stale-2")).toBeNull();
-    fireEvent.click(screen.getByTestId("reflib-row-3"));
-    expect(await screen.findByTestId("reflib-read-3")).toHaveTextContent("embed-old");
-    fireEvent.click(screen.getByTestId("reflib-reembed"));
-    await waitFor(() => expect(api.reembedLibraryDocument).toHaveBeenCalledWith(3));
-    await waitFor(() => expect(screen.queryByTestId("reflib-stale-3")).toBeNull());
+    fireEvent.click(await screen.findByTestId("reflib-row-3"));
+    const read = await screen.findByTestId("reflib-read-3");
+    expect(read).not.toHaveTextContent("Embedding model");
     expect(screen.queryByTestId("reflib-reembed")).toBeNull();
-    expect(api.refreshLibraryDocument).not.toHaveBeenCalled();
-  });
-
-  it("re-embeds all and reports each document that failed", async () => {
-    const old = { ...URL_DOC, embedding_model: "embed-old", needs_reembedding: true };
-    const old2 = { ...PROPOSED, embedding_model: "embed-old", needs_reembedding: true };
-    api.fetchLibrary.mockResolvedValueOnce([old, old2]).mockResolvedValueOnce([URL_DOC, old2]);
-    api.reembedLibrary.mockResolvedValue({
-      embedding_model: "embed-small",
-      reembedded: [3],
-      failed: [{ document_id: 2, title: "Payments standard", reason: "quota exceeded" }],
-    });
-    render(<LibraryPage />);
-    const all = await screen.findByTestId("reflib-reembed-all");
-    expect(all).toHaveTextContent("Re-embed all (2)");
-    fireEvent.click(all);
-    const result = await screen.findByTestId("reflib-reembed-result");
-    expect(result).toHaveTextContent("Documents re-embedded: 1");
-    expect(screen.getByTestId("reflib-reembed-failures")).toHaveTextContent(
-      "Payments standard: quota exceeded",
-    );
-    await waitFor(() => expect(screen.getByTestId("reflib-reembed-all")).toHaveTextContent("(1)"));
-    expect(screen.queryByTestId("reflib-stale-3")).toBeNull();
-    expect(screen.getByTestId("reflib-stale-2")).toBeInTheDocument();
-  });
-
-  it("offers no Re-embed when every document is on the current model", async () => {
-    render(<LibraryPage />);
-    await screen.findByTestId("reflib-row-3");
     expect(screen.queryByTestId("reflib-reembed-all")).toBeNull();
+    expect(screen.queryByTestId("reflib-stale-3")).toBeNull();
   });
 
   // REQ-2277 rule 8: the help is the page title's, read from the registry for /context/documents.
@@ -689,7 +651,8 @@ describe("LibraryPage", () => {
     const card = await screen.findByTestId("page-help-card");
     expect(card).toHaveTextContent("Not a document store.");
     expect(card).toHaveTextContent("search_reference_library");
-    expect(card).toHaveTextContent("Re-embed is needed only when that model changes.");
+    expect(card).toHaveTextContent("embedded again on their own when that model changes");
+    expect(card).not.toHaveTextContent("Re-embed");
     expect(card).not.toHaveTextContent(/\bRAG\b/);
   });
 });

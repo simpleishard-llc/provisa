@@ -113,15 +113,26 @@ def seeded_domains() -> frozenset[str]:
 async def _sources(conn: "Connection") -> list[dict[str, Any]]:
     # REQ-1921: the runtime config holds only sources in production (not withdrawn).
     # list_in_production excludes both retired and withdrawn sources, so a withdrawn
-    # source is never in config.sources and therefore never reaches attach code.
-    # list_all is used only by admin paths that show withdrawn sources so they can be
-    # put back; store_config is not an admin path.
+    # source is never in runtime config.sources and therefore never reaches attach code.
     from provisa.core.db import SEEDED_SOURCE_IDS
     from provisa.core.repositories import source as source_repo
 
     return [
         _written(source_repo.source_from_row(row))
         for row in await source_repo.list_in_production(conn)
+        if row["id"] not in SEEDED_SOURCE_IDS
+    ]
+
+
+async def _all_sources(conn: "Connection") -> list[dict[str, Any]]:
+    # REQ-1921: the export and admin listing carry all sources including withdrawn ones,
+    # so an operator can see and restore a withdrawn source. list_all is the right reader here.
+    from provisa.core.db import SEEDED_SOURCE_IDS
+    from provisa.core.repositories import source as source_repo
+
+    return [
+        _written(source_repo.source_from_row(row))
+        for row in await source_repo.list_all(conn)
         if row["id"] not in SEEDED_SOURCE_IDS
     ]
 
@@ -498,7 +509,7 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     model = {
         "stores": stores,
         "regions": regions,
-        "sources": await _sources(conn),
+        "sources": await _all_sources(conn),
         "domains": await _domains(conn),
         "roles": await _roles(conn),
         "data_products": [
@@ -588,6 +599,30 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         "naming_rules": await _naming_rules(conn),
     }
     return _in_a_stable_order(model)
+
+
+async def runtime_model(conn: "Connection") -> dict[str, Any]:
+    """The model sections for the config the process runs (store_raw / store_config).
+
+    REQ-1921: the runtime config excludes withdrawn sources and their tables so they never
+    reach attach code. For the export and admin view, use :func:`store_model`, which keeps
+    withdrawn objects so an operator can see and restore them.
+    """
+    from provisa.core.db import SEEDED_SOURCE_IDS
+
+    model = dict(await store_model(conn))
+    production = await _sources(conn)
+    production_ids = {s["id"] for s in production}
+    model["sources"] = production
+    # REQ-1921: exclude tables that are individually withdrawn and tables whose user-registered
+    # source is withdrawn. Tables on seeded sources (views, catalog tables) are kept.
+    model["tables"] = [
+        t
+        for t in model["tables"]
+        if not t.get("withdrawn")
+        and (t["source_id"] in SEEDED_SOURCE_IDS or t["source_id"] in production_ids)
+    ]
+    return model
 
 
 def _key(item: dict[str, Any]) -> str:
