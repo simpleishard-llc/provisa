@@ -85,3 +85,14 @@ def raised(sqlstate: str, *message: exp.Expr) -> exp.Expr:
     ``sqlstate`` with the text ``message`` (its parts joined), usable where any type is."""
     mark = exp.Literal.string(f"{MARK} {sqlstate}: ")
     return fill("error(__message)", message=concat(mark, *message))
+
+
+def decimal(precision: int, scale: int) -> exp.DataType:
+    """DECIMAL(precision, scale) as a type node."""
+    return exp.DataType(
+        this=exp.DataType.Type.DECIMAL,
+        expressions=[
+            exp.DataTypeParam(this=exp.Literal.number(precision)),
+            exp.DataTypeParam(this=exp.Literal.number(scale)),
+        ],
+    )

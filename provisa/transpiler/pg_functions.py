@@ -581,6 +581,11 @@ def _sql(node: exp.Expr) -> str:
     return node.transform(_call).sql(dialect="postgres")
 
 
+def _tree(node: exp.Expr) -> exp.Expr:
+    """A copy of ``node`` with each call in it written as :func:`_call` writes it."""
+    return node.transform(_call)
+
+
 def _as_text(node: exp.Expr) -> str:
     return f"CAST({_sql(node)} AS TEXT)"
 
@@ -1186,7 +1191,7 @@ def _call(node: exp.Expr) -> exp.Expr:
     if isinstance(node, exp.BitString):
         # A bit string's digits: sqlglot writes it for DuckDB as an integer, of another length.
         return exp.Cast(this=exp.Literal.string(node.this), to=exp.DataType.build("BIT"))
-    xml = pg_xml.rewritten(node, _sql)
+    xml = pg_xml.rewritten(node, _tree)
     if xml is not None:
         return xml
     named = _named(node)
