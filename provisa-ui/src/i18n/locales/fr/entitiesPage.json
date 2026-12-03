@@ -86,6 +86,7 @@
     "tabs": "Sections de la page des entités",
     "tab": {
       "entities": "Entités",
+      "map": "Carte",
       "types": "Types de relation",
       "review": "Revue",
       "settings": "Paramètres"

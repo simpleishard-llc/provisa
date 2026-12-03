@@ -122,6 +122,7 @@
     "openAsQueryNoSparql": "Esta consulta não tem forma SPARQL.",
     "openAsQuerySparqlRoots": "Cada raiz desta consulta é sua própria consulta SPARQL: abra o GraphQL para lê-las uma a uma.",
     "status_approved": "Aprovado",
+    "lane_entity": "Entidades",
     "lane_term": "Termos",
     "lane_column": "Colunas",
     "lane_table": "Tabelas",

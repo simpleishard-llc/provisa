@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "इस क्वेरी का कोई SPARQL रूप नहीं है।",
     "openAsQuerySparqlRoots": "इस क्वेरी का हर रूट अपनी अलग SPARQL क्वेरी है: उन्हें एक-एक करके पढ़ने के लिए GraphQL खोलें।",
     "status_approved": "स्वीकृत",
+    "lane_entity": "इकाइयाँ",
     "lane_term": "शब्द",
     "lane_column": "कॉलम",
     "lane_table": "टेबल",

@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "此查询没有 SPARQL 形式。",
     "openAsQuerySparqlRoots": "此查询的每个根都是一个单独的 SPARQL 查询：请打开 GraphQL 逐个读取。",
     "status_approved": "已批准",
+    "lane_entity": "实体",
     "lane_term": "术语",
     "lane_column": "列",
     "lane_table": "表",

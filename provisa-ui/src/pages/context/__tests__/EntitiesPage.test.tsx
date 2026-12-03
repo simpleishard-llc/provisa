@@ -74,6 +74,14 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
+// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
+// for here by what it is opened on.
+vi.mock("../../../components/graph3d/OntologyGraph", () => ({
+  EntityMap: ({ focus }: { focus: string | null }) => (
+    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
+  ),
+}));
+
 import { EntitiesPage } from "../EntitiesPage";
 
 const SCAN = {
@@ -281,6 +289,17 @@ describe("EntitiesPage", () => {
     expect(screen.queryByTestId("entity-thresholds-save")).toBeNull();
     await userEvent.click(screen.getByTestId("entities-tab-entities"));
     expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+  });
+
+  it("has a map tab opened on the entity the address names, every entity otherwise", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?tab=map&focus=party"] });
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
+    expect(screen.queryByTestId("entities-table")).toBeNull();
+    await userEvent.click(screen.getByTestId("entities-tab-entities"));
+    expect(await screen.findByTestId("entity-row-party")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("entities-tab-map"));
+    expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
   });
 
   it("opens the panel from its deep link with the term, groundings, canonical setting and references", async () => {

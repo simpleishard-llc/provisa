@@ -124,6 +124,7 @@
     "openAsQueryNoSparql": "У этого запроса нет формы SPARQL.",
     "openAsQuerySparqlRoots": "Каждый корень этого запроса — отдельный запрос SPARQL: откройте GraphQL, чтобы прочитать их по одному.",
     "status_approved": "Утверждён",
+    "lane_entity": "Сущности",
     "lane_term": "Термины",
     "lane_column": "Столбцы",
     "lane_table": "Таблицы",

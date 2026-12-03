@@ -86,6 +86,7 @@
     "tabs": "實體頁面的分區",
     "tab": {
       "entities": "實體",
+      "map": "圖",
       "types": "關係類型",
       "review": "審核",
       "settings": "設定"

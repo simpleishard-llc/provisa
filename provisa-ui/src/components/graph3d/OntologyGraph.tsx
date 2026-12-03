@@ -31,6 +31,7 @@ import {
   PRODUCT_GRAPH_LAYERS,
   PRODUCT_MAP,
   PRODUCT_MAP_LAYERS,
+  TERM_GRAPH_DEPTH,
   WHOLE,
   productGraph,
   scopeOf,
@@ -326,5 +327,48 @@ export function ProductMapButton() {
         settingsKey={PRODUCT_MAP_SETTINGS}
       />
     </>
+  );
+}
+
+/** The Entities map's remembered settings, apart from the whole ontology's. */
+const ENTITY_MAP_SETTINGS: GraphKey = { kind: "entity-map", subject: null };
+
+/** REQ-2281 (amended 2026-12-03, THE ENTITY MAP IS THE ONTOLOGY GRAPH FLIPPED): the Entities page's
+ * map -- the one ontology graph, read as the Ontology page's is, drawn with its lanes reversed and
+ * filtered (GraphExplorer's ``entityMap``): the terms that have an entity block first, joined by
+ * their PART_OF and RELATED_TO links; focusing one, with the same hop control, draws its grounded
+ * and related terms, then their columns, then their tables. ``focus`` names the entity it opens
+ * on (its term's name), none for every entity. It is the entity model, not its records. */
+export function EntityMap({ focus }: { focus: string | null }) {
+  // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
+  const within = useViewDomains();
+  const { read, drawn, query } = useOntology(WHOLE, true);
+  if (read.error || read.all === null) return <ReadState read={read} testId="entity-map" />;
+  const focused =
+    focus === null
+      ? null
+      : (read.all.nodes.find((n) => n.type === "term" && n.entity && n.label === focus)?.id ??
+        null);
+  return (
+    <div
+      data-testid="entity-map"
+      style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+    >
+      <GraphExplorer
+        // A new focus is a new opening: the graph opens on it.
+        key={focused ?? ""}
+        data={drawn}
+        query={query(read.all)}
+        scope={scopeOf(WHOLE)}
+        preset="ontology"
+        focus={focused}
+        depth={focused === null ? WHOLE.depth : TERM_GRAPH_DEPTH}
+        settingsKey={ENTITY_MAP_SETTINGS}
+        exportName="entities"
+        within={within}
+        entityMap
+        testId="entity-map"
+      />
+    </div>
   );
 }
