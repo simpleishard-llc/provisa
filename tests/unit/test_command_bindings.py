@@ -160,6 +160,11 @@ def test_the_shipped_apoc_declarations_load_and_collide_with_nothing():
     assert {"provisa_register_table", "provisa_update_table", "provisa_remove_table"} <= set(
         bound(shipped, "mcp")
     )
+    assert {
+        "provisa_create_relationship",
+        "provisa_update_relationship",
+        "provisa_remove_relationship",
+    } <= set(bound(shipped, "mcp"))
     assert set(bound(shipped, "graphql")) == {c["name"].replace(".", "_") for c in system}
     assert set(bound(shipped, "rest")) == {c["name"] for c in system}
     assert set(bound(shipped, "sql")) == {c["name"] for c in shipped}

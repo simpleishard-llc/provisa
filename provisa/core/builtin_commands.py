@@ -85,6 +85,10 @@ _REGISTRY: dict[str, str] = {
     "provisa.register_table": "provisa.api.table_commands:register_table",
     "provisa.update_table": "provisa.api.table_commands:update_table",
     "provisa.remove_table": "provisa.api.table_commands:remove_table",
+    # Relationships, each the admin mutation the Relationships page sends, run as the caller.
+    "provisa.create_relationship": "provisa.api.relationship_commands:create_relationship",
+    "provisa.update_relationship": "provisa.api.relationship_commands:update_relationship",
+    "provisa.remove_relationship": "provisa.api.relationship_commands:remove_relationship",
 }
 
 # The files the shipped commands are declared in, beside this module.

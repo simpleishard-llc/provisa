@@ -167,7 +167,14 @@ PAGES: dict[str, PollyPage] = {
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
         "description, alias) and settings a JSON object of the form's other fields by their "
-        "admin names (rootFields, rowMaterialize, cacheTtl, writeGrants, ...)",
+        "admin names (rootFields, rowMaterialize, cacheTtl, writeGrants, ...); "
+        "provisa.create_relationship, provisa.update_relationship and "
+        "provisa.remove_relationship create, change and remove a relationship as the caller (who "
+        "needs create_relationship), with the Relationships page's checks: name, source_table and "
+        "target_table as source_id.schema.table, their columns (or target_function, a code "
+        "resolver function), kind identity or association, and settings a JSON object of the "
+        "page's other fields by their admin names (cardinality, alias, graphqlAlias, "
+        "materialize, ...)",
         "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
         tags=True,
     ),

@@ -967,3 +967,145 @@ functions:
       name: provisa_remove_table
     sparql:
       exclude: true
+# Relationships created, changed and removed as the caller, who needs create_relationship, through
+# the admin mutation the Relationships page sends (api/relationship_commands.py):
+# createRelationship, updateRelationship, deleteRelationship. Granted to data_steward and
+# developer, the standard roles whose rights name create_relationship.
+#
+# A relationship is named by name, its id. source_table and target_table are table addresses
+# source_id.schema.table; source_column and target_column their join columns (a composite key
+# comma-separated); target_function, in place of a target table, the code resolver function a
+# computed relationship calls; kind identity or association (null: the suggested kind on a
+# create, the stored kind on an update). settings is a JSON object of the admin RelationshipInput's
+# other fields by their GraphQL names, as the page sends them: cardinality, alias, graphqlAlias,
+# materialize, refreshInterval, functionArg, disableCypher, sameEntity, viaTable, viaSourceColumn,
+# viaTargetColumn, parameters, owners, confirmTagLoss, ... Each is read as the admin GraphQL
+# endpoint reads it: a field the input does not define, or a value of the wrong type, is refused
+# by name.
+- name: provisa.create_relationship
+  description: 'Creates the relationship name from source_table (source_id.schema.table) on
+    source_column to target_table on target_column, or to the code resolver function
+    target_function, as the caller, who needs create_relationship, with the checks the
+    Relationships page''s save runs: a relationship the build would refuse (a name another
+    relationship holds, a table that is not registered, ...) is refused by name before anything is
+    stored. kind is identity or association; settings a JSON object of the input''s other fields
+    ({"cardinality": "many-to-one", "alias": "WORKS_FOR", ...}). One row: id, name (its Cypher
+    type), kind, status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: create_relationship
+  returns: ''
+  binding:
+    callable: provisa.create_relationship
+  arguments:
+  - name: name
+    type: text
+  - name: source_table
+    type: text
+  - name: source_column
+    type: text
+  - name: target_table
+    type: text
+    default: null
+  - name: target_column
+    type: text
+    default: null
+  - name: kind
+    type: text
+    default: null
+  - name: settings
+    type: text
+    default: null
+  - name: target_function
+    type: text
+    default: null
+  visible_to:
+  - data_steward
+  - developer
+  language_bindings:
+    graphql:
+      name: provisa_create_relationship
+    mcp:
+      name: provisa_create_relationship
+    sparql:
+      exclude: true
+- name: provisa.update_relationship
+  description: 'Changes the relationship name, as the caller, who needs create_relationship: the
+    relationship as stored with what the call names changed. Each argument given (source_table,
+    source_column, target_table, target_column, kind, target_function) replaces the stored one;
+    settings is shaped as for provisa.create_relationship. Checked as the page''s edit is and
+    refused by name before anything is stored. One row: id, name, kind, status, and the build''s
+    message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: update_relationship
+  returns: ''
+  binding:
+    callable: provisa.update_relationship
+  arguments:
+  - name: name
+    type: text
+  - name: source_table
+    type: text
+    default: null
+  - name: source_column
+    type: text
+    default: null
+  - name: target_table
+    type: text
+    default: null
+  - name: target_column
+    type: text
+    default: null
+  - name: kind
+    type: text
+    default: null
+  - name: settings
+    type: text
+    default: null
+  - name: target_function
+    type: text
+    default: null
+  visible_to:
+  - data_steward
+  - developer
+  language_bindings:
+    graphql:
+      name: provisa_update_relationship
+    mcp:
+      name: provisa_update_relationship
+    sparql:
+      exclude: true
+- name: provisa.remove_relationship
+  description: 'Removes the relationship name, as the caller, who needs create_relationship; one
+    that published views rely on is refused by name, as on the Relationships page. settings, a JSON
+    object, takes the delete''s own inputs (confirmTagLoss, carryTags). One row: id, name, kind,
+    status, and the message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: remove_relationship
+  returns: ''
+  binding:
+    callable: provisa.remove_relationship
+  arguments:
+  - name: name
+    type: text
+  - name: settings
+    type: text
+    default: null
+  visible_to:
+  - data_steward
+  - developer
+  language_bindings:
+    graphql:
+      name: provisa_remove_relationship
+    mcp:
+      name: provisa_remove_relationship
+    sparql:
+      exclude: true
