@@ -492,7 +492,10 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         for the names the system keeps to itself (``__``)."""
         if label in self.nodes_by_table or label in self.domains or label.startswith("__"):
             return None
-        return self.nodes.get(label)
+        nm = self.nodes.get(label)
+        if nm is not None and label in (nm.label, nm.table_label):
+            return None  # the key is itself a served label (a map built without nodes_by_table)
+        return nm
 
     def node(self, label: str) -> NodeMapping:  # REQ-572
         try:
