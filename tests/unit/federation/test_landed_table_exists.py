@@ -218,7 +218,7 @@ async def test_a_native_engine_asks_its_runtime_and_a_federator_asks_the_store(m
     runtime = SimpleNamespace(land_table=object(), landed_table_exists=AsyncMock(return_value=True))
     backend = native_backend.NativeEngineBackend.__new__(native_backend.NativeEngineBackend)
     backend.engine = SimpleNamespace(native_store="clickhouse", materialize_store=_no_dsn)  # type: ignore[attr-defined]
-    backend._runtime_for = lambda _state: runtime  # type: ignore[method-assign]
+    backend._store_runtime = lambda: runtime  # type: ignore[method-assign]
     store = AsyncMock(return_value=False)
     monkeypatch.setattr(EngineBackend, "landed_table_exists", store)
 
