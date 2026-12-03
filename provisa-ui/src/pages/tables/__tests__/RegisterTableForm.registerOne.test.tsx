@@ -42,6 +42,7 @@ const kind = { tables_land: false };
 vi.mock("../../sources/sourceKind", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../sources/sourceKind")>()),
   useSourceKind: () => kind,
+  useSourceTablesLand: () => kind.tables_land,
 }));
 
 const COLUMNS: Record<string, ColumnMetadata[]> = {

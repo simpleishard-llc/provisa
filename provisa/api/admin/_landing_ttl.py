@@ -278,6 +278,34 @@ def kind_lands(source_type: str) -> bool:
     )
 
 
+def source_lands(source_type: str, mapping: dict) -> bool:
+    """Whether the tables of one source, of ``source_type`` with ``mapping``, are served from a
+    replica here (REQ-2267). A code source is judged by the rule its attach uses
+    (``CodeHost.attaches``): a dev-mode source's sidecar is always attached, a built source's host
+    only where the engine presents the TLS identity, and one refused for want of it lands nothing.
+    Any other source is judged by its kind (:func:`kind_lands`)."""
+    from types import SimpleNamespace
+
+    from provisa.api.app import state
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.core.source_registry import is_live_only
+    from provisa.federation.codehost_connectors import CodeHost
+    from provisa.federation.replica_routing import NO_REPLICA_TYPES
+    from provisa.federation.strategy import engine_attaches
+
+    engine = state.federation_engine
+    fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
+    host = fed.scan_connectors.get(source_type) if source_type in ATTACHED_CODE_TYPES else None
+    if not isinstance(host, CodeHost):
+        return kind_lands(source_type)
+    return (
+        source_type not in NO_REPLICA_TYPES
+        and not is_live_only(source_type)
+        and not engine_attaches(engine, source_type)
+        and not host.attaches(SimpleNamespace(mapping=mapping))
+    )
+
+
 def _live_only_refusal(
     source_id: str, source_type: str | None, source: SourceTtl, tables: list[TableTtl]
 ) -> MutationResult | None:

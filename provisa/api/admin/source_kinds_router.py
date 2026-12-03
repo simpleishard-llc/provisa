@@ -30,9 +30,9 @@ the engine settings, which are the platform's (``/admin/federation-engine``).
 # Requirements: REQ-1907, REQ-1148, REQ-2000
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
-from provisa.api.admin._landing_ttl import kind_lands, source_states_the_clock
+from provisa.api.admin._landing_ttl import kind_lands, source_lands, source_states_the_clock
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.core.source_registry import is_live_only
 from provisa.events import sentinel_probe
@@ -78,3 +78,19 @@ async def source_kind(request: Request, kind: str) -> dict:
         "tables_land": kind_lands(kind),
         "live_only": is_live_only(kind),
     }
+
+
+@router.get("/{kind}/sources/{source_id}")
+async def source_tables_land(request: Request, kind: str, source_id: str) -> dict:
+    """Whether the tables of source ``source_id`` (of ``kind``) are served from a replica under the
+    engine bound here, by the source's mode and the attach rule (REQ-2267): the Register Table
+    form asks for a Cache TTL by this."""
+    require_capability_request(request, "source_registration")
+    from provisa.api.app import state
+    from provisa.codesource.attach import mapping_of
+
+    try:
+        mapping = mapping_of(state, source_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"source {source_id!r} is not registered")
+    return {"tables_land": source_lands(kind, mapping)}
