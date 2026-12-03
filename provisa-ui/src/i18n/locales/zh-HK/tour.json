@@ -79,7 +79,7 @@
       },
       "step2": {
         "title": "登記數據來源",
-        "description": "➕ 新連接由這個按鈕開始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其餘的 82 個連接器。"
+        "description": "➕ 新連接由這個按鈕開始：PostgreSQL、Snowflake、MongoDB、REST API、CSV，以及其餘的 {{count}} 個連接器。"
       },
       "step3": {
         "title_one": "{{count}} 種數據來源類型，{{categories}} 個類別",
