@@ -310,7 +310,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         built = await _built_ids(state, conn)
     if built == {t.id for t in served.served(*_bound())}:
         return False
-    await _rebuild_schemas(cause="entity refresh built a table")
+    await _rebuild_schemas()
     return True
 
 

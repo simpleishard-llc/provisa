@@ -220,7 +220,7 @@ def hub_table(entity_name: str, term_id: int) -> ServedTable:
         table_name=entity_name,
         columns=HUB_COLUMNS,
         key="hub_key",
-        description=f"The {entity_name} hub: one row per resolved {entity_name} (REQ-2281)",
+        description=f"The {entity_name} hub: one row per resolved {entity_name}",
         alias=None,
     )
 
@@ -235,7 +235,7 @@ def values_table(entity_name: str, term_id: int) -> ServedTable:
         key=None,
         description=(
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
-            "each attribute's survivor and the broader entities' hub rows (REQ-2281)"
+            "each attribute's survivor and the broader entities' hub rows"
         ),
         alias=f"{entity_name}{VALUES_SUFFIX}",
     )
@@ -252,7 +252,7 @@ def link_table(domain_id: str) -> ServedTable:
         key=None,
         description=(
             f"Domain {domain_id}'s entity links: each grounded value of its source rows and the "
-            "hub key its row resolves to, with a score and how it matched (REQ-2281)"
+            "hub key its row resolves to, with a score and how it matched"
         ),
     )
 
@@ -270,7 +270,7 @@ def edge_table(domain_id: str) -> ServedTable:
         key=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
-            "hub rows, typed from the closed list, with a score and its source row (REQ-2281)"
+            "hub rows, typed from the closed list, with a score and its source row"
         ),
     )
 

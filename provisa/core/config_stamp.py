@@ -135,7 +135,7 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
     "entity_text_edges": (
         "score",
         "mentions",
-        "origin",
+        "curation_state",
         "reason",
         "decided_by",
         "decided_at",

@@ -64,6 +64,7 @@ WORKDIR /build/provisa-ui
 COPY provisa-ui/package.json provisa-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY provisa-ui/ ./
+COPY site/functions /build/site/functions
 COPY mkdocs.yml README*.md /build/
 COPY docs/ /build/docs/
 COPY scripts/gen_docs_index.py scripts/mkdocs_hooks.py scripts/mkdocs_search_per_locale.py \

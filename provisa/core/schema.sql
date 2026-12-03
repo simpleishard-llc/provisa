@@ -1534,7 +1534,7 @@ CREATE TABLE IF NOT EXISTS entity_text_edges (
     entity          TEXT,
     score           DOUBLE PRECISION NOT NULL,
     mentions        INTEGER NOT NULL,
-    origin          TEXT NOT NULL DEFAULT 'found' CHECK (origin IN ('found', 'curated', 'excluded')),
+    curation_state  TEXT NOT NULL DEFAULT 'found' CHECK (curation_state IN ('found', 'curated', 'excluded')),
     reason          TEXT,
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
