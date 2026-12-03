@@ -64,7 +64,7 @@ _MENTIONED = re.compile(
 def uncomputable(sql: str, dialect: str) -> str | None:
     """The first engine function ``sql`` (PostgreSQL-dialect text) calls that a source of
     ``dialect`` does not compute, or None. A lambda, which only those functions take, counts."""
-    if dialect in COMPUTED_BY or not _MENTIONED.search(sql):
+    if dialect in COMPUTED_BY or not _MENTIONED.search(sql):  # REQ-913: walk-test, decides the walk
         return None
     for node in sqlglot.parse_one(sql, read="postgres").walk():
         typed = _TYPED.get(type(node))

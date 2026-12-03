@@ -28,8 +28,9 @@ import sqlglot.expressions as exp
 
 from provisa.core.pg_error import MARK
 
-#: What a hole takes: a node, a number (its literal) or a name.
-Filling = exp.Expr | int | str
+#: What a hole takes: a node, a number (its literal) or a name; a list of them where the hole is
+#: an item of a list (a call's arguments, an array's elements, an IN list), each an item there.
+Filling = exp.Expr | int | str | list
 
 
 @functools.cache
@@ -43,7 +44,8 @@ def template(written: str, dialect: str = "postgres") -> exp.Expr:
 def _node(value: Filling, column: bool) -> exp.Expr:
     if isinstance(value, exp.Expr):
         return value.copy()
-    if isinstance(value, bool):
+    if isinstance(value, (bool, list)):
+        # A list fills only a list hole, which fill splices before this is reached.
         raise TypeError(f"a hole takes a node, a number or a name, not {value!r}")
     if isinstance(value, int):
         return exp.Literal.number(value)
@@ -56,6 +58,17 @@ def fill(written: str, *args: Filling, dialect: str = "postgres", **named: Filli
     that no value is given for is a mistake in the form, raised."""
     holes = {f"__{at}": value for at, value in enumerate(args)}
     holes.update({f"__{name}": value for name, value in named.items()})
+    tree = template(written, dialect).copy()
+    for hole in list(tree.find_all(exp.Column)):
+        items = holes.get(hole.name) if not hole.table else None
+        if isinstance(items, list):
+            parent, key = hole.parent, hole.arg_key
+            # A list hole is an item of its parent's list: the form says so, or it is a mistake.
+            assert parent is not None and key is not None, hole.name
+            assert isinstance(parent.args.get(key), list), hole.name
+            listed = parent.args[key]
+            at = next(i for i, item in enumerate(listed) if item is hole)
+            parent.set(key, [*listed[:at], *(_node(i, True) for i in items), *listed[at + 1 :]])
 
     def put(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Column) and not node.table and node.name.startswith("__"):
@@ -69,22 +82,24 @@ def fill(written: str, *args: Filling, dialect: str = "postgres", **named: Filli
         return node
 
     # transform does not visit what it put: a filled subtree is never read as the template's.
-    return template(written, dialect).copy().transform(put)
+    return tree.transform(put, copy=False)
 
 
-def concat(*parts: exp.Expr) -> exp.Expr:
-    """``parts`` joined by ``||``, left to right, as PostgreSQL's parser reads ``a || b || c``."""
+def concat(*parts: exp.Expr, dialect: str = "postgres") -> exp.Expr:
+    """``parts`` joined by ``||``, left to right, as a parser reads ``a || b || c``."""
     joined = parts[0]
     for part in parts[1:]:
-        joined = fill("__a || __b", a=joined, b=part)
+        joined = fill("__a || __b", a=joined, b=part, dialect=dialect)
     return joined
 
 
-def raised(sqlstate: str, *message: exp.Expr) -> exp.Expr:
+def raised(sqlstate: str, *message: exp.Expr, dialect: str = "postgres") -> exp.Expr:
     """provisa.core.pg_error.raising as a node: DuckDB's error() raising PostgreSQL's error
     ``sqlstate`` with the text ``message`` (its parts joined), usable where any type is."""
     mark = exp.Literal.string(f"{MARK} {sqlstate}: ")
-    return fill("error(__message)", message=concat(mark, *message))
+    return fill(
+        "error(__message)", message=concat(mark, *message, dialect=dialect), dialect=dialect
+    )
 
 
 def decimal(precision: int, scale: int) -> exp.DataType:

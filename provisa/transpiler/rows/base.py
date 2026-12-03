@@ -108,12 +108,15 @@ def strict(params: str, sql_type: str, answer: str) -> str:
     PostgreSQL type where the form's own NULL would have none."""
     if not params:
         return answer
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {answer} END"
 
 
 def quoted_identifier(name: str) -> str:
     """A name as quote_ident writes it: bare when it is a lowercase identifier."""
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return (
         f"CASE WHEN regexp_full_match({name}, '[a-z_][a-z0-9_$]*') THEN {name} "
         f"ELSE '\"' || replace({name}, '\"', '\"\"') || '\"' END"

@@ -39,7 +39,9 @@ _SHA2_HEX = _SPARK | {"mysql"}
 
 def _sha(bits: int) -> Macro:
     """sha<bits>, of a bytea: PostgreSQL has no overload of text."""
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     extension = f"crypto_hash('sha2-{bits}', CAST(value AS BLOB))"
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     forms: dict[frozenset[str], str] = {
         _DUCKDB: "unhex(sha256(CAST(value AS BLOB)))" if bits == 256 else extension,
         _SHA2_HEX: f"unhex(sha2(value, {bits}))",
@@ -47,6 +49,7 @@ def _sha(bits: int) -> Macro:
     }
     if bits in (256, 512):  # the digests Trino and SQL Server have
         forms[_TRINOS] = f"sha{bits}(value)"
+        # REQ-913: template a macro row authored at import from constants, parsed once (cached)
         forms[frozenset({"tsql"})] = f"HASHBYTES('SHA2_{bits}', value)"  # sqlglot 30.29 writes none
     return Macro(f"sha{bits}", ("value",), forms)
 

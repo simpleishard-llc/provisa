@@ -33,8 +33,8 @@ from __future__ import annotations
 
 import json
 
-import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.form_templates import template as parsed_template
 
 _CH = "clickhouse"
 #: The setting that keeps a decimal's scale in toJSONString, as PostgreSQL's numeric text does.
@@ -43,7 +43,7 @@ _DECIMAL_SCALE = "output_format_decimal_trailing_zeros"
 
 def _form(template: str, **holes: exp.Expr) -> exp.Expr:
     """``template`` in ClickHouse's SQL with each ``_name`` hole filled by ``holes[name]``."""
-    tree = sqlglot.parse_one(template, read=_CH)
+    tree = parsed_template(template, _CH)  # parsed once; transform below writes a copy
 
     def fill(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Column) and not node.table and node.name.startswith("_"):
@@ -52,6 +52,12 @@ def _form(template: str, **holes: exp.Expr) -> exp.Expr:
 
     return tree.transform(fill)
 
+
+#: An aggregate's members sorted by their keys, ascending or descending.
+_SORTED = {
+    False: "arrayMap(x -> x.1, arraySort(x -> x.2, _m))",
+    True: "arrayMap(x -> x.1, arrayReverseSort(x -> x.2, _m))",
+}
 
 #: A value of any type, as its JSON text (not NULL: the caller says null).
 _TYPED = (
@@ -143,8 +149,8 @@ def _list(value: exp.Expr, built: set[int], kept: exp.Expr | None = None) -> exp
     else:
         members = exp.Anonymous(this="groupArrayIf", expressions=[value, kept.copy()])
     if order is not None:
-        sort = "arrayReverseSort" if order.expressions[0].args.get("desc") else "arraySort"
-        members = _form(f"arrayMap(x -> x.1, {sort}(x -> x.2, _m))", m=members)
+        descending = bool(order.expressions[0].args.get("desc"))
+        members = _form(_SORTED[descending], m=members)
     return _form(
         "if(empty(_m), NULL, concat('[', arrayStringConcat(_m, ','), ']'))",
         m=members,

@@ -36,11 +36,11 @@ _DECIMAL = re.compile(r"\s*([+-]?(?:0|[1-9][0-9]*))\s*")
 _DIGITS = re.compile(r"[0-9]+")
 
 
-def read_oid(written: str) -> None:
-    """Raise oidin's error where ``written``, an oid literal's text, is past the type."""
-    read = _DECIMAL.fullmatch(written)
+def read_oid(said: str) -> None:
+    """Raise oidin's error where ``said``, an oid literal's text, is past the type."""
+    read = _DECIMAL.fullmatch(said)
     if read is not None and not _OID_MIN <= int(read[1]) <= _OID_MAX:
-        raise PostgresError("22003", f'value "{written}" is out of range for type oid')
+        raise PostgresError("22003", f'value "{said}" is out of range for type oid')
 
 
 def read_oid_literals(tree: exp.Expr) -> None:
