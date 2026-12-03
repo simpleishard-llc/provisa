@@ -7,6 +7,8 @@
 // NOTICE: Use of this software for training artificial intelligence or
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
+// REQ-2365: accepts an optional `roles` tree and passes it to ColumnGovernanceFields so the
+// per-output-column restriction editor can show "Also admits N roles through inheritance".
 
 import React from "react";
 import { useTranslation } from "react-i18next";
@@ -79,6 +81,9 @@ interface CommandFormFieldsProps {
   loadingFunctions: boolean;
   // REQ-2059: the roles an output column's mask entries may name.
   roleOptions: { id: string; label: string }[];
+  /** REQ-2365: the full roles tree, for the "also admits N roles through inheritance" line on each
+   *  output column's restriction editor. */
+  roles?: { id: string; parents?: string[] }[];
 }
 
 export function CommandFormFields({
@@ -91,6 +96,7 @@ export function CommandFormFields({
   availableFunctions,
   loadingFunctions,
   roleOptions,
+  roles,
 }: CommandFormFieldsProps): React.ReactElement {
   const { t } = useTranslation();
 
@@ -776,6 +782,7 @@ export function CommandFormFields({
                             onChange={(patch) => patchInlineField(i, patch)}
                             testId={`inline-field-governance-${i}`}
                             roleOptions={roleOptions}
+                            roles={roles}
                           />
                         </FormEntry>
                       ))}

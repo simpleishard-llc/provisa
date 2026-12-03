@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "Elternschlüssel, die einem Kind zwei Eltern geben: {{count}}",
     "relationshipsMore": "und {{count}} weitere",
     "relationshipsUnread_one": "{{count}} Prüfung über Daten, die Sie nicht lesen können, wurde nicht ausgeführt",
-    "relationshipsUnread_other": "{{count}} Prüfungen über Daten, die Sie nicht lesen können, wurden nicht ausgeführt"
+    "relationshipsUnread_other": "{{count}} Prüfungen über Daten, die Sie nicht lesen können, wurden nicht ausgeführt",
+    "unresolvableTitle": "Entitätstabellen ohne Schlüssel",
+    "unresolvableCount": "Tabellen, deren Zeilen nicht lokalisiert werden können",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) hat keinen Schlüssel"
   }
 }

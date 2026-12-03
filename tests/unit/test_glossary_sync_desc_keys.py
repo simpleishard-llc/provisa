@@ -187,10 +187,13 @@ def test_rank_order_picks_the_key():
 
 
 def test_a_ranks_role():
-    assert key_role(1, integer=False) == key_role(2, integer=False) == "surrogate"
+    # REQ-2281 (amended 2026-12-02): there is no surrogate role; an id or uuid key, and an integer
+    # counter of any rank, suggests none and only locates its table's rows.
+    assert key_role(1, integer=False) is None
+    assert key_role(2, integer=False) is None
     for rank in (3, 4, 5, 6):
         assert key_role(rank, integer=False) == "identifier"
-        assert key_role(rank, integer=True) == "surrogate"
+        assert key_role(rank, integer=True) is None
     assert key_role(7, integer=False) == "name"
 
 
@@ -208,8 +211,8 @@ async def test_a_unique_id_is_the_key_of_a_table_declaring_none(control_plane):
         suggested = await _suggested(conn, "launch")
     assert cls == "launch"
     assert terms["id"] == "launch"
-    # REQ-2281 (amended 2026-12-02): a surrogate grounding has no key space.
-    assert suggested["id"] == {"role": "surrogate", "key_space": None}
+    # REQ-2281 (amended 2026-12-02): the table's key locates its rows and suggests no role.
+    assert suggested["id"] is None
 
 
 @pytest.mark.asyncio

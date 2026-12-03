@@ -42,13 +42,14 @@ from provisa.entities.edge_derivation import (
     own_name,
     parse_guess,
     parse_thresholds,
+    referenced_end,
     review,
     shape_fit,
     signals_of,
     stating_rows,
     types_in_force,
 )
-from provisa.entities.graph import EdgeEnd, EdgeSource, EdgeType, typings
+from provisa.entities.graph import KEY_END, EdgeEnd, EdgeSource, EdgeType, typings
 from provisa.entities.model import EntityRefused
 from provisa.entities.runner import ScanBook
 
@@ -91,7 +92,17 @@ def _rel(rel_id: str, table_id: int, column: str, target_id: int, target_column:
 
 
 def _src(entity: str, table_id: int, column: str, role: str) -> dict:
-    return {"entity": entity, "table_id": table_id, "column_name": column, "role": role}
+    """A source grounding as ``groundings.entity_sources`` lists it; each table keyed by its id
+    (REQ-2281 amended 2026-12-02)."""
+    return {
+        "entity": entity,
+        "table_id": table_id,
+        "table_name": f"t{table_id}",
+        "column_name": column,
+        "role": role,
+        "key_space": None,
+        "key_columns": ("id",),
+    }
 
 
 #: Table 1 holds companies (by name), table 2 people (by email); 2's employer column references
@@ -145,6 +156,20 @@ def test_an_association_between_grounded_entities_is_an_edge_under_its_own_name(
         "BELONGS_TO_EMPLOYER",
         "own",
     )
+
+
+def test_a_row_with_only_a_foreign_key_to_a_tables_key_reaches_its_hub_row():
+    # REQ-2281 (amended 2026-12-02): an order row holds no name or identifier of the company,
+    # only company_id, referencing t1's key (no grounding); through the relationship it references
+    # the company's hub row, located by that key, and yields an edge.
+    order = _src("order", 5, "order_no", "identifier")
+    rel = _rel("order_company", 5, "company_id", 1, "id")
+    [d] = derive([rel], [*SOURCES, order], [], {})
+    assert (d.state, d.row_entity, d.end_entity) == (OWN, "order", "company")
+    end = referenced_end([*SOURCES, order], "company", 1, "id", {})
+    assert end == EdgeEnd(table_name="t1", column_name="id", role=KEY_END)
+    # A column that is neither grounded nor the table's key resolves to no hub row.
+    assert referenced_end(SOURCES, "company", 1, "founded", {}) is None
 
 
 def test_an_alias_names_the_own_type_in_upper_snake_case():

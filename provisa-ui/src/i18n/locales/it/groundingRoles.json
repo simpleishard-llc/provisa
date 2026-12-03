@@ -3,10 +3,11 @@
     "role": {
       "name": "Nome",
       "identifier": "Identificatore",
-      "surrogate": "Surrogato",
       "attribute": "Attributo"
     },
     "none": "Non è una fonte",
+    "noSuggestion": "nessun ruolo",
+    "keyLocates": "Una chiave intera della sua tabella: individua le righe della tabella e non è mai un ancoraggio.",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
     "typeUnknown": "tipo sconosciuto",
     "kindLabel": "Tipo di identificatore",

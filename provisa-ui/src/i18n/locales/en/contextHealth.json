@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "Parent keys giving a child two parents: {{count}}",
     "relationshipsMore": "and {{count}} more",
     "relationshipsUnread_one": "{{count}} check over data you cannot read was not run",
-    "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run"
+    "relationshipsUnread_other": "{{count}} checks over data you cannot read were not run",
+    "unresolvableTitle": "Entity tables without a key",
+    "unresolvableCount": "Tables whose rows cannot be located",
+    "unresolvableTable": "{{entity}} in {{domain}}: {{table}} ({{columns}}) has no key"
   }
 }

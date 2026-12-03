@@ -239,9 +239,10 @@ def _shed(tokens: "list[str]") -> "list[str]":
 
 def name_role(physical_name: str) -> str | None:
     """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
-    for a code, ``surrogate`` for an id or key, ``name`` for a name-kind suffix, ``attribute`` for
-    a nickname (a person's first name, not the thing's) or a description-kind suffix (REQ-1387
-    amended 2026-12-02); None when the name says nothing."""
+    for a code, ``name`` for a name-kind suffix, ``attribute`` for a nickname (a person's first
+    name, not the thing's) or a description-kind suffix (REQ-1387 amended 2026-12-02); None when
+    the name says nothing. An id, key, index or reference names no role: there is no surrogate
+    role (REQ-2281 amended 2026-12-02), a row being located by its table's key."""
     tokens = _phrase(physical_name, shed=False).split(" ")
     if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
         return "attribute"
@@ -251,8 +252,6 @@ def name_role(physical_name: str) -> str | None:
         return "name"
     if tokens[-1] == "code":
         return "identifier"
-    if tokens[-1] in ("identifier", "index", "reference"):
-        return "surrogate"
     return None
 
 
@@ -296,8 +295,9 @@ def table_concept(table_name: str) -> str:
 # REQ-2141 (amended 2026-12-02, "keys are inferred where a table declares none"): the maintainer's
 # ranked key words, best first -- one list, defined once; extend it here. Each rank's words match a
 # column named the bare word or <concept>_<word>, case-insensitively, with -, _ and camelCase
-# boundaries equivalent. Ranks 1-2 are surrogates, 3-6 identifiers when their values look like
-# codes (else surrogates), 7 a natural key of last resort, named for the thing.
+# boundaries equivalent. Ranks 1-2 locate rows and ground nothing, 3-6 are identifiers when their
+# values look like codes (else they locate rows), 7 a natural key of last resort, named for the
+# thing (REQ-2281 amended 2026-12-02: there is no surrogate role).
 KEY_WORDS: tuple[frozenset[str], ...] = (
     frozenset({"id"}),
     frozenset({"uuid", "guid"}),
@@ -307,7 +307,7 @@ KEY_WORDS: tuple[frozenset[str], ...] = (
     frozenset({"ref", "reference"}),
     frozenset({"name"}),
 )
-_SURROGATE_RANKS = frozenset({1, 2})
+_LOCATOR_RANKS = frozenset({1, 2})
 _NAME_RANK = 7
 
 
@@ -360,15 +360,16 @@ def infer_key(columns: "Iterable[str]", unique: "AbstractSet[str]", table_name: 
     return min(ranked)[2] if ranked else None
 
 
-def key_role(rank: int, *, integer: bool) -> str:
-    """The grounding role an inferred key of ``rank`` suggests: ranks 1-2 a surrogate, 7 a name,
-    3-6 an identifier unless its values are a plain integer counter (``integer``), then a
-    surrogate."""
-    if rank in _SURROGATE_RANKS:
-        return "surrogate"
+def key_role(rank: int, *, integer: bool) -> str | None:
+    """The grounding role an inferred key of ``rank`` suggests: ranks 1-2 none, 7 a name, 3-6 an
+    identifier unless its values are a plain integer counter (``integer``), then none. A key
+    suggesting none only locates its table's rows (REQ-2281 amended 2026-12-02: there is no
+    surrogate role, and integer key columns are never groundings)."""
+    if rank in _LOCATOR_RANKS:
+        return None
     if rank == _NAME_RANK:
         return "name"
-    return "surrogate" if integer else "identifier"
+    return None if integer else "identifier"
 
 
 def normalize_term(physical_name: str, *, table_context: str | None = None) -> str:

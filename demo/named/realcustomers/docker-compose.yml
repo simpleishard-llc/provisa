@@ -1,0 +1,61 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The named demo "realcustomers" (start-ui-install.sh --demo realcustomers; REQ-1858). This file is its one
+# start point: `docker compose up -d` brings up its database and seeds it.
+#
+#   postgres  the three systems' databases, crm, billing and support (db/*.sql, run in order at
+#             its first start), with the role Provisa reads them as.
+#   seeder    writes the seeded marker once the databases are loaded (seed.py), then exits.
+#
+# Port: 27932 the database; it can be moved by its variable.
+x-demo-labels: &demo-labels
+  com.provisa.demo: realcustomers
+name: provisa-demo-realcustomers
+services:
+  postgres:
+    image: postgres:16
+    # /dev/shm, parallel query's dynamic shared memory: 64 MiB + 2 MiB x max_connections (the
+    # default 100 here); Docker's own 64 MiB runs out (tests/unit/test_postgres_shm_size.py).
+    shm_size: 264m
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: rdb
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${REALCUSTOMERS_PG_PORT:-27932}:5432"
+    volumes:
+      - realcustomers_pg:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d support"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  seeder:
+    image: provisa-demo-realcustomers-seeder:1
+    build:
+      context: .
+      dockerfile: Dockerfile.seeder
+    restart: "no"
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: seeder
+    volumes:
+      - ${PROVISA_NAMED_DEMO_DIR:-.}/data:/data-marker
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  realcustomers_pg:

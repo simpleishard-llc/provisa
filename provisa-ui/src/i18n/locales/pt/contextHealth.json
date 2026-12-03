@@ -51,6 +51,9 @@
     "relationshipsMore": "e mais {{count}}",
     "relationshipsUnread_one": "{{count}} verificação sobre dados que você não pode ler não foi executada",
     "relationshipsUnread_other": "{{count}} verificações sobre dados que você não pode ler não foram executadas",
-    "relationshipsUnread_many": "{{count}} verificações sobre dados que você não pode ler não foram executadas"
+    "relationshipsUnread_many": "{{count}} verificações sobre dados que você não pode ler não foram executadas",
+    "unresolvableTitle": "Tabelas de entidades sem chave",
+    "unresolvableCount": "Tabelas cujas linhas não podem ser localizadas",
+    "unresolvableTable": "{{entity}} em {{domain}}: {{table}} ({{columns}}) não tem chave"
   }
 }

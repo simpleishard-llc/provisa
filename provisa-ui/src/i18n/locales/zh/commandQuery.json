@@ -17,6 +17,7 @@
     "notRows": "{{name}}：请粘贴首行为列名的 CSV，或对象组成的 JSON 数组",
     "overCap": "{{name}}：最多 {{cap}} 行",
     "notReadable": "{{name}}：所选的表不是您可读取的表",
-    "noTableFits": "您可读取的表中没有包含列 {{columns}} 的表。"
+    "noTableFits": "您可读取的表中没有包含列 {{columns}} 的表。",
+    "mcpAsk": "使用以下参数调用 {{tool}} 工具：{{args}}"
   }
 }

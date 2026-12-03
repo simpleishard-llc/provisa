@@ -51,6 +51,9 @@
     "relationshipsMore": "y {{count}} más",
     "relationshipsUnread_one": "No se ejecutó {{count}} comprobación sobre datos que no puede leer",
     "relationshipsUnread_other": "No se ejecutaron {{count}} comprobaciones sobre datos que no puede leer",
-    "relationshipsUnread_many": "No se ejecutaron {{count}} comprobaciones sobre datos que no puede leer"
+    "relationshipsUnread_many": "No se ejecutaron {{count}} comprobaciones sobre datos que no puede leer",
+    "unresolvableTitle": "Tablas de entidades sin clave",
+    "unresolvableCount": "Tablas cuyas filas no se pueden localizar",
+    "unresolvableTable": "{{entity}} en {{domain}}: {{table}} ({{columns}}) no tiene clave"
   }
 }

@@ -236,10 +236,10 @@ def _takes_alias(table: exp.Table) -> bool:
 
 
 TableAddress = Callable[[TableKey], "exp.Table | None"]
-"""A naming function: a table's logical name to the address SQL reads (or writes) it at, as a
-table node whose identifiers the dialect quotes, or None for a name it does not address. Today's
-callers pass their mapping (:func:`_address_by`); REQ-913 makes this the one logical-to-store
-mapping, so housekeeping writes authored in logical names are later addressed by the same step."""
+# A naming function: a table's logical name to the address SQL reads (or writes) it at, as a
+# table node whose identifiers the dialect quotes, or None for a name it does not address. Today's
+# callers pass their mapping (:func:`_address_by`); REQ-913 makes this the one logical-to-store
+# mapping, so housekeeping writes authored in logical names are later addressed by the same step.
 
 
 def _address_by(renames: TableRenames) -> TableAddress:

@@ -76,6 +76,11 @@ export function ScanStatus({ name, scan }: { name: string; scan: EntityScan }) {
           {scan.refreshed_at}
         </Text>
       )}
+      {scan.state === "failed" && scan.built_at && (
+        <Text fz="xs" c="dimmed" data-testid={`entity-scan-${name}-built`}>
+          {t("entitiesPage.lastBuilt", { at: scan.built_at })}
+        </Text>
+      )}
       {scan.error && (
         <Text fz="xs" c="red">
           {scan.error}
@@ -435,7 +440,10 @@ export function EntityPanel({
                     ) : (
                       <Text span fz="xs" c="dimmed">
                         {t("entitiesPage.notASource", {
-                          suggested: t(`groundingRoles.role.${g.suggested.role}`),
+                          suggested:
+                            g.suggested === null
+                              ? t("groundingRoles.noSuggestion")
+                              : t(`groundingRoles.role.${g.suggested.role}`),
                         })}
                       </Text>
                     )}

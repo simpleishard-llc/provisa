@@ -3,10 +3,11 @@
     "role": {
       "name": "Name",
       "identifier": "Kennung",
-      "surrogate": "Surrogat",
       "attribute": "Attribut"
     },
     "none": "Keine Quelle",
+    "noSuggestion": "keine Rolle",
+    "keyLocates": "Ein ganzzahliger Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle und ist nie eine Verankerung.",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
     "typeUnknown": "Typ unbekannt",
     "kindLabel": "Kennungsart",

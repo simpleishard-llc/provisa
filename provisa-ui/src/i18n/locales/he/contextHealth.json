@@ -51,6 +51,9 @@
     "relationshipsMore": "ועוד {{count}}",
     "relationshipsUnread_one": "בדיקה {{count}} על נתונים שאינך יכול לקרוא לא הורצה",
     "relationshipsUnread_two": "{{count}} בדיקות על נתונים שאינך יכול לקרוא לא הורצו",
-    "relationshipsUnread_other": "{{count}} בדיקות על נתונים שאינך יכול לקרוא לא הורצו"
+    "relationshipsUnread_other": "{{count}} בדיקות על נתונים שאינך יכול לקרוא לא הורצו",
+    "unresolvableTitle": "טבלאות ישויות ללא מפתח",
+    "unresolvableCount": "טבלאות שלא ניתן לאתר את שורותיהן",
+    "unresolvableTable": "{{entity}} ב-{{domain}}: ל-{{table}} ({{columns}}) אין מפתח"
   }
 }

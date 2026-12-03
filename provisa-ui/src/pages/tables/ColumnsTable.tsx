@@ -13,6 +13,7 @@
 // column state; updateCol mutates one column's one field.
 
 import { RestrictedToCell } from "../../components/RestrictedToCell";
+import { RestrictedToInherited } from "../../components/RestrictedToInherited";
 import { Tip } from "../../components/Tip";
 import { Fragment, useState } from "react";
 import { Button, Checkbox, Table, Text, TextInput } from "@mantine/core";
@@ -305,7 +306,7 @@ function EditableColumns({
     key: keyof ColumnForm,
     value: string | boolean | string[] | MaskEntry[],
   ) => void;
-  roles: Pick<Role, "id">[];
+  roles: Pick<Role, "id" | "parents">[];
   irTypes: string[];
   sourceType: string;
   describeColumn?: (column: string) => Promise<string>;
@@ -525,6 +526,11 @@ function EditableColumns({
                           value={col.visibleTo}
                           onChange={(selected) => updateCol(i, "visibleTo", selected)}
                           ariaLabel={t("registerTableForm.colHeaderVisibleTo")}
+                        />
+                        <RestrictedToInherited
+                          value={col.visibleTo}
+                          roles={roles}
+                          testId={`col-inherited-${col.name}`}
                         />
                       </Table.Td>
                       <Table.Td>

@@ -59,13 +59,25 @@ _ANCESTORS = (
 )
 
 
+#: Each table's key, which locates an entity source's rows (REQ-2281 amended 2026-12-02).
+_KEYS = {("level1", "lei"), ("level2", "child"), ("level2", "parent")}
+
+
 def _table(table: str, columns: list[str]) -> dict:
     return {
         "source_id": "sales-pg",
         "domain_id": "gleif",
         "schema": "public",
         "table": table,
-        "columns": [{"name": c, "data_type": "varchar", "visible_to": _ROLES} for c in columns],
+        "columns": [
+            {
+                "name": c,
+                "data_type": "varchar",
+                "visible_to": _ROLES,
+                "is_primary_key": (table, c) in _KEYS,
+            }
+            for c in columns
+        ],
     }
 
 
@@ -142,7 +154,12 @@ def server():
                 "('Z9', 'Zeta Branch')"
             )
         )
-        conn.execute(sa.text("CREATE TABLE public.level2 (child text, parent text, kind text)"))
+        conn.execute(
+            sa.text(
+                "CREATE TABLE public.level2 (child text, parent text, kind text, "
+                "PRIMARY KEY (child, parent))"
+            )
+        )
         conn.execute(
             sa.text(
                 "INSERT INTO public.level2 VALUES "
@@ -220,16 +237,28 @@ def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
     return _call(boot, user, role, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
 
 
-def _ground(boot, term_id: int, sources: list[tuple[int, str, str, str | None]]) -> None:
-    """Ground each (table, column) to the term, and confirm its role and key space."""
+def _ground(
+    boot,
+    term_id: int,
+    sources: list[tuple[int, str, str, str | None]],
+    *,
+    key_columns: "set[tuple[int, str]] | None" = None,
+) -> None:
+    """Ground each (table, column) to the term, and confirm its role and key space.
+
+    Key columns are auto-placed on their class term by derivation (REQ-2141); refs/move is blocked
+    for them.  Pass ``key_columns`` as a set of ``(table_id, column_name)`` pairs to skip
+    refs/move for those columns (their KIND_OF edge must be added by the caller beforehand).
+    """
     for table_id, column, role, space in sources:
-        moved = _steward(
-            boot,
-            "POST",
-            "/admin/glossary/refs/move",
-            {"table_id": table_id, "column_name": column, "to_term_id": term_id},
-        )
-        assert moved["ok"] is True and "requested" not in moved, moved
+        if key_columns is None or (table_id, column) not in key_columns:
+            moved = _steward(
+                boot,
+                "POST",
+                "/admin/glossary/refs/move",
+                {"table_id": table_id, "column_name": column, "to_term_id": term_id},
+            )
+            assert moved["ok"] is True and "requested" not in moved, moved
         confirmed = _steward(
             boot,
             "PUT",
@@ -254,6 +283,18 @@ def graph(server):
         t["tableName"]: t["id"]
         for t in _admin_graphql(server, "{ tables { id tableName } }")["tables"]
     }
+    # level1.lei and level2.child are key columns: refs/move is blocked (REQ-2141).
+    # Link each table's class term as a kind of the entity term so kind_of_closure(lei)
+    # reaches them and their key-column refs become the entity's groundings.
+    all_terms = _steward(server, "GET", "/admin/glossary/terms")
+    class_term_ids = {t["name"]: t["id"] for t in all_terms}
+    for table_name in ("level1", "level2"):
+        _steward(
+            server,
+            "POST",
+            f"/admin/glossary/terms/{class_term_ids[table_name]}/edges",
+            {"to_term_id": term["id"], "rel_type": "KIND_OF"},
+        )
     _ground(
         server,
         term["id"],
@@ -262,6 +303,7 @@ def graph(server):
             (tables["level1"], "legal_name", "name", None),
             (tables["level2"], "child", "identifier", "lei"),
         ],
+        key_columns={(tables["level1"], "lei"), (tables["level2"], "child")},
     )
     assert _steward(server, "POST", "/admin/entities", {"term_id": term["id"]}) == {"name": "lei"}
     assert _steward(server, "POST", "/admin/entities/lei/refresh")["scan"]["state"] == "built"

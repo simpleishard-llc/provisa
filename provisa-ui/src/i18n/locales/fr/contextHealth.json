@@ -51,6 +51,9 @@
     "relationshipsMore": "et {{count}} de plus",
     "relationshipsUnread_one": "{{count}} contrôle portant sur des données que vous ne pouvez pas lire n'a pas été exécuté",
     "relationshipsUnread_other": "{{count}} contrôles portant sur des données que vous ne pouvez pas lire n'ont pas été exécutés",
-    "relationshipsUnread_many": "{{count}} contrôles portant sur des données que vous ne pouvez pas lire n'ont pas été exécutés"
+    "relationshipsUnread_many": "{{count}} contrôles portant sur des données que vous ne pouvez pas lire n'ont pas été exécutés",
+    "unresolvableTitle": "Tables d'entités sans clé",
+    "unresolvableCount": "Tables dont les lignes ne peuvent pas être localisées",
+    "unresolvableTable": "{{entity}} dans {{domain}} : {{table}} ({{columns}}) n'a pas de clé"
   }
 }

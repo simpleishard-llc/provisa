@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "子に 2 つの親を与える親キー: {{count}}",
     "relationshipsMore": "ほか {{count}} 件",
     "relationshipsUnread_one": "読み取れないデータに対する {{count}} 件のチェックは実行されませんでした",
-    "relationshipsUnread_other": "読み取れないデータに対する {{count}} 件のチェックは実行されませんでした"
+    "relationshipsUnread_other": "読み取れないデータに対する {{count}} 件のチェックは実行されませんでした",
+    "unresolvableTitle": "キーのないエンティティテーブル",
+    "unresolvableCount": "行を特定できないテーブル",
+    "unresolvableTable": "{{domain}} の {{entity}}: {{table}} ({{columns}}) にキーがありません"
   }
 }

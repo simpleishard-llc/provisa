@@ -2061,6 +2061,70 @@
       "affirmationRecap": {
         "title": "आपने क्या देखा",
         "description": "चार सिस्टम लाइव पढ़े गए, तालिका के रूप में पंजीकृत Python फ़ंक्शन ने मिलान किया, हर ब्रेक को कटऑफ़ तक के समय और लागत के साथ बताया गया, और मेल खाने वाले ट्रेड की पुष्टि एक कमांड ने की। आगे Explore में डेस्क के अपने सवाल पूछें।"
+      },
+      "realcustomersScenario": {
+        "title": "हमारे असली ग्राहक कौन हैं?",
+        "description": "बिक्री ग्राहकों को <strong>CRM</strong> में रखती है, वित्त <strong>billing</strong> में, सेवा <strong>support</strong> में। एक ही कंपनी अक्सर दो-तीन बार, अलग वर्तनी में दर्ज होती है। यह टूर उत्तर कदम दर कदम बनाता है: डेटा लाना, टेबलों को जोड़ना, उनका अर्थ नाम देना और ग्राहकों को पहचानना।"
+      },
+      "realcustomersRecap": {
+        "title": "आपने क्या देखा",
+        "description": "तीन स्रोत लाए गए और लाइव पढ़े गए; प्रकार सहित संबंध; टेबलों के अर्थ के लिए शब्द, लोड टाइमस्टैम्प को छोड़कर। आगे, रिकॉर्ड ग्राहकों में हल होते हैं: entities customer और document।"
+      },
+      "realcustomersIngest": {
+        "title": "तीन स्रोत, लाइव पढ़े जाते हैं",
+        "description": "<strong>billing</strong> और <strong>support</strong> CRM के साथ हैं, हर एक का अपना Postgres डेटाबेस, स्रोत के रूप में पंजीकृत और जहाँ है वहीं पढ़ा जाता है। कुछ भी कॉपी नहीं होता।"
+      },
+      "realcustomersRecords": {
+        "title": "ग्राहक रिकॉर्ड",
+        "description": "<strong>customers</strong> में हर रिकॉर्ड की एक पंक्ति है, जैसा बिक्री ने टाइप किया: Northwind Traders और Northwind Traders Inc., Contoso Ltd और Contoso Limited। <strong>aka</strong> कंपनी के अन्य नाम ';' से अलग करके बताता है।"
+      },
+      "realcustomersTechnical": {
+        "title": "तकनीकी कॉलम बाहर रहते हैं",
+        "description": "हर टेबल में <strong>loaded_at</strong> है, जब रात के लोड ने पंक्ति लिखी। इस पर <em>technical</em> टैग है: इसका कोई व्यावसायिक अर्थ नहीं, इसलिए यह किसी शब्द तक नहीं पहुँचता और ग्राहक का गुण नहीं है।"
+      },
+      "realcustomersIdentity": {
+        "title": "पहचान: खाता ही ग्राहक है",
+        "description": "<strong>IS_CUSTOMER</strong> हर बिलिंग खाते को उस CRM रिकॉर्ड से जोड़ता है जो वह है, रिकॉर्ड की कुंजी पर एक-से-एक। इसका प्रकार पहचान है: दोनों पंक्तियाँ एक ही ग्राहक को बताती हैं, इसलिए एक में हल होती हैं।"
+      },
+      "realcustomersLookup": {
+        "title": "एक कोड और उसका लेबल",
+        "description": "<strong>HAS_STATUS</strong> चालान को उस पंक्ति से जोड़ता है जो बताती है कि उसके स्थिति कोड का क्या अर्थ है। संदर्भित पंक्ति चालान के एक मान का वर्णन करती है; वह अलग चीज़ नहीं है।"
+      },
+      "realcustomersHierarchy": {
+        "title": "एक पदानुक्रम",
+        "description": "<strong>ROLLS_UP_TO</strong> एक खाते को उसके ऊपर वाले खाते से जोड़ता है: Adventure Works Europe और ऑनलाइन स्टोर Adventure Works Cycles के अंतर्गत हैं। 'एक' वाली तरफ़ का खाता पैरेंट है।"
+      },
+      "realcustomersRelated": {
+        "title": "दो अलग चीज़ें",
+        "description": "<strong>RAISED_BY</strong> टिकट को उस CRM रिकॉर्ड से जोड़ता है जिसके लिए वह खोला गया। टिकट और ग्राहक अलग चीज़ें हैं: किनारे के आगे कुछ भी अनुमानित नहीं होता।"
+      },
+      "realcustomersJunction": {
+        "title": "जंक्शन टेबल के ज़रिए",
+        "description": "<strong>CONTAINS</strong> चालान को <strong>invoice_lines</strong> के ज़रिए उन उत्पादों से जोड़ता है जिनका वह शुल्क लेता है। हर पंक्ति की मात्रा और राशि किनारे के साथ चलती है।"
+      },
+      "realcustomersTermCustomer": {
+        "title": "शब्द: customer",
+        "description": "<strong>customer</strong> वह है जो CRM रिकॉर्ड और बिलिंग खाता दोनों का अर्थ है, अपनी परिभाषा के साथ स्वीकृत। एक शब्द बताता है कि डेटा का क्या अर्थ है, चाहे कोई भी सिस्टम उसे रखे।"
+      },
+      "realcustomersTermAddress": {
+        "title": "पते के दो प्रकार",
+        "description": "<strong>billing address</strong> और <strong>shipping address</strong> दोनों <strong>address</strong> के प्रकार हैं। एक ही अवधारणाओं के बीच दो अर्थ दो संकरे शब्द हैं, इसलिए बिलिंग पता और डिलीवरी पता कभी नहीं मिलते।"
+      },
+      "realcustomersTermDocument": {
+        "title": "चालान, उत्पाद, दस्तावेज़",
+        "description": "<strong>invoice</strong>, <strong>product</strong> और <strong>document</strong> बाकी को नाम देते हैं। दस्तावेज़ किसी सहायता मामले के साथ दर्ज नोट, पत्र या प्रतिलेख है; उसका पाठ ग्राहकों को वैसे नाम देता है जैसे लोगों ने लिखा।"
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "रिकॉर्ड से पूछा गया प्रश्न",
+        "description": "हर CRM रिकॉर्ड की एक पंक्ति, उसके खाते, बकाया चालानों और खुले टिकटों के साथ। Northwind, Contoso, Adventure Works, Wide World और Fourth Coffee एक से अधिक बार आते हैं: रिकॉर्ड अभी ग्राहक नहीं हैं।"
+      },
+      "realcustomersGraphql": {
+        "title": "हर खाते को क्या बिल हुआ",
+        "description": "वही डेटा GraphQL पर: हर खाते को उत्पाद और स्थिति के अनुसार क्या चालान हुआ, चालान पंक्तियों के जंक्शन के ज़रिए।"
+      },
+      "realcustomersGraph": {
+        "title": "खाता, रिकॉर्ड, टिकट, दस्तावेज़",
+        "description": "हर बिलिंग खाता, वह CRM रिकॉर्ड जो वह है, उस रिकॉर्ड के टिकट और उनके साथ दर्ज दस्तावेज़, ग्राफ़ के रूप में।"
       }
     },
     "status": {
@@ -2202,6 +2266,10 @@
       "affirmation": {
         "title": "ट्रेड पुष्टि",
         "summary": "एक एसेट मैनेजर आज के हर ट्रेड को अपने ऑर्डर सिस्टम, एक्ज़िक्यूशन सिस्टम, ब्रोकर और कस्टोडियन के बीच मिलाता है। हर ब्रेक कटऑफ़ तक बचा समय और असफल सेटलमेंट की लागत दिखाता है, और मेल खाने वाले ट्रेड की पुष्टि की जाती है।"
+      },
+      "realcustomers": {
+        "title": "असली ग्राहक",
+        "summary": "CRM, बिलिंग और सहायता हर ग्राहक के अपने-अपने रिकॉर्ड रखते हैं; संबंध, शब्द और entities उन्हें उन ग्राहकों में हल करते हैं जो वास्तव में आपके हैं।"
       }
     }
   }

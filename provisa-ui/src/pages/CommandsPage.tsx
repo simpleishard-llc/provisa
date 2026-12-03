@@ -547,6 +547,9 @@ export function CommandsPage() {
     availableFunctions,
     loadingFunctions,
     roleOptions: roles.map((r) => ({ id: r.id, label: r.id })),
+    // REQ-2365: pass the full roles tree so the output-column restriction editor can show
+    // "Also admits N roles through inheritance".
+    roles,
   };
 
   const filteredFunctions = functions.filter((fn) =>

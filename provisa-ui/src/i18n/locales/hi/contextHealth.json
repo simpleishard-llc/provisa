@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "किसी चाइल्ड को दो पैरेंट देने वाली पैरेंट कुंजियाँ: {{count}}",
     "relationshipsMore": "और {{count}} अधिक",
     "relationshipsUnread_one": "उस डेटा पर {{count}} जाँच नहीं चलाई गई जिसे आप पढ़ नहीं सकते",
-    "relationshipsUnread_other": "उस डेटा पर {{count}} जाँचें नहीं चलाई गईं जिसे आप पढ़ नहीं सकते"
+    "relationshipsUnread_other": "उस डेटा पर {{count}} जाँचें नहीं चलाई गईं जिसे आप पढ़ नहीं सकते",
+    "unresolvableTitle": "बिना कुंजी वाली इकाई तालिकाएँ",
+    "unresolvableCount": "तालिकाएँ जिनकी पंक्तियों का पता नहीं लगाया जा सकता",
+    "unresolvableTable": "{{domain}} में {{entity}}: {{table}} ({{columns}}) की कोई कुंजी नहीं है"
   }
 }

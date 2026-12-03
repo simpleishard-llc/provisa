@@ -179,6 +179,7 @@ def _scan(name: str) -> dict:
     return {
         "state": status.state,
         "refreshed_at": status.refreshed_at,
+        "built_at": status.built_at,
         "domains": list(status.domains),
         "error": client_value(status.error),
     }
@@ -250,6 +251,20 @@ async def grounded_columns(request: Request) -> dict:
     return out
 
 
+@router.get("/unresolvable")
+async def unresolvable_tables(request: Request) -> dict:
+    """REQ-2281 (amended 2026-12-02, Context Health): each table feeding an entity whose rows
+    cannot be located, having no key, declared or inferred, in the domains the caller reaches;
+    the others are counted."""
+    _require_steward(request)
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        rows = await groundings.unresolvable_tables(cast("Connection", conn))
+    shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    return {"tables": shown, "hidden_count": len(rows) - len(shown)}
+
+
 @router.get("/vetoes")
 async def vetoed_pairs(request: Request) -> dict:
     """REQ-2373 (Context Health): every entity's vetoed pairs -- two rows of one domain holding
@@ -318,8 +333,9 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "column_name": g["column_name"],
         "data_type": g["data_type"],
         # REQ-2281 (amended 2026-12-02): an integer column takes no name, and an identifier only
-        # of a declared numeric code kind.
+        # of a declared numeric code kind; an integer key column takes no role at all.
         "integer": is_integer_type(g["data_type"]),
+        "key": g["key"],
         "role": g["role"],
         "key_space": g["key_space"],
         "survivorship": g["survivorship"],

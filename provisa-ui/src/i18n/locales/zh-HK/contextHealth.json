@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "使子項有兩個父項的父鍵：{{count}}",
     "relationshipsMore": "以及另外 {{count}} 個",
     "relationshipsUnread_one": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
-    "relationshipsUnread_other": "針對您無法讀取的資料的 {{count}} 項檢查未執行"
+    "relationshipsUnread_other": "針對您無法讀取的資料的 {{count}} 項檢查未執行",
+    "unresolvableTitle": "沒有鍵的實體表",
+    "unresolvableCount": "無法定位其列的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）沒有鍵"
   }
 }

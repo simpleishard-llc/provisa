@@ -2061,6 +2061,70 @@
       "affirmationRecap": {
         "title": "What you saw",
         "description": "Four systems read live, matched by a Python function registered as a table, every break named with its time to cutoff and its cost, and the matched trades affirmed by a command. Ask the desk's own questions in Explore next."
+      },
+      "realcustomersScenario": {
+        "title": "Who are our real customers?",
+        "description": "Sales keeps customers in the <strong>CRM</strong>, finance in <strong>billing</strong>, service in <strong>support</strong>. The same company is often there two or three times, spelled differently. This tour builds the answer step by step: ingest the data, relate the tables, name what they mean, and resolve the customers."
+      },
+      "realcustomersRecap": {
+        "title": "What you saw",
+        "description": "Three sources ingested and read live; relationships with their kinds; terms for what the tables mean, with the load timestamps left out. Next, the records resolve into customers: the customer and document entities."
+      },
+      "realcustomersIngest": {
+        "title": "Three sources, read live",
+        "description": "<strong>billing</strong> and <strong>support</strong> sit beside the CRM, each its own Postgres database, registered as a source and read where it lives. Nothing is copied."
+      },
+      "realcustomersRecords": {
+        "title": "The customer records",
+        "description": "<strong>customers</strong> holds one row per record as sales typed it: Northwind Traders and Northwind Traders Inc., Contoso Ltd and Contoso Limited. <strong>aka</strong> lists the other names a company goes by, separated by ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "Plumbing stays out",
+        "description": "Every table carries <strong>loaded_at</strong>, when the nightly load wrote the row. It is tagged <em>technical</em>: it has no business meaning, so it reaches no term and is no attribute of a customer."
+      },
+      "realcustomersIdentity": {
+        "title": "Identity: the account is the customer",
+        "description": "<strong>IS_CUSTOMER</strong> joins each billing account to the CRM record it is, one to one on the record's key. Its kind is identity: the two rows name the same customer, so they resolve to one."
+      },
+      "realcustomersLookup": {
+        "title": "A code and its label",
+        "description": "<strong>HAS_STATUS</strong> joins an invoice to the row that says what its status code means. The referenced row describes a value of the invoice; it is not a separate thing."
+      },
+      "realcustomersHierarchy": {
+        "title": "A hierarchy",
+        "description": "<strong>ROLLS_UP_TO</strong> joins an account to the account it rolls up to: Adventure Works Europe and the online store roll up to Adventure Works Cycles. The account on the one side is the parent."
+      },
+      "realcustomersRelated": {
+        "title": "Two different things",
+        "description": "<strong>RAISED_BY</strong> joins a ticket to the CRM record it was raised against. A ticket and a customer are different things: nothing is inferred beyond the edge."
+      },
+      "realcustomersJunction": {
+        "title": "Through a junction",
+        "description": "<strong>CONTAINS</strong> joins an invoice to the products it charges for, through <strong>invoice_lines</strong>. Each line's quantity and amount travel with the edge."
+      },
+      "realcustomersTermCustomer": {
+        "title": "The term: customer",
+        "description": "<strong>customer</strong> is what the CRM record and the billing account both mean, approved with its definition. A term says what the data means, whichever system holds it."
+      },
+      "realcustomersTermAddress": {
+        "title": "Two kinds of address",
+        "description": "<strong>billing address</strong> and <strong>shipping address</strong> are both kinds of <strong>address</strong>. Two meanings between the same concepts are two narrower terms, so an invoice address and a delivery address never merge."
+      },
+      "realcustomersTermDocument": {
+        "title": "Invoice, product, document",
+        "description": "<strong>invoice</strong>, <strong>product</strong> and <strong>document</strong> name the rest. A document is a note, letter or transcript filed with a support case; its text names customers as people wrote them."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "The question, asked of the records",
+        "description": "One row per CRM record with its account, unpaid invoices and open tickets. Northwind, Contoso, Adventure Works, Wide World and Fourth Coffee each appear more than once: the records are not yet the customers."
+      },
+      "realcustomersGraphql": {
+        "title": "What each account is billed",
+        "description": "The same data over GraphQL: what each account has been invoiced, by product and status, through the invoice lines junction."
+      },
+      "realcustomersGraph": {
+        "title": "Account, record, ticket, document",
+        "description": "Each billing account, the CRM record it is, the tickets raised against that record and the documents filed with them, as a graph."
       }
     },
     "status": {
@@ -2202,6 +2266,10 @@
       "affirmation": {
         "title": "Trade affirmation",
         "summary": "An asset manager matches each of today's trades across its order system, its execution system, the broker and the custodian. Each break shows the time left to the cutoff and what a failed settlement would cost, and the trades that matched are affirmed."
+      },
+      "realcustomers": {
+        "title": "Real customers",
+        "summary": "CRM, billing and support each keep their own records of a customer; relationships, terms and entities resolve them into the customers you actually have."
       }
     }
   }

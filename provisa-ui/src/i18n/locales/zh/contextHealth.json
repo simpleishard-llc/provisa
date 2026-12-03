@@ -46,6 +46,9 @@
     "relationshipsCheck_two_parents": "使子项有两个父项的父键：{{count}}",
     "relationshipsMore": "以及另外 {{count}} 个",
     "relationshipsUnread_one": "针对您无法读取的数据的 {{count}} 项检查未运行",
-    "relationshipsUnread_other": "针对您无法读取的数据的 {{count}} 项检查未运行"
+    "relationshipsUnread_other": "针对您无法读取的数据的 {{count}} 项检查未运行",
+    "unresolvableTitle": "没有键的实体表",
+    "unresolvableCount": "无法定位其行的表",
+    "unresolvableTable": "{{domain}} 中的 {{entity}}：{{table}}（{{columns}}）没有键"
   }
 }

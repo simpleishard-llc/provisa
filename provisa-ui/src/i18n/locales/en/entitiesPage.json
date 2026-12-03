@@ -82,6 +82,7 @@
       "built": "Built",
       "failed": "Failed"
     },
+    "lastBuilt": "Last built {{at}}",
     "tabs": "Entities page sections",
     "tab": {
       "entities": "Entities",

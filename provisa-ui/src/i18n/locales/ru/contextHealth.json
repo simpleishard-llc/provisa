@@ -56,6 +56,9 @@
     "relationshipsUnread_one": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
     "relationshipsUnread_few": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
     "relationshipsUnread_many": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
-    "relationshipsUnread_other": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}"
+    "relationshipsUnread_other": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "unresolvableTitle": "Таблицы сущностей без ключа",
+    "unresolvableCount": "Таблицы, строки которых нельзя найти",
+    "unresolvableTable": "{{entity}} в {{domain}}: у {{table}} ({{columns}}) нет ключа"
   }
 }
