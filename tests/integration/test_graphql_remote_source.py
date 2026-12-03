@@ -476,6 +476,7 @@ class TestGitHubBrandedSource:
                 variables={"owner": "apache", "name": "calcite"},
                 required_args=table["required_args"],
                 rows_path=table["rows_path"],
+                pagination=table.get("pagination"),
                 limit=100,
                 error_policy=reg["error_policy"],
             )
