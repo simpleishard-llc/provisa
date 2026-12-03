@@ -2062,6 +2062,70 @@
       "affirmationRecap": {
         "title": "Ce que vous avez vu",
         "description": "Quatre systèmes lus en direct, rapprochés par une fonction Python enregistrée comme table, chaque écart nommé avec son temps avant l'heure limite et son coût, et les transactions rapprochées affirmées par une commande. Posez ensuite les questions du desk dans Explore."
+      },
+      "realcustomersScenario": {
+        "title": "Qui sont nos vrais clients ?",
+        "description": "Les ventes gardent les clients dans le <strong>CRM</strong>, la finance dans <strong>billing</strong>, le service dans <strong>support</strong>. La même entreprise y figure souvent deux ou trois fois, orthographiée différemment. Cette visite construit la réponse pas à pas : ingérer les données, relier les tables, nommer ce qu'elles signifient et résoudre les clients."
+      },
+      "realcustomersRecap": {
+        "title": "Ce que vous avez vu",
+        "description": "Trois sources ingérées et lues en direct ; des relations avec leur type ; des termes pour ce que signifient les tables, sans les horodatages de chargement. Ensuite, les fiches se résolvent en clients : les entités customer et document."
+      },
+      "realcustomersIngest": {
+        "title": "Trois sources, lues en direct",
+        "description": "<strong>billing</strong> et <strong>support</strong> sont à côté du CRM, chacune sa propre base Postgres, enregistrée comme source et lue là où elle se trouve. Rien n'est copié."
+      },
+      "realcustomersRecords": {
+        "title": "Les fiches clients",
+        "description": "<strong>customers</strong> contient une ligne par fiche telle que les ventes l'ont saisie : Northwind Traders et Northwind Traders Inc., Contoso Ltd et Contoso Limited. <strong>aka</strong> liste les autres noms d'une entreprise, séparés par ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "La plomberie reste à l'écart",
+        "description": "Chaque table porte <strong>loaded_at</strong>, l'heure à laquelle le chargement nocturne a écrit la ligne. Elle est étiquetée <em>technical</em> : sans signification métier, elle n'atteint aucun terme et n'est pas un attribut d'un client."
+      },
+      "realcustomersIdentity": {
+        "title": "Identité : le compte est le client",
+        "description": "<strong>IS_CUSTOMER</strong> relie chaque compte de facturation à la fiche CRM qu'il est, un à un sur la clé de la fiche. Son type est identité : les deux lignes désignent le même client et se résolvent en un seul."
+      },
+      "realcustomersLookup": {
+        "title": "Un code et son libellé",
+        "description": "<strong>HAS_STATUS</strong> relie une facture à la ligne qui dit ce que signifie son code de statut. La ligne référencée décrit une valeur de la facture ; ce n'est pas une chose distincte."
+      },
+      "realcustomersHierarchy": {
+        "title": "Une hiérarchie",
+        "description": "<strong>ROLLS_UP_TO</strong> relie un compte au compte dont il dépend : Adventure Works Europe et la boutique en ligne dépendent d'Adventure Works Cycles. Le compte du côté un est le parent."
+      },
+      "realcustomersRelated": {
+        "title": "Deux choses différentes",
+        "description": "<strong>RAISED_BY</strong> relie un ticket à la fiche CRM pour laquelle il a été ouvert. Un ticket et un client sont deux choses différentes : rien n'est déduit au-delà de l'arête."
+      },
+      "realcustomersJunction": {
+        "title": "Par une table de jonction",
+        "description": "<strong>CONTAINS</strong> relie une facture aux produits qu'elle facture, via <strong>invoice_lines</strong>. La quantité et le montant de chaque ligne accompagnent l'arête."
+      },
+      "realcustomersTermCustomer": {
+        "title": "Le terme : customer",
+        "description": "<strong>customer</strong> est ce que signifient à la fois la fiche CRM et le compte de facturation, approuvé avec sa définition. Un terme dit ce que signifient les données, quel que soit le système qui les détient."
+      },
+      "realcustomersTermAddress": {
+        "title": "Deux sortes d'adresse",
+        "description": "<strong>billing address</strong> et <strong>shipping address</strong> sont deux sortes d'<strong>address</strong>. Deux sens entre les mêmes concepts sont deux termes plus étroits : une adresse de facturation et une adresse de livraison ne fusionnent jamais."
+      },
+      "realcustomersTermDocument": {
+        "title": "Facture, produit, document",
+        "description": "<strong>invoice</strong>, <strong>product</strong> et <strong>document</strong> nomment le reste. Un document est une note, une lettre ou une transcription classée avec un dossier de support ; son texte nomme les clients comme les gens les ont écrits."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "La question, posée aux fiches",
+        "description": "Une ligne par fiche CRM avec son compte, ses factures impayées et ses tickets ouverts. Northwind, Contoso, Adventure Works, Wide World et Fourth Coffee apparaissent chacun plusieurs fois : les fiches ne sont pas encore les clients."
+      },
+      "realcustomersGraphql": {
+        "title": "Ce qui est facturé à chaque compte",
+        "description": "Les mêmes données via GraphQL : ce qui a été facturé à chaque compte, par produit et statut, via la jonction des lignes de facture."
+      },
+      "realcustomersGraph": {
+        "title": "Compte, fiche, ticket, document",
+        "description": "Chaque compte de facturation, la fiche CRM qu'il est, les tickets ouverts pour cette fiche et les documents classés avec eux, sous forme de graphe."
       }
     },
     "status": {
@@ -2203,6 +2267,10 @@
       "affirmation": {
         "title": "Affirmation des transactions",
         "summary": "Un gérant d'actifs rapproche chaque transaction du jour entre son système d'ordres, son système d'exécution, le courtier et le dépositaire. Chaque écart indique le temps restant avant l'heure limite et ce que coûterait un défaut de règlement, et les transactions rapprochées sont affirmées."
+      },
+      "realcustomers": {
+        "title": "Vrais clients",
+        "summary": "Le CRM, la facturation et le support gardent chacun leurs propres fiches d'un client ; relations, termes et entités les résolvent en clients que vous avez réellement."
       }
     }
   }

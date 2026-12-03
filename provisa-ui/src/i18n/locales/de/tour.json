@@ -2061,6 +2061,70 @@
       "affirmationRecap": {
         "title": "Was du gesehen hast",
         "description": "Vier Systeme live gelesen, abgeglichen von einer als Tabelle registrierten Python-Funktion, jeder Break mit seiner Zeit bis zum Cutoff und seinen Kosten benannt, und die abgeglichenen Trades per Befehl affirmiert. Stelle als Nächstes die eigenen Fragen des Desks in Explore."
+      },
+      "realcustomersScenario": {
+        "title": "Wer sind unsere echten Kunden?",
+        "description": "Der Vertrieb führt Kunden im <strong>CRM</strong>, die Buchhaltung in <strong>billing</strong>, der Service in <strong>support</strong>. Dieselbe Firma steht dort oft zwei- oder dreimal, unterschiedlich geschrieben. Diese Tour baut die Antwort Schritt für Schritt auf: Daten einlesen, Tabellen in Beziehung setzen, ihre Bedeutung benennen und die Kunden auflösen."
+      },
+      "realcustomersRecap": {
+        "title": "Was Sie gesehen haben",
+        "description": "Drei Quellen eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel. Als Nächstes werden die Datensätze zu Kunden aufgelöst: die Entitäten customer und document."
+      },
+      "realcustomersIngest": {
+        "title": "Drei Quellen, live gelesen",
+        "description": "<strong>billing</strong> und <strong>support</strong> stehen neben dem CRM, jede eine eigene Postgres-Datenbank, als Quelle registriert und dort gelesen, wo sie liegt. Nichts wird kopiert."
+      },
+      "realcustomersRecords": {
+        "title": "Die Kundendatensätze",
+        "description": "<strong>customers</strong> enthält eine Zeile pro Datensatz, so wie der Vertrieb ihn eingegeben hat: Northwind Traders und Northwind Traders Inc., Contoso Ltd und Contoso Limited. <strong>aka</strong> listet die anderen Namen einer Firma, getrennt durch ';'."
+      },
+      "realcustomersTechnical": {
+        "title": "Technik bleibt draußen",
+        "description": "Jede Tabelle hat <strong>loaded_at</strong>: wann der nächtliche Ladelauf die Zeile schrieb. Die Spalte ist als <em>technical</em> getaggt: Sie hat keine fachliche Bedeutung, erreicht also keinen Begriff und ist kein Attribut eines Kunden."
+      },
+      "realcustomersIdentity": {
+        "title": "Identität: das Konto ist der Kunde",
+        "description": "<strong>IS_CUSTOMER</strong> verbindet jedes Abrechnungskonto mit dem CRM-Datensatz, der es ist, eins zu eins über dessen Schlüssel. Die Art ist Identität: Beide Zeilen bezeichnen denselben Kunden und werden zu einem aufgelöst."
+      },
+      "realcustomersLookup": {
+        "title": "Ein Code und seine Bezeichnung",
+        "description": "<strong>HAS_STATUS</strong> verbindet eine Rechnung mit der Zeile, die sagt, was ihr Statuscode bedeutet. Die referenzierte Zeile beschreibt einen Wert der Rechnung; sie ist kein eigenes Ding."
+      },
+      "realcustomersHierarchy": {
+        "title": "Eine Hierarchie",
+        "description": "<strong>ROLLS_UP_TO</strong> verbindet ein Konto mit dem Konto, dem es untergeordnet ist: Adventure Works Europe und der Online-Shop gehören zu Adventure Works Cycles. Das Konto auf der Eins-Seite ist das übergeordnete."
+      },
+      "realcustomersRelated": {
+        "title": "Zwei verschiedene Dinge",
+        "description": "<strong>RAISED_BY</strong> verbindet ein Ticket mit dem CRM-Datensatz, für den es eröffnet wurde. Ein Ticket und ein Kunde sind verschiedene Dinge: Über die Kante hinaus wird nichts abgeleitet."
+      },
+      "realcustomersJunction": {
+        "title": "Über eine Verknüpfungstabelle",
+        "description": "<strong>CONTAINS</strong> verbindet eine Rechnung über <strong>invoice_lines</strong> mit den Produkten, die sie berechnet. Menge und Betrag jeder Position gehören zur Kante."
+      },
+      "realcustomersTermCustomer": {
+        "title": "Der Begriff: customer",
+        "description": "<strong>customer</strong> ist das, was CRM-Datensatz und Abrechnungskonto beide bedeuten, genehmigt mit seiner Definition. Ein Begriff sagt, was die Daten bedeuten, gleich welches System sie hält."
+      },
+      "realcustomersTermAddress": {
+        "title": "Zwei Arten von Adresse",
+        "description": "<strong>billing address</strong> und <strong>shipping address</strong> sind beide Arten von <strong>address</strong>. Zwei Bedeutungen zwischen denselben Konzepten sind zwei engere Begriffe, sodass Rechnungs- und Lieferadresse nie verschmelzen."
+      },
+      "realcustomersTermDocument": {
+        "title": "Rechnung, Produkt, Dokument",
+        "description": "<strong>invoice</strong>, <strong>product</strong> und <strong>document</strong> benennen den Rest. Ein Dokument ist eine Notiz, ein Brief oder ein Protokoll zu einem Supportfall; sein Text nennt Kunden so, wie Menschen sie geschrieben haben."
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "Die Frage, an die Datensätze gestellt",
+        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach: Die Datensätze sind noch nicht die Kunden."
+      },
+      "realcustomersGraphql": {
+        "title": "Was jedem Konto berechnet wird",
+        "description": "Dieselben Daten über GraphQL: was jedem Konto in Rechnung gestellt wurde, nach Produkt und Status, über die Verknüpfung der Rechnungspositionen."
+      },
+      "realcustomersGraph": {
+        "title": "Konto, Datensatz, Ticket, Dokument",
+        "description": "Jedes Abrechnungskonto, der CRM-Datensatz, der es ist, die Tickets zu diesem Datensatz und die dazu abgelegten Dokumente, als Graph."
       }
     },
     "status": {
@@ -2202,6 +2266,10 @@
       "affirmation": {
         "title": "Handelsbestätigung",
         "summary": "Ein Vermögensverwalter gleicht jeden heutigen Trade über sein Ordersystem, sein Ausführungssystem, den Broker und die Verwahrstelle ab. Jeder Break zeigt die verbleibende Zeit bis zum Cutoff und was ein gescheitertes Settlement kosten würde, und die abgeglichenen Trades werden affirmiert."
+      },
+      "realcustomers": {
+        "title": "Echte Kunden",
+        "summary": "CRM, Abrechnung und Support führen jeweils eigene Datensätze eines Kunden; Beziehungen, Begriffe und Entitäten lösen sie zu den Kunden auf, die Sie wirklich haben."
       }
     }
   }

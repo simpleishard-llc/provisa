@@ -2061,6 +2061,70 @@
       "affirmationRecap": {
         "title": "ここで見たこと",
         "description": "4つのシステムをライブで読み、テーブルとして登録した Python 関数で照合し、各ブレークにカットオフまでの時間とコストを示し、照合済みの取引をコマンドでアファームしました。次は Explore でデスク自身の質問をしてみましょう。"
+      },
+      "realcustomersScenario": {
+        "title": "本当の顧客は誰か？",
+        "description": "営業は <strong>CRM</strong>、経理は <strong>billing</strong>、サービスは <strong>support</strong> で顧客を管理しています。同じ会社が表記を変えて2〜3回登録されていることもよくあります。このツアーでは、データの取り込み、テーブルの関連付け、意味の命名、顧客の解決という順に答えを組み立てます。"
+      },
+      "realcustomersRecap": {
+        "title": "ここまでの内容",
+        "description": "3つのソースを取り込みライブで読み取り、種類付きのリレーションシップを作り、ロード時刻を除いてテーブルの意味を用語で示しました。次はレコードを顧客に解決します：エンティティ customer と document です。"
+      },
+      "realcustomersIngest": {
+        "title": "3つのソースをライブで読む",
+        "description": "<strong>billing</strong> と <strong>support</strong> は CRM と並ぶそれぞれ独立した Postgres データベースで、ソースとして登録され、その場所で読み取られます。何もコピーされません。"
+      },
+      "realcustomersRecords": {
+        "title": "顧客レコード",
+        "description": "<strong>customers</strong> には営業が入力したとおりのレコードが1行ずつあります。Northwind Traders と Northwind Traders Inc.、Contoso Ltd と Contoso Limited。<strong>aka</strong> には会社の別名が ';' 区切りで入っています。"
+      },
+      "realcustomersTechnical": {
+        "title": "技術的な列は外す",
+        "description": "どのテーブルにも <strong>loaded_at</strong>（夜間ロードが行を書いた時刻）があります。<em>technical</em> タグが付いているため、業務上の意味はなく、どの用語にも結び付かず、顧客の属性にもなりません。"
+      },
+      "realcustomersIdentity": {
+        "title": "同一性：口座は顧客そのもの",
+        "description": "<strong>IS_CUSTOMER</strong> は各請求口座を、それにあたる CRM レコードとレコードのキーで1対1に結び付けます。種類は同一性で、2つの行は同じ顧客を指すため1つに解決されます。"
+      },
+      "realcustomersLookup": {
+        "title": "コードとそのラベル",
+        "description": "<strong>HAS_STATUS</strong> は請求書を、そのステータスコードの意味を示す行に結び付けます。参照先の行は請求書の値を説明するもので、別個のものではありません。"
+      },
+      "realcustomersHierarchy": {
+        "title": "階層",
+        "description": "<strong>ROLLS_UP_TO</strong> は口座を上位の口座に結び付けます。Adventure Works Europe とオンラインストアは Adventure Works Cycles の配下です。1の側の口座が親です。"
+      },
+      "realcustomersRelated": {
+        "title": "別々のもの",
+        "description": "<strong>RAISED_BY</strong> はチケットを、それが起票された CRM レコードに結び付けます。チケットと顧客は別のもので、エッジ以上のことは推論されません。"
+      },
+      "realcustomersJunction": {
+        "title": "中間テーブル経由",
+        "description": "<strong>CONTAINS</strong> は請求書を、<strong>invoice_lines</strong> を通じて請求対象の製品に結び付けます。各明細の数量と金額はエッジに付随します。"
+      },
+      "realcustomersTermCustomer": {
+        "title": "用語：customer",
+        "description": "<strong>customer</strong> は CRM レコードと請求口座の両方が意味するもので、定義とともに承認されています。用語は、どのシステムが保持していてもデータが何を意味するかを示します。"
+      },
+      "realcustomersTermAddress": {
+        "title": "2種類の住所",
+        "description": "<strong>billing address</strong> と <strong>shipping address</strong> はどちらも <strong>address</strong> の一種です。同じ概念間の2つの意味は2つの狭い用語になるため、請求先住所と配送先住所が統合されることはありません。"
+      },
+      "realcustomersTermDocument": {
+        "title": "請求書・製品・ドキュメント",
+        "description": "<strong>invoice</strong>、<strong>product</strong>、<strong>document</strong> が残りを表します。ドキュメントはサポート案件に添付されたメモ、手紙、記録で、本文には人が書いたとおりの顧客名が現れます。"
+      },
+      "realcustomersRecordsAnswer": {
+        "title": "レコードに問う",
+        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れます。レコードはまだ顧客ではありません。"
+      },
+      "realcustomersGraphql": {
+        "title": "各口座への請求内容",
+        "description": "同じデータを GraphQL で：各口座に請求された金額を、製品とステータス別に、請求明細の中間テーブルを通じて表示します。"
+      },
+      "realcustomersGraph": {
+        "title": "口座・レコード・チケット・ドキュメント",
+        "description": "各請求口座、それにあたる CRM レコード、そのレコードに対するチケット、添付されたドキュメントをグラフで表示します。"
       }
     },
     "status": {
@@ -2202,6 +2266,10 @@
       "affirmation": {
         "title": "約定アファメーション",
         "summary": "資産運用会社が、本日の各取引を発注システム、執行システム、ブローカー、カストディアンの間で照合します。各ブレークにはカットオフまでの残り時間と決済不履行時のコストが表示され、照合済みの取引はアファームされます。"
+      },
+      "realcustomers": {
+        "title": "本当の顧客",
+        "summary": "CRM、請求、サポートはそれぞれ顧客の記録を別々に持っています。リレーションシップ、用語、エンティティでそれらを実際の顧客に解決します。"
       }
     }
   }
