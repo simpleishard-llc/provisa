@@ -47,6 +47,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import current_zone
@@ -359,7 +360,7 @@ def _column(column: exp.Column, operand: _Operand) -> _Read | None:
     """What the row reads of a column of a VALUES list the statement casts to the operand's type:
     every row's value is read, as each enters the call."""
     cast = values_cast(column)
-    if cast is None or not _of_its_type(cast.to.sql(dialect="postgres").lower(), operand):
+    if cast is None or not _of_its_type(pg_type_name(cast.to), operand):
         return None
     values = cast.find_ancestor(exp.Values)
     assert values is not None  # values_cast reads the cast from a row of a VALUES list
@@ -917,9 +918,7 @@ def _literal_instants(argument: exp.Expr) -> list[_Held] | None:
         return [None]
     if isinstance(value, exp.Column):
         cast = values_cast(value)
-        if cast is None or not _of_its_type(
-            cast.to.sql(dialect="postgres").lower(), _OF["timestamptz"]
-        ):
+        if cast is None or not _of_its_type(pg_type_name(cast.to), _OF["timestamptz"]):
             return None
         values = cast.find_ancestor(exp.Values)
         assert values is not None  # values_cast reads the cast from a row of a VALUES list

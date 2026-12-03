@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.pgwire.catalog_pg17 import TYPES
 from provisa.core.pg_error import raising
@@ -48,7 +49,7 @@ for _oid, _entry in TYPES.items():
 
 def reg_type_of(data_type: exp.DataType) -> str | None:
     """The object identifier type ``data_type`` names (``pg_catalog.regclass`` is regclass)."""
-    name = data_type.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+    name = pg_type_name(data_type, sized=True).removeprefix("pg_catalog.")
     return name if name in REG_TYPES else None
 
 
