@@ -9,6 +9,7 @@
 # is listed on the Commands page marked system and granted to roles as any command is. Inside, every
 # read and change runs as the caller under its own rights. The MCP tool of the same purpose only
 # calls it (provisa/api/mcp/tool_commands.py), so its MCP binding is excluded: the tool is its MCP face.
+# A system command no MCP tool calls (the model edits) is its own MCP tool, provisa_<name>.
 #
 # Each sits in the meta domain every role reaches and is granted to viewer, the standard role every
 # data role inherits (REQ-2155), where its tool needs no right; one whose tool needs a right is
@@ -737,5 +738,109 @@ functions:
       name: provisa_environment_reset_mutations
     mcp:
       exclude: true
+    sparql:
+      exclude: true
+# The model edits (REQ-1008, amended 2026-12-02): sources registered, changed and removed as the
+# caller, who needs source_registration, through the admin mutation the Sources page sends
+# (api/source_commands.py). Granted to source_admin, the standard role whose rights first name
+# source_registration. No MCP tool calls them, so each is its own MCP tool.
+#
+# settings is a JSON object of the admin SourceInput's fields by their GraphQL names, as the page
+# sends them (host, port, database, username, path, description, allowedDomains, cacheTtl, ...);
+# mappingJson and federationHintsJson are JSON objects. secrets is a JSON object naming, for each
+# secret field of the type, the organization secret that holds it ({"password": "PG_PASSWORD"}),
+# written as ${secret:NAME} where the type places it. A secret field given in settings is refused
+# by name: a credential is never a value in the call.
+- name: provisa.register_source
+  description: 'Registers the source source_id of type type, as the caller, who needs
+    source_registration, with the checks the Sources page''s save runs: a source the build would
+    refuse is refused by name before anything is stored. settings is a JSON object of its
+    settings by their admin input names (host, port, database, username, path, description,
+    allowedDomains, mappingJson and federationHintsJson as objects, ...); secrets a JSON object
+    naming the organization secret behind each secret field ({"password": "PG_PASSWORD"}). A
+    secret given in settings is refused. One row: id, type, status, and the build''s message and
+    code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: register_source
+  returns: ''
+  binding:
+    callable: provisa.register_source
+  arguments:
+  - name: source_id
+    type: text
+  - name: type
+    type: text
+  - name: settings
+    type: text
+    default: null
+  - name: secrets
+    type: text
+    default: null
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_register_source
+    mcp:
+      name: provisa_register_source
+    sparql:
+      exclude: true
+- name: provisa.update_source
+  description: 'Changes the source source_id, as the caller, who needs source_registration: the
+    source as stored with what settings and secrets name changed (shaped as for
+    provisa.register_source; a mappingJson or federationHintsJson key given null is removed),
+    checked as the Sources page''s save is and refused by name before anything is stored. One
+    row: id, type, status, and the build''s message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: update_source
+  returns: ''
+  binding:
+    callable: provisa.update_source
+  arguments:
+  - name: source_id
+    type: text
+  - name: settings
+    type: text
+    default: null
+  - name: secrets
+    type: text
+    default: null
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_update_source
+    mcp:
+      name: provisa_update_source
+    sparql:
+      exclude: true
+- name: provisa.remove_source
+  description: 'Removes the source source_id, as the caller, who needs source_registration; a
+    source other objects depend on is refused by name, as on the Sources page. One row: id, type,
+    status, and the message and code.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: remove_source
+  returns: ''
+  binding:
+    callable: provisa.remove_source
+  arguments:
+  - name: source_id
+    type: text
+  visible_to:
+  - source_admin
+  language_bindings:
+    graphql:
+      name: provisa_remove_source
+    mcp:
+      name: provisa_remove_source
     sparql:
       exclude: true
